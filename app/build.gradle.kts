@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -25,7 +27,34 @@ android {
         jniLibs { useLegacyPackaging = false }
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }
+    sourceSets {
+        getByName("main") {
+            res.srcDir(layout.buildDirectory.dir("generated/res/icon"))
+        }
+    }
 }
+
+// The launcher icon ships as base64 text (app/icon.b64) because the repo is
+// pushed through a text-only channel; decode it into generated mipmap res.
+val generateLauncherIcon by tasks.registering {
+    val iconB64File = layout.projectDirectory.file("icon.b64").asFile
+    val outDir = layout.buildDirectory.dir("generated/res/icon").get().asFile
+    inputs.file(iconB64File)
+    outputs.dir(outDir)
+    doLast {
+        val b64 = iconB64File.readText().replace(Regex("\\s"), "")
+        val bytes = Base64.getDecoder().decode(b64)
+        listOf(
+            "mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi",
+            "mipmap-xxhdpi", "mipmap-xxxhdpi"
+        ).forEach { density ->
+            val dir = outDir.resolve(density)
+            dir.mkdirs()
+            dir.resolve("ic_launcher_img.png").writeBytes(bytes)
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(generateLauncherIcon) }
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
