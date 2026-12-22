@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -229,16 +230,55 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
         item(key = "conn") {
             SectionCard("اتصال", if (prefBool("proxy_only", false)) "پروکسی" else "تونل کامل",
                 open == "conn", { toggle("conn") }) {
-                SwitchLine(L("proxy_mode"), "proxy_only", false,
-                    "فقط پروکسی محلی، بدون VPN دستگاه")
+                var showProxyWarn by remember { mutableStateOf(false) }
+                val proxyOn = prefBool("proxy_only", false)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(L("proxy_mode"), fontSize = 15.sp)
+                        Text("هشدار: کلید VPN نمی‌آید و برنامه‌ها از آن رد نمی‌شوند؛ " +
+                            "فقط برنامه‌ای که خودش پروکسی 127.0.0.1 را بگیرد کار می‌کند. " +
+                            "پیش‌فرض و درست برای گوشی: خاموش (تونل کامل).",
+                            fontSize = 12.sp, color = Color(0xFFFFC107))
+                    }
+                    Switch(proxyOn, { on ->
+                        if (on) showProxyWarn = true
+                        else Prefs.setBool("proxy_only", false)
+                    })
+                }
+                if (showProxyWarn) {
+                    AlertDialog(
+                        onDismissRequest = { showProxyWarn = false },
+                        title = { Text("حالت پروکسی؟") },
+                        text = { Text("در این حالت کلید VPN بالای گوشی نمی‌آید و " +
+                            "برنامه‌ها از پروکسی رد نمی‌شوند؛ اینترنت گوشی عوض نمی‌شود. " +
+                            "مطمئنی؟") },
+                        confirmButton = {
+                            Button(onClick = {
+                                Prefs.setBool("proxy_only", true)
+                                showProxyWarn = false
+                            }) { Text("بله، پروکسی") }
+                        },
+                        dismissButton = {
+                            OutlinedButton(onClick = { showProxyWarn = false }) {
+                                Text("نه، تونل کامل")
+                            }
+                        },
+                    )
+                }
                 SwitchLine("اشتراک با شبکهٔ محلی (LAN)", "lan_share", false,
                     "هشدار: هر کس در شبکهٔ تو به پروکسی دسترسی دارد")
                 TextLine("پورت محلی", "local_port", "10808", numeric = true)
                 Text(L("scan"), fontSize = 14.sp)
                 ChoiceChips(
-                    listOf("balanced" to L("balanced"), "turbo" to L("turbo")),
+                    listOf("turbo" to "توربو", "balanced" to L("balanced"),
+                        "thorough" to "کامل", "verified" to "مطمئن",
+                        "ironclad" to "آهنین"),
                     prefStr("scan_mode", "balanced"),
                 ) { Prefs.setStr("scan_mode", it) }
+                SwitchLine("کلید قطع (fail-closed)", "fail_closed", false,
+                    "اگر اتصال بمیرد، تونل مسدود می‌ماند تا نشت نکنی")
+                SwitchLine("مسیریابی هوشمند ایران", "smart_iran", false,
+                    "سایت‌های .ir مستقیم، بقیه از تونل (روش‌های Xray)")
                 Text("کشور خروجی وارپ اجباری نمی‌شود و اتصال مجدد سریع هسته " +
                     "خاموش است؛ هر دو اتصال را گیر می‌انداختند.", fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
@@ -249,7 +289,13 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                 if (splitOn) "${Prefs.strSet("split_bypass").size} مستثنی‌شده" else "خاموش",
                 open == "split", { toggle("split") }) {
                 SwitchLine("تقسیم تونل", "split_enabled", false,
-                    "برنامه‌های انتخاب‌شده مستقیم وصل می‌شوند")
+                    "روی همهٔ روش‌ها اعمال می‌شود")
+                Text("حالت تقسیم", fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("exclude" to "همه جز انتخاب‌شده‌ها",
+                        "only" to "فقط انتخاب‌شده‌ها"),
+                    prefStr("split_mode", "exclude"),
+                ) { Prefs.setStr("split_mode", it) }
                 OutlinedButton(onClick = { openSub("split") }) {
                     Text("انتخاب برنامه‌ها")
                 }
@@ -271,9 +317,11 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
             SectionCard("تنظیمات DNS و MTU", dnsMode.uppercase(),
                 open == "dns", { toggle("dns") }) {
                 TextLine("سرور DNS", "dns_server", "1.1.1.1")
-                TextLine("MTU", "mtu", "1400", numeric = true)
-                SwitchLine("IPv6", "ipv6", false,
-                    "اگر شبکه‌ات IPv6 ندارد خاموش بماند")
+                SwitchLine("MTU خودکار سنجیده", "mtu_auto", true,
+                    "از شبکهٔ فعلی اندازه گرفته می‌شود")
+                TextLine("MTU دستی", "mtu", "1400", numeric = true)
+                SwitchLine("IPv6 داخل تونل", "ipv6", true,
+                    "روشن بماند تا IPv6 نشت نکند")
                 var dnsResult by remember { mutableStateOf("") }
                 if (dnsResult.isNotBlank()) Text(dnsResult, fontSize = 13.5.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -551,13 +599,15 @@ fun SplitScreen(back: () -> Unit) {
 }
 
 /**
- * Manual Aether config (PattNG-style) + WARP key registration.
- * Every field here either really reaches the core command line (protocol,
- * scan, obfuscation --noize, Psiphon/Tor, bind address/port, IP version,
- * peer, API address/SNI/host, fragment, ECH) or is honestly labelled as
- * stored-only (exit-node / finalMask / dialMode / fingerprint have no
- * official aether flag). No fake buttons: scan really starts the core and
- * waits for its SOCKS; register really runs --register.
+ * Manual Aether config + WARP key registration (PattNG-style fields,
+ * our own code). Everything here really reaches the core: protocol
+ * (WIW=gool-classic, WG-over-MASQUE=gool), transport, MASQUE SNI,
+ * fragment, ECH, scan, noize, fingerprint TLS flags, opener,
+ * exit-node/finalMask/dialMode through the Xray secondary-socks hop,
+ * Psiphon/Tor off/chain/reverse/only with correct port allocation,
+ * address/port, two-hop peers, IP version, real scan that writes the
+ * found endpoint back, editable command, and safe key registration in
+ * a separate folder with atomic replacement.
  */
 @Composable
 fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
@@ -569,30 +619,29 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
     val proto = prefStr("aether_manual_proto", "masque")
     val scan = prefStr("scan_mode", "balanced")
     val noize = prefStr("aether_noize", "auto")
-    val psiphon = prefBool("aether_manual_psiphon", false)
-    val tor = prefBool("aether_manual_tor", false)
+    val psiMode = prefStr("aether_manual_psiphon_mode", "off")
+    val torMode = prefStr("aether_manual_tor_mode", "off")
     val ipVersion = prefStr("ip_version", "v4")
-    val h2 = prefBool("masque_h2", false)
-    val fragment = prefBool("fragment_hello", false)
-    val peer = prefStr("aether_peer", "")
-    val lan = prefBool("lan_share", false)
-    val port = prefInt("local_port", 10808)
-    val country = prefStr("country", "")
-    val apiAddress = prefStr("aether_api_address", "")
-    val apiSni = prefStr("aether_api_sni", "")
-    val apiHost = prefStr("aether_api_host", "api.devices.cloudflare.com")
-    val ech = prefBool("aether_ech", false)
-    val registerChoice = prefStr("aether_register_choice", "all")
+    val transport = prefStr("aether_manual_transport", "h3")
     val fingerprint = prefStr("aether_fingerprint", "chrome")
-
-    val command = remember(
-        proto, scan, noize, psiphon, tor, ipVersion, h2, fragment, peer,
-        lan, port, country, apiAddress, apiSni, apiHost, ech,
-    ) {
+    val opener = prefStr("aether_opener", "auto")
+    val custom = prefStr("aether_custom_command", "")
+    val registerChoice = prefStr("aether_register_choice", "all")
+    val regFingerprint = prefStr("reg_fingerprint", "chrome")
+    // Recompute the displayed command when any field changes.
+    val tick = listOf(proto, scan, noize, psiMode, torMode, ipVersion,
+        transport, fingerprint, opener, custom,
+        prefStr("aether_masque_sni", ""), prefStr("aether_peer_addr", ""),
+        prefStr("aether_peer_port", ""), prefStr("country", ""),
+        prefBool("aether_ech", false).toString(),
+        prefBool("aether_fragment", false).toString()).joinToString("|")
+    val command = remember(tick) {
         try { Aether.displayCommand(ctx, Aether.manualArgs(ctx)) }
         catch (_: Exception) { "" }
     }
-    val registerCommand = remember(registerChoice, apiAddress, apiSni, apiHost, ech, fragment) {
+    var editedCommand by remember(command) { mutableStateOf(command) }
+    val registerCommand = remember(registerChoice, regFingerprint,
+        prefStr("reg_api_host", ""), prefBool("reg_ech", false)) {
         try {
             Aether.displayCommand(ctx,
                 listOf(Aether.binary(ctx).absolutePath) +
@@ -626,63 +675,72 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                     Text("پروتکل", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                     ChoiceChips(
                         listOf("masque" to "MASQUE", "wg" to "WireGuard",
-                            "gool" to "gool", "mim" to "MIM"),
+                            "wiw" to "WARP-in-WARP", "mim" to "MASQUE-in-MASQUE",
+                            "wgmasque" to "WireGuard over MASQUE"),
                         proto,
                     ) { Prefs.setStr("aether_manual_proto", it) }
+                    if (proto in listOf("masque", "mim", "wgmasque")) {
+                        Text("حمل‌ونقل MASQUE", fontSize = 14.sp)
+                        ChoiceChips(
+                            listOf("h3" to "HTTP/3", "h2" to "HTTP/2"), transport,
+                        ) { Prefs.setStr("aether_manual_transport", it) }
+                        TextLine("SNI ماسک", "aether_masque_sni", "www.cloudflare.com")
+                        SwitchLine("تکه‌تکه‌کردن ClientHello", "aether_fragment",
+                            false, "فقط روی HTTP/2")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) {
+                                TextLine("اندازهٔ تکه", "aether_fragment_size", "")
+                            }
+                            Box(Modifier.weight(1f)) {
+                                TextLine("تأخیر تکه", "aether_fragment_delay", "")
+                            }
+                        }
+                        SwitchLine("ECH", "aether_ech", false,
+                            "ClientHello رمز‌شده (--ech auto)")
+                        TextLine("DNS برای ECH", "aether_ech_dns", "udp://1.1.1.1")
+                        TextLine("دامنهٔ ECH", "aether_ech_domain", "cloudflare-ech.com")
+                        Text("اثر انگشت", fontSize = 14.sp)
+                        ChoiceChips(
+                            listOf("chrome" to "Chrome", "chrome120" to "Chrome 120",
+                                "firefox" to "Firefox", "python" to "Semi-Python",
+                                "go" to "Go"),
+                            fingerprint,
+                        ) { Prefs.setStr("aether_fingerprint", it) }
+                        if (transport == "h3") {
+                            Text("opener", fontSize = 14.sp)
+                            ChoiceChips(
+                                listOf("auto" to "خودکار", "stun" to "STUN",
+                                    "quic-v2" to "QUIC v2", "off" to "خاموش"),
+                                opener,
+                            ) { Prefs.setStr("aether_opener", it) }
+                        }
+                    }
                     Text(L("scan"), fontSize = 14.sp)
                     ChoiceChips(
-                        listOf("balanced" to L("balanced"), "turbo" to L("turbo")),
+                        listOf("turbo" to "توربو", "balanced" to L("balanced"),
+                            "thorough" to "کامل", "verified" to "مطمئن",
+                            "ironclad" to "آهنین"),
                         scan,
                     ) { Prefs.setStr("scan_mode", it) }
                     Text("مبهم‌سازی", fontSize = 14.sp)
                     ChoiceChips(
-                        listOf("auto" to "خودکار", "firewall" to "فایروال",
-                            "gfw" to "GFW"),
+                        listOf("auto" to "خودکار", "off" to "خاموش",
+                            "light" to "سبک", "firewall" to "فایروال",
+                            "balanced" to "متعادل", "gfw" to "GFW",
+                            "aggressive" to "تهاجمی"),
                         noize,
                     ) { Prefs.setStr("aether_noize", it) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("سایفون", Modifier.weight(1f), fontSize = 15.sp)
-                        Switch(psiphon, {
-                            Prefs.setBool("aether_manual_psiphon", it)
-                            if (it) Prefs.setBool("aether_manual_tor", false)
-                        })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("تور", Modifier.weight(1f), fontSize = 15.sp)
-                        Switch(tor, {
-                            Prefs.setBool("aether_manual_tor", it)
-                            if (it) Prefs.setBool("aether_manual_psiphon", false)
-                        })
-                    }
-                    Text("سایفون و تور هم‌زمان نمی‌شوند؛ روشن‌کردن یکی، دیگری را خاموش می‌کند.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                    Text("نشانی شنود", fontSize = 14.sp)
-                    ChoiceChips(
-                        listOf("local" to "127.0.0.1", "lan" to "0.0.0.0 (شبکهٔ محلی)"),
-                        if (lan) "lan" else "local",
-                    ) { Prefs.setBool("lan_share", it == "lan") }
-                    TextLine("پورت شنود", "local_port", "10808", numeric = true)
-                    Text("نسخهٔ IP", fontSize = 14.sp)
-                    ChoiceChips(
-                        listOf("v4" to "IPv4 (-4)", "v6" to "IPv6 (-6)"),
-                        ipVersion,
-                    ) { Prefs.setStr("ip_version", it) }
-                    SwitchLine("ماسک روی HTTP/2", "masque_h2", false,
-                        "وقتی QUIC بسته است")
-                    SwitchLine("تکه‌تکه‌کردن ClientHello", "fragment_hello", false,
-                        "فقط همراه HTTP/2؛ روی تماس‌های API وارپ هم اعمال می‌شود")
-                    TextLine("نشانی سرور (peer)", "aether_peer", "")
                 }
             }
         }
-        item(key = "stored") {
+        item(key = "exit") {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("exit-node / finalMask / dialMode",
                         fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    Text("هستهٔ aether برای این سه، پرچم رسمی ندارد؛ اینجا فقط " +
-                        "ذخیره می‌شوند و اثری روی اتصال ندارند. الکی نشانشان نمی‌دهیم.",
+                    Text("واقعی‌اند: هسته از هاپ Xray (پورت+۳) بیرون می‌رود و " +
+                        "این‌ها روی همان خروجی اعمال می‌شوند. exit-node خالی یعنی " +
+                        "freedom؛ یا اسم یک کانفیگ ذخیره‌شده را بنویس.",
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                     TextLine("exit-node", "aether_exit_node", "")
@@ -691,31 +749,155 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                 }
             }
         }
+        item(key = "chains") {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("سایفون", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    ChoiceChips(
+                        listOf("off" to "خاموش", "chain" to "داخل تونل",
+                            "reverse" to "حامل تونل", "only" to "فقط سایفون"),
+                        psiMode,
+                    ) { Prefs.setStr("aether_manual_psiphon_mode", it) }
+                    if (psiMode != "off") {
+                        Text("حمل‌ونقل سایفون", fontSize = 14.sp)
+                        ChoiceChips(
+                            listOf("auto" to "خودکار", "cdn" to "CDN",
+                                "direct" to "مستقیم"),
+                            prefStr("psiphon_transport", "auto"),
+                        ) { Prefs.setStr("psiphon_transport", it) }
+                        TextLine("کشور سایفون (کد دوحرفی، خالی=خودکار)",
+                            "country", "")
+                        TextLine("CDN IPs", "aether_psiphon_cdn_ips", "")
+                        TextLine("CDN SNI", "aether_psiphon_cdn_sni", "")
+                        TextLine("CDN sets", "aether_psiphon_cdn_sets", "")
+                        TextLine("tactics (0/1)", "aether_psiphon_tactics", "")
+                    }
+                    Text("تور", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    ChoiceChips(
+                        listOf("off" to "خاموش", "chain" to "داخل تونل",
+                            "reverse" to "حامل تونل", "only" to "فقط تور"),
+                        torMode,
+                    ) { Prefs.setStr("aether_manual_tor_mode", it) }
+                    if (torMode != "off") {
+                        Text("پل‌های تور", fontSize = 14.sp)
+                        ChoiceChips(
+                            listOf("auto" to "خودکار", "on" to "از اول پل",
+                                "off" to "بدون پل"),
+                            prefStr("aether_tor_bridges_mode", "auto"),
+                        ) { Prefs.setStr("aether_tor_bridges_mode", it) }
+                        TextLine("خط پل (هر خط یکی)", "aether_tor_bridge_lines", "")
+                        SwitchLine("رله‌های تور", "aether_tor_relays", false)
+                    }
+                }
+            }
+        }
+        item(key = "peer") {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("سرور و شبکه", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) {
+                            TextLine("نشانی سرور", "aether_peer_addr", "")
+                        }
+                        Box(Modifier.weight(1f)) {
+                            TextLine("پورت سرور", "aether_peer_port", "")
+                        }
+                    }
+                    Text("خالی = اسکن خودکار سرور", fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    if (proto in listOf("wiw", "mim")) {
+                        TextLine("هاپ بیرونی (آی‌پی:پورت)", "aether_outer", "")
+                        TextLine("هاپ داخلی (آی‌پی:پورت)", "aether_inner", "")
+                    }
+                    if (proto == "wgmasque") {
+                        TextLine("اندپوینت وایرگارد داخلی", "aether_gool_peer", "")
+                        TextLine("NAT64 (کشور یا off)", "aether_nat64", "")
+                    }
+                    Text("نسخهٔ IP", fontSize = 14.sp)
+                    ChoiceChips(
+                        listOf("v4" to "IPv4", "v6" to "IPv6", "both" to "هر دو"),
+                        ipVersion,
+                    ) { Prefs.setStr("ip_version", it) }
+                    TextLine("DNS داخل تونل", "aether_dns", "")
+                    TextLine("کشور خروجی اجباری (مثل !IR)", "aether_exit_loc", "")
+                    TextLine("پورت شنود", "local_port", "10808", numeric = true)
+                    Text("نشانی شنود", fontSize = 14.sp)
+                    ChoiceChips(
+                        listOf("local" to "127.0.0.1", "lan" to "0.0.0.0 (شبکهٔ محلی)"),
+                        if (prefBool("lan_share", false)) "lan" else "local",
+                    ) { Prefs.setBool("lan_share", it == "lan") }
+                }
+            }
+        }
+        item(key = "api") {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("API وارپ (خالی = خود هسته تصمیم می‌گیرد)",
+                        fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    TextLine("نشانی API", "aether_api_address", "")
+                    TextLine("نام سرور SNI", "aether_api_sni", "")
+                    TextLine("میزبان API", "aether_api_host", "")
+                    ChoiceChips(
+                        listOf("" to "خودکار (پیشنهادی)",
+                            "api.cloudflareclient.com" to "api.cloudflareclient.com"),
+                        prefStr("aether_api_host", ""),
+                    ) { Prefs.setStr("aether_api_host", it) }
+                }
+            }
+        }
         item(key = "cmd") {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("فرمان Aether", fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold)
-                    Text(command, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    OutlinedTextField(
+                        value = editedCommand,
+                        onValueChange = { editedCommand = it },
+                        modifier = Modifier.fillMaxWidth().height(110.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                    )
+                    Text("اگر فرمان را دستی عوض کنی، همان اجرا می‌شود؛ " +
+                        "«استفاده از تنظیمات» برش می‌گرداند.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { copy(command) }) {
+                        OutlinedButton(onClick = { copy(editedCommand) }) {
                             Text(L("copy"))
                         }
+                        OutlinedButton(onClick = {
+                            Prefs.setStr("aether_custom_command", "")
+                            editedCommand = command
+                        }) { Text("استفاده از تنظیمات") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled = busy.isEmpty(), onClick = {
-                            busy = "scan"; result = "در حال اسکن سرور…"
+                            busy = "scan"; result = "در حال اسکن سرور… (تا ۸ دقیقه)"
                             scope.launch {
                                 val r = Aether.scanOnce(ctx)
-                                result = if (r.isSuccess)
-                                    "اسکن موفق شد ✅ سرور پیدا شد (لاگ پایین)"
-                                else "اسکن نشد: ${r.exceptionOrNull()?.message}"
+                                result = r.getOrNull()?.let {
+                                    "سرور پیدا شد و در فیلد نشانی/پورت نوشته شد: $it ✅"
+                                } ?: "اسکن نشد: ${r.exceptionOrNull()?.message}"
                                 busy = ""
                             }
                         }) { Text("اسکن سرور") }
+                        if (busy == "scan") {
+                            OutlinedButton(onClick = { Aether.cancelScan() }) {
+                                Text("لغو اسکن")
+                            }
+                        }
                     }
                     Button(onClick = {
+                        if (editedCommand.trim() != command.trim()) {
+                            Prefs.setStr("aether_custom_command", editedCommand.trim())
+                        } else {
+                            Prefs.setStr("aether_custom_command", "")
+                        }
                         val methodId = when {
-                            tor -> "tor"
-                            psiphon -> "psiphon"
+                            torMode in listOf("chain", "only") -> "tor"
+                            psiMode in listOf("chain", "only") -> "psiphon"
+                            proto == "wiw" -> "wiw"
+                            proto == "wgmasque" -> "gool"
                             else -> proto
                         }
                         Prefs.setSelectedMethod(methodId)
@@ -733,6 +915,10 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("دریافت کلیدهای جدید WARP",
                         fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text("کلید تازه در پوشهٔ جدا ساخته می‌شود و فقط بعد از موفقیت " +
+                        "جای کلید قبلی می‌نشیند؛ هنگام اتصال زنده ممنوع است.",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                     ChoiceChips(
                         listOf(
                             "all" to "همه", "wg" to "WireGuard",
@@ -742,22 +928,32 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                         ),
                         registerChoice,
                     ) { Prefs.setStr("aether_register_choice", it) }
-                    TextLine("نشانی API", "aether_api_address", "")
-                    TextLine("نام سرور SNI", "aether_api_sni", "")
-                    TextLine("میزبان API", "aether_api_host",
-                        "api.devices.cloudflare.com")
-                    SwitchLine("تکه‌تکه‌کردن ClientHello", "fragment_hello", false,
-                        "روی تماس‌های API وارپ هم اعمال می‌شود")
-                    SwitchLine("ECH", "aether_ech", false,
-                        "ClientHello رمز‌شده برای API وارپ")
-                    Text("اثر انگشت", fontSize = 14.sp)
-                    ChoiceChips(listOf("chrome" to "Chrome"), fingerprint) {
-                        Prefs.setStr("aether_fingerprint", it)
+                    TextLine("نشانی API", "reg_api_address", "")
+                    TextLine("نام سرور SNI", "reg_api_sni", "")
+                    TextLine("میزبان API (خالی=خودکار)", "reg_api_host", "")
+                    SwitchLine("تکه‌تکه‌کردن ClientHello", "reg_fragment", false,
+                        "روی تماس‌های API وارپ")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) {
+                            TextLine("اندازهٔ تکه", "reg_fragment_size", "")
+                        }
+                        Box(Modifier.weight(1f)) {
+                            TextLine("تأخیر تکه", "reg_fragment_delay", "")
+                        }
                     }
-                    Text("اثر انگشت در هستهٔ aether پرچم رسمی ندارد؛ فقط ذخیره " +
-                        "می‌شود و اثری ندارد. exit-node/finalMask/dialMode هم " +
-                        "همان کارت بالا هستند.", fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    SwitchLine("ECH", "reg_ech", false, "--ech auto روی API")
+                    TextLine("DNS برای ECH", "reg_ech_dns", "udp://1.1.1.1")
+                    TextLine("دامنهٔ ECH", "reg_ech_domain", "cloudflare-ech.com")
+                    Text("اثر انگشت", fontSize = 14.sp)
+                    ChoiceChips(
+                        listOf("chrome" to "Chrome", "chrome120" to "Chrome 120",
+                            "firefox" to "Firefox", "python" to "Semi-Python",
+                            "go" to "Go"),
+                        regFingerprint,
+                    ) { Prefs.setStr("reg_fingerprint", it) }
+                    TextLine("exit-node", "reg_exit_node", "")
+                    TextLine("finalMask (JSON خام)", "reg_final_mask", "")
+                    TextLine("dialMode", "reg_dial_mode", "")
                     Text("فرمان دریافت کلید", fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold)
                     Text(registerCommand, fontSize = 12.sp,
@@ -769,11 +965,9 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                         Button(enabled = busy.isEmpty(), onClick = {
                             busy = "register"; result = "در حال گرفتن کلید جدید WARP…"
                             scope.launch {
-                                val r = Aether.oneShot(ctx,
-                                    Aether.registerArgs(registerChoice))
-                                result = if (r.isSuccess)
-                                    "کلید جدید گرفته شد ✅"
-                                else "نشد: ${r.exceptionOrNull()?.message}"
+                                val r = Aether.registerKeys(ctx, registerChoice)
+                                result = r.getOrNull()
+                                    ?: "نشد: ${r.exceptionOrNull()?.message}"
                                 busy = ""
                             }
                         }) { Text("دریافت کلید") }

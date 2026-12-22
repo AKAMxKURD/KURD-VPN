@@ -4,9 +4,14 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.util.concurrent.TimeUnit
@@ -14,192 +19,425 @@ import javax.net.ssl.HttpsURLConnection
 
 /**
  * Runs the real aether core (CluvexStudio/Aether, AGPL-3.0, pinned v2.5.0)
- * as a child process. The binary ships inside the APK as libaether.so
- * (downloaded at build time by Gradle from the official GitHub release) so
- * Android allows executing it from nativeLibraryDir. It exposes a local
- * SOCKS5 proxy; the VpnService TUN is bridged to it by hev-socks5-tunnel.
+ * as a child process from nativeLibraryDir (libaether.so, downloaded at
+ * build time from the official GitHub release). It exposes a local SOCKS5;
+ * the VpnService TUN is bridged to it by hev-socks5-tunnel.
  *
- * v3 argument fixes (official documented flag form):
- *  - protocol is --masque/--wg/--gool/--mim and IP version is -4/-6
- *    (v2 sent --protocol/--ip, which the pinned core does not accept here)
- *  - no --exit-loc for WARP hops: the WARP exit country is not the user's
- *    to choose and forcing it wedged connections; country is only sent as
- *    --psiphon-region for Psiphon. The old "!IR" default is gone.
- *  - --no-quick-reconnect always (quick-reconnect hung reconnects)
- *  - Tor: --tor-bind on the main port and --bind on port+1, so hev really
- *    talks to Tor's SOCKS; Psiphon: explicit --psiphon-bind on the main port
- *  - --fragment only together with --h2; scan/ip values whitelisted
- *  - stdin of every child process is /dev/null (no interactive prompts)
+ * v5 fixes (see ROOT_CAUSE_FA.md):
+ *  - Psiphon/Tor helpers ship as libpsiphon-tunnel-core.so / liblyrebird.so
+ *    and their absolute paths are handed to the core via
+ *    AETHER_PSIPHON_BIN / AETHER_TOR_PT / AETHER_NATIVE_LIB_DIR. No symlink
+ *    in filesDir (aether never looked there; W^X forbids exec from there).
+ *  - Psiphon chain binds the main port, the WARP hop moves to port+1
+ *    (v4 bound both on the main port and the second listener died).
+ *  - --ech takes a value: --ech auto with --ech-dns/--ech-domain.
+ *    --api-host is only sent when the user explicitly set it, so the
+ *    core's own API fallback chain stays alive.
+ *  - Naming: --gool is WireGuard-over-MASQUE; classic WARP-in-WARP is
+ *    --gool-classic. Register uses the same mapping.
+ *  - Manual config is real: exit-node/finalMask/dialMode run through an
+ *    Xray secondary-socks hop on port+3 (--upstream), scan parses the
+ *    found endpoint into the address/port fields, register runs in a
+ *    separate folder and only replaces keys atomically on success.
  */
 object Aether {
     @Volatile private var process: Process? = null
+    @Volatile private var scanProcess: Process? = null
+    @Volatile private var registerProcess: Process? = null
+    @Volatile private var scanCancelled = false
+    @Volatile private var psiphonReady = false
     @Volatile var lastCommand: String = ""
         private set
 
     fun binary(ctx: Context): File = File(ctx.applicationInfo.nativeLibraryDir, "libaether.so")
+    fun psiphonBin(ctx: Context): File =
+        File(ctx.applicationInfo.nativeLibraryDir, "libpsiphon-tunnel-core.so")
+    fun torPt(ctx: Context): File =
+        File(ctx.applicationInfo.nativeLibraryDir, "liblyrebird.so")
     fun isInstalled(ctx: Context): Boolean = binary(ctx).exists() && binary(ctx).length() > 100_000
+    fun isRunning(): Boolean = process?.isAlive == true
+    fun isBusy(): Boolean = isRunning() || scanProcess?.isAlive == true ||
+        registerProcess?.isAlive == true
 
-    private fun workDir(ctx: Context): File {
-        val dir = File(ctx.filesDir, "aether").apply { mkdirs() }
-        // aether looks for its pt/ helpers (Psiphon client, Tor transports) beside the binary.
-        // They ship as lib*.so in nativeLibraryDir; link them into <workdir>/pt.
-        try {
-            val pt = File(dir, "pt").apply { mkdirs() }
-            File(ctx.applicationInfo.nativeLibraryDir).listFiles()
-                ?.filter { it.name.startsWith("libpt_") && it.name.endsWith(".so") }
-                ?.forEach { lib ->
-                    val name = lib.name.removePrefix("libpt_").removeSuffix(".so")
-                    val link = File(pt, name)
-                    val stale = try {
-                        java.nio.file.Files.isSymbolicLink(link.toPath()) &&
-                            java.nio.file.Files.readSymbolicLink(link.toPath()) != lib.toPath()
-                    } catch (_: Exception) { false }
-                    if (stale) link.delete()
-                    if (!link.exists()) {
-                        try { java.nio.file.Files.createSymbolicLink(link.toPath(), lib.toPath()) }
-                        catch (_: Exception) { lib.copyTo(link, overwrite = true); link.setExecutable(true) }
-                    }
-                }
-        } catch (e: Exception) { LogStore.error("NET", "pt link: ${e.message}") }
-        return dir
+    private fun workDir(ctx: Context): File = File(ctx.filesDir, "aether").apply { mkdirs() }
+    private fun renewalDir(ctx: Context): File =
+        File(ctx.filesDir, "aether-renewal").apply { mkdirs() }
+
+    /** Log helper presence so a missing helper is visible, not guessed. */
+    fun logHelpers(ctx: Context) {
+        for (f in listOf(binary(ctx), psiphonBin(ctx), torPt(ctx))) {
+            LogStore.net("هسته/کمکی: ${f.name} " +
+                if (f.exists()) "${f.length() / 1024}KB" else "نیست ❌")
+        }
     }
 
     private fun hostLike(v: String): Boolean =
         v.matches(Regex("""^[A-Za-z0-9._\-]{1,253}$"""))
 
-    /** API/obfuscation flags shared by connect, manual scan and --register. */
-    private fun apiArgs(): List<String> {
-        val args = mutableListOf<String>()
-        val apiAddress = Prefs.str("aether_api_address", "").trim()
-        if (apiAddress.isNotEmpty() && hostLike(apiAddress)) {
-            args += listOf("--api-address", apiAddress)
+    private fun ipPort(v: String): Boolean {
+        val host = v.substringBeforeLast(":").trim('[', ']')
+        val port = v.substringAfterLast(":").toIntOrNull() ?: return false
+        if (port !in 1..65535) return false
+        return host.matches(Regex("""^(\d{1,3}\.){3}\d{1,3}$""")) ||
+            host.contains(":")
+    }
+
+    /** TLS fingerprint -> real core TLS flags (our own values). */
+    fun fingerprintArgs(fp: String): List<String> = when (fp) {
+        "chrome120" -> listOf(
+            "--tls-groups", "X25519:P-256:P-384",
+            "--tls-cert-compression", "brotli", "--tls-alps", "old",
+            "--enable-grease-sigalgs")
+        "firefox" -> listOf(
+            "--tls-groups", "X25519:P-256:P-384:P-521",
+            "--tls-cert-compression", "zlib:brotli:zstd",
+            "--disable-extension-permutation", "--enable-ech-grease")
+        "python" -> listOf(
+            "--tls-groups", "X25519:P-256:P-384",
+            "--disable-extension-permutation", "--disable-ocsp-stapling",
+            "--disable-sct", "--disable-session-ticket")
+        "go" -> listOf(
+            "--tls-groups", "X25519:P-256:P-384:P-521",
+            "--disable-extension-permutation")
+        else -> listOf(
+            "--tls-groups", "X25519MLKEM768:X25519:P-256:P-384",
+            "--tls-cert-compression", "brotli", "--tls-alps", "new",
+            "--enable-grease-sigalgs", "--enable-ech-grease")
+    }
+
+    private fun echArgs(prefix: String): List<String> {
+        if (!Prefs.bool("${prefix}ech", false)) return emptyList()
+        val dns = Prefs.str("${prefix}ech_dns", "udp://1.1.1.1").trim()
+            .ifBlank { "udp://1.1.1.1" }
+        val domain = Prefs.str("${prefix}ech_domain", "cloudflare-ech.com").trim()
+            .ifBlank { "cloudflare-ech.com" }
+        val args = mutableListOf("--ech", "auto")
+        if (dns.matches(Regex("""^(udp|tcp|https)://[A-Za-z0-9._\-:/]+$"""))) {
+            args += listOf("--ech-dns", dns)
         }
-        val apiSni = Prefs.str("aether_api_sni", "").trim()
-        if (apiSni.isNotEmpty() && hostLike(apiSni)) args += listOf("--api-sni", apiSni)
-        val apiHost = Prefs.str("aether_api_host", "api.devices.cloudflare.com")
-            .trim().ifBlank { "api.devices.cloudflare.com" }
-        if (hostLike(apiHost)) args += listOf("--api-host", apiHost)
-        if (Prefs.bool("aether_ech", false)) args += "--ech"
+        if (hostLike(domain)) args += listOf("--ech-domain", domain)
         return args
     }
 
+    private fun fragmentArgs(prefix: String): List<String> {
+        if (!Prefs.bool("${prefix}fragment", Prefs.bool("fragment_hello", false))) {
+            return emptyList()
+        }
+        val args = mutableListOf("--fragment")
+        val size = Prefs.str("${prefix}fragment_size", "").trim()
+        val delayV = Prefs.str("${prefix}fragment_delay", "").trim()
+        if (size.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-size", size)
+        if (delayV.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-delay", delayV)
+        return args
+    }
+
+    /** API flags. Blank = send nothing, the core falls back by itself. */
+    private fun apiArgs(prefix: String = "aether_"): List<String> {
+        val args = mutableListOf<String>()
+        val apiAddress = Prefs.str("${prefix}api_address", "").trim()
+        if (apiAddress.isNotEmpty() && (hostLike(apiAddress) || ipPort(apiAddress))) {
+            args += listOf("--api-address", apiAddress)
+        }
+        val apiSni = Prefs.str("${prefix}api_sni", "").trim()
+        if (apiSni.isNotEmpty() && hostLike(apiSni)) args += listOf("--api-sni", apiSni)
+        val apiHost = Prefs.str("${prefix}api_host", "").trim()
+        if (apiHost.isNotEmpty() && apiHost != "api.devices.cloudflare.com" &&
+            hostLike(apiHost)) {
+            args += listOf("--api-host", apiHost)
+        }
+        return args
+    }
+
+    private fun coreProtocol(protocol: String): Pair<String, Boolean> = when (protocol) {
+        "wg" -> "wg" to false
+        "mim" -> "mim" to false
+        "wiw" -> "gool" to true
+        "wgmasque", "gool" -> "gool" to false
+        else -> "masque" to false
+    }
+
+    private fun masqueFamily(protocol: String): Boolean =
+        protocol in listOf("masque", "mim", "wgmasque", "gool")
+
     /**
-     * Build the real aether command line from current settings.
-     * [country] is only used as Psiphon region; WARP hops get no --exit-loc.
+     * Build the real aether command line.
+     * Port map (P = main, hev-facing): chain exit (Psiphon/Tor) takes P,
+     * the WARP hop P+1, a second chain P+2, P+3 is the manual exit hop.
+     * No two listeners ever share a port.
      */
     fun buildArgs(
         ctx: Context, method: Method, country: String, port: Int,
         aiMode: Boolean = false, gameMode: Boolean = false,
+        manual: Boolean = false, forceH2: Boolean? = null,
+        scanVariant: Boolean = false,
     ): List<String> {
         val args = mutableListOf(binary(ctx).absolutePath)
-        val bindHost = if (Prefs.lanShare) "0.0.0.0" else "127.0.0.1"
-        val protocol = when (method.protocol) {
-            "masque", "wg", "gool", "mim" -> method.protocol
-            else -> "masque"
-        }
-        args += "--$protocol"
+        val bindHost = if (Prefs.lanShare && !scanVariant) "0.0.0.0" else "127.0.0.1"
+        val (coreProto, classic) = coreProtocol(method.protocol)
+        args += listOf("--protocol", coreProto)
+        if (classic) args += "--gool-classic"
         val scan = when {
             gameMode -> "turbo"
-            Prefs.scanMode in listOf("balanced", "turbo") -> Prefs.scanMode
+            Prefs.scanMode in listOf("turbo", "balanced", "thorough", "verified", "ironclad") ->
+                Prefs.scanMode
             else -> "balanced"
         }
         args += listOf("--scan", scan)
-        args += if (Prefs.str("ip_version", "v4") == "v6") "-6" else "-4"
-        args += "--no-quick-reconnect"
+        args += listOf("--ip", when (Prefs.str("ip_version", "v4")) {
+            "v6" -> "v6"; "both" -> "both"; else -> "v4"
+        })
+        args += if (scanVariant) "--no-quick-reconnect" else "--quick-reconnect"
+        val h2 = forceH2 ?: if (manual) {
+            Prefs.str("aether_manual_transport",
+                if (Prefs.bool("masque_h2", false)) "h2" else "h3") == "h2"
+        } else Prefs.bool("masque_h2", false)
         val noize = Prefs.str("aether_noize", "auto")
-        if (noize in listOf("firewall", "gfw")) args += listOf("--noize", noize)
-        if (protocol in listOf("masque", "mim", "gool")) {
-            if (Prefs.bool("masque_h2", false)) {
+        if (noize in listOf("off", "light", "firewall", "balanced", "gfw", "aggressive")) {
+            if (!(masqueFamily(method.protocol) && h2)) args += listOf("--noize", noize)
+        }
+        if (masqueFamily(method.protocol)) {
+            val sni = Prefs.str("aether_masque_sni", "www.cloudflare.com").trim()
+                .ifBlank { "www.cloudflare.com" }
+            val names = sni.split(",").map { it.trim() }.filter { hostLike(it) }
+            if (names.isNotEmpty()) args += listOf("--masque-sni", names.joinToString(","))
+            if (h2) {
                 args += "--h2"
-                // --fragment is only valid on the HTTP/2 carrier.
-                if (Prefs.bool("fragment_hello", false)) args += "--fragment"
-            }
-        }
-        when {
-            method.tor -> {
-                // hev must reach Tor's SOCKS on the main port; the WARP hop
-                // listener moves to port+1 so the two never collide.
-                args += "--tor"
-                args += listOf("--tor-bind", "127.0.0.1:$port")
-                args += listOf("--bind", "$bindHost:${port + 1}")
-                if (method.psiphon) {
-                    args += "--psiphon"
-                    args += listOf("--psiphon-bind", "127.0.0.1:${port + 2}")
-                }
-            }
-            method.psiphon -> {
-                args += "--psiphon"
-                args += listOf("--psiphon-bind", "$bindHost:$port")
-                args += listOf("--bind", "$bindHost:$port")
-                val region = if (aiMode) "US" else country.uppercase()
-                if (region.matches(Regex("^[A-Z]{2}$"))) {
-                    args += listOf("--psiphon-region", region)
-                }
-                val transport = Prefs.str("psiphon_transport", "auto")
-                if (transport in listOf("cdn", "direct")) {
-                    args += listOf("--psiphon-mode", transport)
-                }
-            }
-            else -> args += listOf("--bind", "$bindHost:$port")
-        }
-        val peer = Prefs.str("aether_peer", "").trim()
-        if (peer.isNotEmpty()) {
-            if (peer.matches(Regex("""^[A-Za-z0-9.\-:\[\]]{3,80}$"""))) {
-                args += listOf("--peer", peer)
+                args += fragmentArgs("aether_")
             } else {
-                LogStore.error("NET", "نشانی سرور (peer) درست نیست و فرستاده نشد: $peer")
+                args += "--h3"
+                val opener = Prefs.str("aether_opener", "auto")
+                if (opener in listOf("stun", "quic-v2", "off")) {
+                    args += listOf("--opener", opener)
+                }
+            }
+            args += echArgs("aether_")
+            args += fingerprintArgs(Prefs.str("aether_fingerprint", "chrome"))
+        }
+        if (manual) {
+            val dns = Prefs.str("aether_dns", "").trim()
+            if (dns.isNotEmpty() && dns.matches(Regex("""^[A-Za-z0-9._\-:/]+$"""))) {
+                args += listOf("--dns", dns)
+            }
+            val exitLoc = Prefs.str("aether_exit_loc", "").trim().uppercase()
+            if (exitLoc.matches(Regex("""^!?[A-Z]{2}(,!?[A-Z]{2})*$"""))) {
+                args += listOf("--exit-loc", exitLoc)
+            }
+        }
+        when (method.protocol) {
+            "wiw" -> {
+                val outer = Prefs.str("aether_outer", "").trim()
+                val inner = Prefs.str("aether_inner", "").trim()
+                if (!scanVariant && ipPort(outer) && ipPort(inner) && outer != inner) {
+                    args += listOf("--wiw-outer", outer, "--wiw-inner", inner)
+                } else args += "--wiw-scan"
+            }
+            "mim" -> {
+                val outer = Prefs.str("aether_outer", "").trim()
+                val inner = Prefs.str("aether_inner", "").trim()
+                if (!scanVariant && ipPort(outer) && ipPort(inner) && outer != inner) {
+                    args += listOf("--mim-outer", outer, "--mim-inner", inner)
+                } else args += "--mim-scan"
+            }
+            "wgmasque", "gool" -> {
+                val inner = Prefs.str("aether_gool_peer", "").trim()
+                if (ipPort(inner)) args += listOf("--gool-peer", inner)
+                val nat64 = Prefs.str("aether_nat64", "").trim().uppercase()
+                if (nat64 == "OFF" || nat64.matches(Regex("""^[A-Z]{2}$"""))) {
+                    args += listOf("--nat64", nat64.lowercase())
+                }
+            }
+        }
+        if (!scanVariant && method.protocol !in listOf("wiw", "mim")) {
+            val peer = peerFromPrefs()
+            if (peer.isNotEmpty()) {
+                if (ipPort(peer)) args += listOf("--peer", peer)
+                else LogStore.error("NET",
+                    "نشانی سرور (peer) باید آی‌پی:پورت باشد و فرستاده نشد: $peer")
+            }
+        }
+        var psiMode = if (method.psiphon) "chain" else "off"
+        var torMode = if (method.tor) "chain" else "off"
+        if (manual) {
+            psiMode = manualMode("aether_manual_psiphon")
+            torMode = manualMode("aether_manual_tor")
+        }
+        if (scanVariant) {
+            if (psiMode in listOf("chain", "only")) psiMode = "off"
+            if (torMode in listOf("chain", "only")) torMode = "off"
+        }
+        var next = port + 1
+        var psiPort = -1
+        var torPort = -1
+        var mainTaken = false
+        if (psiMode in listOf("chain", "only")) { psiPort = port; mainTaken = true }
+        if (torMode in listOf("chain", "only")) {
+            if (!mainTaken) { torPort = port; mainTaken = true } else torPort = next++
+        }
+        val corePort = if (mainTaken) next++ else port
+        if (psiMode == "reverse") psiPort = 0
+        if (torMode == "reverse") torPort = if (scanVariant) freePort() else next++
+        if (scanVariant) {
+            args += listOf("--bind", "127.0.0.1:0")
+        } else {
+            val coreHost = if (mainTaken) "127.0.0.1" else bindHost
+            args += listOf("--bind", "$coreHost:$corePort")
+        }
+        if (psiMode != "off") {
+            args += when (psiMode) {
+                "reverse" -> "--psiphon-reverse"
+                "only" -> "--psiphon-only"
+                else -> "--psiphon"
+            }
+            val psiHost = if (psiPort == port) bindHost else "127.0.0.1"
+            args += listOf("--psiphon-bind", "$psiHost:$psiPort")
+            val region = if (aiMode) "US" else country.uppercase()
+            if (region.matches(Regex("""^[A-Z]{2}$"""))) {
+                args += listOf("--psiphon-region", region)
+            }
+            val transport = Prefs.str("psiphon_transport", "auto")
+            if (transport in listOf("auto", "cdn", "direct")) {
+                args += listOf("--psiphon-mode", transport)
+            }
+            if (manual) {
+                val cdnIps = Prefs.str("aether_psiphon_cdn_ips", "").trim()
+                if (cdnIps.isNotEmpty()) args += listOf("--psiphon-cdn-ips", cdnIps)
+                val cdnSni = Prefs.str("aether_psiphon_cdn_sni", "").trim()
+                if (cdnSni.isNotEmpty() && hostLike(cdnSni)) {
+                    args += listOf("--psiphon-cdn-sni", cdnSni)
+                }
+                val cdnSets = Prefs.str("aether_psiphon_cdn_sets", "").trim()
+                if (cdnSets.isNotEmpty()) args += listOf("--psiphon-cdn-sets", cdnSets)
+                val tactics = Prefs.str("aether_psiphon_tactics", "").trim()
+                if (tactics in listOf("0", "1")) args += listOf("--psiphon-tactics", tactics)
+            }
+        }
+        if (torMode != "off") {
+            args += when (torMode) {
+                "reverse" -> "--tor-reverse"
+                "only" -> "--tor-only"
+                else -> "--tor"
+            }
+            args += listOf("--tor-bind", "127.0.0.1:$torPort")
+            if (manual) {
+                when (Prefs.str("aether_tor_bridges_mode", "auto")) {
+                    "on" -> args += "--tor-bridges"
+                    "off" -> args += "--no-tor-bridges"
+                }
+                Prefs.str("aether_tor_bridge_lines", "").lines()
+                    .map { it.trim() }.filter { it.isNotEmpty() }
+                    .forEach { args += listOf("--tor-bridge", it) }
+                if (Prefs.bool("aether_tor_relays", false)) args += "--tor-relays"
             }
         }
         args += apiArgs()
         return args
     }
 
-    /** Manual PattNG-style config (Settings > Aether) as a Method + args. */
+    private fun manualMode(key: String): String {
+        val mode = Prefs.str("${key}_mode", "")
+        if (mode in listOf("off", "chain", "reverse", "only")) return mode
+        return if (Prefs.bool(key, false)) "chain" else "off"
+    }
+
+    private fun peerFromPrefs(): String {
+        val addr = Prefs.str("aether_peer_addr", "").trim()
+        val port = Prefs.str("aether_peer_port", "").trim()
+        if (addr.isNotEmpty() && port.isNotEmpty()) return "$addr:$port"
+        return Prefs.str("aether_peer", "").trim()
+    }
+
+    private fun freePort(): Int = try {
+        ServerSocket(0).use { it.localPort }
+    } catch (_: Exception) { 0 }
+
     fun manualMethod(): Method {
         val proto = when (Prefs.str("aether_manual_proto", "masque")) {
-            "wg", "gool", "mim" -> Prefs.str("aether_manual_proto", "masque")
+            "wg", "wiw", "mim", "wgmasque" -> Prefs.str("aether_manual_proto", "masque")
+            "gool" -> "wgmasque"
             else -> "masque"
         }
         return Method(
             "manual", "Aether دستی", proto,
-            psiphon = Prefs.bool("aether_manual_psiphon", false),
-            tor = Prefs.bool("aether_manual_tor", false),
+            psiphon = manualMode("aether_manual_psiphon") in listOf("chain", "only"),
+            tor = manualMode("aether_manual_tor") in listOf("chain", "only"),
+            udpFriendly = manualMode("aether_manual_psiphon") == "off" &&
+                manualMode("aether_manual_tor") == "off",
         )
     }
 
-    fun manualArgs(ctx: Context): List<String> =
-        buildArgs(ctx, manualMethod(), Prefs.country, Prefs.localPort)
+    fun manualArgs(ctx: Context, scanVariant: Boolean = false): List<String> {
+        val custom = Prefs.str("aether_custom_command", "").trim()
+        if (custom.isNotEmpty() && !scanVariant) {
+            val tokens = tokenize(custom)
+            if (tokens.isNotEmpty()) {
+                val rest = if (tokens.first() == "aether") tokens.drop(1) else tokens
+                return listOf(binary(ctx).absolutePath) + rest
+            }
+        }
+        return buildArgs(ctx, manualMethod(), Prefs.country, Prefs.localPort,
+            manual = true, scanVariant = scanVariant)
+    }
+
+    fun tokenize(s: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var quote: Char? = null
+        for (c in s) {
+            when {
+                quote != null -> if (c == quote) quote = null else cur.append(c)
+                c == '"' || c == '\'' -> quote = c
+                c.isWhitespace() -> if (cur.isNotEmpty()) {
+                    out += cur.toString(); cur.clear()
+                }
+                else -> cur.append(c)
+            }
+        }
+        if (cur.isNotEmpty()) out += cur.toString()
+        return out
+    }
 
     fun displayCommand(ctx: Context, args: List<String>): String =
         args.joinToString(" ").replace(binary(ctx).absolutePath, "aether")
 
-    /** --register argument for each WARP-keys choice in the manual screen. */
+    fun registerValue(choice: String): String = when (choice) {
+        "wg", "masque", "mim", "gool" -> choice
+        "wiw", "gool-classic" -> "gool-classic"
+        else -> "all"
+    }
+
     fun registerArgs(choice: String): List<String> {
-        val value = when (choice) {
-            "wg", "masque", "mim", "gool" -> choice
-            "wiw" -> "gool-classic" // WARP-in-WARP (classic WireGuard hops)
-            else -> "all"
-        }
-        val args = mutableListOf("--register", value)
-        args += apiArgs()
-        // --fragment also splits the WARP API ClientHello (core >= 2.4).
-        if (Prefs.bool("fragment_hello", false)) args += "--fragment"
+        val args = mutableListOf("--register", registerValue(choice))
+        args += apiArgs("reg_")
+        args += fragmentArgs("reg_")
+        args += echArgs("reg_")
+        args += fingerprintArgs(Prefs.str("reg_fingerprint", "chrome"))
         return args
     }
 
-    private fun spawn(ctx: Context, args: List<String>): Process {
+    private fun spawn(ctx: Context, args: List<String>, dir: File = workDir(ctx)): Process {
         val pb = ProcessBuilder(args)
-            .directory(workDir(ctx))
+            .directory(dir)
             .redirectErrorStream(true)
             .redirectInput(File("/dev/null"))
-        pb.environment()["HOME"] = workDir(ctx).absolutePath
+        val env = pb.environment()
+        env["HOME"] = dir.absolutePath
+        env["TMPDIR"] = ctx.cacheDir.absolutePath
+        env["SSL_CERT_DIR"] = "/system/etc/security/cacerts"
+        env["AETHER_NATIVE_LIB_DIR"] = ctx.applicationInfo.nativeLibraryDir
+        env["AETHER_PSIPHON_BIN"] = psiphonBin(ctx).absolutePath
+        env["AETHER_TOR_PT"] = torPt(ctx).absolutePath
+        env["AETHER_CONFIG"] = File(dir, "aether.toml").absolutePath
+        env["AETHER_WG_CONFIG"] = File(dir, "aether-wg.toml").absolutePath
+        env["AETHER_MASQUE_CONFIG"] = File(dir, "aether-masque.toml").absolutePath
         return pb.start()
     }
 
-    private fun pumpLog(p: Process) {
+    private fun pumpLog(p: Process, collect: MutableList<String>? = null) {
         Thread {
             try {
                 p.inputStream.bufferedReader().forEachLine { line ->
+                    if (line.contains("psiphon is ready", true)) psiphonReady = true
+                    collect?.let { synchronized(it) { it += line } }
                     val lvl = if (line.contains("error", true) ||
                         line.contains("fail", true)) "error" else "info"
                     LogStore.add("NET", line, lvl)
@@ -211,6 +449,8 @@ object Aether {
     suspend fun start(
         ctx: Context, method: Method, country: String, port: Int,
         aiMode: Boolean = false, gameMode: Boolean = false,
+        manual: Boolean = false, forceH2: Boolean? = null,
+        deadlineMs: Long = 180_000,
         cancelled: () -> Boolean = { false },
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
@@ -218,58 +458,78 @@ object Aether {
                 "هستهٔ aether داخل برنامه نیست (دانلود هنگام ساخت ناموفق بوده). اتصال برقرار نشد."))
         }
         stop()
-        val args = buildArgs(ctx, method, country, port, aiMode, gameMode)
+        logHelpers(ctx)
+        var args = if (manual) manualArgs(ctx) else
+            buildArgs(ctx, method, country, port, aiMode, gameMode, forceH2 = forceH2)
+        if (manual && "--upstream" !in args) {
+            val hop = Xray.startExitHop(ctx, port + 3,
+                Prefs.str("aether_exit_node", ""),
+                Prefs.str("aether_final_mask", ""),
+                Prefs.str("aether_dial_mode", ""))
+            if (hop.isFailure) return@withContext hop
+            args = args + listOf("--upstream", "socks5://127.0.0.1:${port + 3}")
+        }
         lastCommand = displayCommand(ctx, args)
         LogStore.net("شروع هستهٔ aether: $lastCommand")
+        val needPsiphon = method.psiphon ||
+            (manual && manualMode("aether_manual_psiphon") in listOf("chain", "only"))
+        psiphonReady = false
         try {
             val p = spawn(ctx, args)
             process = p
             pumpLog(p)
-            // Wait until the SOCKS5 port answers (scan + handshake can take a while).
-            val deadline = System.currentTimeMillis() + 180_000
+            val deadline = System.currentTimeMillis() + deadlineMs
+            var lastLog = 0L
             while (System.currentTimeMillis() < deadline) {
                 if (cancelled()) {
                     stop()
-                    return@withContext Result.failure(
-                        IllegalStateException("اتصال لغو شد"))
+                    return@withContext Result.failure(IllegalStateException("اتصال لغو شد"))
                 }
                 if (!p.isAlive) {
                     return@withContext Result.failure(IllegalStateException(
                         "هستهٔ aether متوقف شد (کد ${p.exitValue()}). لاگ را ببین."))
                 }
-                if (socksReady(port)) {
-                    LogStore.net("SOCKS آماده شد روی پورت $port")
+                if (socksReady(port) && (!needPsiphon || psiphonReady)) {
+                    LogStore.net("SOCKS آماده شد روی پورت $port" +
+                        if (needPsiphon) " و سایفون آماده است" else "")
                     return@withContext Result.success(Unit)
+                }
+                if (needPsiphon && socksReady(port) &&
+                    System.currentTimeMillis() - lastLog > 15_000) {
+                    lastLog = System.currentTimeMillis()
+                    LogStore.net("منتظر آماده‌شدن سایفون…")
                 }
                 delay(1000)
             }
             stop()
-            Result.failure(IllegalStateException("هسته در ۳ دقیقه وصل نشد. روش یا شبکه را عوض کن."))
+            Result.failure(IllegalStateException(
+                if (needPsiphon && !psiphonReady)
+                    "سایفون در این زمان آماده نشد. کشور یا حمل‌ونقل سایفون را عوض کن و لاگ را ببین."
+                else "هسته در این زمان وصل نشد. روش یا شبکه را عوض کن."))
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    /** Synchronous stop: destroy, wait, force-kill, wait. Call off the UI thread. */
     fun stop() {
-        val p = process ?: return
+        val p = process
         process = null
-        try { p.destroy() } catch (_: Exception) {}
-        try {
-            if (!p.waitFor(3, TimeUnit.SECONDS)) {
-                p.destroyForcibly()
-                p.waitFor(2, TimeUnit.SECONDS)
-            }
-        } catch (_: Exception) {}
+        if (p != null) {
+            try { p.destroy() } catch (_: Exception) {}
+            try {
+                if (!p.waitFor(3, TimeUnit.SECONDS)) {
+                    p.destroyForcibly()
+                    p.waitFor(2, TimeUnit.SECONDS)
+                }
+            } catch (_: Exception) {}
+        }
+        Xray.stopExitHop()
     }
-
-    fun isRunning(): Boolean = process?.isAlive == true
 
     fun socksReady(port: Int): Boolean = try {
         Socket().use { s ->
             s.connect(InetSocketAddress("127.0.0.1", port), 800)
             s.soTimeout = 800
-            // SOCKS5 greeting: ver=5, 1 method, no-auth
             s.getOutputStream().write(byteArrayOf(5, 1, 0)); s.getOutputStream().flush()
             val r = ByteArray(2)
             var n = 0
@@ -282,122 +542,379 @@ object Aether {
         }
     } catch (_: Exception) { false }
 
-    /** One-shot aether run (register keys) with output streamed to the log. */
-    suspend fun oneShot(
-        ctx: Context, extraArgs: List<String>, timeoutMs: Long = 180_000,
-    ): Result<String> = withContext(Dispatchers.IO) {
-        if (!isInstalled(ctx)) {
-            return@withContext Result.failure(
+    private fun liveConnection(): Boolean =
+        isBusy() || VpnState.state.value in
+            listOf(ConnState.CONNECTED, ConnState.CONNECTING, ConnState.PROXY)
+
+    suspend fun registerKeys(ctx: Context, choice: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (!isInstalled(ctx)) return@withContext Result.failure(
                 IllegalStateException("هستهٔ aether داخل برنامه نیست"))
-        }
-        val args = listOf(binary(ctx).absolutePath) + extraArgs
-        lastCommand = displayCommand(ctx, args)
-        LogStore.net("aether: $lastCommand")
-        try {
-            val p = spawn(ctx, args)
-            val out = StringBuilder()
-            val reader = Thread {
-                try {
-                    p.inputStream.bufferedReader().forEachLine {
-                        LogStore.net(it); synchronized(out) { out.appendLine(it) }
+            if (liveConnection()) return@withContext Result.failure(
+                IllegalStateException("اول اتصال فعلی را قطع کن، بعد کلید تازه بگیر."))
+            val port = Prefs.localPort
+            val hop = Xray.startExitHop(ctx, port + 3,
+                Prefs.str("reg_exit_node", ""),
+                Prefs.str("reg_final_mask", ""),
+                Prefs.str("reg_dial_mode", ""))
+            if (hop.isFailure) return@withContext Result.failure(
+                hop.exceptionOrNull() ?: IllegalStateException("هاپ خروجی شروع نشد"))
+            try {
+                val dir = renewalDir(ctx)
+                dir.listFiles()?.forEach { it.delete() }
+                var args = listOf(binary(ctx).absolutePath) + registerArgs(choice) +
+                    listOf("--log-level", "info")
+                if ("--upstream" !in args) {
+                    args = args + listOf("--upstream", "socks5://127.0.0.1:${port + 3}")
+                }
+                lastCommand = displayCommand(ctx, args)
+                LogStore.net("گرفتن کلید تازهٔ WARP: $lastCommand")
+                val lines = mutableListOf<String>()
+                val p = spawn(ctx, args, dir)
+                registerProcess = p
+                pumpLog(p, lines)
+                val finished = p.waitFor(240, TimeUnit.SECONDS)
+                registerProcess = null
+                if (!finished) {
+                    p.destroyForcibly()
+                    return@withContext Result.failure(IllegalStateException(
+                        "گرفتن کلید در ۴ دقیقه تمام نشد؛ کلید قبلی سالم ماند."))
+                }
+                val ready = synchronized(lines) {
+                    lines.any { it.contains("identities ready", true) }
+                }
+                if (p.exitValue() != 0 || !ready) {
+                    return@withContext Result.failure(IllegalStateException(
+                        "کلید تازه ساخته نشد (کد ${p.exitValue()})؛ کلید قبلی سالم ماند. لاگ را ببین."))
+                }
+                val files = when (registerValue(choice)) {
+                    "wg" -> listOf("aether-wg.toml")
+                    "masque" -> listOf("aether-masque.toml")
+                    "gool-classic" -> listOf("aether-wg.toml", "aether-wg-secondary.toml")
+                    "mim" -> listOf("aether-masque.toml", "aether-masque-secondary.toml")
+                    "gool" -> listOf("aether-masque.toml", "aether-masque-gool.toml")
+                    else -> listOf("aether-wg.toml", "aether-wg-secondary.toml",
+                        "aether-masque.toml", "aether-masque-secondary.toml",
+                        "aether-masque-gool.toml")
+                }
+                for (name in files) {
+                    val f = File(dir, name)
+                    if (!f.exists() || !f.readText().contains("device_id")) {
+                        return@withContext Result.failure(IllegalStateException(
+                            "کلید تازه کامل نیست ($name)؛ کلید قبلی سالم ماند."))
                     }
-                } catch (_: Exception) {}
-            }.apply { isDaemon = true; start() }
-            if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-                p.destroyForcibly()
-                return@withContext Result.failure(IllegalStateException("زمان تمام شد"))
+                }
+                val work = workDir(ctx)
+                for (name in files) {
+                    val tmp = File(work, ".tmp-$name")
+                    File(dir, name).copyTo(tmp, overwrite = true)
+                    if (!tmp.renameTo(File(work, name))) {
+                        tmp.copyTo(File(work, name), overwrite = true)
+                        tmp.delete()
+                    }
+                }
+                LogStore.net("کلید تازهٔ WARP ساخته و جایگزین شد ✅")
+                Result.success("کلید تازه ساخته شد ✅")
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                registerProcess = null
+                Xray.stopExitHop()
             }
-            reader.join(2000)
-            if (p.exitValue() == 0) Result.success(out.toString())
-            else Result.failure(IllegalStateException("aether با کد ${p.exitValue()} تمام شد"))
-        } catch (e: Exception) { Result.failure(e) }
+        }
+
+    fun cancelScan() {
+        scanCancelled = true
+        try { scanProcess?.destroy() } catch (_: Exception) {}
     }
 
-    /**
-     * Manual "scan server": start the core with the manual args, wait until
-     * its SOCKS answers (proof a server was found), then stop it cleanly.
-     */
-    suspend fun scanOnce(ctx: Context, timeoutMs: Long = 90_000): Result<Unit> =
+    suspend fun scanOnce(ctx: Context, timeoutMs: Long = 480_000): Result<String> =
         withContext(Dispatchers.IO) {
-            if (!isInstalled(ctx)) {
-                return@withContext Result.failure(
-                    IllegalStateException("هستهٔ aether داخل برنامه نیست"))
-            }
-            if (isRunning()) {
-                return@withContext Result.failure(IllegalStateException(
-                    "اول اتصال فعلی را قطع کن، بعد اسکن بزن."))
-            }
-            val args = manualArgs(ctx)
-            lastCommand = displayCommand(ctx, args)
-            LogStore.net("اسکن سرور aether: $lastCommand")
+            if (!isInstalled(ctx)) return@withContext Result.failure(
+                IllegalStateException("هستهٔ aether داخل برنامه نیست"))
+            if (liveConnection()) return@withContext Result.failure(
+                IllegalStateException("اول اتصال فعلی را قطع کن، بعد اسکن بزن."))
+            val port = Prefs.localPort
+            val hop = Xray.startExitHop(ctx, port + 3,
+                Prefs.str("aether_exit_node", ""),
+                Prefs.str("aether_final_mask", ""),
+                Prefs.str("aether_dial_mode", ""))
+            if (hop.isFailure) return@withContext Result.failure(
+                hop.exceptionOrNull() ?: IllegalStateException("هاپ خروجی شروع نشد"))
             try {
+                scanCancelled = false
+                var args = manualArgs(ctx, scanVariant = true) +
+                    listOf("--log-level", "info")
+                if ("--upstream" !in args) {
+                    args = args + listOf("--upstream", "socks5://127.0.0.1:${port + 3}")
+                }
+                lastCommand = displayCommand(ctx, args)
+                LogStore.net("اسکن سرور aether: $lastCommand")
+                val lines = mutableListOf<String>()
                 val p = spawn(ctx, args)
-                pumpLog(p)
+                scanProcess = p
+                pumpLog(p, lines)
+                val needAccept = Prefs.str("aether_exit_loc", "").isNotBlank()
+                var pending: String? = null
+                var found: String? = null
                 val deadline = System.currentTimeMillis() + timeoutMs
-                var result: Result<Unit> =
-                    Result.failure(IllegalStateException("سروری پیدا نشد (زمان اسکن تمام شد)."))
-                while (System.currentTimeMillis() < deadline) {
-                    if (!p.isAlive) {
-                        result = Result.failure(IllegalStateException(
-                            "هسته هنگام اسکن متوقف شد (کد ${p.exitValue()}). لاگ را ببین."))
-                        break
+                while (System.currentTimeMillis() < deadline && found == null) {
+                    if (scanCancelled) break
+                    val snapshot = synchronized(lines) { lines.toList() }
+                    for (line in snapshot) {
+                        parseScanLine(line)?.let { ep ->
+                            if (needAccept) pending = ep else found = ep
+                        }
+                        if (line.contains("exit location", true) &&
+                            line.contains("accepted", true)) found = pending
+                        if (line.contains("exit location", true) &&
+                            line.contains("rejected", true)) pending = null
+                        Regex("""server name\s+([A-Za-z0-9.\-]+\.[A-Za-z]{2,})""")
+                            .find(line)?.let { m ->
+                                if (line.contains("switching", true)) {
+                                    Prefs.setStr("aether_masque_sni", m.groupValues[1])
+                                    LogStore.net("نام سرور ماسک به ${m.groupValues[1]} عوض شد")
+                                }
+                            }
                     }
-                    if (socksReady(Prefs.localPort)) {
-                        LogStore.net("اسکن موفق: سرور پیدا شد و SOCKS جواب داد ✅")
-                        result = Result.success(Unit)
-                        break
-                    }
-                    delay(1000)
+                    if (found != null) break
+                    if (!p.isAlive) break
+                    delay(700)
                 }
                 try { p.destroy() } catch (_: Exception) {}
                 try {
                     if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly()
                 } catch (_: Exception) {}
-                result
-            } catch (e: Exception) { Result.failure(e) }
+                scanProcess = null
+                val ep = found
+                when {
+                    scanCancelled -> Result.failure(IllegalStateException("اسکن لغو شد"))
+                    ep == null -> Result.failure(IllegalStateException(
+                        "سروری پیدا نشد. لاگ اسکن را ببین و دوباره امتحان کن."))
+                    else -> {
+                        writeScannedEndpoint(ep)
+                        LogStore.net("اسکن موفق: $ep در فیلد نشانی/پورت نوشته شد ✅")
+                        Result.success(ep)
+                    }
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                scanProcess = null
+                Xray.stopExitHop()
+            }
         }
+
+    private fun parseScanLine(line: String): String? {
+        Regex("""selected MASQUE gateway\s+(\S+)""").find(line)
+            ?.let { return it.groupValues[1] }
+        Regex("""selected WireGuard endpoint\s+(\S+)""").find(line)
+            ?.let { return it.groupValues[1] }
+        Regex("""using cloudflare edge\s+(\S+)\s+\(outer\) and\s+(\S+)\s+\(inner\)""")
+            .find(line)?.let { return "${it.groupValues[1]}|${it.groupValues[2]}" }
+        Regex("""masque-in-masque ready:\s+(\S+)\s+\(outer\) and\s+(\S+)\s+\(inner\)""")
+            .find(line)?.let { return "${it.groupValues[1]}|${it.groupValues[2]}" }
+        Regex("""gool ready: masque\s+(\S+) carries wireguard""").find(line)
+            ?.let { return it.groupValues[1] }
+        return null
+    }
+
+    private fun writeScannedEndpoint(ep: String) {
+        if (ep.contains("|")) {
+            val (outer, inner) = ep.split("|", limit = 2)
+            Prefs.setStr("aether_outer", outer)
+            Prefs.setStr("aether_inner", inner)
+        } else {
+            Prefs.setStr("aether_peer_addr", ep.substringBeforeLast(":").trim('[', ']'))
+            Prefs.setStr("aether_peer_port", ep.substringAfterLast(":"))
+            Prefs.setStr("aether_peer", ep)
+        }
+    }
+
+    suspend fun oneShot(
+        ctx: Context, extraArgs: List<String>, timeoutMs: Long = 180_000,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!isInstalled(ctx)) return@withContext Result.failure(
+            IllegalStateException("هستهٔ aether داخل برنامه نیست"))
+        if (liveConnection()) return@withContext Result.failure(
+            IllegalStateException("اول اتصال فعلی را قطع کن."))
+        val args = listOf(binary(ctx).absolutePath) + extraArgs
+        lastCommand = displayCommand(ctx, args)
+        LogStore.net("aether: $lastCommand")
+        try {
+            val p = spawn(ctx, args)
+            val lines = mutableListOf<String>()
+            pumpLog(p, lines)
+            if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                p.destroyForcibly()
+                return@withContext Result.failure(IllegalStateException("زمان تمام شد"))
+            }
+            if (p.exitValue() == 0) {
+                Result.success(synchronized(lines) { lines.joinToString("\n") })
+            } else Result.failure(
+                IllegalStateException("aether با کد ${p.exitValue()} تمام شد"))
+        } catch (e: Exception) { Result.failure(e) }
+    }
 }
 
 object NetTools {
-    /** Real delay test through the local SOCKS5 proxy. Returns ms or -1. */
-    suspend fun pingThroughSocks(port: Int, url: String = "https://www.gstatic.com/generate_204"): Long =
-        withContext(Dispatchers.IO) {
-            try {
-                val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
-                val t0 = System.currentTimeMillis()
-                val conn = URL(url).openConnection(proxy) as HttpsURLConnection
-                conn.connectTimeout = 10000; conn.readTimeout = 10000
-                conn.requestMethod = "HEAD"; conn.instanceFollowRedirects = false
-                conn.connect(); conn.responseCode; conn.disconnect()
-                System.currentTimeMillis() - t0
-            } catch (_: Exception) { -1L }
-        }
+    data class ExitInfo(val ip: String, val loc: String, val warp: String)
 
-    /** Exit IP + country through the tunnel (real check, no fake values). */
-    suspend fun exitInfo(port: Int): String = withContext(Dispatchers.IO) {
+    suspend fun pingThroughSocks(
+        port: Int, url: String = "https://www.gstatic.com/generate_204",
+    ): Long = withContext(Dispatchers.IO) {
         try {
             val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
-            val conn = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpsURLConnection
+            val t0 = System.currentTimeMillis()
+            val conn = URL(url).openConnection(proxy) as HttpsURLConnection
             conn.connectTimeout = 10000; conn.readTimeout = 10000
+            conn.requestMethod = "HEAD"; conn.instanceFollowRedirects = false
+            conn.connect()
+            val code = conn.responseCode
+            conn.disconnect()
+            val ok = if (url.contains("generate_204")) code == 204 || code == 200
+                else code in 200..399
+            if (ok) System.currentTimeMillis() - t0 else -1L
+        } catch (_: Exception) { -1L }
+    }
+
+    suspend fun exitInfoFull(port: Int): ExitInfo? = withContext(Dispatchers.IO) {
+        try {
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+            val conn = URL("https://www.cloudflare.com/cdn-cgi/trace")
+                .openConnection(proxy) as HttpsURLConnection
+            conn.connectTimeout = 10000; conn.readTimeout = 10000
+            if (conn.responseCode != 200) { conn.disconnect(); return@withContext null }
             val body = conn.inputStream.bufferedReader().readText(); conn.disconnect()
-            val ip = body.lineSequence().firstOrNull { it.startsWith("ip=") }?.substringAfter("=") ?: ""
-            val loc = body.lineSequence().firstOrNull { it.startsWith("loc=") }?.substringAfter("=") ?: ""
-            if (ip.isBlank()) "" else "$ip · $loc"
+            fun field(k: String) = body.lineSequence()
+                .firstOrNull { it.startsWith("$k=") }?.substringAfter("=") ?: ""
+            val ip = field("ip")
+            if (ip.isBlank()) null else ExitInfo(ip, field("loc"), field("warp"))
+        } catch (_: Exception) { null }
+    }
+
+    suspend fun exitCountrySecond(port: Int): String = withContext(Dispatchers.IO) {
+        try {
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+            val conn = URL("https://ipapi.co/json/").openConnection(proxy)
+                as HttpsURLConnection
+            conn.connectTimeout = 10000; conn.readTimeout = 10000
+            conn.setRequestProperty("User-Agent", "KURD-VPN")
+            if (conn.responseCode != 200) { conn.disconnect(); return@withContext "" }
+            val body = conn.inputStream.bufferedReader().readText(); conn.disconnect()
+            JSONObject(body).optString("country_code", "")
         } catch (_: Exception) { "" }
     }
+
+    suspend fun exitInfo(port: Int): String {
+        val e = exitInfoFull(port) ?: return ""
+        return if (e.loc.isBlank()) e.ip else "${e.ip} · ${e.loc}"
+    }
+
+    private fun dnsQuery(): ByteArray = byteArrayOf(
+        0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0,
+        7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(),
+        'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
+        3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(), 0, 0, 1, 0, 1)
+
+    private fun dnsAnswerOk(buf: ByteArray, len: Int, offset: Int): Boolean {
+        if (len < offset + 12) return false
+        val txidOk = buf[offset].toInt() == 0x12 && buf[offset + 1].toInt() == 0x34
+        val answers = ((buf[offset + 6].toInt() and 0xFF) shl 8) or
+            (buf[offset + 7].toInt() and 0xFF)
+        return txidOk && answers > 0
+    }
+
+    suspend fun dnsThroughSocks(port: Int, server: String = "1.1.1.1"): Long =
+        withContext(Dispatchers.IO) {
+            val t0 = System.currentTimeMillis()
+            if (dnsUdpAssociate(port, server)) {
+                return@withContext System.currentTimeMillis() - t0
+            }
+            if (dnsTcpThroughSocks(port, server)) {
+                System.currentTimeMillis() - t0
+            } else -1L
+        }
+
+    private fun dnsUdpAssociate(port: Int, server: String): Boolean = try {
+        Socket().use { s ->
+            s.connect(InetSocketAddress("127.0.0.1", port), 4000)
+            s.soTimeout = 5000
+            val out = s.getOutputStream(); val inp = s.getInputStream()
+            out.write(byteArrayOf(5, 1, 0)); out.flush()
+            val greet = ByteArray(2); inp.read(greet)
+            if (greet[0].toInt() != 5) return false
+            out.write(byteArrayOf(5, 3, 0, 1, 0, 0, 0, 0, 0, 0)); out.flush()
+            val head = ByteArray(4)
+            var n = 0
+            while (n < 4) { val r = inp.read(head, n, 4 - n); if (r < 0) return false; n += r }
+            if (head[1].toInt() != 0) return false
+            val addrLen = when (head[3].toInt()) {
+                1 -> 4; 3 -> inp.read(); 4 -> 16; else -> return false
+            }
+            val rest = ByteArray(addrLen + 2)
+            n = 0
+            while (n < rest.size) {
+                val r = inp.read(rest, n, rest.size - n); if (r < 0) return false; n += r
+            }
+            val relayPort = ((rest[addrLen].toInt() and 0xFF) shl 8) or
+                (rest[addrLen + 1].toInt() and 0xFF)
+            val relayHost = if (head[3].toInt() == 1) {
+                InetAddress.getByAddress(rest.copyOf(4)).hostAddress ?: "127.0.0.1"
+            } else "127.0.0.1"
+            val query = dnsQuery()
+            val serverBytes = InetAddress.getByName(server).address
+            val packet = ByteArray(10 + query.size)
+            packet[3] = 1
+            serverBytes.copyInto(packet, 4)
+            packet[8] = 0; packet[9] = 53
+            query.copyInto(packet, 10)
+            DatagramSocket().use { udp ->
+                udp.soTimeout = 5000
+                udp.send(DatagramPacket(packet, packet.size,
+                    InetSocketAddress(relayHost, relayPort)))
+                val buf = ByteArray(1024)
+                val resp = DatagramPacket(buf, buf.size)
+                udp.receive(resp)
+                val off = when (buf[3].toInt()) {
+                    1 -> 10; 3 -> 7 + (buf[4].toInt() and 0xFF); 4 -> 22; else -> -1
+                }
+                off > 0 && dnsAnswerOk(buf, resp.length, off)
+            }
+        }
+    } catch (_: Exception) { false }
+
+    private fun dnsTcpThroughSocks(port: Int, server: String): Boolean = try {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+        Socket(proxy).use { s ->
+            s.connect(InetSocketAddress(server, 53), 6000)
+            s.soTimeout = 6000
+            val q = dnsQuery()
+            val out = s.getOutputStream()
+            out.write(byteArrayOf(0, q.size.toByte())); out.write(q); out.flush()
+            val inp = s.getInputStream()
+            val lenBuf = ByteArray(2)
+            var n = 0
+            while (n < 2) { val r = inp.read(lenBuf, n, 2 - n); if (r < 0) return false; n += r }
+            val len = ((lenBuf[0].toInt() and 0xFF) shl 8) or (lenBuf[1].toInt() and 0xFF)
+            val buf = ByteArray(len)
+            n = 0
+            while (n < len) { val r = inp.read(buf, n, len - n); if (r < 0) return false; n += r }
+            dnsAnswerOk(buf, len, 0)
+        }
+    } catch (_: Exception) { false }
 
     suspend fun dnsTest(server: String): Long = withContext(Dispatchers.IO) {
         try {
             val t0 = System.currentTimeMillis()
-            java.net.DatagramSocket().use { s ->
+            DatagramSocket().use { s ->
                 s.soTimeout = 4000
-                // minimal DNS query for example.com A
-                val q = byteArrayOf(0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0,
-                    7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(),
-                    'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
-                    3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(), 0, 0, 1, 0, 1)
-                s.send(java.net.DatagramPacket(q, q.size, InetSocketAddress(server, 53)))
-                val buf = ByteArray(512); s.receive(java.net.DatagramPacket(buf, buf.size))
+                val q = dnsQuery()
+                s.send(DatagramPacket(q, q.size, InetSocketAddress(server, 53)))
+                val buf = ByteArray(512)
+                val resp = DatagramPacket(buf, buf.size)
+                s.receive(resp)
+                if (!dnsAnswerOk(buf, resp.length, 0)) return@withContext -1L
             }
             System.currentTimeMillis() - t0
         } catch (_: Exception) { -1L }

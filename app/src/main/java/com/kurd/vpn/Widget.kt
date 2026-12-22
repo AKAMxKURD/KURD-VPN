@@ -41,12 +41,16 @@ class KurdWidget : AppWidgetProvider() {
         private fun update(ctx: Context, mgr: AppWidgetManager, id: Int) {
             Prefs.init(ctx)
             val connected = VpnState.state.value == ConnState.CONNECTED
+            val proxy = VpnState.state.value == ConnState.PROXY
             val views = RemoteViews(ctx.packageName, R.layout.widget_kurd)
             views.setTextViewText(R.id.widget_title, "KURD VPN")
             views.setTextViewText(
                 R.id.widget_status,
-                if (connected) "متصل · ${Methods.byId(VpnState.activeMethod.value).fa}"
-                else "وصل نیست · بزن تا وصل شود",
+                when {
+                    connected -> "متصل · ${Methods.byId(VpnState.activeMethod.value).fa}"
+                    proxy -> "پروکسی محلی · بدون کلید VPN"
+                    else -> "وصل نیست · بزن تا وصل شود"
+                },
             )
             val toggle = PendingIntent.getBroadcast(
                 ctx, 0,
@@ -59,9 +63,8 @@ class KurdWidget : AppWidgetProvider() {
 
         fun toggle(ctx: Context) {
             Prefs.init(ctx)
-            if (VpnState.state.value == ConnState.CONNECTED ||
-                VpnState.state.value == ConnState.CONNECTING
-            ) {
+            if (VpnState.state.value in listOf(ConnState.CONNECTED,
+                    ConnState.PROXY, ConnState.CONNECTING)) {
                 stopVpn(ctx)
             } else if (!Prefs.proxyOnly && VpnService.prepare(ctx) != null) {
                 // VPN consent must happen inside the app (proxy mode needs none).

@@ -28,6 +28,7 @@ import javax.net.ssl.HttpsURLConnection
  */
 object Xray {
     @Volatile private var process: Process? = null
+    @Volatile private var hopProcess: Process? = null
     @Volatile var lastConfigName: String = ""
         private set
 
@@ -41,6 +42,8 @@ object Xray {
         val port: Int,
         val outbound: JSONObject,
         val link: String,
+        val plugin: String = "",
+        val pluginOpts: String = "",
     )
 
     // ---------------- link parsing ----------------
@@ -67,34 +70,66 @@ object Xray {
             k to URLDecoder.decode(v, "UTF-8")
         }
 
-    private fun streamSettings(p: Map<String, String>, defaultSecurity: String): JSONObject {
+    private fun streamSettings(
+        p: Map<String, String>, defaultSecurity: String, host: String = "",
+    ): JSONObject {
         val net = when (p["type"]?.lowercase()) {
             "ws" -> "ws"; "grpc" -> "grpc"; "xhttp", "splithttp" -> "xhttp"
             "httpupgrade" -> "httpupgrade"; "h2", "http" -> "h2"; else -> "tcp"
         }
-        val security = p["security"]?.lowercase() ?: defaultSecurity
+        val security = p["security"]?.lowercase()?.ifBlank { "none" } ?: defaultSecurity
         val ss = JSONObject().put("network", net).put("security", security)
         when (net) {
             "ws" -> ss.put("wsSettings", JSONObject()
                 .put("path", p["path"] ?: "/")
-                .put("headers", JSONObject().put("Host", p["host"] ?: p["sni"] ?: "")))
-            "grpc" -> ss.put("grpcSettings", JSONObject()
-                .put("serviceName", p["serviceName"] ?: p["path"] ?: ""))
-            "xhttp" -> ss.put("xhttpSettings", JSONObject()
-                .put("path", p["path"] ?: "/").put("host", p["host"] ?: ""))
+                .put("headers", JSONObject().put("Host",
+                    (p["host"] ?: p["sni"] ?: host).ifBlank { host })))
+            "grpc" -> {
+                val g = JSONObject()
+                    .put("serviceName", p["serviceName"] ?: p["path"] ?: "")
+                if (!p["authority"].isNullOrBlank()) g.put("authority", p["authority"])
+                if (p["multiMode"] == "true") g.put("multiMode", true)
+                ss.put("grpcSettings", g)
+            }
+            "xhttp" -> {
+                val x = JSONObject().put("path", p["path"] ?: "/")
+                    .put("host", (p["host"] ?: "").ifBlank { host })
+                if (!p["mode"].isNullOrBlank()) x.put("mode", p["mode"])
+                if (!p["extra"].isNullOrBlank()) {
+                    try { x.put("extra", JSONObject(p["extra"])) }
+                    catch (_: Exception) {
+                        LogStore.error("NET", "xhttp extra خوانده نشد و حذف شد")
+                    }
+                }
+                ss.put("xhttpSettings", x)
+            }
             "httpupgrade" -> ss.put("httpupgradeSettings", JSONObject()
-                .put("path", p["path"] ?: "/").put("host", p["host"] ?: ""))
+                .put("path", p["path"] ?: "/")
+                .put("host", (p["host"] ?: "").ifBlank { host }))
+            "h2" -> ss.put("httpSettings", JSONObject()
+                .put("path", p["path"] ?: "/")
+                .put("host", JSONArray().put((p["host"] ?: p["sni"] ?: host).ifBlank { host })))
         }
         when (security) {
-            "tls" -> ss.put("tlsSettings", JSONObject()
-                .put("serverName", p["sni"] ?: p["host"] ?: "")
-                .put("fingerprint", p["fp"] ?: "chrome")
-                .put("allowInsecure", p["allowInsecure"] == "1"))
-            "reality" -> ss.put("realitySettings", JSONObject()
-                .put("serverName", p["sni"] ?: "")
-                .put("fingerprint", p["fp"] ?: "chrome")
-                .put("publicKey", p["pbk"] ?: "")
-                .put("shortId", p["sid"] ?: ""))
+            "tls" -> {
+                val t = JSONObject()
+                    .put("serverName", (p["sni"] ?: p["host"] ?: host).ifBlank { host })
+                    .put("fingerprint", p["fp"] ?: "chrome")
+                    .put("allowInsecure", p["allowInsecure"] == "1" || p["insecure"] == "1")
+                if (!p["alpn"].isNullOrBlank()) {
+                    t.put("alpn", JSONArray(p["alpn"]!!.split(",")))
+                }
+                ss.put("tlsSettings", t)
+            }
+            "reality" -> {
+                val r = JSONObject()
+                    .put("serverName", (p["sni"] ?: host).ifBlank { host })
+                    .put("fingerprint", p["fp"] ?: "chrome")
+                    .put("publicKey", p["pbk"] ?: "")
+                    .put("shortId", p["sid"] ?: "")
+                if (!p["spx"].isNullOrBlank()) r.put("spiderX", p["spx"])
+                ss.put("realitySettings", r)
+            }
         }
         return ss
     }
@@ -114,7 +149,7 @@ object Xray {
             .put("settings", JSONObject().put("vnext", JSONArray().put(
                 JSONObject().put("address", host).put("port", port)
                     .put("users", JSONArray().put(user)))))
-            .put("streamSettings", streamSettings(p, "none"))
+            .put("streamSettings", streamSettings(p, "none", host))
         return Parsed(name, "vless", host, port, outbound, link)
     }
 
@@ -123,9 +158,13 @@ object Xray {
         val json = JSONObject(String(Base64.decode(b64, Base64.DEFAULT)))
         val host = json.optString("add"); val port = json.optInt("port")
         val p = mapOf(
-            "type" to json.optString("net", "tcp"), "security" to json.optString("tls", "none"),
+            "type" to json.optString("net", "tcp"),
+            "security" to json.optString("tls", "none").ifBlank { "none" },
             "host" to json.optString("host"), "path" to json.optString("path"),
             "sni" to json.optString("sni", json.optString("host")),
+            "fp" to json.optString("fp", "chrome"),
+            "alpn" to json.optString("alpn"),
+            "serviceName" to json.optString("path"),
         )
         val outbound = JSONObject().put("tag", "proxy").put("protocol", "vmess")
             .put("settings", JSONObject().put("vnext", JSONArray().put(
@@ -134,7 +173,7 @@ object Xray {
                         .put("id", json.optString("id"))
                         .put("alterId", json.optInt("aid", 0))
                         .put("security", json.optString("scy", "auto")))))))
-            .put("streamSettings", streamSettings(p, "none"))
+            .put("streamSettings", streamSettings(p, "none", host))
         return Parsed(json.optString("ps", "VMess"), "vmess", host, port, outbound, link)
     }
 
@@ -150,7 +189,7 @@ object Xray {
         val outbound = JSONObject().put("tag", "proxy").put("protocol", "trojan")
             .put("settings", JSONObject().put("servers", JSONArray().put(
                 JSONObject().put("address", host).put("port", port).put("password", password))))
-            .put("streamSettings", streamSettings(p, "tls"))
+            .put("streamSettings", streamSettings(p, "tls", host))
         return Parsed(name, "trojan", host, port, outbound, link)
     }
 
@@ -158,6 +197,10 @@ object Xray {
         val body = link.removePrefix("ss://")
         val name = URLDecoder.decode(body.substringAfter("#", "Shadowsocks"), "UTF-8")
         val main = body.substringBefore("#").substringBefore("?")
+        val query = queryParams(body.substringBefore("#").substringAfter("?", ""))
+        val pluginRaw = query["plugin"] ?: ""
+        val plugin = pluginRaw.substringBefore(";")
+        val pluginOpts = pluginRaw.substringAfter(";", "")
         val (method, password, host, port) = if (main.contains("@")) {
             val userInfo = main.substringBeforeLast("@")
             val hostPort = main.substringAfterLast("@")
@@ -179,7 +222,7 @@ object Xray {
             .put("settings", JSONObject().put("servers", JSONArray().put(
                 JSONObject().put("address", host).put("port", port.toInt())
                     .put("method", method).put("password", password))))
-        return Parsed(name, "shadowsocks", host, port.toInt(), outbound, link)
+        return Parsed(name, "shadowsocks", host, port.toInt(), outbound, link, plugin, pluginOpts)
     }
 
     /** WireGuard .conf (Proton / Windscribe / Mullvad official file) -> Xray outbound. */
@@ -226,6 +269,38 @@ object Xray {
     ): JSONObject {
         val sniffing = Prefs.bool("sniffing", true)
         val dns = validDns(dnsOverride.ifBlank { Prefs.dnsServer })
+        val rules = JSONArray()
+            // Internal DNS resolution goes through the proxy, never direct
+            // (except freedom methods, where proxy IS direct, honestly).
+            .put(JSONObject().put("type", "field")
+                .put("inboundTag", JSONArray().put("dns-in"))
+                .put("outboundTag", "proxy"))
+            // App DNS (UDP/TCP 53) is hijacked into the core DNS module.
+            .put(JSONObject().put("type", "field").put("port", "53")
+                .put("outboundTag", "dns-out"))
+        if (Prefs.bool("smart_iran", false)) {
+            // Iranian destinations direct, everything else via proxy.
+            rules.put(JSONObject().put("type", "field")
+                .put("domain", JSONArray().put("domain:ir"))
+                .put("outboundTag", "direct"))
+            rules.put(JSONObject().put("type", "field")
+                .put("ip", JSONArray().put("10.0.0.0/8").put("172.16.0.0/12")
+                    .put("192.168.0.0/16").put("127.0.0.0/8"))
+                .put("outboundTag", "direct"))
+        }
+        if (Prefs.bool("adblock", false)) {
+            rules.put(JSONObject().put("type", "field")
+                .put("domain", JSONArray()
+                    .put("domain:doubleclick.net")
+                    .put("domain:googlesyndication.com")
+                    .put("domain:googleadservices.com")
+                    .put("domain:adservice.google.com")
+                    .put("domain:ads.yahoo.com")
+                    .put("domain:adnxs.com")
+                    .put("domain:taboola.com")
+                    .put("domain:outbrain.com"))
+                .put("outboundTag", "block"))
+        }
         return JSONObject()
             .put("log", JSONObject().put("loglevel", Prefs.str("log_level", "warning")))
             .put("inbounds", JSONArray().put(JSONObject()
@@ -235,11 +310,39 @@ object Xray {
                 .put("protocol", "socks")
                 .put("settings", JSONObject().put("udp", true))
                 .put("sniffing", JSONObject().put("enabled", sniffing)
-                    .put("destOverride", JSONArray().put("http").put("tls")))))
+                    .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
+                    .put("routeOnly", true))))
             .put("outbounds", JSONArray().put(outbound)
-                .put(JSONObject().put("tag", "direct").put("protocol", "freedom")))
-            .put("dns", JSONObject().put("servers", JSONArray()
-                .put(dns).put("1.1.1.1")))
+                .put(JSONObject().put("tag", "direct").put("protocol", "freedom")
+                    .put("settings", JSONObject().put("domainStrategy", "UseIP")))
+                .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
+                .put(JSONObject().put("tag", "block").put("protocol", "blackhole")))
+            .put("routing", JSONObject().put("domainStrategy", "IPIfNonMatch")
+                .put("rules", rules))
+            .put("dns", JSONObject().put("tag", "dns-in")
+                .put("servers", JSONArray().put(JSONObject()
+                    .put("address", dns).put("port", 53))
+                    .put("1.1.1.1")))
+    }
+
+    /** Real ClientHello fragmentation on a freedom outbound (finalmask). */
+    private fun freedomOutbound(fragment: Boolean): JSONObject {
+        val ob = JSONObject().put("tag", "proxy").put("protocol", "freedom")
+            .put("settings", JSONObject().put("domainStrategy", "UseIP"))
+        if (fragment) {
+            val length = Prefs.str("sni_fragment_length", "100-200").trim()
+            val delayV = Prefs.str("sni_fragment_delay", "10-20").trim()
+            ob.put("streamSettings", JSONObject().put("finalmask", JSONObject()
+                .put("tcp", JSONArray().put(JSONObject()
+                    .put("type", "fragment")
+                    .put("settings", JSONObject()
+                        .put("packets", "tlshello")
+                        .put("length",
+                            if (length.matches(Regex("""^\d+(-\d+)?$"""))) length else "100-200")
+                        .put("delay",
+                            if (delayV.matches(Regex("""^\d+(-\d+)?$"""))) delayV else "10-20"))))))
+        }
+        return ob
     }
 
     suspend fun start(
@@ -248,18 +351,26 @@ object Xray {
     ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port, parsed.name, "", cancelled)
 
     /**
-     * Direct / anti-SNI / anti-sanction DNS: freedom outbound, no server.
-     * IP stays Iranian — said honestly in UI. For DNS mode the TUN is a full
-     * tunnel and [dnsOverride] (the anti-sanction server) is the tunnel DNS,
-     * so DNS really resolves there while traffic itself goes direct.
+     * Direct family, three honestly different things, no server, IP stays
+     * Iranian: "direct" plain freedom; "sni" freedom + real ClientHello
+     * fragmentation; "iran" fragmentation + anti-sanction DNS.
+     * DNS mode: freedom + sanction DNS as tunnel DNS.
      */
     suspend fun startDirect(
         ctx: Context, port: Int, dnsOverride: String = "",
-        cancelled: () -> Boolean = { false },
-    ): Result<Unit> =
-        startWithOutbound(ctx, JSONObject().put("tag", "proxy").put("protocol", "freedom")
-            .put("settings", JSONObject().put("domainStrategy", "UseIP")),
-            port, "direct", dnsOverride, cancelled)
+        cancelled: () -> Boolean = { false }, mode: String = "direct",
+    ): Result<Unit> {
+        val fragment = mode in listOf("sni", "iran") &&
+            Prefs.bool("sni_fragment", true)
+        LogStore.net(when (mode) {
+            "sni" -> "ضدفیلتر SNI: تکه‌تکه‌کردن ClientHello " +
+                if (fragment) "روشن" else "خاموش (سوییچ)"
+            "iran" -> "کانفیگ ایران: تکه‌تکه‌کردن ClientHello + DNS ضدتحریم؛ آی‌پی ایران می‌ماند"
+            else -> "اتصال مستقیم: بدون سرور و بدون تکه‌تکه‌کردن؛ آی‌پی عوض نمی‌شود"
+        })
+        return startWithOutbound(ctx, freedomOutbound(fragment),
+            port, mode, dnsOverride, cancelled)
+    }
 
     private suspend fun startWithOutbound(
         ctx: Context, outbound: JSONObject, port: Int, name: String,
@@ -275,6 +386,8 @@ object Xray {
         val dir = File(ctx.filesDir, "xray").apply { mkdirs() }
         val cfg = File(dir, "config.json")
         cfg.writeText(buildConfig(outbound, port, dnsOverride).toString())
+        try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
+        catch (_: Exception) {}
         LogStore.net("شروع هستهٔ Xray: $name روی پورت $port")
         try {
             val pb = ProcessBuilder(binary(ctx).absolutePath, "run", "-c", cfg.absolutePath)
@@ -316,6 +429,116 @@ object Xray {
         }
     }
 
+    /**
+     * Manual-Aether exit hop: a second Xray with a secondary SOCKS inbound
+     * on [port] (main+3). The aether core dials out through it
+     * (--upstream), so exit-node/finalMask/dialMode really apply to the
+     * core's own traffic. Exit-node is a saved profile name (config_<id>
+     * whose parsed name matches) or empty for freedom+finalMask/dialMode.
+     */
+    suspend fun startExitHop(
+        ctx: Context, port: Int, exitNode: String,
+        finalMask: String, dialMode: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isInstalled(ctx)) return@withContext Result.failure(
+            IllegalStateException("هستهٔ Xray داخل برنامه نیست؛ هاپ خروجی ساخته نشد."))
+        stopExitHop()
+        val exitOutbound: JSONObject
+        val name = exitNode.trim()
+        if (name.isEmpty() || name.equals("freedom", true)) {
+            exitOutbound = JSONObject().put("tag", "exit-node")
+                .put("protocol", "freedom")
+                .put("settings", JSONObject().put("domainStrategy", "UseIP"))
+            val fm = finalMask.trim()
+            val stream = JSONObject()
+            if (fm.isNotEmpty()) {
+                val parsedFm = try { JSONObject(fm) } catch (_: Exception) { null }
+                    ?: return@withContext Result.failure(IllegalStateException(
+                        "finalMask باید یک آبجکت JSON درست باشد."))
+                stream.put("finalmask", parsedFm)
+            }
+            if (dialMode.isNotBlank()) {
+                stream.put("sockopt", JSONObject().put("dialMode", dialMode))
+            }
+            if (stream.length() > 0) exitOutbound.put("streamSettings", stream)
+        } else {
+            var found: Parsed? = null
+            for ((k, v) in Prefs.all()) {
+                if (!k.startsWith("config_") || v !is String || v.isBlank()) continue
+                val parsed = parseAny(v) ?: continue
+                if (parsed.name == name || k.removePrefix("config_") == name) {
+                    found = parsed; break
+                }
+            }
+            val parsed = found ?: return@withContext Result.failure(
+                IllegalStateException(
+                    "exit-node «$name» پیدا نشد؛ اول آن کانفیگ را ذخیره کن. هسته اجرا نشد تا ترافیک از کنارش رد نشود."))
+            exitOutbound = JSONObject(parsed.outbound.toString()).put("tag", "exit-node")
+            LogStore.net("exit-node: ${parsed.name} (${parsed.protocol})")
+        }
+        val cfgJson = JSONObject()
+            .put("log", JSONObject().put("loglevel", Prefs.str("log_level", "warning")))
+            .put("inbounds", JSONArray().put(JSONObject()
+                .put("tag", "secondary-socks")
+                .put("listen", "127.0.0.1").put("port", port)
+                .put("protocol", "socks")
+                .put("settings", JSONObject().put("udp", true))))
+            .put("outbounds", JSONArray().put(exitOutbound)
+                .put(JSONObject().put("tag", "direct").put("protocol", "freedom")))
+            .put("routing", JSONObject().put("rules", JSONArray().put(
+                JSONObject().put("type", "field")
+                    .put("inboundTag", JSONArray().put("secondary-socks"))
+                    .put("outboundTag", "exit-node"))))
+        val dir = File(ctx.filesDir, "xray").apply { mkdirs() }
+        val cfg = File(dir, "exit-hop.json")
+        cfg.writeText(cfgJson.toString())
+        try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
+        catch (_: Exception) {}
+        try {
+            val pb = ProcessBuilder(binary(ctx).absolutePath, "run", "-c", cfg.absolutePath)
+                .directory(dir).redirectErrorStream(true)
+                .redirectInput(File("/dev/null"))
+            pb.environment()["XRAY_LOCATION_ASSET"] = dir.absolutePath
+            val p = pb.start()
+            hopProcess = p
+            Thread {
+                try {
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        LogStore.add("NET", "exit-hop: ${line.take(250)}",
+                            if (line.contains("error", true)) "error" else "info")
+                    }
+                } catch (_: Exception) {}
+            }.apply { isDaemon = true }.start()
+            val deadline = System.currentTimeMillis() + 15_000
+            while (System.currentTimeMillis() < deadline) {
+                if (!p.isAlive) return@withContext Result.failure(
+                    IllegalStateException(
+                        "هاپ خروجی Xray متوقف شد (کد ${p.exitValue()}). finalMask/dialMode را بررسی کن."))
+                if (Aether.socksReady(port)) {
+                    LogStore.net("هاپ خروجی آماده شد روی پورت $port")
+                    return@withContext Result.success(Unit)
+                }
+                delay(400)
+            }
+            stopExitHop()
+            Result.failure(IllegalStateException("هاپ خروجی در ۱۵ ثانیه آماده نشد."))
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    fun stopExitHop() {
+        val p = hopProcess ?: return
+        hopProcess = null
+        try { p.destroy() } catch (_: Exception) {}
+        try {
+            if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly()
+                p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun isHopRunning(): Boolean = hopProcess?.isAlive == true
+
     /** Synchronous stop: destroy, wait, force-kill, wait. Call off the UI thread. */
     fun stop() {
         val p = process ?: return
@@ -351,7 +574,9 @@ object Pool {
         return custom.ifEmpty {
             listOf(
                 "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub.txt",
+                "https://cdn.jsdelivr.net/gh/Alirewa/V2ray-Configs@main/sub.txt",
                 "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/sub.txt",
+                "https://cdn.jsdelivr.net/gh/morpheusadam/v2ray-config@main/sub.txt",
             )
         }
     }
@@ -383,16 +608,51 @@ object Pool {
         Result.success(entries.size)
     }
 
-    /** Real TCP test of the fastest-looking entries; returns sorted alive list. */
+    /**
+     * Real test: TCP connect, plus a TLS handshake with the config's SNI
+     * when the config uses TLS/REALITY (where filtering usually hits).
+     * The final proof is still traffic through the started core.
+     */
     suspend fun test(limit: Int = 60): List<Entry> = coroutineScope {
         val sample = entries.shuffled().take(limit)
         sample.map { e ->
             async(Dispatchers.IO) {
                 e.pingMs = tcpPing(e.parsed.address, e.parsed.port)
+                if (e.pingMs >= 0 && needsTls(e.parsed)) {
+                    val tls = tlsPing(e.parsed)
+                    e.pingMs = if (tls >= 0) e.pingMs + tls else -1
+                }
                 e
             }
         }.awaitAll().filter { it.pingMs >= 0 }.sortedBy { it.pingMs }
     }
+
+    private fun needsTls(parsed: Parsed): Boolean {
+        val ss = parsed.outbound.optJSONObject("streamSettings") ?: return false
+        return ss.optString("security") in listOf("tls", "reality")
+    }
+
+    private fun tlsPing(parsed: Parsed): Long = try {
+        val ss = parsed.outbound.optJSONObject("streamSettings")
+        val sni = ss?.optJSONObject("tlsSettings")?.optString("serverName")
+            ?.ifBlank { null }
+            ?: ss?.optJSONObject("realitySettings")?.optString("serverName")
+                ?.ifBlank { null }
+            ?: parsed.address
+        val t0 = System.currentTimeMillis()
+        val factory = javax.net.ssl.SSLSocketFactory.getDefault()
+            as javax.net.ssl.SSLSocketFactory
+        val socket = factory.createSocket() as javax.net.ssl.SSLSocket
+        socket.use { s ->
+            s.connect(InetSocketAddress(parsed.address, parsed.port), 5000)
+            s.soTimeout = 5000
+            val params = s.sslParameters
+            params.serverNames = listOf(javax.net.ssl.SNIHostName(sni))
+            s.sslParameters = params
+            s.startHandshake()
+        }
+        System.currentTimeMillis() - t0
+    } catch (_: Exception) { -1L }
 
     fun tcpPing(host: String, port: Int, timeoutMs: Int = 4000): Long = try {
         val t0 = System.currentTimeMillis()

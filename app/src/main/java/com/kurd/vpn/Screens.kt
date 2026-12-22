@@ -147,15 +147,16 @@ fun MethodDetailScreen(
             val orbState = if (isThis) state else ConnState.IDLE
             Orb(Color(def.color), orbState,
                 label = when {
-                    isThis && state == ConnState.CONNECTED -> L("disconnect")
+                    isThis && state in listOf(ConnState.CONNECTED, ConnState.PROXY) ->
+                        L("disconnect")
                     isThis && state == ConnState.CONNECTING -> L("connecting")
                     def.kind == Kind.INFO -> "راه واقعی"
                     def.kind == Kind.TOOL -> "باز کردن"
                     else -> L("connect")
                 }) {
                 when {
-                    isThis && (state == ConnState.CONNECTED ||
-                        state == ConnState.CONNECTING) -> stopVpn(ctx)
+                    isThis && state in listOf(ConnState.CONNECTED, ConnState.PROXY,
+                        ConnState.CONNECTING) -> stopVpn(ctx)
                     def.kind == Kind.INFO -> toast(ctx, def.descFa)
                     def.kind == Kind.TOOL -> { /* tool UI is below on this page */ }
                     else -> start(def.id, country)
@@ -164,6 +165,8 @@ fun MethodDetailScreen(
             Text(
                 when {
                     isThis && state == ConnState.CONNECTED -> "متصل ✅"
+                    isThis && state == ConnState.PROXY ->
+                        "پروکسی محلی فعال — بدون VPN دستگاه (کلید نمی‌آید)"
                     isThis && state == ConnState.CONNECTING -> "در حال اتصال…"
                     isThis && state == ConnState.ERROR -> detail
                     else -> "آماده"
@@ -173,7 +176,8 @@ fun MethodDetailScreen(
                 color = if (isThis && state == ConnState.ERROR) Color(0xFFE53935)
                 else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
             )
-            if (isThis && state == ConnState.CONNECTED) ExitIpText()
+            if (isThis && state in listOf(ConnState.CONNECTED, ConnState.PROXY))
+                ExitIpText()
         }
         item(key = "body") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,27 +199,19 @@ fun MethodDetailScreen(
 
 
 /**
- * The selected method's own settings, shared by Home and the detail page:
- * proxy/tunnel mode, exit country (Psiphon only — WARP country is not the
- * user's to choose), then the body tailored to this method kind.
+ * The selected method's own settings (detail page only, never Home).
+ * No proxy chip here: proxy mode lives in Settings with a clear warning
+ * (the v4 chip silently killed the device tunnel).
  */
 @Composable
 fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
     val country = prefStr("country", "")
-    val proxyOnly = prefBool("proxy_only", false)
     val splitOn = prefBool("split_enabled", false)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ModeChip(
-            if (proxyOnly) "حالت پروکسی: روشن"
-            else "حالت پروکسی: خاموش (تونل کامل)",
-            proxyOnly,
-        ) { Prefs.setBool("proxy_only", !proxyOnly) }
-        ModeChip(
-            if (splitOn) "تقسیم تونل: روشن" else "همهٔ برنامه‌ها از تونل",
-            splitOn,
-        ) { openSub("split") }
-    }
-    if (def.id == "psiphon") {
+    ModeChip(
+        if (splitOn) "تقسیم تونل: روشن" else "همهٔ برنامه‌ها از تونل",
+        splitOn,
+    ) { openSub("split") }
+    if (def.id.startsWith("psiphon")) {
         GlassCard(Modifier.fillMaxWidth().clickable { openSub("countries") }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${flagEmoji(country)}  ${L("country")}",
@@ -240,7 +236,7 @@ fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
         Kind.DNS -> DnsBox(openSub)
         Kind.AI -> AiBody(accent)
         Kind.GAME -> GameBody()
-        Kind.DIRECT -> DirectBody()
+        Kind.DIRECT -> DirectBody(def)
         Kind.TOOL -> ToolBody(def, accent, openSub)
         Kind.INFO -> InfoBody(def, openSub)
     }
@@ -273,9 +269,11 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
             Text("تنظیمات این روش", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Text(L("scan"), fontSize = 14.sp)
             ChoiceChips(
-                listOf("balanced" to L("balanced"), "turbo" to L("turbo")), scan,
+                listOf("turbo" to "توربو", "balanced" to L("balanced"),
+                    "thorough" to "کامل", "verified" to "مطمئن",
+                    "ironclad" to "آهنین"), scan,
             ) { Prefs.setStr("scan_mode", it) }
-            if (def.id == "psiphon") {
+            if (def.id.startsWith("psiphon")) {
                 Text("حمل‌ونقل سایفون", fontSize = 14.sp)
                 ChoiceChips(
                     listOf("auto" to "خودکار", "cdn" to "CDN", "direct" to "مستقیم"),
@@ -310,9 +308,9 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                 OutlinedButton(onClick = {
                     scope.launch {
                         toast(ctx, "در حال ساخت کلید تازه…")
-                        val r = Aether.oneShot(ctx, Aether.registerArgs("all"))
-                        toast(ctx, if (r.isSuccess) "کلید تازه ساخته شد ✅"
-                        else "نشد: ${r.exceptionOrNull()?.message}")
+                        val r = Aether.registerKeys(ctx, "all")
+                        toast(ctx, r.getOrNull()
+                            ?: "نشد: ${r.exceptionOrNull()?.message}")
                     }
                 }) { Text("کلید تازهٔ وارپ") }
                 OutlinedButton(onClick = { openSub("aether") }) {
@@ -521,18 +519,30 @@ fun DnsListScreen(accent: Color, back: () -> Unit) {
 }
 
 @Composable
-fun DirectBody() {
-    val fragment = prefBool("fragment_hello", false)
+fun DirectBody(def: MethodDef) {
+    val fragment = prefBool("sni_fragment", true)
     GlassCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("چطور کار می‌کند", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text("ترافیک مستقیم به خود سایت می‌رود و هستهٔ Xray ردّ فیلتر SNI را " +
-                "می‌شکند. آی‌پی تو ایران می‌ماند؛ سایتی که آی‌پی ایران را تحریم کرده " +
-                "باز نمی‌شود. برای آن، وارپ یا کانفیگ رایگان را بزن.",
-                fontSize = 14.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("تکه‌تکه‌کردن ClientHello", Modifier.weight(1f), fontSize = 14.sp)
-                Switch(fragment, { Prefs.setBool("fragment_hello", it) })
+            Text(when (def.id) {
+                "sni" -> "ترافیک مستقیم به خود سایت می‌رود و هستهٔ Xray پیام اول " +
+                    "TLS (ClientHello) را واقعاً تکه‌تکه می‌کند تا فیلتر اسم سایت " +
+                    "را نبیند. آی‌پی تو ایران می‌ماند؛ سایتی که آی‌پی ایران را " +
+                    "تحریم کرده باز نمی‌شود."
+                "iran_config" -> "مثل ضدفیلتر SNI، به‌علاوهٔ DNS ضدتحریم. آی‌پی " +
+                    "ایران می‌ماند؛ فقط برای دورزدن فیلتر SNI و تحریم DNS است."
+                else -> "ترافیک مستقیم به خود سایت می‌رود، بدون سرور و بدون " +
+                    "تکه‌تکه‌کردن. آی‌پی عوض نمی‌شود و فیلتر SNI شکسته نمی‌شود."
+            }, fontSize = 14.sp)
+            if (def.id in listOf("sni", "iran_config")) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("تکه‌تکه‌کردن ClientHello", fontSize = 14.sp)
+                        Text("واقعاً در کانفیگ Xray اعمال می‌شود", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    }
+                    Switch(fragment, { Prefs.setBool("sni_fragment", it) })
+                }
             }
         }
     }
@@ -798,17 +808,18 @@ fun CountryScreen(back: () -> Unit) {
 
 @Composable
 fun AiBody(accent: Color) {
-    val route = prefStr("ai_method", "psiphon_gool")
+    val route = prefStr("ai_method", "psiphon_wgmasque")
     GlassCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(L("ai_route"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             ChoiceChips(
-                listOf("psiphon_gool" to "سایفون + وارپ (آمریکا)",
-                    "gool" to "وارپ در وارپ", "masque" to "ماسک"),
+                listOf("psiphon_wgmasque" to "سایفون + وایرگارد روی ماسک (آمریکا)",
+                    "psiphon_wiw" to "سایفون + وارپ در وارپ (آمریکا)",
+                    "wiw" to "وارپ در وارپ", "masque" to "ماسک"),
                 route,
             ) { Prefs.setStr("ai_method", it) }
-            Text("فقط سایفون خروجی آمریکا را تضمین می‌کند؛ کشور خروجی وارپ دست " +
-                "ما نیست و اجباری نمی‌شود، چون اتصال را گیر می‌اندازد.",
+            Text("فقط سایفون خروجی آمریکا را می‌دهد و قبل از «متصل» اثبات " +
+                "می‌شود؛ اگر خروجی آمریکا نبود، اتصال قبول نمی‌شود.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
         }
@@ -839,7 +850,7 @@ fun GameBody() {
             Text("روش گیم", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             ChoiceChips(
                 listOf("wg" to "وایرگارد", "masque" to "ماسک",
-                    "gool" to "وارپ در وارپ"),
+                    "wgmasque" to "وایرگارد روی ماسک", "wiw" to "وارپ در وارپ"),
                 method,
             ) { Prefs.setStr("game_method", it) }
             Text("اسکن توربو و MTU پایین‌تر خودکار اعمال می‌شود تا پینگ و ریجستر " +

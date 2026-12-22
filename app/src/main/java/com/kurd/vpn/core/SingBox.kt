@@ -72,8 +72,9 @@ object SingBox {
         val security = p["security"]?.lowercase()
         val on = security == "tls" || security == "reality" || (security == null && defaultOn)
         if (!on) return null
+        val host = p["_host"] ?: ""
         val t = JSONObject().put("enabled", true)
-            .put("server_name", p["sni"] ?: p["host"] ?: "")
+            .put("server_name", (p["sni"] ?: p["host"] ?: host).ifBlank { host })
         if (p["allowInsecure"] == "1" || p["insecure"] == "1") t.put("insecure", true)
         val alpn = p["alpn"]
         if (!alpn.isNullOrBlank()) t.put("alpn", JSONArray(alpn.split(",")))
@@ -89,6 +90,8 @@ object SingBox {
 
     private fun transport(p: Map<String, String>): JSONObject? =
         when (p["type"]?.lowercase()) {
+            // sing-box has no XHTTP transport; parseAny rejects it honestly
+            // instead of silently downgrading to plain TCP.
             "ws" -> JSONObject().put("type", "ws")
                 .put("path", p["path"] ?: "/")
                 .put("headers", JSONObject().put("Host", p["host"] ?: p["sni"] ?: ""))
@@ -108,6 +111,10 @@ object SingBox {
 
     fun parseAny(text: String): Parsed? {
         val t = text.trim()
+        if (t.contains("type=xhttp") || t.contains("type=splithttp")) {
+            LogStore.error("NET", "کانفیگ XHTTP با sing-box نمی‌شود؛ موتور Xray را انتخاب کن.")
+            return null
+        }
         return try {
             when {
                 t.contains("[Interface]") -> parseWireGuardConf(t)
@@ -126,8 +133,9 @@ object SingBox {
                             Base64.DEFAULT)))
                     val host = json.optString("add"); val port = json.optInt("port")
                     val p = mapOf(
+                        "_host" to host,
                         "type" to json.optString("net", "tcp"),
-                        "security" to json.optString("tls", "none"),
+                        "security" to json.optString("tls", "none").ifBlank { "none" },
                         "host" to json.optString("host"),
                         "path" to json.optString("path"),
                         "sni" to json.optString("sni", json.optString("host")),
@@ -156,6 +164,10 @@ object SingBox {
                     val ob = base("shadowsocks", x.address, x.port)
                         .put("method", server.getString("method"))
                         .put("password", server.getString("password"))
+                    if (x.plugin.isNotBlank()) {
+                        ob.put("plugin", x.plugin)
+                        if (x.pluginOpts.isNotBlank()) ob.put("plugin_opts", x.pluginOpts)
+                    }
                     Parsed(x.name, "shadowsocks", x.address, x.port, ob, null, t)
                 }
                 t.startsWith("tuic://") -> {
@@ -188,6 +200,22 @@ object SingBox {
                     if (!ports.isNullOrBlank()) ob.put("server_ports", JSONArray().put(ports))
                     tls(p, true)?.let { ob.put("tls", it) }
                     Parsed(name.ifBlank { "Hysteria2" }, "hysteria2", host, port, ob, null, t)
+                }
+                t.startsWith("hysteria://") -> {
+                    val (name, auth, p) = splitLink(t, "hysteria://")
+                    val host = p["_host"]!!; val port = p["_port"]!!.toInt()
+                    val ob = base("hysteria", host, port)
+                        .put("up_mbps", p["upmbps"]?.toIntOrNull() ?: 100)
+                        .put("down_mbps", p["downmbps"]?.toIntOrNull() ?: 100)
+                    val authStr = URLDecoder.decode(
+                        p["auth"] ?: auth, "UTF-8")
+                    if (authStr.isNotBlank()) ob.put("auth_str", authStr)
+                    if (!p["obfs"].isNullOrBlank()) ob.put("obfs", p["obfs"])
+                    val tp = p.toMutableMap()
+                    if (tp["alpn"].isNullOrBlank()) tp["alpn"] = "h3"
+                    if (!p["peer"].isNullOrBlank()) tp["sni"] = p["peer"]
+                    tls(tp, true)?.let { ob.put("tls", it) }
+                    Parsed(name.ifBlank { "Hysteria" }, "hysteria", host, port, ob, null, t)
                 }
                 t.startsWith("anytls://") -> {
                     val (name, password, p) = splitLink(t, "anytls://")
@@ -237,29 +265,37 @@ object SingBox {
 
     private fun buildConfig(parsed: Parsed, port: Int): JSONObject {
         val dns = Xray.validDns(Prefs.dnsServer)
-        val rules = JSONArray().put(JSONObject().put("action", "sniff"))
+        val rules = JSONArray()
+            .put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
+            .put(JSONObject().put("action", "sniff"))
         val route = JSONObject().put("rules", rules).put("final", "proxy")
             .put("auto_detect_interface", true)
-            .put("default_domain_resolver", "dns")
+            .put("default_domain_resolver", "dns-direct")
         // Real ad-block inside the core (rule-set from the official
-        // SagerNet/sing-geosite repo, fetched direct, refreshed daily).
+        // SagerNet/sing-geosite repo, fetched through the proxy).
         if (Prefs.bool("adblock", false)) {
             route.put("rule_set", JSONArray().put(JSONObject()
                 .put("type", "remote").put("tag", "ads").put("format", "binary")
                 .put("url",
                     "https://raw.githubusercontent.com/SagerNet/sing-geosite/" +
                         "rule-set/geosite-category-ads-all.srs")
-                .put("download_detour", "direct")
-                .put("update_interval", "1d")))
+                .put("download_detour", "proxy")
+                .put("update_interval", "15m")))
             rules.put(JSONObject().put("rule_set", JSONArray().put("ads"))
                 .put("action", "reject"))
         }
         val cfg = JSONObject()
             .put("log", JSONObject().put("level", Prefs.str("log_level", "warning")))
             .put("dns", JSONObject()
-                .put("servers", JSONArray().put(JSONObject()
-                    .put("type", "udp").put("tag", "dns").put("server", dns)))
-                .put("final", "dns"))
+                .put("servers", JSONArray()
+                    // App DNS resolves through the proxy (no leak); only
+                    // resolving the proxy server's own name goes direct.
+                    .put(JSONObject().put("type", "udp").put("tag", "dns")
+                        .put("server", dns).put("detour", "proxy"))
+                    .put(JSONObject().put("type", "udp").put("tag", "dns-direct")
+                        .put("server", dns).put("detour", "direct")))
+                .put("final", "dns")
+                .put("strategy", "prefer_ipv4"))
             .put("inbounds", JSONArray().put(JSONObject()
                 .put("type", "mixed").put("tag", "mixed-in")
                 .put("listen", if (Prefs.lanShare) "0.0.0.0" else "127.0.0.1")
@@ -290,6 +326,8 @@ object SingBox {
         val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }
         val cfg = File(dir, "config.json")
         cfg.writeText(buildConfig(parsed, port).toString())
+        try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
+        catch (_: Exception) {}
         // Validate before connecting so config errors are honest and early.
         try {
             val check = ProcessBuilder(binary(ctx).absolutePath, "check", "-c",
@@ -304,6 +342,8 @@ object SingBox {
             }
         } catch (e: Exception) {
             LogStore.error("NET", "sing-box check failed: ${e.message}")
+            return@withContext Result.failure(IllegalStateException(
+                "بررسی کانفیگ sing-box انجام نشد؛ اتصال شروع نشد. جزئیات در لاگ است."))
         }
         LogStore.net("شروع هستهٔ sing-box: ${parsed.name} روی پورت $port")
         try {

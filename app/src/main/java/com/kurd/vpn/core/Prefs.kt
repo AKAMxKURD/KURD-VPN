@@ -21,6 +21,21 @@ object Prefs {
     fun init(ctx: Context) {
         if (!::sp.isInitialized) {
             sp = ctx.applicationContext.getSharedPreferences("kurd_vpn", Context.MODE_PRIVATE)
+            // v5 migration (once): v4's home proxy chip could leave proxy
+            // mode silently on, so connections showed no VPN key. Default
+            // is full tunnel again; proxy mode is opt-in from Settings.
+            // The old red accent becomes the Aimobix-style fiery gold.
+            if (!sp.getBoolean("v5_migrated", false)) {
+                val e = sp.edit()
+                e.putBoolean("proxy_only", false)
+                if (sp.getString("accent", "gold") == "red") e.putString("accent", "gold")
+                if (sp.getString("ai_method", "") in listOf("psiphon_gool", "gool"))
+                    e.putString("ai_method", "psiphon_wgmasque")
+                if (sp.getString("game_method", "") == "gool")
+                    e.putString("game_method", "wiw")
+                e.putBoolean("v5_migrated", true)
+                e.apply()
+            }
         }
     }
 
@@ -83,13 +98,13 @@ object Prefs {
     // Frequently used keys (unchanged from v1)
     val language: String get() = str("language", "fa")
     val darkMode: String get() = str("dark_mode", "dark")
-    val accent: String get() = str("accent", "red")
+    val accent: String get() = str("accent", "gold")
     val method: String get() = str("method", "masque")
     /** Method chosen on the Protocols tab; the big K button connects this one. */
     val selectedMethod: String get() = str("selected_method", "").ifBlank { method }
     fun setSelectedMethod(id: String) { setStr("selected_method", id); setStr("method", id) }
     val country: String get() = str("country", "")
-    val localPort: Int get() = int("local_port", 10808).coerceIn(1024, 65534) // +1 is used by Tor mode
+    val localPort: Int get() = int("local_port", 10808).coerceIn(1024, 65532) // +1/+2 chain, +3 secondary-socks
     val dnsServer: String get() = str("dns_server", "1.1.1.1").ifBlank { "1.1.1.1" }
     val mtu: Int get() = int("mtu", 1400).coerceIn(576, 1500)
     val proxyOnly: Boolean get() = bool("proxy_only", false)
@@ -108,16 +123,25 @@ data class Method(
 )
 
 object Catalog {
+    // Protocol ids are OUR names; Aether.buildArgs maps them to core flags.
+    // Since aether 2.3, --gool means WireGuard-over-MASQUE and classic
+    // WARP-in-WARP is --gool-classic, so "wiw" and "wgmasque" are distinct.
     val methods = listOf(
         Method("masque", "MASQUE", "masque"),
         Method("wg", "WireGuard", "wg"),
-        Method("gool", "gool · WARP-in-WARP", "gool"),
+        Method("wiw", "WARP-in-WARP", "wiw"),
+        Method("wgmasque", "WireGuard over MASQUE", "wgmasque"),
+        Method("gool", "WireGuard over MASQUE", "wgmasque"), // legacy id
         Method("mim", "MIM · MASQUE-in-MASQUE", "mim"),
-        Method("psiphon_wg", "Psiphon + WireGuard", "wg", psiphon = true),
-        Method("psiphon_gool", "Psiphon + gool", "gool", psiphon = true),
-        Method("psiphon_masque", "Psiphon + MASQUE", "masque", psiphon = true),
+        Method("psiphon_wg", "Psiphon + WireGuard", "wg", psiphon = true, udpFriendly = false),
+        Method("psiphon_wiw", "Psiphon + WARP-in-WARP", "wiw", psiphon = true, udpFriendly = false),
+        Method("psiphon_wgmasque", "Psiphon + WireGuard over MASQUE", "wgmasque", psiphon = true, udpFriendly = false),
+        Method("psiphon_gool", "Psiphon + WireGuard over MASQUE", "wgmasque", psiphon = true, udpFriendly = false),
+        Method("psiphon_masque", "Psiphon + MASQUE", "masque", psiphon = true, udpFriendly = false),
         Method("tor_wg", "Tor + WireGuard", "wg", tor = true, udpFriendly = false),
-        Method("tor_gool", "Tor + gool", "gool", tor = true, udpFriendly = false),
+        Method("tor_wiw", "Tor + WARP-in-WARP", "wiw", tor = true, udpFriendly = false),
+        Method("tor_wgmasque", "Tor + WireGuard over MASQUE", "wgmasque", tor = true, udpFriendly = false),
+        Method("tor_gool", "Tor + WireGuard over MASQUE", "wgmasque", tor = true, udpFriendly = false),
         Method("tor_masque", "Tor + MASQUE", "masque", tor = true, udpFriendly = false),
     )
     fun method(id: String): Method = methods.firstOrNull { it.id == id } ?: methods[0]
@@ -146,10 +170,12 @@ object Catalog {
         "ocean" to 0xFF039BE5, "ruby" to 0xFFD81B60, "neon" to 0xFF76FF03,
         "platinum" to 0xFFB0BEC5,
     )
-    fun accentColor(id: String): Long = accents.firstOrNull { it.first == id }?.second ?: 0xFFE53935
+    fun accentColor(id: String): Long = accents.firstOrNull { it.first == id }?.second ?: 0xFFFFB300
 }
 
-enum class ConnState { IDLE, CONNECTING, CONNECTED, ERROR }
+// CONNECTED means full device tunnel with the VPN key, proven. PROXY is a
+// local SOCKS only: no key, apps do not go through it. Never conflated.
+enum class ConnState { IDLE, CONNECTING, CONNECTED, PROXY, ERROR }
 
 object VpnState {
     private val _state = MutableStateFlow(ConnState.IDLE)
@@ -166,14 +192,21 @@ object VpnState {
     val activeEngine: StateFlow<String> = _activeEngine.asStateFlow()
     private val _ping = MutableStateFlow(-1L)
     val ping: StateFlow<Long> = _ping.asStateFlow()
+    private val _exitCountry = MutableStateFlow("")
+    val exitCountry: StateFlow<String> = _exitCountry.asStateFlow()
+    /** Last ~60 one-second speed samples (down, up) for the live chart. */
+    private val _history = MutableStateFlow<List<Pair<Long, Long>>>(emptyList())
+    val history: StateFlow<List<Pair<Long, Long>>> = _history.asStateFlow()
 
     fun set(s: ConnState, detail: String = "") {
         _state.value = s
         _detail.value = detail
-        if (s != ConnState.CONNECTED) _ping.value = -1L
+        if (s != ConnState.CONNECTED && s != ConnState.PROXY) _ping.value = -1L
         if (s == ConnState.IDLE || s == ConnState.ERROR) {
             _exitIp.value = ""
+            _exitCountry.value = ""
             _speed.value = 0L to 0L
+            _history.value = emptyList()
             if (s == ConnState.IDLE) { _activeMethod.value = ""; _activeEngine.value = "" }
         }
     }
@@ -181,8 +214,10 @@ object VpnState {
     fun setActiveEngine(id: String) { _activeEngine.value = id }
     fun setPing(ms: Long) { if (_ping.value != ms) _ping.value = ms }
     fun setExitIp(ip: String) { _exitIp.value = ip }
+    fun setExitCountry(cc: String) { _exitCountry.value = cc }
     fun setSpeed(down: Long, up: Long) {
         val v = down to up
         if (_speed.value != v) _speed.value = v
+        _history.value = (_history.value + v).takeLast(60)
     }
 }

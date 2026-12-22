@@ -127,7 +127,7 @@ fun KurdApp() {
     val lang = prefStr("language", "fa")
     L.lang = lang
     val darkMode = prefStr("dark_mode", "dark")
-    val accentId = prefStr("accent", "red")
+    val accentId = prefStr("accent", "gold")
     val systemDark = isSystemInDarkTheme()
     val dark = when (darkMode) { "light" -> false; "system" -> systemDark; else -> true }
     val accent = remember(accentId) { Color(Catalog.accentColor(accentId)) }
@@ -314,10 +314,10 @@ fun DockItem(icon: String, label: String, selected: Boolean, accent: Color, onCl
 }
 
 /**
- * Home (Aimobix-style): KURD VPN header, one big 3D-looking K power button
- * for the selected method, «هەر بژی کورد» in the middle, live IP/ping/
- * download/upload in a small isolated component, Configs + Method-settings
- * buttons, then the selected method's own settings (shared MethodBody).
+ * Home (Aimobix-style, clean): KURD VPN top-right, «هەر بژی کورد» top-left
+ * with safe padding, one big animated 3D K button, exit IP/flag/country/
+ * ping, Configs + Method-settings buttons, live traffic card. No method
+ * settings and no proxy chip on Home (v5: those misled the user).
  */
 @Composable
 fun HomeScreen(
@@ -336,23 +336,32 @@ fun HomeScreen(
     val def = Methods.byId(selectedId)
     val country = prefStr("country", "")
     val isThis = active == def.id
-    val busy = isThis && (state == ConnState.CONNECTED || state == ConnState.CONNECTING)
+    val busy = isThis && state in
+        listOf(ConnState.CONNECTED, ConnState.PROXY, ConnState.CONNECTING)
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        Modifier.fillMaxSize().padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         item(key = "head") {
             Column {
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("KURD VPN", fontSize = 27.sp, fontWeight = FontWeight.Bold,
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // RTL: first item is on the right.
+                    Text("KURD VPN", fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, softWrap = false,
                         style = TextStyle(brush = Brush.horizontalGradient(listOf(
                             Color(0xFFFFD54F), Color(0xFFFF9E2C), Color(0xFFFF5722)))))
                     Spacer(Modifier.weight(1f))
-                    Text("هەر بژی کورد", fontSize = 19.sp, fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFFB74D))
+                    Text("هەر بژی کورد", fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D),
+                        maxLines = 1, softWrap = false,
+                        modifier = Modifier.padding(start = 8.dp))
                 }
+                Spacer(Modifier.height(4.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     StatusLine()
                 }
@@ -363,7 +372,7 @@ fun HomeScreen(
                 accent,
                 if (isThis) state else ConnState.IDLE,
                 label = when {
-                    busy && state == ConnState.CONNECTED -> L("disconnect")
+                    busy && state != ConnState.CONNECTING -> L("disconnect")
                     busy -> L("connecting")
                     def.kind == Kind.INFO -> "راه واقعی"
                     def.kind == Kind.TOOL -> "ابزار"
@@ -383,7 +392,8 @@ fun HomeScreen(
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(if (L.lang == "en") def.en else def.fa,
-                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(L("selected"), fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
                 }
@@ -397,21 +407,12 @@ fun HomeScreen(
             ) {
                 Button(onClick = { openSub("aether") },
                     modifier = Modifier.weight(1f).height(50.dp)) {
-                    Text(L("configs"), fontSize = 15.sp)
+                    Text(L("configs"), fontSize = 15.sp, maxLines = 1)
                 }
                 OutlinedButton(onClick = { openDetail(def.id) },
                     modifier = Modifier.weight(1f).height(50.dp)) {
-                    Text(L("method_settings"), fontSize = 15.sp)
+                    Text(L("method_settings"), fontSize = 15.sp, maxLines = 1)
                 }
-            }
-            OutlinedButton(onClick = goProtocols,
-                modifier = Modifier.fillMaxWidth().height(46.dp)) {
-                Text("${L("protocols")} ‹", fontSize = 15.sp)
-            }
-        }
-        item(key = "body") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                MethodBody(def, accent, openSub)
             }
         }
         item(key = "foot") { Spacer(Modifier.height(24.dp)) }
@@ -419,34 +420,68 @@ fun HomeScreen(
 }
 
 /**
- * Live IP/country, ping, download/upload. Isolated component: the
- * per-second speed and 10-second ping recompose only this card.
+ * Live exit IP/flag/country, ping, download/upload and a light traffic
+ * chart (Canvas, max 60 points). Isolated component: per-second speed
+ * recomposes only this card.
  */
 @Composable
 fun LiveStats() {
     val state by VpnState.state.collectAsState()
     val exitIp by VpnState.exitIp.collectAsState()
+    val exitCountry by VpnState.exitCountry.collectAsState()
     val ping by VpnState.ping.collectAsState()
     val speed by VpnState.speed.collectAsState()
+    val history by VpnState.history.collectAsState()
+    val live = state == ConnState.CONNECTED || state == ConnState.PROXY
     GlassCard(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            StatCell(L("exit"),
-                if (state == ConnState.CONNECTED && exitIp.isNotBlank()) exitIp else "—")
-            StatCell(L("ping"),
-                if (state == ConnState.CONNECTED && ping >= 0) "$ping ms" else "—")
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            StatCell("↓ ${L("download")}",
-                if (state == ConnState.CONNECTED) fmtSpeed(speed.first) else "—")
-            StatCell("↑ ${L("upload")}",
-                if (state == ConnState.CONNECTED) fmtSpeed(speed.second) else "—")
+        Column {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                StatCell(
+                    "${L("exit")} ${if (live && exitCountry.isNotBlank()) flagEmoji(exitCountry) else ""}",
+                    if (live && exitIp.isNotBlank()) exitIp else "—")
+                StatCell(L("ping"),
+                    if (live && ping >= 0) "$ping ms" else "—")
+            }
+            Spacer(Modifier.height(10.dp))
+            // Live traffic chart: two polylines, draw-phase only.
+            Canvas(Modifier.fillMaxWidth().height(56.dp)) {
+                val maxV = (history.maxOfOrNull { maxOf(it.first, it.second) } ?: 1L)
+                    .coerceAtLeast(1L).toFloat()
+                fun line(values: List<Long>, color: Color) {
+                    if (values.size < 2) return
+                    val stepX = size.width / 59f
+                    var prevX = 0f
+                    var prevY = size.height - (values.first() / maxV) * size.height
+                    values.drop(1).forEachIndexed { i, v ->
+                        val x = (i + 1) * stepX
+                        val y = size.height - (v / maxV) * size.height
+                        drawLine(color, androidx.compose.ui.geometry.Offset(prevX, prevY),
+                            androidx.compose.ui.geometry.Offset(x, y), strokeWidth = 3f)
+                        prevX = x; prevY = y
+                    }
+                }
+                line(history.map { it.first }, Color(0xFF2ECC71))
+                line(history.map { it.second }, Color(0xFFFFB74D))
+            }
+            if (!live || history.isEmpty()) {
+                Text("آماده — بدون ترافیک زنده", fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                StatCell("↓ ${L("download")}",
+                    if (state == ConnState.CONNECTED) fmtSpeed(speed.first) else "—")
+                StatCell("↑ ${L("upload")}",
+                    if (state == ConnState.CONNECTED) fmtSpeed(speed.second) else "—")
+            }
         }
     }
 }
@@ -454,7 +489,7 @@ fun LiveStats() {
 @Composable
 private fun StatCell(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, fontSize = 12.sp,
+        Text(label, fontSize = 12.sp, maxLines = 1,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
         Text(value, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -467,6 +502,7 @@ fun StatusLine() {
     val detail by VpnState.detail.collectAsState()
     val text = when (state) {
         ConnState.CONNECTED -> L("connected")
+        ConnState.PROXY -> detail.ifBlank { L("proxy_active") }
         ConnState.CONNECTING -> L("connecting")
         ConnState.ERROR -> detail.ifBlank { L("error") }
         ConnState.IDLE -> L("not_connected")
@@ -475,6 +511,7 @@ fun StatusLine() {
         text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
         color = when (state) {
             ConnState.CONNECTED -> Color(0xFF2ECC71)
+            ConnState.PROXY -> Color(0xFFFFC107)
             ConnState.ERROR -> Color(0xFFE53935)
             else -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f)
         },
@@ -500,6 +537,7 @@ fun ExitIpText() {
 fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
     val stateColor = when (state) {
         ConnState.CONNECTED -> Color(0xFF2ECC71)
+        ConnState.PROXY -> Color(0xFFFFB74D)
         ConnState.CONNECTING -> Color(0xFFFFC107)
         ConnState.ERROR -> Color(0xFFE53935)
         ConnState.IDLE -> Color(0xFFFF9E2C)

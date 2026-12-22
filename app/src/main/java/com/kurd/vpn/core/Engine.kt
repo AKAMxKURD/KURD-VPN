@@ -73,6 +73,11 @@ object Engines {
      */
     fun forConfig(methodId: String, configText: String): EngineId {
         if (SingBox.isSingBoxOnlyLink(configText)) return EngineId.SINGBOX
+        // XHTTP only exists on Xray; ss plugins only on sing-box.
+        if (configText.contains("type=xhttp") ||
+            configText.contains("type=splithttp")) return EngineId.XRAY
+        if (configText.trim().startsWith("ss://") &&
+            configText.contains("plugin=")) return EngineId.SINGBOX
         return when (Prefs.str("engine_$methodId", "")) {
             "singbox" -> EngineId.SINGBOX
             "xray" -> EngineId.XRAY
@@ -80,7 +85,7 @@ object Engines {
         }
     }
 
-    fun stopAll() = all.forEach { it.stop() }
+    fun stopAll() { all.forEach { it.stop() }; Xray.stopExitHop() }
     fun anyRunning(): Boolean = all.any { it.isRunning() }
     fun running(): Engine? = all.firstOrNull { it.isRunning() }
 }

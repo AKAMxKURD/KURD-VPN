@@ -17,8 +17,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 7
-        versionName = "4.0.1"
+        versionCode = 8
+        versionName = "5.0.0"
         // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -78,11 +78,12 @@ dependencies {
 // Real cores, downloaded at build time from official GitHub releases (the repo
 // is pushed through a text-only channel, so binaries cannot be committed).
 //  * aether (CluvexStudio/Aether, AGPL-3.0): aether-android-{arm64,armv7}.tar.gz
-//    -> libaether.so (+ pt/ helpers as libpt_*.so)
+//    -> libaether.so + pt/ helpers renamed to the exact names aether searches
+//       for in nativeLibraryDir: libpsiphon-tunnel-core.so and liblyrebird.so
 //  * hev-socks5-tunnel (heiher, MIT): hev-socks5-tunnel.aar
 //    -> libhev-socks5-tunnel.so per ABI
 //
-// Pinned official releases (v4): aether v2.5.0, hev-socks5-tunnel 2.21.0,
+// Pinned official releases (v5): aether v2.5.0, hev-socks5-tunnel 2.21.0,
 // Xray-core v26.11.9, sing-box v1.14.10 (SHA-256 verified below). Direct versioned download URLs are used on purpose:
 // the previous
 // version regex-parsed the releases API JSON ("name" ... "browser_download_url")
@@ -154,18 +155,20 @@ val fetchCores by tasks.registering {
                             setRelativePath(RelativePath(true, "libaether.so"))
                         // pt/ helpers (root pt/ or nested */pt/), keep original name
                         (rel.startsWith("pt/") || rel.contains("/pt/")) && base.isNotBlank() ->
-                            setRelativePath(RelativePath(true, "libpt_$base.so"))
+                            setRelativePath(RelativePath(true, "lib$base.so"))
                         else -> exclude()
                     }
                 }
                 includeEmptyDirs = false
             }
             requireCore(File(destDir, "libaether.so"), 1_000_000, "aether $abi libaether.so")
-            val ptFiles = destDir.listFiles()?.filter { it.name.startsWith("libpt_") } ?: emptyList()
-            println("fetchCores: aether $abi pt helpers: ${ptFiles.map { "${it.name} (${it.length()} bytes)" }}")
-            if (ptFiles.isEmpty()) {
-                throw IllegalStateException("fetchCores: no pt/ helpers extracted for $abi (Psiphon/Tor would break)")
-            }
+            // Hard check, exact names: aether only finds its Psiphon/Tor
+            // helpers as libpsiphon-tunnel-core.so / liblyrebird.so inside
+            // nativeLibraryDir. A libpt_* name (v4) is invisible to it.
+            requireCore(File(destDir, "libpsiphon-tunnel-core.so"), 1_000_000,
+                "psiphon helper $abi libpsiphon-tunnel-core.so")
+            requireCore(File(destDir, "liblyrebird.so"), 1_000_000,
+                "tor helper $abi liblyrebird.so")
         }
 
         // --- hev-socks5-tunnel AAR (exact asset name confirmed in releases) ---
