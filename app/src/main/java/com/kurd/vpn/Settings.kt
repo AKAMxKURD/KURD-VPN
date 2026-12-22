@@ -624,7 +624,7 @@ fun AetherManualScreen(back: () -> Unit) {
                         busy = if (r.isSuccess) "اسکن تمام شد ✅"
                         else "خطا: ${r.exceptionOrNull()?.message}"
                     }
-                }, Modifier.weight(1f)) { Text("اسکن سرور", fontSize = 13.sp) }
+                }, modifier = Modifier.weight(1f)) { Text("اسکن سرور", fontSize = 13.sp) }
                 Button(onClick = {
                     scope.launch {
                         busy = "در حال گرفتن کلید جدید WARP…"
@@ -632,7 +632,7 @@ fun AetherManualScreen(back: () -> Unit) {
                         busy = if (r.isSuccess) "کلید جدید گرفته شد ✅"
                         else "خطا: ${r.exceptionOrNull()?.message}"
                     }
-                }, Modifier.weight(1f)) { Text("کلید جدید WARP", fontSize = 13.sp) }
+                }, modifier = Modifier.weight(1f)) { Text("کلید جدید WARP", fontSize = 13.sp) }
             }
             if (busy.isNotBlank()) Text(busy, fontSize = 13.5.sp)
             Spacer(Modifier.height(16.dp))

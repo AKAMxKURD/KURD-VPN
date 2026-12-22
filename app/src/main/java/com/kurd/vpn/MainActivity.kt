@@ -190,7 +190,7 @@ fun WelcomeScreen() {
         }
         item(key = "foot") {
             Button(onClick = { Prefs.setBool("welcomed", true) },
-                Modifier.fillMaxWidth().height(54.dp)) {
+                modifier = Modifier.fillMaxWidth().height(54.dp)) {
                 Text(L("start"), fontSize = 18.sp)
             }
             Spacer(Modifier.height(12.dp))

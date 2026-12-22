@@ -455,7 +455,7 @@ fun DnsListScreen(accent: Color, back: () -> Unit) {
                     if (best != null) Prefs.setStr("dns_sanction_server", best.key)
                     testing = false
                 }
-            }, Modifier.fillMaxWidth()) {
+            }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (testing) "در حال تست…" else "تست همه و انتخاب سریع‌ترین")
             }
         }
