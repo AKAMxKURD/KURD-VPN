@@ -1,1 +1,3 @@
-# Phase 1: no reflection-based code to keep.
+# hev-socks5-tunnel JNI registers natives on this exact class name.
+-keep class hev.htproxy.TProxyService { *; }
+-keep class com.kurd.vpn.** { *; }

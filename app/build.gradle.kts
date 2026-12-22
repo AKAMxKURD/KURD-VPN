@@ -12,8 +12,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-phase1"
+        versionCode = 2
+        versionName = "1.0.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     buildTypes {
@@ -24,12 +24,13 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
     packaging {
-        jniLibs { useLegacyPackaging = false }
+        jniLibs { useLegacyPackaging = true } // cores must be extracted to exec them
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }
     sourceSets {
         getByName("main") {
             res.srcDir(layout.buildDirectory.dir("generated/res/icon"))
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs"))
         }
     }
 }
@@ -66,3 +67,94 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
+
+// ---------------------------------------------------------------------------
+// Real cores, downloaded at build time from official GitHub releases (the repo
+// is pushed through a text-only channel, so binaries cannot be committed).
+//  * aether (CluvexStudio/Aether, AGPL-3.0): aether-android-{arm64,armv7}.tar.gz
+//    -> libaether.so (+ pt/ helpers as libpt_*.so)
+//  * hev-socks5-tunnel (heiher, MIT): release AAR -> libhev-socks5-tunnel.so
+// If a download fails the build still succeeds; the app then reports honestly
+// that the core is missing instead of faking a connection.
+// ---------------------------------------------------------------------------
+val fetchCores by tasks.registering {
+    val outDir = layout.buildDirectory.dir("generated/jniLibs").get().asFile
+    outputs.dir(outDir)
+    doLast {
+        fun latestAssets(repo: String): List<Pair<String, String>> {
+            val conn = java.net.URL("https://api.github.com/repos/$repo/releases/latest")
+                .openConnection() as java.net.HttpURLConnection
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.setRequestProperty("User-Agent", "KURD-VPN-build")
+            conn.connectTimeout = 30000; conn.readTimeout = 30000
+            val body = conn.inputStream.bufferedReader().readText()
+            val assets = mutableListOf<Pair<String, String>>()
+            Regex("\"name\"\\s*:\\s*\"([^\"]+)\"[^}]*?\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"")
+                .findAll(body).forEach { assets += it.groupValues[1] to it.groupValues[2] }
+            return assets
+        }
+        fun download(url: String, dest: java.io.File) {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.setRequestProperty("User-Agent", "KURD-VPN-build")
+            conn.connectTimeout = 30000; conn.readTimeout = 180000
+            conn.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
+        }
+        val abiOf = mapOf("arm64" to "arm64-v8a", "armv7" to "armeabi-v7a")
+        // --- aether ---
+        try {
+            val assets = latestAssets("CluvexStudio/Aether")
+            for ((arch, abi) in abiOf) {
+                val asset = assets.firstOrNull { it.first == "aether-android-$arch.tar.gz" } ?: continue
+                val tmp = java.io.File(outDir, "aether-$arch.tar.gz")
+                tmp.parentFile.mkdirs()
+                download(asset.second, tmp)
+                val destDir = java.io.File(outDir, abi).apply { mkdirs() }
+                copy {
+                    from(tarTree(resources.gzip(tmp)))
+                    into(destDir)
+                    eachFile {
+                        val rel = relativePath.pathString
+                        when {
+                            rel == "aether" || rel.endsWith("/aether") ->
+                                relativePath = RelativePath(true, "libaether.so")
+                            rel.contains("pt/") && !rel.endsWith("/") ->
+                                relativePath = RelativePath(true, "libpt_" + rel.substringAfterLast("/") + ".so")
+                            else -> exclude()
+                        }
+                    }
+                    includeEmptyDirs = false
+                }
+                tmp.delete()
+                println("fetchCores: aether $arch -> $abi (${destDir.list()?.toList()})")
+            }
+        } catch (e: Exception) {
+            println("fetchCores: WARNING aether download failed: ${e.message}")
+        }
+        // --- hev-socks5-tunnel AAR ---
+        try {
+            val assets = latestAssets("heiher/hev-socks5-tunnel")
+            val aar = assets.firstOrNull { it.first.endsWith(".aar") }
+            if (aar != null) {
+                val tmp = java.io.File(outDir, "hev.aar")
+                tmp.parentFile.mkdirs()
+                download(aar.second, tmp)
+                copy {
+                    from(zipTree(tmp))
+                    into(outDir)
+                    include("jni/*/libhev-socks5-tunnel.so")
+                    eachFile {
+                        val rel = relativePath.pathString // jni/<abi>/libhev-socks5-tunnel.so
+                        val abi = rel.split("/").getOrNull(1) ?: return@eachFile
+                        relativePath = RelativePath(true, abi, "libhev-socks5-tunnel.so")
+                    }
+                    includeEmptyDirs = false
+                }
+                tmp.delete()
+                println("fetchCores: hev AAR ${aar.first} extracted")
+            } else println("fetchCores: WARNING no hev AAR asset in latest release")
+        } catch (e: Exception) {
+            println("fetchCores: WARNING hev download failed: ${e.message}")
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(fetchCores) }
