@@ -5,44 +5,87 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
 
-/** Real persistent settings store (SharedPreferences). Every UI control writes here. */
+/**
+ * Persistent settings (SharedPreferences "kurd_vpn", same keys as v1).
+ *
+ * v2 lag fix: v1 bumped one global version flow on EVERY write, so the whole
+ * UI recomposed on every toggle — and twice a second while connected (usage
+ * stats). Now each key has its own flow and only readers of that key update.
+ */
 object Prefs {
     private lateinit var sp: SharedPreferences
-    private val _version = MutableStateFlow(0)
-    val version: StateFlow<Int> = _version.asStateFlow()
+    private val flows = ConcurrentHashMap<String, MutableStateFlow<Any?>>()
 
     fun init(ctx: Context) {
-        if (!::sp.isInitialized) sp = ctx.applicationContext.getSharedPreferences("kurd_vpn", Context.MODE_PRIVATE)
+        if (!::sp.isInitialized) {
+            sp = ctx.applicationContext.getSharedPreferences("kurd_vpn", Context.MODE_PRIVATE)
+        }
     }
-    fun bool(key: String, def: Boolean = false): Boolean = sp.getBoolean(key, def)
-    fun int(key: String, def: Int = 0): Int = sp.getInt(key, def)
-    fun long(key: String, def: Long = 0L): Long = sp.getLong(key, def)
-    fun str(key: String, def: String = ""): String = sp.getString(key, def) ?: def
-    fun setBool(key: String, v: Boolean) { sp.edit().putBoolean(key, v).apply(); bump() }
-    fun setInt(key: String, v: Int) { sp.edit().putInt(key, v).apply(); bump() }
-    fun setLong(key: String, v: Long) { sp.edit().putLong(key, v).apply(); bump() }
-    fun setStr(key: String, v: String) { sp.edit().putString(key, v).apply(); bump() }
-    fun strSet(key: String): Set<String> = sp.getStringSet(key, emptySet()) ?: emptySet()
-    fun setStrSet(key: String, v: Set<String>) { sp.edit().putStringSet(key, v).apply(); bump() }
+
+    /** Per-key observable value for Compose: collect only what you display. */
+    fun flow(key: String): StateFlow<Any?> =
+        flows.getOrPut(key) { MutableStateFlow(sp.all[key]) }.asStateFlow()
+
+    private fun publish(key: String, v: Any?) {
+        val f = flows[key] ?: return
+        if (f.value != v) f.value = v
+    }
+
+    fun bool(key: String, def: Boolean = false): Boolean =
+        try { sp.getBoolean(key, def) } catch (_: ClassCastException) { def }
+    fun int(key: String, def: Int = 0): Int =
+        try { sp.getInt(key, def) } catch (_: ClassCastException) {
+            sp.getString(key, null)?.toIntOrNull() ?: def
+        }
+    fun long(key: String, def: Long = 0L): Long =
+        try { sp.getLong(key, def) } catch (_: ClassCastException) { def }
+    fun str(key: String, def: String = ""): String =
+        try { sp.getString(key, def) ?: def } catch (_: ClassCastException) { def }
+    fun strSet(key: String): Set<String> =
+        try { sp.getStringSet(key, emptySet()) ?: emptySet() } catch (_: ClassCastException) { emptySet() }
+
+    fun setBool(key: String, v: Boolean) {
+        if (bool(key, !v) == v && sp.contains(key)) return
+        sp.edit().putBoolean(key, v).apply(); publish(key, v)
+    }
+    fun setInt(key: String, v: Int) {
+        sp.edit().putInt(key, v).apply(); publish(key, v)
+    }
+    fun setLong(key: String, v: Long) {
+        sp.edit().putLong(key, v).apply(); publish(key, v)
+    }
+    fun setStr(key: String, v: String) {
+        if (str(key, "\u0000") == v) return
+        sp.edit().putString(key, v).apply(); publish(key, v)
+    }
+    fun setStrSet(key: String, v: Set<String>) {
+        sp.edit().putStringSet(key, v).apply(); publish(key, v)
+    }
+
     fun all(): Map<String, Any?> = sp.all
     fun importAll(map: Map<String, Any?>) {
         val e = sp.edit(); e.clear()
         for ((k, v) in map) when (v) {
-            is Boolean -> e.putBoolean(k, v); is Int -> e.putInt(k, v)
-            is Long -> e.putLong(k, v); is String -> e.putString(k, v)
+            is Boolean -> e.putBoolean(k, v)
+            is Int -> e.putInt(k, v)
+            is Long -> e.putLong(k, v)
+            is Double -> e.putLong(k, v.toLong())
+            is String -> e.putString(k, v)
             is Set<*> -> e.putStringSet(k, v.filterIsInstance<String>().toSet())
+            is List<*> -> e.putStringSet(k, v.filterIsInstance<String>().toSet())
         }
-        e.apply(); bump()
+        e.apply()
+        flows.forEach { (k, f) -> f.value = sp.all[k] }
     }
-    private fun bump() { _version.value += 1 }
 
-    // Frequently used keys
+    // Frequently used keys (unchanged from v1)
     val language: String get() = str("language", "fa")
-    val darkMode: String get() = str("dark_mode", "dark") // dark | light | system
+    val darkMode: String get() = str("dark_mode", "dark")
     val accent: String get() = str("accent", "red")
     val method: String get() = str("method", "masque")
-    val country: String get() = str("country", "") // "" = auto
+    val country: String get() = str("country", "")
     val localPort: Int get() = int("local_port", 10808).coerceIn(1024, 65535)
     val dnsServer: String get() = str("dns_server", "1.1.1.1").ifBlank { "1.1.1.1" }
     val mtu: Int get() = int("mtu", 1400).coerceIn(576, 1500)
@@ -51,11 +94,11 @@ object Prefs {
     val scanMode: String get() = str("scan_mode", "balanced")
 }
 
-/** One connection method backed by the real aether core. */
+/** One aether-backed protocol combination (ids unchanged from v1). */
 data class Method(
     val id: String,
     val title: String,
-    val protocol: String,          // wg | masque | gool | mim
+    val protocol: String,
     val psiphon: Boolean = false,
     val tor: Boolean = false,
     val udpFriendly: Boolean = true,
@@ -76,8 +119,6 @@ object Catalog {
     )
     fun method(id: String): Method = methods.firstOrNull { it.id == id } ?: methods[0]
 
-    /** Exit countries requested by akma. Applied for real via aether
-     *  --exit-loc (WARP exit filter) and/or --psiphon-region where the core supports it. */
     val countries = listOf(
         "" to "auto", "AT" to "Austria", "AU" to "Australia", "BE" to "Belgium",
         "BR" to "Brazil", "CA" to "Canada", "CH" to "Switzerland", "DE" to "Germany",
@@ -95,7 +136,7 @@ object Catalog {
     )
 
     val accents = listOf(
-        "red" to 0xFFE53935, "white" to 0xFFF5F5F5, "black" to 0xFF212121,
+        "red" to 0xFFE53935, "white" to 0xFFF5F5F5, "black" to 0xFF9E9E9E,
         "blue" to 0xFF1E88E5, "yellow" to 0xFFFDD835, "green" to 0xFF43A047,
         "pink" to 0xFFEC407A, "gold" to 0xFFFFB300, "orange" to 0xFFFB8C00,
         "purple" to 0xFF8E24AA, "teal" to 0xFF00897B, "emerald" to 0xFF00C853,
@@ -114,9 +155,24 @@ object VpnState {
     val detail: StateFlow<String> = _detail.asStateFlow()
     private val _exitIp = MutableStateFlow("")
     val exitIp: StateFlow<String> = _exitIp.asStateFlow()
-    private val _speed = MutableStateFlow(0L to 0L) // down B/s, up B/s
+    private val _speed = MutableStateFlow(0L to 0L)
     val speed: StateFlow<Pair<Long, Long>> = _speed.asStateFlow()
-    fun set(s: ConnState, detail: String = "") { _state.value = s; if (detail.isNotEmpty()) _detail.value = detail }
+    private val _activeMethod = MutableStateFlow("")
+    val activeMethod: StateFlow<String> = _activeMethod.asStateFlow()
+
+    fun set(s: ConnState, detail: String = "") {
+        _state.value = s
+        _detail.value = detail
+        if (s == ConnState.IDLE || s == ConnState.ERROR) {
+            _exitIp.value = ""
+            _speed.value = 0L to 0L
+            if (s == ConnState.IDLE) _activeMethod.value = ""
+        }
+    }
+    fun setActiveMethod(id: String) { _activeMethod.value = id }
     fun setExitIp(ip: String) { _exitIp.value = ip }
-    fun setSpeed(down: Long, up: Long) { _speed.value = down to up }
+    fun setSpeed(down: Long, up: Long) {
+        val v = down to up
+        if (_speed.value != v) _speed.value = v
+    }
 }

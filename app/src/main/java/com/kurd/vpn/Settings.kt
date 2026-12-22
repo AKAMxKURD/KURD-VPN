@@ -5,11 +5,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,18 +18,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,398 +59,412 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 
-@Composable
-fun SectionTitle(text: String) {
-    Spacer(Modifier.height(10.dp))
-    Text(text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary)
-}
+/**
+ * Sectioned settings (Aimobix-style accordion): one big card per section
+ * with its current value; tapping opens that section's settings. Only one
+ * section open at a time, LazyColumn with keys, solid cards — light on A05s.
+ */
 
 @Composable
-fun SwitchRow(icon: String, title: String, key: String, def: Boolean = false, sub: String = "") {
+private fun SectionCard(
+    title: String, value: String, open: Boolean, onToggle: () -> Unit,
+    content: @Composable () -> Unit,
+) {
     GlassCard(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("$icon $title", fontSize = 15.sp)
-                if (sub.isNotBlank()) Text(sub, fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-            }
-            Switch(checked = Prefs.bool(key, def), onCheckedChange = { Prefs.setBool(key, it) })
-        }
-    }
-}
-
-@Composable
-fun TextRow(icon: String, title: String, key: String, def: String, numeric: Boolean = false) {
-    var value by remember(key) { mutableStateOf(Prefs.str(key, def)) }
-    GlassCard(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("$icon $title", fontSize = 15.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = value, onValueChange = { value = it },
-                    modifier = Modifier.weight(1f), singleLine = true)
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = {
-                    if (numeric) Prefs.setInt(key, value.toIntOrNull() ?: def.toIntOrNull() ?: 0)
-                    else Prefs.setStr(key, value.trim())
-                }) { Text("✓") }
-            }
-        }
-    }
-}
-
-@Composable
-fun ChoiceRow(icon: String, title: String, key: String, def: String, options: List<Pair<String, String>>) {
-    GlassCard(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("$icon $title", fontSize = 15.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                options.forEach { (id, label) ->
-                    val sel = Prefs.str(key, def) == id
-                    Box(Modifier.clip(RoundedCornerShape(10.dp))
-                        .background(if (sel) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                        .clickable { Prefs.setStr(key, id) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)) {
-                        Text(label, fontSize = 12.sp,
-                            color = if (sel) Color.White else MaterialTheme.colorScheme.onBackground)
-                    }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { onToggle() },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, Modifier.weight(1f), fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold)
+                if (value.isNotBlank()) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) { Text(value, fontSize = 12.5.sp) }
+                    Spacer(Modifier.size(8.dp))
                 }
+                Text(if (open) "▲" else "▼", fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.primary)
             }
+            if (open) content()
         }
     }
 }
 
 @Composable
-fun NavRow(icon: String, title: String, sub: String = "", onClick: () -> Unit) {
-    GlassCard(Modifier.fillMaxWidth().clickable { onClick() }) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+private fun SwitchLine(title: String, key: String, def: Boolean = false, sub: String = "") {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp)
+            if (sub.isNotBlank()) Text(sub, fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+        }
+        Switch(prefBool(key, def), { Prefs.setBool(key, it) })
+    }
+}
+
+@Composable
+private fun TextLine(title: String, key: String, def: String, numeric: Boolean = false) {
+    var value by remember(key) { mutableStateOf(Prefs.str(key, def)) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, fontSize = 14.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("$icon $title", fontSize = 15.sp)
-                if (sub.isNotBlank()) Text(sub, fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-            }
-            Text("›", fontSize = 22.sp, color = MaterialTheme.colorScheme.primary)
+            OutlinedTextField(value, { value = it }, Modifier.weight(1f),
+                singleLine = true)
+            Button(onClick = {
+                if (numeric) Prefs.setInt(key, value.toIntOrNull() ?: def.toIntOrNull() ?: 0)
+                else Prefs.setStr(key, value.trim())
+            }) { Text("ذخیره") }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var updateMsg by remember { mutableStateOf("") }
+    var open by remember { mutableStateOf("") }
+    var updateStatus by remember { mutableStateOf("") }
     var downloading by remember { mutableStateOf(-1) }
-    var showImport by remember { mutableStateOf(false) }
-    var importText by remember { mutableStateOf("") }
+
+    val darkMode = prefStr("dark_mode", "dark")
+    val accentId = prefStr("accent", "red")
+    val language = prefStr("language", "fa")
+    val splitOn = prefBool("split_enabled", false)
+    val adblock = prefBool("adblock", false)
+    val dnsMode = prefStr("dns_mode", "auto")
+
+    fun toggle(id: String) { open = if (open == id) "" else id }
 
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Spacer(Modifier.height(18.dp))
-            Text("⚙️ ${L("settings")}", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        item(key = "head") {
+            ScreenHeader(L("settings"))
+            Text("KURD VPN ${BuildConfig.VERSION_NAME}",
+                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
         }
-
-        item { SectionTitle("🌐 ${L("language")} · ${L("theme")}") }
-        item {
-            ChoiceRow("🗣️", L("language"), "language", "fa",
-                listOf("fa" to "فارسی", "en" to "English", "ckb" to "کوردی"))
+        item(key = "theme") {
+            SectionCard("تم و ظاهر برنامه",
+                when (darkMode) { "light" -> "سفید"; "system" -> "سیستم"; else -> "مشکی" },
+                open == "theme", { toggle("theme") }) {
+                ChoiceChips(
+                    listOf("dark" to L("dark"), "light" to L("light"),
+                        "system" to L("system")),
+                    darkMode,
+                ) { Prefs.setStr("dark_mode", it) }
+                Text("رنگ برنامه", fontSize = 14.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Catalog.accents.forEach { (id, color) ->
+                        Box(
+                            Modifier.size(38.dp).clip(CircleShape)
+                                .background(Color(color))
+                                .clickable { Prefs.setStr("accent", id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (accentId == id) Text("✓", color = Color.White,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                SwitchLine("ترافیک لحظه‌ای در هدر", "header_traffic", true)
+                SwitchLine("نمایش سرعت در اعلان", "speed_notification", false)
+            }
         }
-        item {
-            ChoiceRow("🌓", L("theme"), "dark_mode", "dark",
-                listOf("dark" to L("dark"), "light" to L("light"), "system" to L("system")))
-        }
-        item {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("🎨 رنگ", fontSize = 15.sp)
-                    Catalog.accents.chunked(8).forEach { rowColors ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            rowColors.forEach { (id, argb) ->
-                                Box(Modifier.size(34.dp).clip(CircleShape)
-                                    .background(Color(argb))
-                                    .border(if (Prefs.accent == id) 3.dp else 1.dp,
-                                        if (Prefs.accent == id) MaterialTheme.colorScheme.onBackground
-                                        else Color.Gray.copy(alpha = 0.4f), CircleShape)
-                                    .clickable { Prefs.setStr("accent", id) })
+        item(key = "general") {
+            SectionCard("تنظیمات عمومی",
+                when (language) { "en" -> "English"; "ckb" -> "کوردی"; else -> "فارسی" },
+                open == "general", { toggle("general") }) {
+                Text(L("language"), fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("fa" to "فارسی", "en" to "English", "ckb" to "کوردی سۆرانی"),
+                    language,
+                ) { Prefs.setStr("language", it) }
+                SwitchLine("بررسی خودکار به‌روزرسانی", "auto_update_check", true,
+                    "نسخهٔ جدید که بیاید اعلان می‌آید")
+                if (updateStatus.isNotBlank()) Text(updateStatus, fontSize = 13.5.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        updateStatus = "در حال بررسی…"
+                        scope.launch {
+                            val r = Updater.check()
+                            updateStatus = when {
+                                r.isFailure -> "نشد: ${r.exceptionOrNull()?.message}"
+                                r.getOrNull() != null ->
+                                    "نسخهٔ جدید: ${r.getOrNull()!!.versionName}"
+                                else -> L("up_to_date")
                             }
                         }
-                    }
-                }
-            }
-        }
-        item { SwitchRow("📊", "نمایش ترافیک لحظه‌ای در هدر", "header_traffic", true) }
-        item { SwitchRow("🔔", "نمایش سرعت در اعلان", "speed_notification", false) }
-        item { SwitchRow("🌈", "رنگ پویا (اندروید ۱۲+)", "dynamic_color", false) }
-        item { SwitchRow("▦", "نمایش دو ستون کانفیگ‌ها", "two_column", false) }
-        item { SwitchRow("🗂️", "نمایش زبانهٔ «همه»", "all_tab", false) }
-
-        item { SectionTitle("🛡️ اتصال و شبکه") }
-        item { SwitchRow("🔌", L("proxy_mode"), "proxy_only", false, "فقط پروکسی محلی SOCKS5، بدون تونل دستگاه") }
-        item { SwitchRow("🏠", "اشتراک پروکسی در شبکهٔ محلی (LAN)", "lan_share", false, "دستگاه‌های دیگر با آی‌پی گوشی وصل شوند") }
-        item { TextRow("🚪", "پورت محلی", "local_port", "10808", numeric = true) }
-        item { SwitchRow("🎲", "پورت متغیر پروکسی محلی", "random_port", false) }
-        item { TextRow("👤", "نام کاربری پروکسی محلی (اختیاری)", "proxy_user", "") }
-        item { TextRow("🔑", "رمز پروکسی محلی (اختیاری)", "proxy_pass", "") }
-        item { SwitchRow("📦", "SOCKS5 UDP", "socks_udp", true) }
-        item { ChoiceRow("🧭", L("scan"), "scan_mode", "balanced",
-            listOf("balanced" to L("balanced"), "turbo" to L("turbo"))) }
-        item { ChoiceRow("🌐", "حمل‌ونقل سایفون", "psiphon_transport", "auto",
-            listOf("auto" to L("auto"), "cdn" to "CDN", "direct" to "Direct")) }
-        item { SwitchRow("☁️", "بهینه‌سازی اتصال کلادفلر", "cf_optimize", true, "تست واقعی و انتخاب روش مناسب هر شبکه") }
-        item { SwitchRow("🤖", "رفع مشکل جمنای و برنامه‌های گوگل", "gemini_fix", true, "خروجی غیرایرانی برای گوگل") }
-        item { SwitchRow("🇺🇸", "خروجی آمریکا برای جمنای", "gemini_us", false) }
-        item { SwitchRow("🇮🇷", "مسیریابی هوشمند ایران", "iran_smart", false, "سایت‌های ایرانی مستقیم") }
-        item { SwitchRow("🔄", "رفرش خودکار آی‌پی بعد از اتصال/قطع", "auto_ip_refresh", true) }
-        item { SwitchRow("⚡", "اتصال سریع خودکار (بهترین روش)", "smart_connect", true) }
-        item { SwitchRow("🔁", "اتصال مجدد سریع", "quick_reconnect", true) }
-        item { SwitchRow("🚀", "اتصال پس از راه‌اندازی دستگاه", "boot_connect", false) }
-
-        item { SectionTitle("🧩 تقسیم تونل و تبلیغات") }
-        item { SwitchRow("✂️", L("split"), "split_enabled", false, "برنامه‌های انتخاب‌شده از VPN رد نشوند") }
-        item { NavRow("📱", "انتخاب برنامه‌ها", "همهٔ روش‌ها") { openSub("split") } }
-        item { SwitchRow("🚫", "فیلتر تبلیغات و اسپم", "adblock", false, "به‌روزرسانی خودکار هر ۱۵ دقیقه") }
-        item {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("🛑 دامنهٔ مسدودشده: ${Prefs.int("adblock_count", 0)}", fontSize = 14.sp)
-                    Button(onClick = { toast(ctx, "در نسخهٔ بعدی با هستهٔ مسیریابی فعال می‌شود") }) {
-                        Text("به‌روزرسانی")
-                    }
-                }
-            }
-        }
-
-        item { SectionTitle("📡 DNS و MTU") }
-        item { TextRow("🧭", "سرور DNS", "dns_server", "1.1.1.1") }
-        item { TextRow("📏", "MTU", "mtu", "1400", numeric = true) }
-        item { ChoiceRow("🔐", "حالت DNS", "dns_mode", "auto",
-            listOf("auto" to "AUTO", "dot" to "DoT", "doh" to "DoH", "v4" to "IPv4", "v6" to "IPv6")) }
-        item { SwitchRow("6️⃣", "فعال کردن IPv6", "ipv6", true) }
-        item { SwitchRow("↗️", "ترجیح دادن IPv6", "ipv6_prefer", false) }
-        item { SwitchRow("🏠", "DNS محلی", "local_dns", true) }
-        item { SwitchRow("🎭", "DNS مجازی (FakeDNS)", "fake_dns", false) }
-        item { TextRow("🌍", "DNS راه دور (DoH)", "remote_dns", "https://8.8.8.8/dns-query") }
-        item { TextRow("📍", "DNS مستقیم", "direct_dns", "localhost") }
-        item { SwitchRow("⚡", "DNS Parallel Query", "dns_parallel", false) }
-        item { SwitchRow("🕰️", "DNS Serve Stale", "dns_stale", false) }
-        item { SwitchRow("🗺️", "Validate Region", "dns_validate", false) }
-        item {
-            var dnsMsg by remember { mutableStateOf("") }
-            GlassCard(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {
-                        scope.launch {
-                            dnsMsg = "…"
-                            val ms = NetTools.dnsTest(Prefs.dnsServer)
-                            dnsMsg = if (ms >= 0) "$ms ms ✅" else "پاسخ نداد ❌"
-                        }
-                    }) { Text("تست DNS") }
-                    Spacer(Modifier.width(12.dp)); Text(dnsMsg)
-                }
-            }
-        }
-
-        item { SectionTitle("🔧 پیشرفتهٔ هسته") }
-        item { NavRow("🛠️", L("aether_manual"), "پروتکل، اسکن، کلید WARP، ClientHello/ECH") { openSub("aether") } }
-        item { SwitchRow("👃", "تشخیص دامنهٔ مقصد (Sniffing)", "sniffing", true) }
-        item { SwitchRow("🧭", "routeOnly", "route_only", false) }
-        item { SwitchRow("🌐", "پروکسی HTTP روی VPN", "http_proxy_vpn", false) }
-        item { SwitchRow("🏠", "عبور از شبکهٔ محلی", "bypass_lan", true) }
-        item { TextRow("📍", "آدرس واسط VPN", "tun_addr", "172.19.0.1") }
-        item { SwitchRow("🧱", "استفاده از Hev TUN", "hev_tun", true) }
-        item { ChoiceRow("📜", "سطح گزارش‌ها", "log_level", "warning",
-            listOf("debug" to "debug", "info" to "info", "warning" to "warning", "error" to "error")) }
-        item { TextRow("⏱️", "Port Hopping (ثانیه)", "port_hopping", "30", numeric = true) }
-        item { SwitchRow("🔀", "Mux", "mux", false, "سریع‌تر، ممکن است ناپایدار شود") }
-        item { TextRow("🔢", "اتصالات TCP در Mux", "mux_tcp", "8", numeric = true) }
-        item { TextRow("🔢", "اتصالات XUDP در Mux", "mux_xudp", "8", numeric = true) }
-        item { TextRow("👁️", "فاصلهٔ leastPing", "obs_ping", "3m") }
-        item { TextRow("👁️", "فاصلهٔ leastLoad", "obs_load", "5m") }
-        item { TextRow("🔗", "URL آزمایش تأخیر", "ping_url", "https://www.gstatic.com/generate_204") }
-        item { TextRow("🔗", "URL اطلاعات اتصال", "ip_url", "https://api.ip.sb/geoip") }
-        item { SwitchRow("🗑️", "حذف خودکار کانفیگ نامعتبر بعد از پینگ", "prune_invalid", false) }
-        item { SwitchRow("↕️", "مرتب‌سازی خودکار بعد از پینگ", "sort_ping", false) }
-        item { SwitchRow("🛑", "تأیید حذف کانفیگ", "confirm_delete", true) }
-        item { SwitchRow("📴", "رفتار هنگام خاموش شدن صفحه: اتصال بماند", "keep_screen_off", true) }
-        item { SwitchRow("👑", "حالت Root", "root_mode", false, "فقط گوشی روت‌شده") }
-        item { NavRow("📜", L("log"), "فیلتر، کپی، خروجی txt") { openSub("log") } }
-
-        item { SectionTitle("☁️ حساب کلادفلر") }
-        item { TextRow("📧", "ایمیل کلادفلر", "cf_email", "") }
-        item { TextRow("🔑", "توکن API کلادفلر", "cf_token", "") }
-        item { NavRow("🧰", "منابع حساب (Worker / KV / D1)", "ساخت سرور شخصی") {
-            toast(ctx, "با توکن API در نسخهٔ بعدی فعال می‌شود")
-        } }
-        item { SwitchRow("🪪", "هویت وارپ از راه ورکر", "warp_via_worker", false) }
-
-        item { SectionTitle("💾 مصرف و پشتیبان") }
-        item {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column {
-                    Text("📊 ${L("usage")}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("↓ ${fmtBytes(Prefs.long("usage_total_down"))}   ↑ ${fmtBytes(Prefs.long("usage_total_up"))}",
-                        fontSize = 14.sp)
-                }
-            }
-        }
-        item { SwitchRow("📈", "ثبت و مانیتورینگ مصرف", "usage_monitor", true) }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = {
-                    val json = JSONObject()
-                    Prefs.all().forEach { (k, v) -> if (v != null && v !is Set<*>) json.put(k, v) }
-                    val cm = ctx.getSystemService(ClipboardManager::class.java)
-                    cm.setPrimaryClip(ClipData.newPlainText("kurd-vpn-backup", json.toString()))
-                    toast(ctx, "پشتیبان در کلیپ‌بورد کپی شد ✅")
-                }, Modifier.weight(1f)) { Text("💾 ${L("backup")}") }
-                Button(onClick = { showImport = true }, Modifier.weight(1f)) { Text("♻️ ${L("restore")}") }
-            }
-        }
-        item { NavRow("🧹", "بازنشانی چیدمان صفحهٔ اصلی") {
-            Prefs.setBool("welcomed", false); toast(ctx, "انجام شد")
-        } }
-
-        item { SectionTitle("⬆️ ${L("update")}") }
-        item { SwitchRow("🔔", "بررسی خودکار نسخهٔ جدید", "auto_update_check", true, "اعلان می‌آید؛ با لمس دانلود می‌شود") }
-        item { TextRow("🔗", "نشانی بررسی به‌روزرسانی", "update_url",
-            "https://api.github.com/repos/AKAMxKURD/KURD-VPN/releases/latest") }
-        item {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${L("version")}: ${BuildConfig.VERSION_NAME}", fontSize = 14.sp)
-                    val available = Prefs.str("update_available", "")
-                    if (available.isNotBlank()) Text("نسخهٔ جدید: $available 🎉", color = accent,
-                        fontWeight = FontWeight.Bold)
-                    if (updateMsg.isNotBlank()) Text(updateMsg, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    }) { Text(L("check_update")) }
+                    val apkUrl = Prefs.str("update_apk_url", "")
+                    if (apkUrl.isNotBlank()) {
                         Button(onClick = {
                             scope.launch {
-                                updateMsg = "…"
-                                val r = Updater.check()
-                                updateMsg = when {
-                                    r.isFailure -> "خطا: ${r.exceptionOrNull()?.message}"
-                                    r.getOrNull() != null -> "نسخهٔ جدید ${r.getOrNull()!!.versionName} هست 🎉"
-                                    else -> L("up_to_date")
+                                downloading = 0
+                                val r = Updater.downloadAndInstall(ctx, apkUrl) {
+                                    downloading = it
                                 }
+                                downloading = -1
+                                if (r.isFailure) toast(ctx,
+                                    "دانلود نشد: ${r.exceptionOrNull()?.message}")
                             }
-                        }) { Text(L("check_update")) }
-                        if (available.isNotBlank()) {
-                            Button(onClick = {
-                                scope.launch {
-                                    downloading = 0
-                                    val r = Updater.downloadAndInstall(ctx, Prefs.str("update_apk_url", "")) {
-                                        downloading = it
-                                    }
-                                    downloading = -1
-                                    if (r.isFailure) toast(ctx, "دانلود ناموفق: ${r.exceptionOrNull()?.message}")
-                                }
-                            }) {
-                                Text(if (downloading >= 0) "$downloading٪" else L("download_install"))
-                            }
+                        }) {
+                            Text(if (downloading >= 0) "٪$downloading"
+                            else L("download_install"))
                         }
+                    }
+                }
+                SwitchLine("رفرش خودکار آی‌پی بعد از اتصال", "auto_ip_refresh", true)
+                SwitchLine("اتصال بعد از روشن‌شدن گوشی", "boot_connect", false,
+                    "فقط در حالت پروکسی ممکن است")
+            }
+        }
+        item(key = "conn") {
+            SectionCard("اتصال", if (prefBool("proxy_only", false)) "پروکسی" else "تونل کامل",
+                open == "conn", { toggle("conn") }) {
+                SwitchLine(L("proxy_mode"), "proxy_only", false,
+                    "فقط پروکسی محلی، بدون VPN دستگاه")
+                SwitchLine("اشتراک با شبکهٔ محلی (LAN)", "lan_share", false,
+                    "هشدار: هر کس در شبکهٔ تو به پروکسی دسترسی دارد")
+                TextLine("پورت محلی", "local_port", "10808", numeric = true)
+                Text(L("scan"), fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("balanced" to L("balanced"), "turbo" to L("turbo")),
+                    prefStr("scan_mode", "balanced"),
+                ) { Prefs.setStr("scan_mode", it) }
+                SwitchLine("رفع مشکل جمنای و گوگل", "gemini_fix", true,
+                    "خروجی ایران برای گوگل گرفته نمی‌شود")
+                SwitchLine("اتصال هوشمند", "smart_connect", true)
+                SwitchLine("اتصال مجدد سریع هسته", "quick_reconnect", true)
+            }
+        }
+        item(key = "split") {
+            SectionCard("تقسیم تونل (اپ‌ها)",
+                if (splitOn) "${Prefs.strSet("split_bypass").size} مستثنی‌شده" else "خاموش",
+                open == "split", { toggle("split") }) {
+                SwitchLine("تقسیم تونل", "split_enabled", false,
+                    "برنامه‌های انتخاب‌شده مستقیم وصل می‌شوند")
+                OutlinedButton(onClick = { openSub("split") }) {
+                    Text("انتخاب برنامه‌ها")
+                }
+            }
+        }
+        item(key = "adblock") {
+            SectionCard("فیلتر تبلیغات و اسپم", if (adblock) "روشن" else "خاموش",
+                open == "adblock", { toggle("adblock") }) {
+                SwitchLine("فیلتر تبلیغات", "adblock", false,
+                    "در DNS ضدتبلیغات (AdGuard) اعمال می‌شود")
+                Text("برای اثر کامل، در لیست DNS گزینهٔ AdGuard را انتخاب کن.",
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                OutlinedButton(onClick = { openSub("dns") }) { Text("لیست DNS") }
+            }
+        }
+        item(key = "dns") {
+            SectionCard("تنظیمات DNS و MTU", dnsMode.uppercase(),
+                open == "dns", { toggle("dns") }) {
+                TextLine("سرور DNS", "dns_server", "1.1.1.1")
+                TextLine("MTU", "mtu", "1400", numeric = true)
+                SwitchLine("IPv6", "ipv6", false,
+                    "اگر شبکه‌ات IPv6 ندارد خاموش بماند")
+                var dnsResult by remember { mutableStateOf("") }
+                if (dnsResult.isNotBlank()) Text(dnsResult, fontSize = 13.5.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            dnsResult = "در حال تست…"
+                            val p = NetTools.dnsTest(Prefs.dnsServer)
+                            dnsResult = if (p >= 0) "DNS جواب داد: $p ms"
+                            else "DNS جواب نداد"
+                        }
+                    }) { Text("تست DNS") }
+                    OutlinedButton(onClick = { openSub("dns") }) {
+                        Text("لیست DNS با پینگ")
                     }
                 }
             }
         }
-        item { SwitchRow("🐞", "ارسال خودکار گزارش خطا", "auto_crash", false, "بدون کانفیگ و ترافیک") }
-        item { NavRow("📩", "گزارش مشکل اتصال", "بدون آدرس و رمز") { openSub("log") } }
-        item {
-            Spacer(Modifier.height(8.dp))
-            Text("KURD VPN ${BuildConfig.VERSION_NAME}", fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f))
-            Text("هەر بژی کورد", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent)
-            Spacer(Modifier.height(20.dp))
+        item(key = "core") {
+            SectionCard("پیشرفتهٔ هسته", "", open == "core", { toggle("core") }) {
+                SwitchLine("Sniffing (تشخیص دامنه)", "sniffing", true)
+                SwitchLine("UDP روی SOCKS5", "socks_udp", true)
+                SwitchLine("تکه‌تکه‌کردن ClientHello", "fragment_hello", false)
+                SwitchLine("ماسک روی HTTP/2", "masque_h2", false)
+                Text("سطح گزارش هسته", fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("warning" to "warning", "info" to "info",
+                        "error" to "error"),
+                    prefStr("log_level", "warning"),
+                ) { Prefs.setStr("log_level", it) }
+                OutlinedButton(onClick = { openSub("aether") }) {
+                    Text(L("aether_manual"))
+                }
+            }
         }
-    }
-
-    if (showImport) {
-        AlertDialog(
-            onDismissRequest = { showImport = false },
-            title = { Text(L("restore")) },
-            text = {
-                OutlinedTextField(value = importText, onValueChange = { importText = it },
-                    label = { Text("متن پشتیبان را بچسبان") }, modifier = Modifier.fillMaxWidth())
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    try {
-                        val json = JSONObject(importText)
-                        val map = mutableMapOf<String, Any?>()
-                        json.keys().forEach { k -> map[k] = json.get(k) }
-                        Prefs.importAll(map)
-                        toast(ctx, "بازگردانی شد ✅")
-                    } catch (e: Exception) { toast(ctx, "متن پشتیبان درست نیست") }
-                    showImport = false
-                }) { Text("✓") }
-            },
-            dismissButton = { TextButton(onClick = { showImport = false }) { Text("✕") } },
-        )
+        item(key = "cf") {
+            SectionCard("حساب کلادفلر", "", open == "cf", { toggle("cf") }) {
+                Text("برای ساخت سرور شخصی روی حساب خودت. فقط روی گوشی می‌ماند و " +
+                    "جایی فرستاده نمی‌شود.", fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                TextLine("ایمیل کلادفلر", "cf_email", "")
+                TextLine("توکن API", "cf_token", "")
+            }
+        }
+        item(key = "usage") {
+            SectionCard("مصرف و پشتیبان", "", open == "usage", { toggle("usage") }) {
+                val down = Prefs.long("usage_total_down")
+                val up = Prefs.long("usage_total_up")
+                Text("${L("usage")}: ↓ ${fmtBytes(down)} · ↑ ${fmtBytes(up)}",
+                    fontSize = 15.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            val json = JSONObject()
+                            for ((k, v) in Prefs.all()) {
+                                if (k in listOf("cf_token", "proxy_pass")) continue
+                                when (v) {
+                                    is Set<*> -> json.put(k,
+                                        org.json.JSONArray(v.toList()))
+                                    else -> json.put(k, v)
+                                }
+                            }
+                            withContext(Dispatchers.Main) {
+                                val cm = ctx.getSystemService(
+                                    ClipboardManager::class.java)
+                                cm.setPrimaryClip(ClipData.newPlainText(
+                                    "kurd-backup", json.toString()))
+                                toast(ctx, "پشتیبان در کلیپ‌بورد کپی شد ✅")
+                            }
+                        }
+                    }) { Text(L("backup")) }
+                    OutlinedButton(onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                val cm = ctx.getSystemService(
+                                    ClipboardManager::class.java)
+                                val text = cm.primaryClip?.getItemAt(0)
+                                    ?.text?.toString() ?: ""
+                                val json = JSONObject(text)
+                                val map = mutableMapOf<String, Any?>()
+                                json.keys().forEach { k -> map[k] = json.get(k) }
+                                Prefs.importAll(map)
+                                withContext(Dispatchers.Main) {
+                                    toast(ctx, "بازگردانی شد ✅")
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    toast(ctx, "پشتیبان خوانده نشد")
+                                }
+                            }
+                        }
+                    }) { Text(L("restore")) }
+                }
+                OutlinedButton(onClick = { Prefs.setBool("welcomed", false) }) {
+                    Text("بازنشانی چیدمان صفحهٔ اصلی")
+                }
+            }
+        }
+        item(key = "log") {
+            SectionCard("گزارش زنده (Log)", "${LogStore.count()}",
+                open == "log", { toggle("log") }) {
+                OutlinedButton(onClick = { openSub("log") }) {
+                    Text("باز کردن گزارش")
+                }
+            }
+        }
+        item(key = "about") {
+            SectionCard("درباره", BuildConfig.VERSION_NAME,
+                open == "about", { toggle("about") }) {
+                Text("${L("version")}: ${BuildConfig.VERSION_NAME} " +
+                    "(${BuildConfig.VERSION_CODE})", fontSize = 14.sp)
+                Text("هەر بژی کورد", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    color = accent)
+            }
+            Spacer(Modifier.height(28.dp))
+        }
     }
 }
 
 @Composable
 fun LogScreen(back: () -> Unit) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { LogStore.flush() }
     val lines by LogStore.flow.collectAsState()
     var filter by remember { mutableStateOf("ALL") }
-    val shown = lines.filter {
-        filter == "ALL" || it.tag == filter || (filter == "ERROR" && it.level == "error")
-    }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("‹", fontSize = 30.sp, modifier = Modifier.clickable { back() }.padding(end = 10.dp))
-            Text("📜 ${L("log")}", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    val shown = remember(lines, filter) {
+        lines.filter {
+            filter == "ALL" || it.tag == filter ||
+                (filter == "ERROR" && it.level == "error")
         }
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        ScreenHeader(L("log"), back)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("ALL" to "همه", "ERROR" to "خطاها", "APP" to "APP", "VPN" to "VPN", "NET" to "NET")
-                .forEach { (id, label) ->
-                    val sel = filter == id
-                    Box(Modifier.clip(RoundedCornerShape(10.dp))
-                        .background(if (sel) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                        .clickable { filter = id }.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                        Text(label, fontSize = 12.sp,
-                            color = if (sel) Color.White else MaterialTheme.colorScheme.onBackground)
-                    }
+            listOf("ALL" to "همه", "ERROR" to "خطاها", "APP" to "APP",
+                "VPN" to "VPN", "NET" to "NET").forEach { (id, label) ->
+                val sel = filter == id
+                Box(Modifier.clip(RoundedCornerShape(10.dp))
+                    .background(if (sel) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                    .clickable { filter = id }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text(label, fontSize = 12.sp,
+                        color = if (sel) Color.White
+                        else MaterialTheme.colorScheme.onBackground)
                 }
+            }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
-                val cm = ctx.getSystemService(ClipboardManager::class.java)
-                cm.setPrimaryClip(ClipData.newPlainText("kurd-log", LogStore.dump(filter)))
-                toast(ctx, "کپی شد ✅")
+                scope.launch(Dispatchers.IO) {
+                    val text = LogStore.dump(filter)
+                    withContext(Dispatchers.Main) {
+                        val cm = ctx.getSystemService(ClipboardManager::class.java)
+                        cm.setPrimaryClip(ClipData.newPlainText("kurd-log", text))
+                        toast(ctx, "کپی شد ✅")
+                    }
+                }
             }) { Text(L("copy")) }
             Button(onClick = { LogStore.clear() }) { Text(L("clear")) }
             Button(onClick = {
-                try {
-                    val file = File(ctx.cacheDir, "kurd-vpn-log.txt")
-                    file.writeText(LogStore.dump(filter))
-                    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"; putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        val file = File(ctx.cacheDir, "kurd-vpn-log.txt")
+                        file.writeText(LogStore.dump(filter))
+                        val uri = FileProvider.getUriForFile(
+                            ctx, ctx.packageName + ".files", file)
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        withContext(Dispatchers.Main) {
+                            ctx.startActivity(Intent.createChooser(intent, L("export")))
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) { toast(ctx, "خطا: ${e.message}") }
                     }
-                    ctx.startActivity(Intent.createChooser(intent, L("export")))
-                } catch (e: Exception) { toast(ctx, "خطا: ${e.message}") }
+                }
             }) { Text(L("export")) }
         }
         Spacer(Modifier.height(10.dp))
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(shown) { line ->
+            items(shown, key = { it.id }) { line ->
                 Text("${line.time} [${line.tag}] ${line.text}", fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     color = if (line.level == "error") Color(0xFFE53935)
-                            else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f))
+                    else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f))
             }
-            item { Spacer(Modifier.height(16.dp)) }
+            item(key = "foot") { Spacer(Modifier.height(16.dp)) }
         }
     }
 }
@@ -463,41 +476,46 @@ fun SplitScreen(back: () -> Unit) {
     val ctx = LocalContext.current
     var query by remember { mutableStateOf("") }
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    val bypassFlow by Prefs.flow("split_bypass").collectAsState()
+    @Suppress("UNCHECKED_CAST")
+    val bypass = (bypassFlow as? Set<String>) ?: Prefs.strSet("split_bypass")
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
-            val irHints = listOf(".ir", "ir.", "bank", "mellat", "melli", "saderat", "tejarat",
-                "parsian", "pasargad", "snapp", "digikala", "aparat", "rubika", "eitaa",
-                "bale", "soroush", "divar", "shaparak", "sepah", "refah", "maskan")
+            val irHints = listOf(".ir", "ir.", "bank", "mellat", "melli", "saderat",
+                "tejarat", "parsian", "pasargad", "snapp", "digikala", "aparat",
+                "rubika", "eitaa", "bale", "soroush", "divar", "shaparak", "sepah",
+                "refah", "maskan")
             pm.getInstalledApplications(0)
                 .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
                 .map {
-                    val label = pm.getApplicationLabel(it).toString()
-                    AppEntry(label, it.packageName,
-                        irHints.any { h -> it.packageName.contains(h, true) })
+                    AppEntry(
+                        pm.getApplicationLabel(it).toString(), it.packageName,
+                        irHints.any { h -> it.packageName.contains(h, true) },
+                    )
                 }
                 .sortedBy { it.label.lowercase() }
         }
     }
-    val bypass = Prefs.strSet("split_bypass")
-    val shown = apps.filter {
-        query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true)
-    }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("‹", fontSize = 30.sp, modifier = Modifier.clickable { back() }.padding(end = 10.dp))
-            Text("✂️ ${L("split")}", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    val shown = remember(apps, query) {
+        apps.filter {
+            query.isBlank() || it.label.contains(query, true) ||
+                it.pkg.contains(query, true)
         }
-        Text("برنامه‌های تیک‌خورده از VPN رد نمی‌شوند (مستقیم وصل می‌شوند).", fontSize = 13.sp,
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        ScreenHeader(L("split"), back)
+        Text("برنامه‌های تیک‌خورده از VPN رد نمی‌شوند (مستقیم وصل می‌شوند).",
+            fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = query, onValueChange = { query = it },
-            label = { Text(L("search")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+            label = { Text(L("search")) }, singleLine = true)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
-                Prefs.setStrSet("split_bypass", bypass + apps.filter { it.iranian }.map { it.pkg })
+                Prefs.setStrSet("split_bypass",
+                    bypass + apps.filter { it.iranian }.map { it.pkg })
                 Prefs.setBool("split_enabled", true)
             }) { Text(L("select_iranian"), fontSize = 13.sp) }
             Button(onClick = { Prefs.setStrSet("split_bypass", emptySet()) }) {
@@ -506,23 +524,24 @@ fun SplitScreen(back: () -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(shown) { app ->
+            items(shown, key = { it.pkg }) { app ->
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text((if (app.iranian) "🇮🇷 " else "") + app.label, fontSize = 15.sp)
+                            Text((if (app.iranian) "🇮🇷 " else "") + app.label,
+                                fontSize = 15.sp)
                             Text(app.pkg, fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f))
+                                color = MaterialTheme.colorScheme.onBackground
+                                    .copy(alpha = 0.55f))
                         }
-                        Switch(checked = app.pkg in bypass, onCheckedChange = { on ->
+                        Switch(app.pkg in bypass, { on ->
                             Prefs.setStrSet("split_bypass",
                                 if (on) bypass + app.pkg else bypass - app.pkg)
                         })
                     }
                 }
             }
-            item { Spacer(Modifier.height(16.dp)) }
+            item(key = "foot") { Spacer(Modifier.height(16.dp)) }
         }
     }
 }
@@ -532,53 +551,59 @@ fun AetherManualScreen(back: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf("") }
-    val method = Catalog.method(Prefs.method)
-    val command = remember(Prefs.version.collectAsState().value) {
+    val methodId = prefStr("method", "masque")
+    val method = Catalog.method(
+        if (Catalog.methods.any { it.id == methodId }) methodId else "masque")
+    val scan = prefStr("scan_mode", "balanced")
+    val peer = prefStr("aether_peer", "")
+    val command = remember(methodId, scan, peer) {
         try {
             Aether.buildArgs(ctx, method, Prefs.country, Prefs.localPort)
                 .joinToString(" ").replace(Aether.binary(ctx).absolutePath, "aether")
         } catch (_: Exception) { "" }
     }
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Spacer(Modifier.height(18.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("‹", fontSize = 30.sp, modifier = Modifier.clickable { back() }.padding(end = 10.dp))
-                Text("🛠️ Aether", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        item(key = "head") {
+            ScreenHeader(L("aether_manual"), back)
+            Text(
+                if (Aether.isInstalled(ctx)) "هستهٔ aether داخل برنامه هست ✅"
+                else "هستهٔ aether داخل برنامه نیست ❌",
+                fontSize = 13.5.sp,
+            )
+        }
+        item(key = "proto") {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("پروتکل", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    ChoiceChips(
+                        listOf("masque" to "MASQUE", "wg" to "WireGuard",
+                            "gool" to "gool", "mim" to "MIM"),
+                        methodId,
+                    ) { Prefs.setStr("method", it) }
+                    Text(L("scan"), fontSize = 14.sp)
+                    ChoiceChips(
+                        listOf("balanced" to L("balanced"), "turbo" to L("turbo")),
+                        scan,
+                    ) { Prefs.setStr("scan_mode", it) }
+                    Text("نسخهٔ IP", fontSize = 14.sp)
+                    ChoiceChips(
+                        listOf("v4" to "IPv4", "v6" to "IPv6"),
+                        prefStr("ip_version", "v4"),
+                    ) { Prefs.setStr("ip_version", it) }
+                    SwitchLine("تکه‌تکه‌کردن ClientHello", "fragment_hello", false)
+                    SwitchLine("ماسک روی HTTP/2", "masque_h2", false)
+                    TextLine("نشانی سرور (peer)", "aether_peer", "")
+                }
             }
-            Text(if (Aether.isInstalled(ctx)) "هستهٔ aether داخل برنامه هست ✅"
-                 else "هستهٔ aether داخل برنامه نیست ❌ (دانلود هنگام ساخت ناموفق بوده)",
-                fontSize = 13.sp)
         }
-        item {
-            ChoiceRow("🛡️", "پروتکل", "method", "masque",
-                Catalog.methods.map { it.id to it.title.substringBefore(" ·") }.distinctBy { it.second })
-        }
-        item { ChoiceRow("🧭", L("scan"), "scan_mode", "balanced",
-            listOf("balanced" to L("balanced"), "turbo" to L("turbo"))) }
-        item { ChoiceRow("🎭", "مبهم‌سازی", "obfuscation", "auto",
-            listOf("auto" to L("auto"), "firewall" to "Firewall", "gfw" to "GFW")) }
-        item { ChoiceRow("🚪", "exit-node", "exit_node", "freedom",
-            listOf("freedom" to "freedom", "custom" to "سفارشی")) }
-        item { TextRow("📍", "نشانی سرور (peer)", "aether_peer", "") }
-        item { ChoiceRow("🔢", "نسخهٔ IP", "ip_version", "v4",
-            listOf("v4" to "IPv4", "v6" to "IPv6")) }
-        item { SwitchRow("🧩", "تکه‌تکه کردن ClientHello", "fragment_hello", false,
-            "برای شبکه‌هایی که نام سرور WARP را فیلتر می‌کنند") }
-        item { SwitchRow("🔒", "Encrypted Client Hello (ECH)", "ech", false) }
-        item { SwitchRow("🌐", "MASQUE روی HTTP/2", "masque_h2", false, "وقتی UDP بسته است") }
-        item { ChoiceRow("👆", "اثر انگشت", "fingerprint", "chrome",
-            listOf("chrome" to "Chrome", "firefox" to "Firefox", "safari" to "Safari")) }
-        item { TextRow("🔗", "نشانی API", "api_addr", "") }
-        item { TextRow("🏷️", "نام سرور API (SNI)", "api_sni", "") }
-        item { TextRow("🖥️", "میزبان API", "api_host", "api.cloudflareclient.com") }
-        item {
+        item(key = "cmd") {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("⌨️ فرمان Aether", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("فرمان Aether", fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold)
                     Text(command, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                     Button(onClick = {
                         val cm = ctx.getSystemService(ClipboardManager::class.java)
@@ -588,25 +613,28 @@ fun AetherManualScreen(back: () -> Unit) {
                 }
             }
         }
-        item {
+        item(key = "actions") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     scope.launch {
                         busy = "در حال اسکن سرور…"
-                        val r = Aether.oneShot(ctx, listOf("--protocol", method.protocol,
-                            "--scan", Prefs.scanMode, "--bind", "127.0.0.1:${Prefs.localPort}"), 60_000)
-                        busy = if (r.isSuccess) "اسکن تمام شد ✅" else "خطا: ${r.exceptionOrNull()?.message}"
+                        val r = Aether.oneShot(ctx, listOf(
+                            "--protocol", method.protocol, "--scan", Prefs.scanMode,
+                            "--bind", "127.0.0.1:${Prefs.localPort}"), 60_000)
+                        busy = if (r.isSuccess) "اسکن تمام شد ✅"
+                        else "خطا: ${r.exceptionOrNull()?.message}"
                     }
-                }, Modifier.weight(1f)) { Text("🔍 اسکن سرور", fontSize = 13.sp) }
+                }, Modifier.weight(1f)) { Text("اسکن سرور", fontSize = 13.sp) }
                 Button(onClick = {
                     scope.launch {
                         busy = "در حال گرفتن کلید جدید WARP…"
                         val r = Aether.oneShot(ctx, listOf("--register", "all"))
-                        busy = if (r.isSuccess) "کلید جدید گرفته شد ✅" else "خطا: ${r.exceptionOrNull()?.message}"
+                        busy = if (r.isSuccess) "کلید جدید گرفته شد ✅"
+                        else "خطا: ${r.exceptionOrNull()?.message}"
                     }
-                }, Modifier.weight(1f)) { Text("🔑 کلید جدید WARP", fontSize = 13.sp) }
+                }, Modifier.weight(1f)) { Text("کلید جدید WARP", fontSize = 13.sp) }
             }
-            if (busy.isNotBlank()) Text(busy, fontSize = 13.sp)
+            if (busy.isNotBlank()) Text(busy, fontSize = 13.5.sp)
             Spacer(Modifier.height(16.dp))
         }
     }

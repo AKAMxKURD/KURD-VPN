@@ -16,13 +16,13 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.1"
+        versionCode = 4
+        versionName = "2.0.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     buildTypes {
         release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
-        debug { isMinifyEnabled = false }
+        debug { isMinifyEnabled = true; isShrinkResources = true; isDebuggable = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -184,6 +184,30 @@ val fetchCores by tasks.registering {
         }
         for (abi in abiOf.values) {
             requireCore(File(outDir, "$abi/libhev-socks5-tunnel.so"), 50_000, "hev $abi libhev-socks5-tunnel.so")
+        }
+
+        // --- Xray-core (official XTLS release; config methods need it) ---
+        // arm64 has an official android asset; armv7 uses the static Go
+        // linux-arm32 build (runs on Android; verify on a real armv7 device).
+        val xrayAssets = mapOf(
+            "arm64-v8a" to "Xray-android-arm64-v8a.zip",
+            "armeabi-v7a" to "Xray-linux-arm32-v7a.zip",
+        )
+        for ((abi, asset) in xrayAssets) {
+            val tmp = File(tmpDir, asset)
+            download("https://github.com/XTLS/Xray-core/releases/latest/download/$asset", tmp)
+            val destDir = File(outDir, abi).apply { mkdirs() }
+            project.copy {
+                from(project.zipTree(tmp))
+                into(destDir)
+                eachFile {
+                    val base = relativePath.pathString.substringAfterLast("/")
+                    if (base == "xray") setRelativePath(RelativePath(true, "libxray.so"))
+                    else exclude()
+                }
+                includeEmptyDirs = false
+            }
+            requireCore(File(destDir, "libxray.so"), 5_000_000, "xray $abi libxray.so")
         }
 
         tmpDir.deleteRecursively()

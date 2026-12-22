@@ -55,8 +55,7 @@ object Updater {
                 Info(code, tag, apk, json.optString("body"))
             }
             if (info.apkUrl.isNotBlank() && info.versionName.isNotBlank() &&
-                info.versionName != BuildConfig.VERSION_NAME &&
-                (info.versionCode > BuildConfig.VERSION_CODE || info.versionCode == 0)) {
+                isNewer(info.versionName, BuildConfig.VERSION_NAME)) {
                 Prefs.setStr("update_available", info.versionName)
                 Prefs.setStr("update_apk_url", info.apkUrl)
                 Result.success(info)
@@ -65,6 +64,16 @@ object Updater {
                 Result.success(null)
             }
         } catch (e: Exception) { Result.failure(e) }
+    }
+
+    private fun isNewer(candidate: String, current: String): Boolean {
+        fun parts(v: String) = v.removePrefix("v").split(".").map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+        val a = parts(candidate); val b = parts(current)
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
     }
 
     fun notifyUpdate(ctx: Context, info: Info) {
@@ -89,6 +98,10 @@ object Updater {
                 val conn = URL(apkUrl).openConnection() as HttpsURLConnection
                 conn.connectTimeout = 20000; conn.readTimeout = 60000
                 conn.setRequestProperty("User-Agent", "KURD-VPN")
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    return@withContext Result.failure(IllegalStateException("HTTP ${conn.responseCode}"))
+                }
                 val total = conn.contentLengthLong
                 conn.inputStream.use { input ->
                     out.outputStream().use { output ->

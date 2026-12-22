@@ -36,6 +36,11 @@ object Aether {
                 ?.forEach { lib ->
                     val name = lib.name.removePrefix("libpt_").removeSuffix(".so")
                     val link = File(pt, name)
+                    val stale = try {
+                        java.nio.file.Files.isSymbolicLink(link.toPath()) &&
+                            java.nio.file.Files.readSymbolicLink(link.toPath()) != lib.toPath()
+                    } catch (_: Exception) { false }
+                    if (stale) link.delete()
                     if (!link.exists()) {
                         try { java.nio.file.Files.createSymbolicLink(link.toPath(), lib.toPath()) }
                         catch (_: Exception) { lib.copyTo(link, overwrite = true); link.setExecutable(true) }
@@ -52,7 +57,7 @@ object Aether {
         args += listOf("--bind", "$bindHost:$port")
         args += listOf("--protocol", method.protocol)
         args += listOf("--scan", if (gameMode) "turbo" else Prefs.scanMode)
-        args += listOf("--ip", if (Prefs.bool("ipv6", true)) "v4" else "v4")
+        args += listOf("--ip", Prefs.str("ip_version", "v4").ifBlank { "v4" })
         if (Prefs.bool("quick_reconnect", true)) args += "--quick-reconnect"
         if (method.protocol == "masque" || method.protocol == "mim" || method.protocol == "gool") {
             if (Prefs.bool("masque_h2", false)) args += "--h2"
