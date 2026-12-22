@@ -1,4 +1,5 @@
 import java.util.Base64
+import org.gradle.api.file.RelativePath
 
 plugins {
     id("com.android.application")
@@ -109,16 +110,16 @@ val fetchCores by tasks.registering {
                 tmp.parentFile.mkdirs()
                 download(asset.second, tmp)
                 val destDir = java.io.File(outDir, abi).apply { mkdirs() }
-                copy {
-                    from(tarTree(resources.gzip(tmp)))
+                project.copy {
+                    from(project.tarTree(project.resources.gzip(tmp)))
                     into(destDir)
                     eachFile {
                         val rel = relativePath.pathString
                         when {
                             rel == "aether" || rel.endsWith("/aether") ->
-                                relativePath = RelativePath(true, "libaether.so")
+                                setRelativePath(RelativePath(true, "libaether.so"))
                             rel.contains("pt/") && !rel.endsWith("/") ->
-                                relativePath = RelativePath(true, "libpt_" + rel.substringAfterLast("/") + ".so")
+                                setRelativePath(RelativePath(true, "libpt_" + rel.substringAfterLast("/") + ".so"))
                             else -> exclude()
                         }
                     }
@@ -138,14 +139,14 @@ val fetchCores by tasks.registering {
                 val tmp = java.io.File(outDir, "hev.aar")
                 tmp.parentFile.mkdirs()
                 download(aar.second, tmp)
-                copy {
-                    from(zipTree(tmp))
+                project.copy {
+                    from(project.zipTree(tmp))
                     into(outDir)
                     include("jni/*/libhev-socks5-tunnel.so")
                     eachFile {
                         val rel = relativePath.pathString // jni/<abi>/libhev-socks5-tunnel.so
                         val abi = rel.split("/").getOrNull(1) ?: return@eachFile
-                        relativePath = RelativePath(true, abi, "libhev-socks5-tunnel.so")
+                        setRelativePath(RelativePath(true, abi, "libhev-socks5-tunnel.so"))
                     }
                     includeEmptyDirs = false
                 }
