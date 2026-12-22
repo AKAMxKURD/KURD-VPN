@@ -16,7 +16,7 @@ class BootReceiver : BroadcastReceiver() {
         context.startForegroundService(
             Intent(context, KurdVpnService::class.java).apply {
                 action = KurdVpnService.ACTION_START
-                putExtra(KurdVpnService.EXTRA_METHOD, Prefs.method)
+                putExtra(KurdVpnService.EXTRA_METHOD, Prefs.selectedMethod)
                 putExtra(KurdVpnService.EXTRA_COUNTRY, Prefs.country)
             }
         )

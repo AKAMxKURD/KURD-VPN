@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,9 +84,14 @@ fun ScreenHeader(title: String, back: (() -> Unit)? = null) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChoiceChips(options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         options.forEach { (id, label) ->
             val sel = selected == id
             Box(
@@ -119,14 +126,6 @@ fun MethodDetailScreen(
     val detail by VpnState.detail.collectAsState()
     val isThis = active == def.id
     val country = prefStr("country", "")
-    val proxyOnly = prefBool("proxy_only", false)
-    val splitOn = prefBool("split_enabled", false)
-    var showCountries by remember { mutableStateOf(false) }
-
-    if (showCountries) {
-        CountryScreen { showCountries = false }
-        return
-    }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -173,54 +172,9 @@ fun MethodDetailScreen(
             )
             if (isThis && state == ConnState.CONNECTED) ExitIpText()
         }
-        item(key = "mode") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModeChip(
-                    if (proxyOnly) "حالت پروکسی: روشن"
-                    else "حالت پروکسی: خاموش (تونل کامل)",
-                    proxyOnly,
-                ) { Prefs.setBool("proxy_only", !proxyOnly) }
-                ModeChip(
-                    if (splitOn) "تقسیم تونل: روشن" else "همهٔ برنامه‌ها از تونل",
-                    splitOn,
-                ) { openSub("split") }
-            }
-        }
-        if (def.kind == Kind.AETHER || def.kind == Kind.AUTO ||
-            def.kind == Kind.POOL || def.kind == Kind.GAME
-        ) {
-            item(key = "country") {
-                GlassCard(Modifier.fillMaxWidth().clickable { showCountries = true }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${flagEmoji(country)}  ${L("country")}",
-                            Modifier.weight(1f), fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (country.isBlank()) L("auto")
-                            else Catalog.countries.firstOrNull { it.first == country }
-                                ?.second ?: country,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                        )
-                        Text("  ‹", fontSize = 20.sp)
-                    }
-                }
-                Text(L("country_note"), fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-            }
-        }
         item(key = "body") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when (def.kind) {
-                    Kind.AETHER -> AetherSettings(def, openSub)
-                    Kind.XRAY -> ConfigBox(def)
-                    Kind.POOL, Kind.AUTO -> PoolBox(def)
-                    Kind.DNS -> DnsBox(openSub)
-                    Kind.AI -> AiBody(accent)
-                    Kind.GAME -> GameBody()
-                    Kind.DIRECT -> DirectBody()
-                    Kind.TOOL -> ToolBody(def, accent, openSub)
-                    Kind.INFO -> InfoBody(def, openSub)
-                }
+                MethodBody(def, accent, openSub)
             }
         }
         item(key = "adv") {
@@ -233,6 +187,59 @@ fun MethodDetailScreen(
             }
             Spacer(Modifier.height(28.dp))
         }
+    }
+}
+
+
+/**
+ * The selected method's own settings, shared by Home and the detail page:
+ * proxy/tunnel mode, exit country (Psiphon only — WARP country is not the
+ * user's to choose), then the body tailored to this method kind.
+ */
+@Composable
+fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
+    val country = prefStr("country", "")
+    val proxyOnly = prefBool("proxy_only", false)
+    val splitOn = prefBool("split_enabled", false)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ModeChip(
+            if (proxyOnly) "حالت پروکسی: روشن"
+            else "حالت پروکسی: خاموش (تونل کامل)",
+            proxyOnly,
+        ) { Prefs.setBool("proxy_only", !proxyOnly) }
+        ModeChip(
+            if (splitOn) "تقسیم تونل: روشن" else "همهٔ برنامه‌ها از تونل",
+            splitOn,
+        ) { openSub("split") }
+    }
+    if (def.id == "psiphon") {
+        GlassCard(Modifier.fillMaxWidth().clickable { openSub("countries") }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${flagEmoji(country)}  ${L("country")}",
+                    Modifier.weight(1f), fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (country.isBlank()) L("auto")
+                    else Catalog.countries.firstOrNull { it.first == country }
+                        ?.second ?: country,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                )
+                Text("  ‹", fontSize = 20.sp)
+            }
+        }
+        Text(L("country_note"), fontSize = 12.5.sp,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+    }
+    when (def.kind) {
+        Kind.AETHER -> AetherSettings(def, openSub)
+        Kind.XRAY -> ConfigBox(def)
+        Kind.POOL, Kind.AUTO -> PoolBox(def)
+        Kind.DNS -> DnsBox(openSub)
+        Kind.AI -> AiBody(accent)
+        Kind.GAME -> GameBody()
+        Kind.DIRECT -> DirectBody()
+        Kind.TOOL -> ToolBody(def, accent, openSub)
+        Kind.INFO -> InfoBody(def, openSub)
     }
 }
 
@@ -275,7 +282,7 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("تکه‌تکه‌کردن ClientHello", fontSize = 14.sp)
-                    Text("برای دورزدن فیلتر SNI", fontSize = 12.sp,
+                    Text("فقط همراه ماسک روی HTTP/2 کار می‌کند", fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 }
                 Switch(fragment, { Prefs.setBool("fragment_hello", it) })
@@ -300,7 +307,7 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                 OutlinedButton(onClick = {
                     scope.launch {
                         toast(ctx, "در حال ساخت کلید تازه…")
-                        val r = Aether.oneShot(ctx, listOf("--register", "all"))
+                        val r = Aether.oneShot(ctx, Aether.registerArgs("all"))
                         toast(ctx, if (r.isSuccess) "کلید تازه ساخته شد ✅"
                         else "نشد: ${r.exceptionOrNull()?.message}")
                     }
@@ -430,7 +437,7 @@ fun DnsBox(openSub: (String) -> Unit) {
             Text("لیست و پینگ ‹", fontSize = 14.sp)
         }
     }
-    Text("این روش فقط DNS را عوض می‌کند؛ سایت فیلترشده باز نمی‌شود و ترافیک رمز نمی‌شود.",
+    Text("این روش فقط DNS را عوض می‌کند؛ ترافیک مستقیم می‌رود، سایت فیلترشده باز نمی‌شود و ترافیک رمز نمی‌شود.",
         fontSize = 12.5.sp,
         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
 }
@@ -529,7 +536,7 @@ fun ToolBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
     when (def.id) {
         "telegram" -> TelegramBody()
         "widget" -> WidgetBody()
-        "store" -> Text("از زبانهٔ «استور» پایین صفحه همهٔ روش‌ها را با دسته‌بندی ببین.",
+        "store" -> Text("از زبانهٔ «پروتکل‌ها» پایین صفحه همهٔ روش‌ها را با دسته‌بندی ببین؛ انتخاب هر روش آن را روی خانه می‌گذارد و دکمهٔ K همان را وصل می‌کند.",
             fontSize = 14.sp)
         else -> ToolsBody(openSub)
     }
@@ -643,16 +650,24 @@ fun ToolsBody(openSub: (String) -> Unit) {
     }
 }
 
+/**
+ * Protocols tab: every method, categorized, with its real core status.
+ * Tapping one selects it (selected_method) and returns Home; the big K
+ * button there connects/disconnects it.
+ */
 @Composable
-fun StoreScreen(accent: Color, openDetail: (String) -> Unit) {
+fun ProtocolsScreen(accent: Color, goHome: () -> Unit) {
+    val selectedPref = prefStr("selected_method", "")
+    val methodPref = prefStr("method", "masque")
+    val selectedId = selectedPref.ifBlank { methodPref }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "head") {
-            ScreenHeader("فروشگاه متدها")
-            Text("هر روش با وضعیت واقعی‌اش: هسته‌های داخل برنامه همین حالا کار " +
-                "می‌کنند؛ بقیه مسیر واقعی خودشان را دارند و صادقانه گفته شده.",
+            ScreenHeader(L("protocols"))
+            Text("یک روش را انتخاب کن؛ روی خانه می‌نشیند و دکمهٔ بزرگ K همان را " +
+                "وصل و قطع می‌کند. وضعیت هر هسته واقعی است.",
                 fontSize = 13.5.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
         }
@@ -663,7 +678,10 @@ fun StoreScreen(accent: Color, openDetail: (String) -> Unit) {
                     Text(catTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
                 items(itemsInCat, key = { it.id }) { m ->
-                    StoreRow(m) { openDetail(m.id) }
+                    StoreRow(m, selected = m.id == selectedId) {
+                        Prefs.setSelectedMethod(m.id)
+                        goHome()
+                    }
                 }
             }
         }
@@ -672,7 +690,7 @@ fun StoreScreen(accent: Color, openDetail: (String) -> Unit) {
 }
 
 @Composable
-fun StoreRow(m: MethodDef, onClick: () -> Unit) {
+fun StoreRow(m: MethodDef, selected: Boolean = false, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val (status, size) = remember(m.id) {
         when (m.kind) {
@@ -697,6 +715,7 @@ fun StoreRow(m: MethodDef, onClick: () -> Unit) {
                 Text(m.en, fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
+            if (selected) Text("✅ ", fontSize = 15.sp)
             Column(horizontalAlignment = Alignment.End) {
                 Text(status, fontSize = 13.sp)
                 if (size > 0) Text(fmtBytes(size), fontSize = 12.sp,
@@ -735,47 +754,18 @@ fun CountryScreen(back: () -> Unit) {
 }
 
 @Composable
-fun AiScreen(accent: Color, openDetail: () -> Unit) {
-    val ctx = LocalContext.current
-    val start = useVpnStarter()
-    val state by VpnState.state.collectAsState()
-    val active by VpnState.activeMethod.collectAsState()
-    val on = active == "ai" && state == ConnState.CONNECTED
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        item(key = "head") {
-            ScreenHeader(L("ai_title"))
-            Text(L("ai_sub"),
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
-            Spacer(Modifier.height(8.dp))
-            Orb(accent, if (active == "ai") state else ConnState.IDLE,
-                if (on) L("disconnect") else L("connect")) {
-                if (on || (active == "ai" && state == ConnState.CONNECTING)) stopVpn(ctx)
-                else start("ai", "US")
-            }
-            Text(L("ai_note"), textAlign = TextAlign.Center, fontSize = 14.sp)
-            if (on) ExitIpText()
-        }
-        item(key = "body") { AiBody(accent) }
-        item(key = "foot") { Spacer(Modifier.height(24.dp)) }
-    }
-}
-
-@Composable
 fun AiBody(accent: Color) {
-    val route = prefStr("ai_method", "gool")
+    val route = prefStr("ai_method", "psiphon_gool")
     GlassCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(L("ai_route"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             ChoiceChips(
-                listOf("gool" to "وارپ در وارپ", "masque" to "ماسک",
-                    "psiphon_gool" to "سایفون + وارپ"),
+                listOf("psiphon_gool" to "سایفون + وارپ (آمریکا)",
+                    "gool" to "وارپ در وارپ", "masque" to "ماسک"),
                 route,
             ) { Prefs.setStr("ai_method", it) }
-            Text("خروجی همیشه آمریکاست و با فیلتر واقعی هسته اعمال می‌شود.",
+            Text("فقط سایفون خروجی آمریکا را تضمین می‌کند؛ کشور خروجی وارپ دست " +
+                "ما نیست و اجباری نمی‌شود، چون اتصال را گیر می‌اندازد.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
         }
@@ -790,51 +780,11 @@ fun AiBody(accent: Color) {
                     Switch(prefBool(key, true), { Prefs.setBool(key, it) })
                 }
             }
-            Text("در این نسخه کل ترافیک از خروجی آمریکا می‌رود تا هیچ سرویس AI " +
-                "آی‌پی ایران را نبیند؛ تیک‌ها برای تفکیک آینده ذخیره می‌شوند.",
+            Text("کل ترافیک از همین راه می‌رود تا هیچ سرویس AI آی‌پی ایران را " +
+                "نبیند؛ تیک‌ها برای تفکیک آینده ذخیره می‌شوند و فعلاً اثری ندارند.",
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
         }
-    }
-}
-
-@Composable
-fun GameScreen(accent: Color, openDetail: () -> Unit) {
-    val ctx = LocalContext.current
-    val start = useVpnStarter()
-    val state by VpnState.state.collectAsState()
-    val active by VpnState.activeMethod.collectAsState()
-    val on = active == "game" && state == ConnState.CONNECTED
-    val scope = rememberCoroutineScope()
-    var ping by remember { mutableStateOf("") }
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        item(key = "head") {
-            ScreenHeader(L("game_title"))
-            Text(L("game_sub"),
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
-            Spacer(Modifier.height(8.dp))
-            Orb(Color(0xFFE53935), if (active == "game") state else ConnState.IDLE,
-                if (on) L("disconnect") else L("connect")) {
-                if (on || (active == "game" && state == ConnState.CONNECTING)) stopVpn(ctx)
-                else start("game", Prefs.country)
-            }
-            Text(L("game_note"), textAlign = TextAlign.Center, fontSize = 14.sp)
-            if (ping.isNotBlank()) Text(ping, fontWeight = FontWeight.SemiBold)
-            OutlinedButton(onClick = {
-                scope.launch {
-                    ping = "در حال تست…"
-                    val p = NetTools.pingThroughSocks(Prefs.localPort)
-                    ping = if (p >= 0) "پینگ واقعی: $p ms"
-                    else "اول وصل شو، بعد تست کن"
-                }
-            }) { Text("تست پینگ واقعی") }
-        }
-        item(key = "body") { GameBody() }
-        item(key = "foot") { Spacer(Modifier.height(24.dp)) }
     }
 }
 

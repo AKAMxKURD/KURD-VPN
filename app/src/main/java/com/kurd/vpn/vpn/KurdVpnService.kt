@@ -11,7 +11,6 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.kurd.vpn.MainActivity
-import com.kurd.vpn.R
 import com.kurd.vpn.core.Aether
 import com.kurd.vpn.core.Catalog
 import com.kurd.vpn.core.ConnState
@@ -31,109 +30,207 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Real tunnel for every method kind:
- *  - aether / xray core -> local SOCKS5 -> hev tun2socks -> TUN
- *  - anti-sanction DNS  -> TUN that routes ONLY the DNS server; rest direct
- * Nothing is faked: CONNECTED is set only after the core SOCKS answers and
- * the TUN bridge is up, then real traffic is verified through the tunnel.
+ *  - aether / xray core -> local SOCKS5 -> hev tun2socks -> TUN (full tunnel)
+ *  - anti-sanction DNS  -> Xray freedom outbound + full TUN whose DNS is the
+ *    anti-sanction server: only DNS changes, traffic itself goes direct
+ *    (v2 routed only the DNS server into a TUN with no reader, which killed
+ *    the internet; that black hole is gone)
  *
- * v2 fixes: generation guard (stop during connect no longer resurrects the
- * tunnel), core-death watcher, DNS validation (no crash), usage written at
- * most every 30 s (was: whole UI recomposed twice a second), START_NOT_STICKY
- * so a manual disconnect stays disconnected.
+ * v3 connection fixes:
+ *  - hev JNI is the official static/Boolean contract; start result and
+ *    TProxyIsRunning are checked, load errors are logged, never swallowed
+ *  - start/stop are serialized with a Mutex; cores stop synchronously and
+ *    the local port must be free before a new core starts; the previous
+ *    tunnel is closed at the start of every start; a queued stop can never
+ *    kill a newer connection (generation guard)
+ *  - CONNECTED is set only after proof: core SOCKS ready + hev running +
+ *    a real traffic test through the SOCKS. Every stage is logged in
+ *    simple Persian. No fake "connected".
  */
 class KurdVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Mutex()
     private var tun: ParcelFileDescriptor? = null
-    private var hev: TProxyService? = null
     private var statsJob: Job? = null
+    private var pingJob: Job? = null
     private var watchJob: Job? = null
     private val generation = AtomicInteger(0)
-    @Volatile private var dnsOnly = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Prefs.init(this)
         when (intent?.action) {
-            ACTION_STOP -> stopAll()
+            ACTION_STOP -> requestStop()
             ACTION_START -> {
-                val methodId = intent.getStringExtra(EXTRA_METHOD) ?: Prefs.method
+                val methodId = intent.getStringExtra(EXTRA_METHOD) ?: Prefs.selectedMethod
                 val country = intent.getStringExtra(EXTRA_COUNTRY) ?: Prefs.country
-                startAll(methodId, country)
+                requestStart(methodId, country)
             }
             else -> { /* system restart with null intent: stay down, user decides */ }
         }
         return START_NOT_STICKY
     }
 
-    private fun startAll(methodId: String, country: String) {
+    private fun requestStart(methodId: String, country: String) {
+        val gen = generation.incrementAndGet()
+        val def = Methods.byId(methodId)
+        if (def.kind != Kind.INFO && def.kind != Kind.TOOL) {
+            VpnState.set(ConnState.CONNECTING, "در حال اتصال…")
+            VpnState.setActiveMethod(methodId)
+        }
+        scope.launch {
+            lock.withLock {
+                if (gen != generation.get()) return@withLock
+                doStart(gen, methodId, country)
+            }
+        }
+    }
+
+    private fun requestStop() {
+        val gen = generation.incrementAndGet()
+        scope.launch {
+            lock.withLock {
+                if (gen != generation.get()) return@withLock
+                doStop(gen)
+            }
+        }
+    }
+
+    private suspend fun doStart(gen: Int, methodId: String, country: String) {
         val def = Methods.byId(methodId)
         if (def.kind == Kind.INFO || def.kind == Kind.TOOL) {
+            cleanupLocked()
+            LogStore.error("VPN", def.descFa)
             VpnState.set(ConnState.ERROR, def.descFa)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            maybeStopSelf(gen)
             return
         }
-        val gen = generation.incrementAndGet()
-        dnsOnly = def.kind == Kind.DNS
         VpnState.set(ConnState.CONNECTING, "در حال اتصال…")
         VpnState.setActiveMethod(methodId)
-        Prefs.setStr("method", methodId)
-        startForegroundCompat(buildNotification("در حال اتصال · ${def.fa}"))
+        Prefs.setSelectedMethod(methodId)
         val port = Prefs.localPort
-        scope.launch {
-            LogStore.vpn("شروع: ${def.fa} کشور=${country.ifBlank { "خودکار" }} پورت=$port")
-            val core = startCore(def.id, def.kind, country, port, gen)
-            if (gen != generation.get()) return@launch
-            if (core.isFailure) {
-                fail(core.exceptionOrNull()?.message ?: "هسته خطا داد")
-                return@launch
-            }
-            if (dnsOnly) {
-                val fd = establishDnsTun()
-                if (gen != generation.get()) { fd?.close(); return@launch }
-                if (fd == null) { fail("ساخت تونل DNS ناموفق بود (اجازهٔ VPN داده نشد؟)"); return@launch }
-                tun = fd
-                VpnState.set(ConnState.CONNECTED, "DNS تحریم · ${Prefs.str("dns_sanction_server", "178.22.122.100")}")
-                startForegroundCompat(buildNotification("DNS تحریم فعال است"))
-                LogStore.vpn("تونل DNS وصل شد (فقط DNS از تونل می‌رود)")
-                return@launch
-            }
-            if (Prefs.proxyOnly) {
-                VpnState.set(ConnState.CONNECTED, "حالت پروکسی · 127.0.0.1:$port")
-                startForegroundCompat(buildNotification("پروکسی فعال · پورت $port"))
-                afterConnected(port, gen)
-                watchCore(gen)
-                return@launch
-            }
-            if (!TProxyService.loaded) {
-                stopCores()
-                fail("پل تونل (hev) داخل برنامه نیست؛ فقط حالت پروکسی کار می‌کند.")
-                return@launch
-            }
-            val game = def.kind == Kind.GAME
-            val fd = establishTun(game)
-            if (gen != generation.get()) { fd?.close(); stopCores(); return@launch }
-            if (fd == null) { stopCores(); fail("ساخت تونل ناموفق بود (اجازهٔ VPN داده نشد؟)"); return@launch }
-            tun = fd
-            try {
-                val conf = writeHevConfig(port, game)
-                hev = TProxyService().also { it.TProxyStartService(conf.absolutePath, fd.fd) }
-            } catch (e: Throwable) {
-                stopCores(); closeTun()
-                fail("پل تونل شروع نشد: ${e.message}")
-                return@launch
-            }
-            if (gen != generation.get()) { stopAllInternal(); return@launch }
-            VpnState.set(ConnState.CONNECTED, def.fa)
-            Prefs.setStr("mae_best_${networkKey()}", methodId)
-            startForegroundCompat(buildNotification("متصل · ${def.fa}"))
-            LogStore.vpn("تونل وصل شد")
-            startStats()
-            afterConnected(port, gen)
-            watchCore(gen)
+        LogStore.vpn("شروع اتصال: ${def.fa}" +
+            (if (def.id == "psiphon" && country.isNotBlank()) " کشور=$country" else "") +
+            " پورت=$port")
+        // Close the previous tunnel/core before anything new starts.
+        cleanupLocked()
+        if (!startForegroundCompat(buildNotification("در حال اتصال · ${def.fa}"))) {
+            failLocked(gen, "اعلان اتصال شروع نشد؛ اتصال انجام نشد. لاگ را ببین.")
+            return
         }
+        if (!waitPortFree(port)) {
+            failLocked(gen, "پورت $port آزاد نشد؛ یک برنامهٔ دیگر یا اتصال قبلی آن را گرفته است.")
+            return
+        }
+        LogStore.vpn("مرحله ۱: شروع هسته…")
+        val core = startCore(def.id, def.kind, country, port, gen)
+        if (gen != generation.get()) { cleanupLocked(); return }
+        if (core.isFailure) {
+            failLocked(gen, core.exceptionOrNull()?.message ?: "هسته خطا داد")
+            return
+        }
+        LogStore.vpn("مرحله ۲: SOCKS آماده شد")
+        val dnsServer = Prefs.str("dns_sanction_server", "178.22.122.100")
+        if (Prefs.proxyOnly) {
+            LogStore.vpn("حالت پروکسی: تونل دستگاه ساخته نمی‌شود")
+            val ping = verifyTraffic(port, gen)
+            if (gen != generation.get()) { cleanupLocked(); return }
+            if (ping < 0) {
+                failLocked(gen, "ترافیک از پروکسی رد نشد؛ اتصال واقعی برقرار نشد. لاگ را ببین.")
+                return
+            }
+            connectedLocked(gen, def.id, port,
+                if (def.kind == Kind.DNS) "DNS تحریم · $dnsServer (فقط DNS عوض می‌شود)"
+                else "حالت پروکسی · 127.0.0.1:$port",
+                "پروکسی فعال · پورت $port", ping)
+            return
+        }
+        if (!TProxyService.loaded) {
+            LogStore.error("VPN", "پل تونل (hev) لود نشد: ${TProxyService.loadError}")
+            failLocked(gen, "پل تونل (hev) داخل برنامه لود نشد؛ فقط حالت پروکسی کار می‌کند. علت در لاگ است.")
+            return
+        }
+        LogStore.vpn("مرحله ۳: ساخت تونل…")
+        val game = def.kind == Kind.GAME
+        val fd = establishTun(game, if (def.kind == Kind.DNS) dnsServer else "")
+        if (gen != generation.get()) { fd?.close(); cleanupLocked(); return }
+        if (fd == null) {
+            failLocked(gen, "ساخت تونل ناموفق بود (اجازهٔ VPN داده نشد؟)")
+            return
+        }
+        tun = fd
+        val conf = writeHevConfig(port, game)
+        val started = try {
+            TProxyService.TProxyStartService(conf.absolutePath, fd.fd)
+        } catch (t: Throwable) {
+            LogStore.error("VPN", "شروع پل تونل (hev) خطا داد: ${t.javaClass.simpleName}: ${t.message}")
+            false
+        }
+        var running = false
+        if (started) {
+            repeat(15) {
+                running = try { TProxyService.TProxyIsRunning() } catch (_: Throwable) { false }
+                if (running) return@repeat
+                delay(200)
+            }
+        }
+        if (!started || !running) {
+            LogStore.error("VPN",
+                "پل تونل (hev) روشن نشد: start=$started running=$running")
+            failLocked(gen, "پل تونل شروع نشد؛ اتصال برقرار نشد. علت در لاگ است.")
+            return
+        }
+        LogStore.vpn("پل تونل روشن شد")
+        val ping = verifyTraffic(port, gen)
+        if (gen != generation.get()) { cleanupLocked(); return }
+        if (ping < 0) {
+            failLocked(gen, "ترافیک از تونل رد نشد؛ اتصال واقعی برقرار نشد. لاگ را ببین.")
+            return
+        }
+        connectedLocked(gen, def.id, port,
+            if (def.kind == Kind.DNS) "DNS تحریم · $dnsServer (فقط DNS عوض می‌شود)"
+            else def.fa,
+            "متصل · ${def.fa}", ping)
+    }
+
+    /** Proof before CONNECTED: real HTTPS through the core SOCKS. */
+    private suspend fun verifyTraffic(port: Int, gen: Int): Long {
+        LogStore.vpn("مرحله ۴: تست ترافیک از داخل اتصال…")
+        repeat(3) { attempt ->
+            if (gen != generation.get()) return -1
+            val ping = NetTools.pingThroughSocks(port)
+            if (ping >= 0) {
+                VpnState.setPing(ping)
+                LogStore.net("تست ترافیک موفق شد · پینگ $ping ms")
+                return ping
+            }
+            LogStore.error("NET", "تست ترافیک جواب نداد (تلاش ${attempt + 1} از ۳)")
+            if (attempt < 2) delay(2000)
+        }
+        return -1
+    }
+
+    private fun connectedLocked(
+        gen: Int, methodId: String, port: Int,
+        detail: String, notif: String, ping: Long,
+    ) {
+        VpnState.set(ConnState.CONNECTED, detail)
+        VpnState.setPing(ping)
+        Prefs.setStr("mae_best_${networkKey()}", methodId)
+        startForegroundCompat(buildNotification(notif))
+        LogStore.vpn("نتیجه: وصل شد ✅ پینگ $ping ms")
+        if (tun != null) startStats()
+        startPingLoop(port, gen)
+        watchCore(gen)
     }
 
     private fun networkKey(): String =
@@ -152,18 +249,33 @@ class KurdVpnService : VpnService() {
     private suspend fun startCore(
         methodId: String, kind: Kind, country: String, port: Int, gen: Int,
     ): Result<Unit> {
+        val cancelled = { gen != generation.get() }
         return when (kind) {
             Kind.AETHER -> {
                 val def = Methods.byId(methodId)
-                Aether.start(this, Catalog.method(def.aetherId), country, port)
+                // One-shot manual PattNG config from the Aether screen.
+                val manualOnce = Prefs.bool("aether_manual_once", false)
+                if (manualOnce) {
+                    Prefs.setBool("aether_manual_once", false)
+                    LogStore.vpn("کانفیگ دستی Aether استفاده می‌شود")
+                }
+                Aether.start(this,
+                    if (manualOnce) Aether.manualMethod()
+                    else Catalog.method(def.aetherId),
+                    country, port, cancelled = cancelled)
             }
+            // AI: Psiphon with US region when chosen (default); other routes
+            // get no forced exit country — WARP country is not ours to pick.
             Kind.AI -> Aether.start(
-                this, Catalog.method(Prefs.str("ai_method", "gool")), "US", port, aiMode = true)
+                this, Catalog.method(Prefs.str("ai_method", "psiphon_gool")),
+                "US", port, aiMode = true, cancelled = cancelled)
             Kind.GAME -> Aether.start(
                 this, Catalog.method(Prefs.str("game_method", "wg")),
-                Prefs.str("game_country", country), port, gameMode = true)
-            Kind.DNS -> Result.success(Unit) // DNS-only tunnel, no core process
-            Kind.DIRECT -> Xray.startDirect(this, port)
+                "", port, gameMode = true, cancelled = cancelled)
+            // Anti-sanction DNS: full tunnel + freedom exit + sanction DNS.
+            Kind.DNS -> Xray.startDirect(this, port,
+                Prefs.str("dns_sanction_server", "178.22.122.100"), cancelled)
+            Kind.DIRECT -> Xray.startDirect(this, port, "", cancelled)
             Kind.XRAY -> {
                 val text = Prefs.str("config_$methodId", "").ifBlank {
                     Prefs.str("config_studio", "")
@@ -175,7 +287,7 @@ class KurdVpnService : VpnService() {
                     val parsed = Xray.parseAny(text)
                     if (parsed == null) Result.failure(IllegalStateException(
                         "کانفیگ خوانده نشد. لینک vless/vmess/trojan/ss یا فایل وایرگارد را درست وارد کن."))
-                    else Xray.start(this, parsed, port)
+                    else Xray.start(this, parsed, port, cancelled)
                 }
             }
             Kind.POOL, Kind.AUTO -> startFromPool(methodId, country, port, gen)
@@ -187,19 +299,20 @@ class KurdVpnService : VpnService() {
     private suspend fun startFromPool(
         methodId: String, country: String, port: Int, gen: Int,
     ): Result<Unit> {
+        val cancelled = { gen != generation.get() }
         if (Pool.entries.isEmpty() || System.currentTimeMillis() - Pool.lastFetch > 30 * 60_000) {
             LogStore.net("گرفتن کانفیگ‌های رایگان…")
             Pool.fetch().onFailure { LogStore.error("NET", it.message ?: "fetch failed") }
         }
-        if (gen != generation.get()) return Result.failure(IllegalStateException("لغو شد"))
+        if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
         if (Pool.entries.isNotEmpty()) {
             LogStore.net("تست واقعی ${minOf(Pool.entries.size, 60)} کانفیگ…")
             val alive = Pool.test(60)
-            if (gen != generation.get()) return Result.failure(IllegalStateException("لغو شد"))
+            if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
             LogStore.net("کانفیگ سالم: ${alive.size}")
             for (entry in alive.take(5)) {
                 LogStore.net("امتحان: ${entry.parsed.name} (${entry.pingMs}ms)")
-                val r = Xray.start(this, entry.parsed, port)
+                val r = Xray.start(this, entry.parsed, port, cancelled)
                 if (r.isSuccess) {
                     val ping = NetTools.pingThroughSocks(port)
                     if (ping >= 0) {
@@ -209,39 +322,63 @@ class KurdVpnService : VpnService() {
                     }
                     LogStore.error("NET", "ترافیک از این کانفیگ رد نشد؛ بعدی")
                     Xray.stop()
+                    if (!waitPortFree(port)) break
                 }
-                if (gen != generation.get()) return Result.failure(IllegalStateException("لغو شد"))
+                if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
             }
         }
         LogStore.net("کانفیگ سالمی نبود؛ اتصال با ماسک (وارپ)")
-        return Aether.start(this, Catalog.method("masque"), country, port)
+        return Aether.start(this, Catalog.method("masque"), "", port, cancelled = cancelled)
     }
 
-    private fun afterConnected(port: Int, gen: Int) {
-        scope.launch {
-            val ping = NetTools.pingThroughSocks(port)
-            if (gen != generation.get()) return@launch
-            if (ping >= 0) LogStore.net("پینگ واقعی از داخل تونل: $ping ms")
-            else LogStore.error("NET", "پینگ از داخل تونل جواب نداد؛ ممکن است اتصال ناپایدار باشد")
-            if (Prefs.bool("auto_ip_refresh", true)) {
-                val info = NetTools.exitInfo(port)
-                if (gen == generation.get() && info.isNotBlank()) {
-                    VpnState.setExitIp(info)
-                    LogStore.net("خروجی: $info")
+    /** Live ping + exit IP while connected; resets on disconnect/error. */
+    private fun startPingLoop(port: Int, gen: Int) {
+        pingJob?.cancel()
+        pingJob = scope.launch {
+            var first = true
+            while (gen == generation.get() &&
+                VpnState.state.value == ConnState.CONNECTED) {
+                if (!first) {
+                    val ping = NetTools.pingThroughSocks(port)
+                    if (gen != generation.get()) return@launch
+                    VpnState.setPing(ping)
                 }
+                if (Prefs.bool("auto_ip_refresh", true) &&
+                    (first || VpnState.exitIp.value.isBlank())) {
+                    val info = NetTools.exitInfo(port)
+                    if (gen == generation.get() && info.isNotBlank() &&
+                        VpnState.state.value == ConnState.CONNECTED) {
+                        VpnState.setExitIp(info)
+                        LogStore.net("خروجی: $info")
+                    }
+                }
+                first = false
+                delay(10_000)
             }
         }
     }
 
-    /** If the core dies after connecting, say so instead of showing a dead tunnel. */
+    /** If the core or the TUN bridge dies after connecting, say so. */
     private fun watchCore(gen: Int) {
         watchJob?.cancel()
         watchJob = scope.launch {
             delay(5000)
             while (gen == generation.get() && VpnState.state.value == ConnState.CONNECTED) {
-                val alive = Aether.isRunning() || Xray.isRunning()
-                if (!alive) {
-                    fail("هستهٔ اتصال قطع شد. دوباره اتصال را بزن.")
+                val coreAlive = Aether.isRunning() || Xray.isRunning()
+                val hevAlive = tun == null || try {
+                    TProxyService.TProxyIsRunning()
+                } catch (_: Throwable) { false }
+                if (!coreAlive || !hevAlive) {
+                    val msg = if (!coreAlive) "هستهٔ اتصال قطع شد. دوباره اتصال را بزن."
+                    else "پل تونل (hev) قطع شد. دوباره اتصال را بزن."
+                    scope.launch {
+                        lock.withLock {
+                            if (gen == generation.get() &&
+                                VpnState.state.value == ConnState.CONNECTED) {
+                                failLocked(gen, msg)
+                            }
+                        }
+                    }
                     return@launch
                 }
                 delay(5000)
@@ -253,8 +390,9 @@ class KurdVpnService : VpnService() {
         s.matches(Regex("""^(\d{1,3}\.){3}\d{1,3}$""")) &&
             s.split(".").all { (it.toIntOrNull() ?: 999) in 0..255 }
 
-    private fun establishTun(game: Boolean): ParcelFileDescriptor? {
-        val dns = Prefs.dnsServer.takeIf { validIp(it) } ?: "1.1.1.1"
+    private fun establishTun(game: Boolean, dnsOverride: String = ""): ParcelFileDescriptor? {
+        val dns = dnsOverride.takeIf { validIp(it) }
+            ?: Prefs.dnsServer.takeIf { validIp(it) } ?: "1.1.1.1"
         val builder = Builder()
             .setSession("KURD VPN")
             .setMtu(if (game) minOf(Prefs.mtu, 1280) else Prefs.mtu)
@@ -268,11 +406,6 @@ class KurdVpnService : VpnService() {
                 builder.addRoute("::", 0)
             } catch (_: Exception) {}
         }
-        if (Prefs.bool("bypass_lan", true)) {
-            // Keep local network reachable: route everything except private ranges
-            // is complex; Android applies longest-prefix, so add LAN via excluded
-            // routes is not available pre-33 — rely on split tunneling instead.
-        }
         if (Prefs.bool("split_enabled", false)) {
             for (pkg in Prefs.strSet("split_bypass")) {
                 try { builder.addDisallowedApplication(pkg) }
@@ -280,22 +413,10 @@ class KurdVpnService : VpnService() {
             }
         }
         try { builder.addDisallowedApplication(packageName) } catch (_: Exception) {}
-        return try { builder.establish() } catch (_: Exception) { null }
-    }
-
-    /** Anti-sanction DNS: route ONLY the DNS server into the TUN; all else direct. */
-    private fun establishDnsTun(): ParcelFileDescriptor? {
-        val dns = Prefs.str("dns_sanction_server", "178.22.122.100")
-            .takeIf { validIp(it) } ?: "178.22.122.100"
-        val builder = Builder()
-            .setSession("KURD VPN DNS")
-            .setMtu(1500)
-            .addAddress("172.19.0.1", 30)
-            .addRoute(dns, 32)
-            .addDnsServer(dns)
-            .setBlocking(false)
-        try { builder.addDisallowedApplication(packageName) } catch (_: Exception) {}
-        return try { builder.establish() } catch (_: Exception) { null }
+        return try { builder.establish() } catch (e: Exception) {
+            LogStore.error("VPN", "ساخت تونل خطا داد: ${e.message}")
+            null
+        }
     }
 
     private fun writeHevConfig(port: Int, game: Boolean): File {
@@ -307,9 +428,9 @@ class KurdVpnService : VpnService() {
             socks5:
               port: $port
               address: 127.0.0.1
-              udp: ${if (Prefs.bool("socks_udp", true)) "udp" else "tcp"}
+              udp: udp
             misc:
-              task-stack-size: 24576
+              task-stack-size: 86016
               tcp-read-write-timeout: ${tcpTimeout}000
               udp-read-write-timeout: 60000
               log-level: warn
@@ -324,10 +445,23 @@ class KurdVpnService : VpnService() {
             var totalDown = Prefs.long("usage_total_down")
             var totalUp = Prefs.long("usage_total_up")
             var sinceWrite = 0
+            var emptyStats = 0
             while (true) {
                 delay(1000)
-                val stats = try { hev?.TProxyGetStats() } catch (_: Throwable) { null } ?: break
-                if (stats.size < 4) continue
+                val stats = try {
+                    TProxyService.TProxyGetStats()
+                } catch (t: Throwable) {
+                    LogStore.error("VPN", "آمار ترافیک خطا داد: ${t.message}")
+                    null
+                }
+                if (stats == null || stats.size < 4) {
+                    if (++emptyStats == 3) {
+                        LogStore.error("VPN", "آمار ترافیک از پل تونل نیامد؛ سرعت نشان داده نمی‌شود.")
+                        break
+                    }
+                    continue
+                }
+                emptyStats = 0
                 val tx = stats[1]; val rx = stats[3]
                 if (!first) {
                     val up = (tx - lastTx).coerceAtLeast(0)
@@ -358,58 +492,84 @@ class KurdVpnService : VpnService() {
         else -> "$bps B/s"
     }
 
-    private fun stopCores() {
-        Aether.stop()
-        Xray.stop()
+    /** Wait until nothing listens on the local SOCKS port anymore. */
+    private suspend fun waitPortFree(port: Int): Boolean {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (true) {
+            val free = try {
+                ServerSocket().use { it.bind(InetSocketAddress("127.0.0.1", port)) }
+                true
+            } catch (_: Exception) { false }
+            if (free) return true
+            if (System.currentTimeMillis() >= deadline) {
+                LogStore.error("VPN", "پورت $port بعد از ۵ ثانیه هنوز آزاد نشده است.")
+                return false
+            }
+            delay(250)
+        }
     }
 
-    private fun fail(message: String) {
-        generation.incrementAndGet()
-        statsJob?.cancel(); watchJob?.cancel()
-        try { hev?.TProxyStopService() } catch (_: Throwable) {}
-        hev = null
-        stopCores()
+    /** Synchronous cleanup; caller must hold [lock] (or be onDestroy). */
+    private fun cleanupLocked() {
+        statsJob?.cancel(); pingJob?.cancel(); watchJob?.cancel()
+        if (tun != null && TProxyService.loaded) {
+            try {
+                val ok = TProxyService.TProxyStopService()
+                if (!ok) LogStore.error("VPN", "پل تونل (hev) هنگام توقف false برگرداند.")
+            } catch (t: Throwable) {
+                LogStore.error("VPN", "توقف پل تونل خطا داد: ${t.message}")
+            }
+        }
+        Aether.stop()
+        Xray.stop()
         closeTun()
+    }
+
+    private fun failLocked(gen: Int, message: String) {
+        cleanupLocked()
         LogStore.error("VPN", message)
         LogStore.flush()
         VpnState.set(ConnState.ERROR, message)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        maybeStopSelf(gen)
     }
 
-    private fun stopAll() {
-        generation.incrementAndGet()
-        scope.launch { stopAllInternal() }
-    }
-
-    private fun stopAllInternal() {
-        statsJob?.cancel(); watchJob?.cancel()
-        try { hev?.TProxyStopService() } catch (_: Throwable) {}
-        hev = null
-        stopCores()
-        closeTun()
+    private fun doStop(gen: Int) {
+        cleanupLocked()
         VpnState.set(ConnState.IDLE, "")
         LogStore.vpn("قطع شد")
         LogStore.flush()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        maybeStopSelf(gen)
+    }
+
+    /** Never stopSelf over a newer queued start/stop. */
+    private fun maybeStopSelf(gen: Int) {
+        if (gen == generation.get()) stopSelf()
     }
 
     private fun closeTun() { try { tun?.close() } catch (_: Exception) {}; tun = null }
-    override fun onRevoke() { stopAll(); super.onRevoke() }
+    override fun onRevoke() { requestStop(); super.onRevoke() }
     override fun onDestroy() {
         generation.incrementAndGet()
-        statsJob?.cancel(); watchJob?.cancel()
-        try { hev?.TProxyStopService() } catch (_: Throwable) {}
-        stopCores(); closeTun(); scope.cancel(); super.onDestroy()
+        statsJob?.cancel(); pingJob?.cancel(); watchJob?.cancel()
+        if (tun != null && TProxyService.loaded) {
+            try { TProxyService.TProxyStopService() } catch (_: Throwable) {}
+        }
+        Aether.stop(); Xray.stop(); closeTun(); scope.cancel(); super.onDestroy()
     }
 
-    private fun startForegroundCompat(notification: Notification) {
-        try {
+    /** Returns false (and logs) instead of swallowing startForeground errors. */
+    private fun startForegroundCompat(notification: Notification): Boolean {
+        return try {
             if (Build.VERSION.SDK_INT >= 34)
                 startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(NOTIF_ID, notification)
-        } catch (_: Exception) {}
+            true
+        } catch (e: Exception) {
+            LogStore.error("VPN", "startForeground خطا داد: ${e.javaClass.simpleName}: ${e.message}")
+            false
+        }
     }
 
     private fun buildNotification(text: String): Notification {

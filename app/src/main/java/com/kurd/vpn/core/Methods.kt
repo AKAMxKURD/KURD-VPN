@@ -90,7 +90,7 @@ object Methods {
             "موزیلا VPN پولی است و کانفیگ دستی رسمی نمی‌دهد. معادل واقعی‌اش پروتون رایگان یا حساب مستقیم Mullvad با کانفیگ وایرگارد است.", "accounts"),
         // --- dns ---
         MethodDef("dns_sanction", "DNS تحریم", "Anti-Sanction DNS", "D", 0xFF26A69A, Kind.DNS,
-            "فقط تحریم را دور می‌زند (مثل شکن)؛ فیلترشکن نیست و ترافیک را رمز نمی‌کند. لیست DNS با پینگ زنده داخلش است.", "dns"),
+            "فقط DNS عوض می‌شود (مثل شکن) تا تحریم آی‌پی دور زده شود؛ فیلترشکن نیست، ترافیک مستقیم می‌رود و رمز نمی‌شود. لیست DNS با پینگ زنده داخلش است.", "dns"),
         MethodDef("whitedns", "وایت DNS", "WhiteDNS", "W", 0xFFECEFF1, Kind.INFO,
             "تانل DNS است و سرور خودش را می‌خواهد. پروفایل یا مشخصات سرورت را اینجا ذخیره کن؛ بدون سرور، هیچ خروجی‌ای ندارد و دکمهٔ اتصال جعلی نمی‌گذاریم.", "dns"),
         MethodDef("cottendns", "CottenDNS", "CottenDNS", "C", 0xFF8D6E63, Kind.INFO,
@@ -112,7 +112,7 @@ object Methods {
             "فرانتینگ کلاسیک روی CDNها بسته شده و نسخهٔ دیگرش نصب گواهی روی گوشی می‌خواهد که امن نیست. معادل مدرنش ECH و ورکر کلادفلر است.", "other"),
         // --- modes & tools ---
         MethodDef("ai", "مخصوص AI", "AI Mode", "✦", 0xFFAB47BC, Kind.AI,
-            "خروجی آمریکا برای ChatGPT و Gemini و بقیهٔ هوش مصنوعی‌ها؛ بدون خطای منطقه و تحریم.", "modes"),
+            "برای ChatGPT و Gemini و بقیهٔ هوش مصنوعی‌ها. پیش‌فرض با سایفون از آمریکا خارج می‌شود؛ اگر راه دیگری انتخاب کنی کشور خروجی دست ما نیست.", "modes"),
         MethodDef("game", "گیم بوستر", "Game Booster", "🎮", 0xFFE53935, Kind.GAME,
             "پابجی و بازی آنلاین: اسکن توربو، مسیر UDP کم‌تأخیر، پینگ پایین و ریجستر بهتر.", "modes"),
         MethodDef("telegram", "پروکسی تلگرام", "Telegram Proxy", "✈", 0xFF29B6F6, Kind.TOOL,
@@ -122,7 +122,7 @@ object Methods {
         MethodDef("tools", "ابزارها", "Tools", "🛠", 0xFF90A4AE, Kind.TOOL,
             "پینگ، تست DNS، آی‌پی خروجی، اسکن سرور و کلید تازهٔ وارپ.", "tools"),
         MethodDef("store", "استور", "Method Store", "🛒", 0xFFFFCA28, Kind.TOOL,
-            "فروشگاه متدها: هر روش با دسته‌بندی، وضعیت نصب و حجم واقعی هسته‌اش.", "tools"),
+            "همهٔ روش‌ها با دسته‌بندی، وضعیت نصب و حجم واقعی هسته‌شان؛ همان لیست زبانهٔ «پروتکل‌ها».", "tools"),
     )
 
     fun byId(id: String): MethodDef = all.firstOrNull { it.id == id } ?: all[0]

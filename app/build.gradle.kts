@@ -16,8 +16,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.0"
+        versionCode = 5
+        versionName = "3.0.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     buildTypes {
@@ -80,7 +80,9 @@ dependencies {
 //  * hev-socks5-tunnel (heiher, MIT): hev-socks5-tunnel.aar
 //    -> libhev-socks5-tunnel.so per ABI
 //
-// Direct releases/latest/download URLs are used on purpose: the previous
+// Pinned official releases (v3): aether v2.5.0, hev-socks5-tunnel 2.21.0,
+// Xray-core v26.11.9. Direct versioned download URLs are used on purpose:
+// the previous
 // version regex-parsed the releases API JSON ("name" ... "browser_download_url")
 // and the FIRST match paired the release's own "name" (e.g. "v2.5.0") with the
 // first asset's URL, silently swallowing aether-android-arm64.tar.gz. The
@@ -136,7 +138,7 @@ val fetchCores by tasks.registering {
         for ((arch, abi) in abiOf) {
             val asset = "aether-android-$arch.tar.gz"
             val tmp = File(tmpDir, asset)
-            download("https://github.com/CluvexStudio/Aether/releases/latest/download/$asset", tmp)
+            download("https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/$asset", tmp)
             val destDir = File(outDir, abi).apply { mkdirs() }
             project.copy {
                 from(project.tarTree(project.resources.gzip(tmp)))
@@ -167,7 +169,7 @@ val fetchCores by tasks.registering {
         // --- hev-socks5-tunnel AAR (exact asset name confirmed in releases) ---
         val hevTmp = File(tmpDir, "hev-socks5-tunnel.aar")
         download(
-            "https://github.com/heiher/hev-socks5-tunnel/releases/latest/download/hev-socks5-tunnel.aar",
+            "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar",
             hevTmp
         )
         project.copy {
@@ -195,7 +197,7 @@ val fetchCores by tasks.registering {
         )
         for ((abi, asset) in xrayAssets) {
             val tmp = File(tmpDir, asset)
-            download("https://github.com/XTLS/Xray-core/releases/latest/download/$asset", tmp)
+            download("https://github.com/XTLS/Xray-core/releases/download/v26.11.9/$asset", tmp)
             val destDir = File(outDir, abi).apply { mkdirs() }
             project.copy {
                 from(project.zipTree(tmp))
@@ -218,3 +220,6 @@ val fetchCores by tasks.registering {
     }
 }
 tasks.named("preBuild") { dependsOn(fetchCores) }
+// The generated jniLibs must exist before they are merged into the APK.
+tasks.matching { it.name.startsWith("merge") && it.name.contains("JniLib") }
+    .configureEach { dependsOn(fetchCores) }

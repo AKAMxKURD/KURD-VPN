@@ -30,14 +30,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,7 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -215,6 +216,7 @@ fun MethodGlyph(m: MethodDef, sizeDp: Int) {
 
 @Composable
 fun MainScaffold(accent: Color, dark: Boolean) {
+    val start = useVpnStarter()
     var tab by rememberSaveable { mutableStateOf("home") }
     var subPage by rememberSaveable { mutableStateOf("") }
     var detailId by rememberSaveable { mutableStateOf("") }
@@ -228,13 +230,22 @@ fun MainScaffold(accent: Color, dark: Boolean) {
                 )
                 subPage == "log" -> LogScreen { subPage = "" }
                 subPage == "split" -> SplitScreen { subPage = "" }
-                subPage == "aether" -> AetherManualScreen { subPage = "" }
+                subPage == "aether" -> AetherManualScreen(
+                    back = { subPage = "" },
+                    connect = { methodId ->
+                        subPage = ""; tab = "home"
+                        start(methodId, Prefs.country)
+                    },
+                )
                 subPage == "countries" -> CountryScreen { subPage = "" }
                 subPage == "dns" -> DnsListScreen(accent) { subPage = "" }
-                tab == "home" -> HomeScreen(accent) { detailId = it }
-                tab == "ai" -> AiScreen(accent) { detailId = "ai" }
-                tab == "game" -> GameScreen(accent) { detailId = "game" }
-                tab == "store" -> StoreScreen(accent) { detailId = it }
+                tab == "home" -> HomeScreen(
+                    accent,
+                    openDetail = { detailId = it },
+                    openSub = { subPage = it },
+                    goProtocols = { tab = "protocols" },
+                )
+                tab == "protocols" -> ProtocolsScreen(accent) { tab = "home" }
                 else -> SettingsScreen(accent) { subPage = it }
             }
         }
@@ -248,15 +259,14 @@ fun MainScaffold(accent: Color, dark: Boolean) {
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             listOf(
-                "home" to "⌂", "ai" to "✦", "game" to "🎮",
-                "store" to "🛒", "settings" to "⚙",
+                "home" to "⌂", "protocols" to "≋", "settings" to "⚙",
             ).forEach { (id, icon) ->
                 val selected = tab == id && subPage.isEmpty() && detailId.isEmpty()
                 Column(
                     Modifier.clip(RoundedCornerShape(16.dp))
                         .background(if (selected) accent.copy(alpha = 0.20f) else Color.Transparent)
                         .clickable { tab = id; subPage = ""; detailId = "" }
-                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                        .padding(horizontal = 22.dp, vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(icon, fontSize = 19.sp,
@@ -264,8 +274,9 @@ fun MainScaffold(accent: Color, dark: Boolean) {
                         else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
                     Text(
                         when (id) {
-                            "home" -> L("home"); "ai" -> L("ai"); "game" -> L("game")
-                            "store" -> "استور"; else -> L("settings")
+                            "home" -> L("home")
+                            "protocols" -> L("protocols")
+                            else -> L("settings")
                         },
                         fontSize = 11.sp,
                         color = if (selected) accent
@@ -277,68 +288,144 @@ fun MainScaffold(accent: Color, dark: Boolean) {
     }
 }
 
-/** Home: MLMVPN-style grid of method tiles on black, KURD VPN header, no support button. */
+/**
+ * Home (Aimobix-style): KURD VPN header, one big 3D-looking K power button
+ * for the selected method, «هەر بژی کورد» in the middle, live IP/ping/
+ * download/upload in a small isolated component, Configs + Method-settings
+ * buttons, then the selected method's own settings (shared MethodBody).
+ */
 @Composable
-fun HomeScreen(accent: Color, openDetail: (String) -> Unit) {
+fun HomeScreen(
+    accent: Color,
+    openDetail: (String) -> Unit,
+    openSub: (String) -> Unit,
+    goProtocols: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val start = useVpnStarter()
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("KURD VPN", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    val selectedPref = prefStr("selected_method", "")
+    val methodPref = prefStr("method", "masque")
+    val selectedId = selectedPref.ifBlank { methodPref }
+    val def = Methods.byId(selectedId)
+    val country = prefStr("country", "")
+    val isThis = active == def.id
+    val busy = isThis && (state == ConnState.CONNECTED || state == ConnState.CONNECTING)
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        item(key = "head") {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.height(10.dp))
+                Text("KURD VPN", fontSize = 27.sp, fontWeight = FontWeight.Bold)
                 StatusLine()
             }
-            SpeedText()
         }
-        if (state == ConnState.CONNECTED || state == ConnState.CONNECTING) {
-            val ctx = LocalContext.current
-            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (state == ConnState.CONNECTED)
-                            "متصل · ${Methods.byId(active).fa}" else "در حال اتصال…",
-                        Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
-                    )
-                    Button(onClick = { stopVpn(ctx) }) { Text(L("disconnect")) }
+        item(key = "orb") {
+            Orb(
+                accent,
+                if (isThis) state else ConnState.IDLE,
+                label = when {
+                    busy && state == ConnState.CONNECTED -> L("disconnect")
+                    busy -> L("connecting")
+                    def.kind == Kind.INFO -> "راه واقعی"
+                    def.kind == Kind.TOOL -> "ابزار"
+                    else -> L("connect")
+                },
+            ) {
+                when {
+                    busy -> stopVpn(ctx)
+                    def.kind == Kind.INFO || def.kind == Kind.TOOL ->
+                        toast(ctx, def.descFa)
+                    else -> start(def.id, country)
                 }
-                ExitIpText()
             }
-            Spacer(Modifier.height(10.dp))
+            Text("هەر بژی کورد", fontSize = 23.sp, fontWeight = FontWeight.Bold,
+                color = accent, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MethodGlyph(def, 34)
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(if (L.lang == "en") def.en else def.fa,
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(L("selected"), fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+                }
+            }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        item(key = "stats") { LiveStats() }
+        item(key = "buttons") {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(onClick = { openSub("aether") },
+                    modifier = Modifier.weight(1f).height(50.dp)) {
+                    Text(L("configs"), fontSize = 15.sp)
+                }
+                OutlinedButton(onClick = { openDetail(def.id) },
+                    modifier = Modifier.weight(1f).height(50.dp)) {
+                    Text(L("method_settings"), fontSize = 15.sp)
+                }
+            }
+            OutlinedButton(onClick = goProtocols,
+                modifier = Modifier.fillMaxWidth().height(46.dp)) {
+                Text("${L("protocols")} ‹", fontSize = 15.sp)
+            }
+        }
+        item(key = "body") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                MethodBody(def, accent, openSub)
+            }
+        }
+        item(key = "foot") { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/**
+ * Live IP/country, ping, download/upload. Isolated component: the
+ * per-second speed and 10-second ping recompose only this card.
+ */
+@Composable
+fun LiveStats() {
+    val state by VpnState.state.collectAsState()
+    val exitIp by VpnState.exitIp.collectAsState()
+    val ping by VpnState.ping.collectAsState()
+    val speed by VpnState.speed.collectAsState()
+    GlassCard(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            items(Methods.all, key = { it.id }) { m ->
-                Column(
-                    Modifier.clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(
-                            if (active == m.id && state == ConnState.CONNECTED) 2.dp else 1.dp,
-                            if (active == m.id && state == ConnState.CONNECTED)
-                                Color(0xFF2ECC71)
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                            RoundedCornerShape(16.dp),
-                        )
-                        .clickable { openDetail(m.id) }
-                        .padding(vertical = 12.dp, horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    MethodGlyph(m, 46)
-                    Spacer(Modifier.height(7.dp))
-                    Text(
-                        if (L.lang == "en") m.en else m.fa,
-                        fontSize = 11.5.sp, maxLines = 2, textAlign = TextAlign.Center,
-                        overflow = TextOverflow.Ellipsis, lineHeight = 14.sp,
-                    )
-                }
-            }
+            StatCell(L("exit"),
+                if (state == ConnState.CONNECTED && exitIp.isNotBlank()) exitIp else "—")
+            StatCell(L("ping"),
+                if (state == ConnState.CONNECTED && ping >= 0) "$ping ms" else "—")
         }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            StatCell("↓ ${L("download")}",
+                if (state == ConnState.CONNECTED) fmtSpeed(speed.first) else "—")
+            StatCell("↑ ${L("upload")}",
+                if (state == ConnState.CONNECTED) fmtSpeed(speed.second) else "—")
+        }
+    }
+}
+
+@Composable
+private fun StatCell(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+        Text(value, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -371,22 +458,11 @@ fun ExitIpText() {
     }
 }
 
-/** Isolated so the per-second speed update recomposes only this text. */
-@Composable
-fun SpeedText() {
-    if (!prefBool("header_traffic", true)) return
-    val state by VpnState.state.collectAsState()
-    if (state != ConnState.CONNECTED) return
-    val speed by VpnState.speed.collectAsState()
-    Text("↓ ${fmtSpeed(speed.first)}\n↑ ${fmtSpeed(speed.second)}",
-        fontSize = 12.sp, textAlign = TextAlign.End,
-        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f))
-}
-
 /**
- * Big connect orb. v2 lag fix: completely static when idle/connected/error;
- * a gentle pulse only while connecting, read in the draw phase
- * (graphicsLayer) so it never recomposes. No rotating gradients.
+ * Big K power button, 3D-looking without heavy blur: radial gradient,
+ * a soft highlight, and an outer ring. Gentle pulse only while connecting
+ * or connected, read in the draw phase (graphicsLayer) so the page never
+ * recomposes for the animation. Signature unchanged from v2.
  */
 @Composable
 fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
@@ -396,33 +472,65 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
         ConnState.ERROR -> Color(0xFFE53935)
         ConnState.IDLE -> accent
     }
-    Box(Modifier.size(210.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.size(210.dp).clip(CircleShape)
-                .background(coreColor.copy(alpha = 0.16f))
-                .border(1.dp, coreColor.copy(alpha = 0.45f), CircleShape)
+    val pulseState = if (state == ConnState.CONNECTING || state == ConnState.CONNECTED) {
+        val transition = rememberInfiniteTransition(label = "orb")
+        transition.animateFloat(
+            1f, if (state == ConnState.CONNECTING) 1.05f else 1.02f,
+            infiniteRepeatable(
+                tween(if (state == ConnState.CONNECTING) 900 else 1800,
+                    easing = LinearEasing),
+                RepeatMode.Reverse),
+            label = "pulse",
         )
-        val pulseState = if (state == ConnState.CONNECTING) {
-            val transition = rememberInfiniteTransition(label = "orb")
-            transition.animateFloat(
-                1f, 1.05f,
-                infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse),
-                label = "pulse",
-            )
-        } else null
+    } else null
+    Box(Modifier.size(220.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
         Box(
-            Modifier.size(168.dp)
+            Modifier.size(220.dp).clip(CircleShape)
+                .background(coreColor.copy(alpha = 0.14f))
+                .border(2.dp, coreColor.copy(alpha = 0.55f), CircleShape)
+        )
+        Box(
+            Modifier.size(196.dp).clip(CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+        )
+        Box(
+            Modifier.size(172.dp)
                 .graphicsLayer {
-                    val s = pulseState?.value ?: 1f
-                    scaleX = s; scaleY = s
+                    val sc = pulseState?.value ?: 1f
+                    scaleX = sc; scaleY = sc
                 }
                 .clip(CircleShape)
-                .background(coreColor),
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            lerp(coreColor, Color.White, 0.45f),
+                            coreColor,
+                            lerp(coreColor, Color.Black, 0.45f),
+                        ),
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
+            // highlight, top-left, like light on a glass ball
+            Box(
+                Modifier.size(172.dp).clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.35f),
+                                Color.Transparent,
+                            ),
+                            center = androidx.compose.ui.geometry.Offset(58f, 48f),
+                            radius = 130f,
+                        )
+                    )
+            )
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("☀️", fontSize = 30.sp)
-                Text(label, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 19.sp)
+                Text("K", fontSize = 74.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White, lineHeight = 74.sp)
+                Text(label, fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp)
             }
         }
     }
@@ -450,7 +558,7 @@ fun useVpnStarter(): (method: String, country: String) -> Unit {
                 putExtra(KurdVpnService.EXTRA_METHOD, method)
                 putExtra(KurdVpnService.EXTRA_COUNTRY, country)
             }
-            if (Prefs.proxyOnly && def.kind != Kind.DNS) {
+            if (Prefs.proxyOnly) {
                 ContextCompat.startForegroundService(ctx, intent)
             } else {
                 val prepare = VpnService.prepare(ctx)
@@ -463,11 +571,10 @@ fun useVpnStarter(): (method: String, country: String) -> Unit {
 
 fun stopVpn(ctx: Context) {
     try {
-        ContextCompat.startForegroundService(
-            ctx, Intent(ctx, KurdVpnService::class.java).setAction(KurdVpnService.ACTION_STOP))
-    } catch (_: Exception) {
         ctx.startService(Intent(ctx, KurdVpnService::class.java)
             .setAction(KurdVpnService.ACTION_STOP))
+    } catch (_: Exception) {
+        // Service was not running; nothing to stop.
     }
 }
 

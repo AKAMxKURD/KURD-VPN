@@ -217,8 +217,15 @@ object Xray {
 
     // ---------------- process ----------------
 
-    private fun buildConfig(outbound: JSONObject, port: Int): JSONObject {
+    fun validDns(v: String): String =
+        if (v.matches(Regex("""^(\d{1,3}\.){3}\d{1,3}$""")) &&
+            v.split(".").all { (it.toIntOrNull() ?: 999) in 0..255 }) v else "1.1.1.1"
+
+    private fun buildConfig(
+        outbound: JSONObject, port: Int, dnsOverride: String = "",
+    ): JSONObject {
         val sniffing = Prefs.bool("sniffing", true)
+        val dns = validDns(dnsOverride.ifBlank { Prefs.dnsServer })
         return JSONObject()
             .put("log", JSONObject().put("loglevel", Prefs.str("log_level", "warning")))
             .put("inbounds", JSONArray().put(JSONObject()
@@ -232,19 +239,31 @@ object Xray {
             .put("outbounds", JSONArray().put(outbound)
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")))
             .put("dns", JSONObject().put("servers", JSONArray()
-                .put(Prefs.dnsServer).put("1.1.1.1")))
+                .put(dns).put("1.1.1.1")))
     }
 
-    suspend fun start(ctx: Context, parsed: Parsed, port: Int): Result<Unit> =
-        startWithOutbound(ctx, parsed.outbound, port, parsed.name)
+    suspend fun start(
+        ctx: Context, parsed: Parsed, port: Int,
+        cancelled: () -> Boolean = { false },
+    ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port, parsed.name, "", cancelled)
 
-    /** Direct / anti-SNI: freedom outbound, no server. IP stays Iranian — said honestly in UI. */
-    suspend fun startDirect(ctx: Context, port: Int): Result<Unit> =
+    /**
+     * Direct / anti-SNI / anti-sanction DNS: freedom outbound, no server.
+     * IP stays Iranian — said honestly in UI. For DNS mode the TUN is a full
+     * tunnel and [dnsOverride] (the anti-sanction server) is the tunnel DNS,
+     * so DNS really resolves there while traffic itself goes direct.
+     */
+    suspend fun startDirect(
+        ctx: Context, port: Int, dnsOverride: String = "",
+        cancelled: () -> Boolean = { false },
+    ): Result<Unit> =
         startWithOutbound(ctx, JSONObject().put("tag", "proxy").put("protocol", "freedom")
-            .put("settings", JSONObject().put("domainStrategy", "UseIP")), port, "direct")
+            .put("settings", JSONObject().put("domainStrategy", "UseIP")),
+            port, "direct", dnsOverride, cancelled)
 
     private suspend fun startWithOutbound(
         ctx: Context, outbound: JSONObject, port: Int, name: String,
+        dnsOverride: String = "", cancelled: () -> Boolean = { false },
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
@@ -255,11 +274,12 @@ object Xray {
         lastConfigName = name
         val dir = File(ctx.filesDir, "xray").apply { mkdirs() }
         val cfg = File(dir, "config.json")
-        cfg.writeText(buildConfig(outbound, port).toString())
-        LogStore.net("xray: $name روی پورت $port")
+        cfg.writeText(buildConfig(outbound, port, dnsOverride).toString())
+        LogStore.net("شروع هستهٔ Xray: $name روی پورت $port")
         try {
             val pb = ProcessBuilder(binary(ctx).absolutePath, "run", "-c", cfg.absolutePath)
                 .directory(dir).redirectErrorStream(true)
+                .redirectInput(File("/dev/null"))
             pb.environment()["XRAY_LOCATION_ASSET"] = dir.absolutePath
             val p = pb.start()
             process = p
@@ -274,12 +294,17 @@ object Xray {
             }.apply { isDaemon = true }.start()
             val deadline = System.currentTimeMillis() + 30_000
             while (System.currentTimeMillis() < deadline) {
+                if (cancelled()) {
+                    stop()
+                    return@withContext Result.failure(
+                        IllegalStateException("اتصال لغو شد"))
+                }
                 if (!p.isAlive) {
                     return@withContext Result.failure(IllegalStateException(
                         "هستهٔ Xray متوقف شد (کد ${p.exitValue()}). کانفیگ را بررسی کن و لاگ را ببین."))
                 }
                 if (Aether.socksReady(port)) {
-                    LogStore.net("Xray SOCKS5 روی پورت $port آماده است")
+                    LogStore.net("SOCKS آماده شد روی پورت $port (Xray)")
                     return@withContext Result.success(Unit)
                 }
                 delay(500)
@@ -291,16 +316,17 @@ object Xray {
         }
     }
 
+    /** Synchronous stop: destroy, wait, force-kill, wait. Call off the UI thread. */
     fun stop() {
-        process?.let { p ->
-            try { p.destroy() } catch (_: Exception) {}
-            Thread {
-                try {
-                    if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly()
-                } catch (_: Exception) {}
-            }.apply { isDaemon = true }.start()
-        }
+        val p = process ?: return
         process = null
+        try { p.destroy() } catch (_: Exception) {}
+        try {
+            if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly()
+                p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        } catch (_: Exception) {}
     }
 
     fun isRunning(): Boolean = process?.isAlive == true

@@ -85,8 +85,11 @@ object Prefs {
     val darkMode: String get() = str("dark_mode", "dark")
     val accent: String get() = str("accent", "red")
     val method: String get() = str("method", "masque")
+    /** Method chosen on the Protocols tab; the big K button connects this one. */
+    val selectedMethod: String get() = str("selected_method", "").ifBlank { method }
+    fun setSelectedMethod(id: String) { setStr("selected_method", id); setStr("method", id) }
     val country: String get() = str("country", "")
-    val localPort: Int get() = int("local_port", 10808).coerceIn(1024, 65535)
+    val localPort: Int get() = int("local_port", 10808).coerceIn(1024, 65534) // +1 is used by Tor mode
     val dnsServer: String get() = str("dns_server", "1.1.1.1").ifBlank { "1.1.1.1" }
     val mtu: Int get() = int("mtu", 1400).coerceIn(576, 1500)
     val proxyOnly: Boolean get() = bool("proxy_only", false)
@@ -159,10 +162,13 @@ object VpnState {
     val speed: StateFlow<Pair<Long, Long>> = _speed.asStateFlow()
     private val _activeMethod = MutableStateFlow("")
     val activeMethod: StateFlow<String> = _activeMethod.asStateFlow()
+    private val _ping = MutableStateFlow(-1L)
+    val ping: StateFlow<Long> = _ping.asStateFlow()
 
     fun set(s: ConnState, detail: String = "") {
         _state.value = s
         _detail.value = detail
+        if (s != ConnState.CONNECTED) _ping.value = -1L
         if (s == ConnState.IDLE || s == ConnState.ERROR) {
             _exitIp.value = ""
             _speed.value = 0L to 0L
@@ -170,6 +176,7 @@ object VpnState {
         }
     }
     fun setActiveMethod(id: String) { _activeMethod.value = id }
+    fun setPing(ms: Long) { if (_ping.value != ms) _ping.value = ms }
     fun setExitIp(ip: String) { _exitIp.value = ip }
     fun setSpeed(down: Long, up: Long) {
         val v = down to up
