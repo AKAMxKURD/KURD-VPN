@@ -16,6 +16,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -131,7 +133,7 @@ fun KurdApp() {
     val accent = remember(accentId) { Color(Catalog.accentColor(accentId)) }
     val scheme = remember(dark, accent) {
         if (dark) darkColorScheme(
-            primary = accent, background = Color(0xFF000000), surface = Color(0xFF141419),
+            primary = accent, background = Color(0xFF0B0705), surface = Color(0xFF1E1A17),
             onBackground = Color(0xFFF2F2F7), onSurface = Color(0xFFF2F2F7),
         ) else lightColorScheme(
             primary = accent, background = Color(0xFFF4F4F8), surface = Color.White,
@@ -150,7 +152,7 @@ fun KurdApp() {
     }
 }
 
-private val CardShape = RoundedCornerShape(20.dp)
+private val CardShape = RoundedCornerShape(26.dp)
 
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -158,7 +160,7 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val border = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
     Box(
         modifier.clip(CardShape).background(surface)
-            .border(1.dp, border, CardShape)
+            .border(1.dp, Color(0xFFFFB74D).copy(alpha = 0.16f), CardShape)
             .padding(16.dp)
     ) { content() }
 }
@@ -250,41 +252,64 @@ fun MainScaffold(accent: Color, dark: Boolean) {
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(26.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-                    RoundedCornerShape(26.dp))
-                .padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xFF14100D))
+                .border(1.dp, Color(0xFFFFB74D).copy(alpha = 0.18f),
+                    RoundedCornerShape(999.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            listOf(
-                "home" to "⌂", "protocols" to "≋", "settings" to "⚙",
-            ).forEach { (id, icon) ->
-                val selected = tab == id && subPage.isEmpty() && detailId.isEmpty()
-                Column(
-                    Modifier.clip(RoundedCornerShape(16.dp))
-                        .background(if (selected) accent.copy(alpha = 0.20f) else Color.Transparent)
-                        .clickable { tab = id; subPage = ""; detailId = "" }
-                        .padding(horizontal = 22.dp, vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+            // RTL: first item sits on the right.
+            DockItem("≋", if (L.lang == "en") "Protocols" else if (L.lang == "ckb") "پڕۆتۆکۆڵ" else "پروتکل",
+                tab == "protocols" && subPage.isEmpty() && detailId.isEmpty(), accent) {
+                tab = "protocols"; subPage = ""; detailId = ""
+            }
+            // Home in the middle: circular K button.
+            val homeSel = tab == "home" && subPage.isEmpty() && detailId.isEmpty()
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(60.dp).clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(
+                            Color(0xFF3A2415), Color(0xFF120B07))))
+                        .border(1.5.dp,
+                            if (homeSel) Color(0xFFFFB74D) else Color(0xFFFFB74D).copy(alpha = 0.35f),
+                            CircleShape)
+                        .clickable { tab = "home"; subPage = ""; detailId = "" },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(icon, fontSize = 19.sp,
-                        color = if (selected) accent
-                        else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
-                    Text(
-                        when (id) {
-                            "home" -> L("home")
-                            "protocols" -> L("protocols")
-                            else -> L("settings")
-                        },
-                        fontSize = 11.sp,
-                        color = if (selected) accent
-                        else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-                    )
+                    Text("K", fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                        style = TextStyle(brush = Brush.verticalGradient(listOf(
+                            Color(0xFFFFD54F), Color(0xFFFF9E2C), Color(0xFFFF5722)))))
                 }
+                Text(L("home"), fontSize = 11.sp,
+                    color = if (homeSel) Color(0xFFFFB74D)
+                    else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+            }
+            DockItem("⚙", L("settings"),
+                tab == "settings" && subPage.isEmpty() && detailId.isEmpty(), accent) {
+                tab = "settings"; subPage = ""; detailId = ""
             }
         }
+    }
+}
+
+@Composable
+fun DockItem(icon: String, label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(999.dp))
+            .background(if (selected) Color(0xFF2A211B) else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 26.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(icon, fontSize = 19.sp,
+            color = if (selected) Color(0xFFFFB74D)
+            else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+        Text(label, fontSize = 11.sp,
+            color = if (selected) Color(0xFFFFB74D)
+            else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
     }
 }
 
@@ -318,10 +343,19 @@ fun HomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         item(key = "head") {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column {
                 Spacer(Modifier.height(10.dp))
-                Text("KURD VPN", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                StatusLine()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("KURD VPN", fontSize = 27.sp, fontWeight = FontWeight.Bold,
+                        style = TextStyle(brush = Brush.horizontalGradient(listOf(
+                            Color(0xFFFFD54F), Color(0xFFFF9E2C), Color(0xFFFF5722)))))
+                    Spacer(Modifier.weight(1f))
+                    Text("هەر بژی کورد", fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFFB74D))
+                }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    StatusLine()
+                }
             }
         }
         item(key = "orb") {
@@ -343,8 +377,6 @@ fun HomeScreen(
                     else -> start(def.id, country)
                 }
             }
-            Text("هەر بژی کورد", fontSize = 23.sp, fontWeight = FontWeight.Bold,
-                color = accent, textAlign = TextAlign.Center)
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MethodGlyph(def, 34)
@@ -466,16 +498,16 @@ fun ExitIpText() {
  */
 @Composable
 fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
-    val coreColor = when (state) {
+    val stateColor = when (state) {
         ConnState.CONNECTED -> Color(0xFF2ECC71)
-        ConnState.CONNECTING -> Color(0xFFFFB300)
+        ConnState.CONNECTING -> Color(0xFFFFC107)
         ConnState.ERROR -> Color(0xFFE53935)
-        ConnState.IDLE -> accent
+        ConnState.IDLE -> Color(0xFFFF9E2C)
     }
     val pulseState = if (state == ConnState.CONNECTING || state == ConnState.CONNECTED) {
         val transition = rememberInfiniteTransition(label = "orb")
         transition.animateFloat(
-            1f, if (state == ConnState.CONNECTING) 1.05f else 1.02f,
+            1f, if (state == ConnState.CONNECTING) 1.03f else 1.015f,
             infiniteRepeatable(
                 tween(if (state == ConnState.CONNECTING) 900 else 1800,
                     easing = LinearEasing),
@@ -483,52 +515,46 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
             label = "pulse",
         )
     } else null
-    Box(Modifier.size(220.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
+    Box(Modifier.size(248.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
+        // warm halo behind the button (static radial gradient, no blur)
+        Box(Modifier.size(248.dp).clip(CircleShape).background(
+            Brush.radialGradient(listOf(
+                stateColor.copy(alpha = 0.28f), Color.Transparent))))
         Box(
-            Modifier.size(220.dp).clip(CircleShape)
-                .background(coreColor.copy(alpha = 0.14f))
-                .border(2.dp, coreColor.copy(alpha = 0.55f), CircleShape)
-        )
-        Box(
-            Modifier.size(196.dp).clip(CircleShape)
-                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-        )
-        Box(
-            Modifier.size(172.dp)
+            Modifier.size(232.dp)
                 .graphicsLayer {
                     val sc = pulseState?.value ?: 1f
                     scaleX = sc; scaleY = sc
                 }
                 .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            lerp(coreColor, Color.White, 0.45f),
-                            coreColor,
-                            lerp(coreColor, Color.Black, 0.45f),
-                        ),
-                    )
-                )
-                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                .background(Brush.radialGradient(
+                    colors = listOf(Color(0xFF3A2415), Color(0xFF1B110A), Color(0xFF120B07)),
+                    center = androidx.compose.ui.geometry.Offset(360f, 220f),
+                    radius = 460f))
+                .border(1.5.dp, stateColor.copy(alpha = 0.40f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            // highlight, top-left, like light on a glass ball
-            Box(
-                Modifier.size(172.dp).clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.35f),
-                                Color.Transparent,
-                            ),
-                            center = androidx.compose.ui.geometry.Offset(58f, 48f),
-                            radius = 130f,
-                        )
-                    )
-            )
+            // glass highlight, top
+            Box(Modifier.size(232.dp).clip(CircleShape).background(
+                Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                    center = androidx.compose.ui.geometry.Offset(360f, 120f),
+                    radius = 300f)))
+            // glowing arc along the bottom
+            Canvas(Modifier.size(204.dp)) {
+                drawArc(
+                    color = stateColor.copy(alpha = 0.85f),
+                    startAngle = 25f, sweepAngle = 130f, useCenter = false,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 7f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                )
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("K", fontSize = 74.sp, fontWeight = FontWeight.Bold,
-                    color = Color.White, lineHeight = 74.sp)
+                Text("K", fontSize = 96.sp, fontWeight = FontWeight.Bold,
+                    lineHeight = 96.sp,
+                    style = TextStyle(brush = Brush.verticalGradient(listOf(
+                        Color(0xFFFFD54F), Color(0xFFFF9E2C), Color(0xFFFF5722)))))
                 Text(label, fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp)
             }

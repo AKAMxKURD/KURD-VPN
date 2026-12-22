@@ -731,16 +731,33 @@ fun StoreRow(m: MethodDef, selected: Boolean = false, onClick: () -> Unit) {
             }
         }
     }
-    GlassCard(Modifier.fillMaxWidth().clickable { onClick() }) {
+    // Aimobix method-sheet style: big card; selected = gold + check.
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+            .background(if (selected) Color(0xFF2E2113)
+                        else MaterialTheme.colorScheme.surface)
+            .border(if (selected) 1.5.dp else 1.dp,
+                if (selected) Color(0xFFFFB74D)
+                else Color(0xFFFFB74D).copy(alpha = 0.14f),
+                RoundedCornerShape(26.dp))
+            .clickable { onClick() }
+            .padding(16.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MethodGlyph(m, 44)
+            MethodGlyph(m, 52)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(m.fa, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Text(m.en, fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
-            if (selected) Text("✅ ", fontSize = 15.sp)
+            if (selected) Box(
+                Modifier.size(30.dp).clip(CircleShape)
+                    .background(Color(0xFFFFB300)),
+                contentAlignment = Alignment.Center,
+            ) { Text("✓", color = Color.Black, fontWeight = FontWeight.Bold,
+                fontSize = 17.sp) }
+            Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(status, fontSize = 13.sp)
                 if (size > 0) Text(fmtBytes(size), fontSize = 12.sp,
