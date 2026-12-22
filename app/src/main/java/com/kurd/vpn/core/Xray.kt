@@ -346,7 +346,7 @@ object Xray {
     }
 
     suspend fun start(
-        ctx: Context, parsed: Parsed, port: Int,
+        ctx: Context, parsed: Xray.Parsed, port: Int,
         cancelled: () -> Boolean = { false },
     ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port, parsed.name, "", cancelled)
 
@@ -627,12 +627,12 @@ object Pool {
         }.awaitAll().filter { it.pingMs >= 0 }.sortedBy { it.pingMs }
     }
 
-    private fun needsTls(parsed: Parsed): Boolean {
+    private fun needsTls(parsed: Xray.Parsed): Boolean {
         val ss = parsed.outbound.optJSONObject("streamSettings") ?: return false
         return ss.optString("security") in listOf("tls", "reality")
     }
 
-    private fun tlsPing(parsed: Parsed): Long = try {
+    private fun tlsPing(parsed: Xray.Parsed): Long = try {
         val ss = parsed.outbound.optJSONObject("streamSettings")
         val sni = ss?.optJSONObject("tlsSettings")?.optString("serverName")
             ?.ifBlank { null }

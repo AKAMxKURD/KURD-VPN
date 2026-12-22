@@ -213,7 +213,7 @@ object SingBox {
                     if (!p["obfs"].isNullOrBlank()) ob.put("obfs", p["obfs"])
                     val tp = p.toMutableMap()
                     if (tp["alpn"].isNullOrBlank()) tp["alpn"] = "h3"
-                    if (!p["peer"].isNullOrBlank()) tp["sni"] = p["peer"]
+                    if (!p["peer"].isNullOrBlank()) tp["sni"] = p["peer"]!!
                     tls(tp, true)?.let { ob.put("tls", it) }
                     Parsed(name.ifBlank { "Hysteria" }, "hysteria", host, port, ob, null, t)
                 }
