@@ -36,6 +36,16 @@ object Prefs {
                 e.putBoolean("v5_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v51_migrated", false)) {
+                val e = sp.edit()
+                // v5.1: wg+psiphon is the proven-working path on akma's phone;
+                // AI defaults to it (US exit still proven before CONNECTED).
+                if (sp.getString("ai_method", "") in
+                    listOf("", "psiphon_wgmasque", "psiphon_gool", "gool"))
+                    e.putString("ai_method", "psiphon_wg")
+                e.putBoolean("v51_migrated", true)
+                e.apply()
+            }
         }
     }
 

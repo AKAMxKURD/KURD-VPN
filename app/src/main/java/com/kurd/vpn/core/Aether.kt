@@ -192,14 +192,18 @@ object Aether {
                 if (Prefs.bool("masque_h2", false)) "h2" else "h3") == "h2"
         } else Prefs.bool("masque_h2", false)
         val noize = Prefs.str("aether_noize", "auto")
-        if (noize in listOf("off", "light", "firewall", "balanced", "gfw", "aggressive")) {
+        // v5.1: normal methods stay minimal like the proven wg+psiphon path;
+        // extra TLS/noize/SNI flags only in manual mode (they broke MASQUE).
+        if (manual && noize in listOf("off", "light", "firewall", "balanced", "gfw", "aggressive")) {
             if (!(masqueFamily(method.protocol) && h2)) args += listOf("--noize", noize)
         }
         if (masqueFamily(method.protocol)) {
             val sni = Prefs.str("aether_masque_sni", "www.cloudflare.com").trim()
                 .ifBlank { "www.cloudflare.com" }
             val names = sni.split(",").map { it.trim() }.filter { hostLike(it) }
-            if (names.isNotEmpty()) args += listOf("--masque-sni", names.joinToString(","))
+            if (manual && names.isNotEmpty() && sni != "www.cloudflare.com") {
+                args += listOf("--masque-sni", names.joinToString(","))
+            }
             if (h2) {
                 args += "--h2"
                 args += fragmentArgs("aether_")
@@ -210,8 +214,10 @@ object Aether {
                     args += listOf("--opener", opener)
                 }
             }
-            args += echArgs("aether_")
-            args += fingerprintArgs(Prefs.str("aether_fingerprint", "chrome"))
+            if (manual) {
+                args += echArgs("aether_")
+                args += fingerprintArgs(Prefs.str("aether_fingerprint", "chrome"))
+            }
         }
         if (manual) {
             val dns = Prefs.str("aether_dns", "").trim()
@@ -247,7 +253,9 @@ object Aether {
                 }
             }
         }
-        if (!scanVariant && method.protocol !in listOf("wiw", "mim")) {
+        // v5.1: scanned peer belongs to the manual config only; applying a
+        // stale WireGuard endpoint to MASQUE/other methods broke them.
+        if (manual && !scanVariant && method.protocol !in listOf("wiw", "mim")) {
             val peer = peerFromPrefs()
             if (peer.isNotEmpty()) {
                 if (ipPort(peer)) args += listOf("--peer", peer)
@@ -825,12 +833,15 @@ object NetTools {
         return txidOk && answers > 0
     }
 
-    suspend fun dnsThroughSocks(port: Int, server: String = "1.1.1.1"): Long =
+    suspend fun dnsThroughSocks(
+        port: Int, server: String = "1.1.1.1", udpOnly: Boolean = false,
+    ): Long =
         withContext(Dispatchers.IO) {
             val t0 = System.currentTimeMillis()
             if (dnsUdpAssociate(port, server)) {
                 return@withContext System.currentTimeMillis() - t0
             }
+            if (udpOnly) return@withContext -1L
             if (dnsTcpThroughSocks(port, server)) {
                 System.currentTimeMillis() - t0
             } else -1L

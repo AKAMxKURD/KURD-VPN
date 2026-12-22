@@ -247,7 +247,8 @@ fun MainScaffold(accent: Color, dark: Boolean) {
                     openSub = { subPage = it },
                     goProtocols = { tab = "protocols" },
                 )
-                tab == "protocols" -> ProtocolsScreen(accent) { tab = "home" }
+                tab == "protocols" -> ProtocolsScreen(accent,
+                    goHome = { tab = "home" }, openSub = { subPage = it })
                 else -> SettingsScreen(accent) { subPage = it }
             }
         }
@@ -405,7 +406,7 @@ fun HomeScreen(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Button(onClick = { openSub("aether") },
+                Button(onClick = { goProtocols() },
                     modifier = Modifier.weight(1f).height(50.dp)) {
                     Text(L("configs"), fontSize = 15.sp, maxLines = 1)
                 }

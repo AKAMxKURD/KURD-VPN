@@ -350,9 +350,9 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                         "error" to "error"),
                     prefStr("log_level", "warning"),
                 ) { Prefs.setStr("log_level", it) }
-                OutlinedButton(onClick = { openSub("aether") }) {
-                    Text(L("aether_manual"))
-                }
+                Text("ساخت کانفیگ Aether بخش مستقل خودش را در زبانهٔ «پروتکل‌ها» دارد.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
             }
         }
         item(key = "cf") {
@@ -893,16 +893,9 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                         } else {
                             Prefs.setStr("aether_custom_command", "")
                         }
-                        val methodId = when {
-                            torMode in listOf("chain", "only") -> "tor"
-                            psiMode in listOf("chain", "only") -> "psiphon"
-                            proto == "wiw" -> "wiw"
-                            proto == "wgmasque" -> "gool"
-                            else -> proto
-                        }
-                        Prefs.setSelectedMethod(methodId)
-                        Prefs.setBool("aether_manual_once", true)
-                        connect(methodId)
+                        // v5.1: manual Aether is its own independent method.
+                        Prefs.setSelectedMethod("aether_manual")
+                        connect("aether_manual")
                     }, modifier = Modifier.fillMaxWidth()) {
                         Text("اتصال با همین کانفیگ دستی")
                     }

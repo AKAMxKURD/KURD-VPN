@@ -231,6 +231,8 @@ class KurdVpnService : VpnService() {
             connectedLocked(gen, def.id, port,
                 if (def.kind == Kind.DNS)
                     "DNS تحریم · $dnsServer (فقط DNS عوض می‌شود، آی‌پی ایران می‌ماند)"
+                else if (isWarpMethod(def) && proof.exit?.loc == "IR")
+                    "${def.fa} · خروجی ایران (برای کشور دیگر: سایفون)"
                 else def.fa,
                 "متصل · ${def.fa}", proof, proxy = false)
             return
@@ -244,7 +246,7 @@ class KurdVpnService : VpnService() {
     private fun isMasqueFamily(def: com.kurd.vpn.core.MethodDef): Boolean {
         if (!isAetherFamily(def)) return false
         val proto = when (def.kind) {
-            Kind.AI -> Catalog.method(Prefs.str("ai_method", "psiphon_wgmasque")).protocol
+            Kind.AI -> Catalog.method(Prefs.str("ai_method", "psiphon_wg")).protocol
             Kind.GAME -> Catalog.method(Prefs.str("game_method", "wg")).protocol
             else -> Catalog.method(def.aetherId).protocol
         }
@@ -274,7 +276,7 @@ class KurdVpnService : VpnService() {
         LogStore.vpn("مرحله ۴: تست ترافیک و خروجی از داخل اتصال…")
         val slow = def.id.startsWith("psiphon") || def.id.startsWith("tor") ||
             def.kind == Kind.AI
-        val attempts = if (slow) 6 else 3
+        val attempts = if (def.id.startsWith("tor")) 10 else if (slow) 6 else 3
         var ping = -1L
         var exit: NetTools.ExitInfo? = null
         for (attempt in 1..attempts) {
@@ -307,19 +309,23 @@ class KurdVpnService : VpnService() {
             }
         }
         if (isWarpMethod(def) && exit.warp != "on" && exit.warp != "plus") {
-            LogStore.error("NET", "خروجی وارپ اثبات نشد (warp=${exit.warp})")
-            return null
+            LogStore.net("توجه: warp=${exit.warp} ولی ترافیک از تونل رد می‌شود و " +
+                "کشور خروجی ${exit.loc} است؛ اتصال واقعی است")
         }
         if (isWarpMethod(def) && exit.loc == "IR") {
-            LogStore.error("NET", "خروجی هنوز ایران است؛ اتصال قبول نشد")
-            return null
+            LogStore.net("توجه: خروجی وارپ ایران است (در ایران معمول است). " +
+                "تونل کار می‌کند ولی بعضی سایت‌ها آی‌پی ایران می‌بینند؛ " +
+                "برای خروجی کشور دیگر سایفون را بزن.")
         }
         if ((def.kind == Kind.DIRECT || def.kind == Kind.DNS) && exit.loc != "IR") {
             LogStore.net("توجه: خروجی این روش مستقیم است ولی کشور ${exit.loc} دیده شد")
         }
-        val dnsMs = NetTools.dnsThroughSocks(port)
+        val udpDns = !(def.id.startsWith("tor") || def.id.startsWith("psiphon") ||
+            def.kind == Kind.AI)
+        val dnsMs = NetTools.dnsThroughSocks(port, udpOnly = udpDns)
         if (dnsMs < 0) {
-            LogStore.error("NET", "تست DNS از داخل اتصال جواب نداد")
+            LogStore.error("NET", "تست DNS از داخل اتصال جواب نداد" +
+                if (udpDns) " (DNS داخل تونل UDP است و جواب نداد؛ «متصل» الکی نمی‌گوییم)" else "")
             return null
         }
         LogStore.net("تست ترافیک موفق شد · پینگ $ping ms · DNS $dnsMs ms")
@@ -330,7 +336,7 @@ class KurdVpnService : VpnService() {
         def: com.kurd.vpn.core.MethodDef, country: String,
     ): String? = when {
         def.kind == Kind.AI &&
-            Prefs.str("ai_method", "psiphon_wgmasque").startsWith("psiphon") -> "US"
+            Prefs.str("ai_method", "psiphon_wg").startsWith("psiphon") -> "US"
         def.id.startsWith("psiphon") && country.isNotBlank() -> country.uppercase()
         else -> null
     }
@@ -338,7 +344,7 @@ class KurdVpnService : VpnService() {
     private fun isWarpMethod(def: com.kurd.vpn.core.MethodDef): Boolean {
         if (def.id.startsWith("psiphon") || def.id.startsWith("tor")) return false
         if (def.kind == Kind.AI) {
-            return !Prefs.str("ai_method", "psiphon_wgmasque").startsWith("psiphon")
+            return !Prefs.str("ai_method", "psiphon_wg").startsWith("psiphon")
         }
         return def.kind in listOf(Kind.AETHER, Kind.GAME)
     }
@@ -384,7 +390,8 @@ class KurdVpnService : VpnService() {
             Kind.AETHER -> {
                 VpnState.setActiveEngine(EngineId.AETHER.name)
                 val def = Methods.byId(methodId)
-                val manualOnce = Prefs.bool("aether_manual_once", false)
+                val manualOnce = methodId == "aether_manual" ||
+                    Prefs.bool("aether_manual_once", false)
                 if (manualOnce) {
                     Prefs.setBool("aether_manual_once", false)
                     LogStore.vpn("کانفیگ دستی Aether استفاده می‌شود")
@@ -400,7 +407,7 @@ class KurdVpnService : VpnService() {
             Kind.AI -> {
                 VpnState.setActiveEngine(EngineId.AETHER.name)
                 Aether.start(this,
-                    Catalog.method(Prefs.str("ai_method", "psiphon_wgmasque")),
+                    Catalog.method(Prefs.str("ai_method", "psiphon_wg")),
                     "US", port, aiMode = true, forceH2 = forceH2,
                     cancelled = cancelled)
             }
@@ -483,15 +490,14 @@ class KurdVpnService : VpnService() {
             val ping = NetTools.pingThroughSocks(port)
             val dns = if (ping >= 0) NetTools.dnsThroughSocks(port) else -1
             val exit = if (ping >= 0) NetTools.exitInfoFull(port) else null
-            val proven = ping >= 0 && dns >= 0 && exit != null &&
-                exit.loc != "IR" && (exit.warp == "on" || exit.warp == "plus")
+            val proven = ping >= 0 && dns >= 0 && exit != null
             if (!proven) {
                 LogStore.error("NET", "هوشمند: ${cand.label} اثبات نشد")
                 Aether.stop()
                 if (!waitPortsFree(port)) break
                 continue
             }
-            val score = ping + dns / 2
+            val score = ping + dns / 2 + if (exit!!.loc == "IR") 400 else 0
             LogStore.net("هوشمند: ${cand.label} امتیاز $score (پینگ $ping · DNS $dns · ${exit!!.loc})")
             if (score < bestScore) {
                 bestScore = score; bestLabel = cand.label; bestMethod = cand
@@ -567,9 +573,9 @@ class KurdVpnService : VpnService() {
                 if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
             }
         }
-        LogStore.net("کانفیگ سالمی نبود؛ اتصال با ماسک (وارپ) — موتور واقعی: aether")
+        LogStore.net("کانفیگ سالمی نبود؛ اتصال با سایفون + وایرگارد — موتور واقعی: aether")
         VpnState.setActiveEngine(EngineId.AETHER.name)
-        return Aether.start(this, Catalog.method("masque"), "", port,
+        return Aether.start(this, Catalog.method("psiphon_wg"), country, port,
             cancelled = cancelled)
     }
 

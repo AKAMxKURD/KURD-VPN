@@ -67,6 +67,8 @@ object Methods {
             "تور داخل وایرگارد وارپ.", "independent", "tor_wg"),
         MethodDef("tor_masque", "تور + ماسک", "Tor + MASQUE", "🧅", 0xFF7B1FA2, Kind.AETHER,
             "تور داخل ماسک؛ وقتی UDP بسته است.", "independent", "tor_masque"),
+        MethodDef("aether_manual", "ساخت کانفیگ Aether", "Aether Manual Config", "Æ", 0xFFFFB300, Kind.AETHER,
+            "بخش مستقل ساخت دستی کانفیگ Aether مثل PattNG: پروتکل، اسکن، مبهم‌سازی، سایفون/تور، نشانی و پورت، اسکن سرور و کلید تازهٔ WARP؛ با همان کانفیگ وصل می‌شود.", "cloudflare", "manual"),
         // --- xray configs ---
         MethodDef("free", "کانفیگ رایگان", "Free Configs", "☁", 0xFF26C6DA, Kind.POOL,
             "کانفیگ‌های رایگان عمومی را می‌گیرد، واقعی تست می‌کند و سریع‌ترین سالم را وصل می‌کند. صاحب سرور ناشناس است؛ برای کار حساس استفاده نکن.", "xray"),

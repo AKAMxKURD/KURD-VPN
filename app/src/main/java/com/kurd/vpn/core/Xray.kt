@@ -275,9 +275,10 @@ object Xray {
             .put(JSONObject().put("type", "field")
                 .put("inboundTag", JSONArray().put("dns-in"))
                 .put("outboundTag", "proxy"))
-            // App DNS (UDP/TCP 53) is hijacked into the core DNS module.
-            .put(JSONObject().put("type", "field").put("port", "53")
-                .put("outboundTag", "dns-out"))
+            // v5.1: app DNS (port 53) goes through the proxy outbound like
+            // any other traffic. Hijacking it into dns-out broke name
+            // resolution inside the TUN (direct/SNI/Iran "connected" but
+            // nothing opened) while the SOCKS-side proof still passed.
         if (Prefs.bool("smart_iran", false)) {
             // Iranian destinations direct, everything else via proxy.
             rules.put(JSONObject().put("type", "field")

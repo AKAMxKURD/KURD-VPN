@@ -62,6 +62,7 @@ import com.kurd.vpn.core.SingBox
 import com.kurd.vpn.core.Xray
 import com.kurd.vpn.ui.L
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -313,9 +314,6 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                             ?: "نشد: ${r.exceptionOrNull()?.message}")
                     }
                 }) { Text("کلید تازهٔ وارپ") }
-                OutlinedButton(onClick = { openSub("aether") }) {
-                    Text(L("aether_manual"))
-                }
             }
         }
     }
@@ -675,9 +673,6 @@ fun ToolsBody(openSub: (String) -> Unit) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { openSub("dns") }) { Text("تست DNSها") }
-                OutlinedButton(onClick = { openSub("aether") }) {
-                    Text("اسکن سرور و کلید وارپ")
-                }
             }
             OutlinedButton(onClick = { openSub("log") }) { Text("گزارش زنده") }
             Text("هسته‌ها: aether ${if (Aether.isInstalled(ctx)) "✅" else "❌"} · " +
@@ -690,14 +685,24 @@ fun ToolsBody(openSub: (String) -> Unit) {
 
 /**
  * Protocols tab: every method, categorized, with its real core status.
- * Tapping one selects it (selected_method) and returns Home; the big K
- * button there connects/disconnects it.
+ * Tapping one selects it and returns Home; the big K button connects it.
+ * "ساخت کانفیگ Aether" is its own independent method here (v5.1): tapping
+ * it opens its manual-config page, not another method's settings.
+ * "تست همه" really connects each method one by one (full tunnel, traffic
+ * proof, exit IP, ping) and writes the honest result on its card.
  */
 @Composable
-fun ProtocolsScreen(accent: Color, goHome: () -> Unit) {
+fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val start = useVpnStarter()
+    val scope = rememberCoroutineScope()
     val selectedPref = prefStr("selected_method", "")
     val methodPref = prefStr("method", "masque")
     val selectedId = selectedPref.ifBlank { methodPref }
+    var testing by remember { mutableStateOf(false) }
+    var testProgress by remember { mutableStateOf("") }
+    var cancelTest by remember { mutableStateOf(false) }
+    val results = remember { mutableStateMapOf<String, String>() }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -708,6 +713,92 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit) {
                 "وصل و قطع می‌کند. وضعیت هر هسته واقعی است.",
                 fontSize = 13.5.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+            Spacer(Modifier.height(10.dp))
+            if (!testing) {
+                Button(onClick = {
+                    testing = true; cancelTest = false
+                    scope.launch {
+                        val prevSelected = Prefs.selectedMethod
+                        val prevProxy = Prefs.proxyOnly
+                        if (prevProxy) Prefs.setBool("proxy_only", false)
+                        val testable = Methods.all.filter {
+                            it.kind != Kind.INFO && it.kind != Kind.TOOL
+                        }
+                        var done = 0
+                        for (m in testable) {
+                            if (cancelTest) break
+                            done++
+                            testProgress = "تست $done از ${testable.size}: ${m.fa}…"
+                            val noConfig = m.kind == Kind.XRAY &&
+                                Prefs.str("config_${m.id}", "").isBlank() &&
+                                Prefs.str("config_studio", "").isBlank()
+                            if (noConfig) {
+                                results[m.id] = "⏭ کانفیگ ندارد"
+                                Prefs.setStr("test_result_${m.id}", results[m.id]!!)
+                                continue
+                            }
+                            stopVpn(ctx)
+                            var waitIdle = 0
+                            while (VpnState.state.value != ConnState.IDLE &&
+                                waitIdle < 20 && !cancelTest) {
+                                delay(500); waitIdle++
+                            }
+                            if (cancelTest) break
+                            start(m.id, Prefs.country)
+                            val timeoutSec = when (m.kind) {
+                                Kind.AETHER, Kind.AI, Kind.POOL, Kind.AUTO -> 170
+                                else -> 70
+                            }
+                            var waited = 0
+                            var result = ""
+                            while (waited < timeoutSec && !cancelTest) {
+                                delay(1000); waited++
+                                val st = VpnState.state.value
+                                val active = VpnState.activeMethod.value
+                                if (active == m.id && st == ConnState.CONNECTED) {
+                                    result = "✅ وصل شد · پینگ ${VpnState.ping.value}ms · " +
+                                        VpnState.exitIp.value
+                                    break
+                                }
+                                if (active == m.id && st == ConnState.ERROR) {
+                                    result = "❌ وصل نشد: " +
+                                        VpnState.detail.value.take(90)
+                                    break
+                                }
+                            }
+                            if (result.isEmpty()) {
+                                result = if (cancelTest) "⏹ تست متوقف شد"
+                                    else "❌ در ${timeoutSec} ثانیه وصل نشد"
+                            }
+                            results[m.id] = result
+                            Prefs.setStr("test_result_${m.id}", result)
+                            stopVpn(ctx)
+                        }
+                        stopVpn(ctx)
+                        Prefs.setSelectedMethod(prevSelected)
+                        if (prevProxy) Prefs.setBool("proxy_only", true)
+                        testProgress = if (cancelTest) "تست متوقف شد؛ اتصال قطع است."
+                            else "تست همه تمام شد؛ اتصال قطع است. نتیجه روی هر کارت نوشته شده."
+                        testing = false
+                    }
+                }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text("تست همهٔ پروتکل‌ها (واقعی)", fontSize = 15.sp)
+                }
+            } else {
+                OutlinedButton(onClick = { cancelTest = true },
+                    modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text("توقف تست", fontSize = 15.sp)
+                }
+            }
+            if (testProgress.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(testProgress, fontSize = 13.5.sp,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f))
+                Text("تست‌ها پشت سر هم و واقعی‌اند و ممکن است چند دقیقه طول بکشد؛ " +
+                    "در این مدت اینترنت گوشی از تونل‌های تست رد می‌شود.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+            }
         }
         Methods.categories.forEach { (catId, catTitle) ->
             val itemsInCat = Methods.all.filter { it.category == catId }
@@ -716,9 +807,17 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit) {
                     Text(catTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
                 items(itemsInCat, key = { it.id }) { m ->
-                    StoreRow(m, selected = m.id == selectedId) {
-                        Prefs.setSelectedMethod(m.id)
-                        goHome()
+                    StoreRow(m, selected = m.id == selectedId,
+                        testResult = results[m.id]
+                            ?: Prefs.str("test_result_${m.id}", "")) {
+                        if (testing) return@StoreRow
+                        if (m.id == "aether_manual") {
+                            Prefs.setSelectedMethod(m.id)
+                            openSub("aether")
+                        } else {
+                            Prefs.setSelectedMethod(m.id)
+                            goHome()
+                        }
                     }
                 }
             }
@@ -728,7 +827,7 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit) {
 }
 
 @Composable
-fun StoreRow(m: MethodDef, selected: Boolean = false, onClick: () -> Unit) {
+fun StoreRow(m: MethodDef, selected: Boolean = false, testResult: String = "", onClick: () -> Unit) {
     val ctx = LocalContext.current
     val (status, size) = remember(m.id) {
         when (m.kind) {
@@ -761,6 +860,9 @@ fun StoreRow(m: MethodDef, selected: Boolean = false, onClick: () -> Unit) {
                 Text(m.fa, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Text(m.en, fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                if (testResult.isNotBlank()) Text(testResult, fontSize = 12.5.sp,
+                    color = if (testResult.startsWith("✅")) Color(0xFF66BB6A)
+                        else Color(0xFFE57373))
             }
             if (selected) Box(
                 Modifier.size(30.dp).clip(CircleShape)
@@ -808,7 +910,7 @@ fun CountryScreen(back: () -> Unit) {
 
 @Composable
 fun AiBody(accent: Color) {
-    val route = prefStr("ai_method", "psiphon_wgmasque")
+    val route = prefStr("ai_method", "psiphon_wg")
     GlassCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(L("ai_route"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
