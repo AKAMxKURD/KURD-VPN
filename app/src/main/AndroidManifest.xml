@@ -9,6 +9,8 @@
         android:name=".KurdVpnApp"
         android:allowBackup="false"
         android:extractNativeLibs="false"
+        android:icon="@mipmap/ic_launcher_img"
+        android:roundIcon="@mipmap/ic_launcher_img"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.KurdVpn">
