@@ -16,8 +16,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.0.1"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     buildTypes {
@@ -33,8 +33,8 @@ android {
     }
     sourceSets {
         getByName("main") {
-            res.srcDir(layout.buildDirectory.dir("generated/res/icon"))
-            jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs"))
+            res.srcDir(layout.buildDirectory.dir("generated/res/icon").get().asFile)
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs").get().asFile)
         }
     }
 }
@@ -77,87 +77,119 @@ dependencies {
 // is pushed through a text-only channel, so binaries cannot be committed).
 //  * aether (CluvexStudio/Aether, AGPL-3.0): aether-android-{arm64,armv7}.tar.gz
 //    -> libaether.so (+ pt/ helpers as libpt_*.so)
-//  * hev-socks5-tunnel (heiher, MIT): release AAR -> libhev-socks5-tunnel.so
-// If a download fails the build still succeeds; the app then reports honestly
-// that the core is missing instead of faking a connection.
+//  * hev-socks5-tunnel (heiher, MIT): hev-socks5-tunnel.aar
+//    -> libhev-socks5-tunnel.so per ABI
+//
+// Direct releases/latest/download URLs are used on purpose: the previous
+// version regex-parsed the releases API JSON ("name" ... "browser_download_url")
+// and the FIRST match paired the release's own "name" (e.g. "v2.5.0") with the
+// first asset's URL, silently swallowing aether-android-arm64.tar.gz. The
+// arm64 core therefore never reached the APK while the build stayed green.
+//
+// This task FAILS THE BUILD if any core cannot be downloaded, extracted or
+// verified, so a green build always means the cores are really in the APK.
 // ---------------------------------------------------------------------------
 val fetchCores by tasks.registering {
     val outDir = layout.buildDirectory.dir("generated/jniLibs").get().asFile
     outputs.dir(outDir)
+    outputs.upToDateWhen { false } // always re-fetch; never trust a stale dir
     doLast {
-        fun latestAssets(repo: String): List<Pair<String, String>> {
-            val conn = URL("https://api.github.com/repos/$repo/releases/latest")
-                .openConnection() as HttpURLConnection
-            conn.setRequestProperty("Accept", "application/vnd.github+json")
-            conn.setRequestProperty("User-Agent", "KURD-VPN-build")
-            conn.connectTimeout = 30000; conn.readTimeout = 30000
-            val body = conn.inputStream.bufferedReader().readText()
-            val assets = mutableListOf<Pair<String, String>>()
-            Regex("\"name\"\\s*:\\s*\"([^\"]+)\"[^}]*?\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"")
-                .findAll(body).forEach { assets += it.groupValues[1] to it.groupValues[2] }
-            return assets
-        }
         fun download(url: String, dest: File) {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            conn.setRequestProperty("User-Agent", "KURD-VPN-build")
-            conn.connectTimeout = 30000; conn.readTimeout = 180000
-            conn.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
-        }
-        val abiOf = mapOf("arm64" to "arm64-v8a", "armv7" to "armeabi-v7a")
-        // --- aether ---
-        try {
-            val assets = latestAssets("CluvexStudio/Aether")
-            for ((arch, abi) in abiOf) {
-                val asset = assets.firstOrNull { it.first == "aether-android-$arch.tar.gz" } ?: continue
-                val tmp = File(outDir, "aether-$arch.tar.gz")
-                tmp.parentFile.mkdirs()
-                download(asset.second, tmp)
-                val destDir = File(outDir, abi).apply { mkdirs() }
-                project.copy {
-                    from(project.tarTree(project.resources.gzip(tmp)))
-                    into(destDir)
-                    eachFile {
-                        val rel = relativePath.pathString
-                        when {
-                            rel == "aether" || rel.endsWith("/aether") ->
-                                setRelativePath(RelativePath(true, "libaether.so"))
-                            rel.contains("pt/") && !rel.endsWith("/") ->
-                                setRelativePath(RelativePath(true, "libpt_" + rel.substringAfterLast("/") + ".so"))
-                            else -> exclude()
-                        }
-                    }
-                    includeEmptyDirs = false
+            var lastError: Exception? = null
+            repeat(3) { attempt ->
+                try {
+                    val conn = URL(url).openConnection() as HttpURLConnection
+                    conn.setRequestProperty("User-Agent", "KURD-VPN-build")
+                    conn.instanceFollowRedirects = true
+                    conn.connectTimeout = 30000; conn.readTimeout = 180000
+                    val code = conn.responseCode
+                    if (code !in 200..299) throw IllegalStateException("HTTP $code for $url")
+                    dest.parentFile.mkdirs()
+                    conn.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
+                    println("fetchCores: downloaded $url -> ${dest.name} (${dest.length()} bytes)")
+                    if (dest.length() < 10_000) throw IllegalStateException("suspiciously small download: $url (${dest.length()} bytes)")
+                    return
+                } catch (e: Exception) {
+                    lastError = e
+                    println("fetchCores: attempt ${attempt + 1} failed for $url: ${e.message}")
+                    Thread.sleep(3000)
                 }
-                tmp.delete()
-                println("fetchCores: aether $arch -> $abi (${destDir.list()?.toList()})")
             }
-        } catch (e: Exception) {
-            println("fetchCores: WARNING aether download failed: ${e.message}")
+            throw IllegalStateException("download failed after 3 attempts: $url", lastError)
         }
-        // --- hev-socks5-tunnel AAR ---
-        try {
-            val assets = latestAssets("heiher/hev-socks5-tunnel")
-            val aar = assets.firstOrNull { it.first.endsWith(".aar") }
-            if (aar != null) {
-                val tmp = File(outDir, "hev.aar")
-                tmp.parentFile.mkdirs()
-                download(aar.second, tmp)
-                project.copy {
-                    from(project.zipTree(tmp))
-                    into(outDir)
-                    include("jni/*/libhev-socks5-tunnel.so")
-                    eachFile {
-                        val rel = relativePath.pathString // jni/<abi>/libhev-socks5-tunnel.so
-                        val abi = rel.split("/").getOrNull(1) ?: return@eachFile
-                        setRelativePath(RelativePath(true, abi, "libhev-socks5-tunnel.so"))
+        fun requireCore(file: File, minBytes: Long, what: String) {
+            if (!file.isFile || file.length() < minBytes) {
+                throw IllegalStateException(
+                    "fetchCores: $what missing or too small: ${file.absolutePath} " +
+                    "(exists=${file.exists()}, bytes=${if (file.exists()) file.length() else 0}, need >= $minBytes)")
+            }
+            println("fetchCores: OK $what = ${file.absolutePath} (${file.length()} bytes)")
+        }
+
+        // Start clean so leftovers from an older run can never mask a failure.
+        outDir.deleteRecursively()
+        outDir.mkdirs()
+        val tmpDir = File(outDir, "_tmp").apply { mkdirs() }
+
+        // --- aether (both ABIs are mandatory) ---
+        val abiOf = mapOf("arm64" to "arm64-v8a", "armv7" to "armeabi-v7a")
+        for ((arch, abi) in abiOf) {
+            val asset = "aether-android-$arch.tar.gz"
+            val tmp = File(tmpDir, asset)
+            download("https://github.com/CluvexStudio/Aether/releases/latest/download/$asset", tmp)
+            val destDir = File(outDir, abi).apply { mkdirs() }
+            project.copy {
+                from(project.tarTree(project.resources.gzip(tmp)))
+                into(destDir)
+                eachFile {
+                    val rel = relativePath.pathString
+                    val base = rel.substringAfterLast("/")
+                    when {
+                        // binary at archive root or in a subfolder
+                        base == "aether" ->
+                            setRelativePath(RelativePath(true, "libaether.so"))
+                        // pt/ helpers (root pt/ or nested */pt/), keep original name
+                        (rel.startsWith("pt/") || rel.contains("/pt/")) && base.isNotBlank() ->
+                            setRelativePath(RelativePath(true, "libpt_$base.so"))
+                        else -> exclude()
                     }
-                    includeEmptyDirs = false
                 }
-                tmp.delete()
-                println("fetchCores: hev AAR ${aar.first} extracted")
-            } else println("fetchCores: WARNING no hev AAR asset in latest release")
-        } catch (e: Exception) {
-            println("fetchCores: WARNING hev download failed: ${e.message}")
+                includeEmptyDirs = false
+            }
+            requireCore(File(destDir, "libaether.so"), 1_000_000, "aether $abi libaether.so")
+            val ptFiles = destDir.listFiles()?.filter { it.name.startsWith("libpt_") } ?: emptyList()
+            println("fetchCores: aether $abi pt helpers: ${ptFiles.map { "${it.name} (${it.length()} bytes)" }}")
+            if (ptFiles.isEmpty()) {
+                throw IllegalStateException("fetchCores: no pt/ helpers extracted for $abi (Psiphon/Tor would break)")
+            }
+        }
+
+        // --- hev-socks5-tunnel AAR (exact asset name confirmed in releases) ---
+        val hevTmp = File(tmpDir, "hev-socks5-tunnel.aar")
+        download(
+            "https://github.com/heiher/hev-socks5-tunnel/releases/latest/download/hev-socks5-tunnel.aar",
+            hevTmp
+        )
+        project.copy {
+            from(project.zipTree(hevTmp))
+            into(outDir)
+            include("jni/*/libhev-socks5-tunnel.so")
+            eachFile {
+                val rel = relativePath.pathString // jni/<abi>/libhev-socks5-tunnel.so
+                val abi = rel.split("/").getOrNull(1)
+                    ?: throw IllegalStateException("fetchCores: unexpected hev AAR entry: $rel")
+                setRelativePath(RelativePath(true, abi, "libhev-socks5-tunnel.so"))
+            }
+            includeEmptyDirs = false
+        }
+        for (abi in abiOf.values) {
+            requireCore(File(outDir, "$abi/libhev-socks5-tunnel.so"), 50_000, "hev $abi libhev-socks5-tunnel.so")
+        }
+
+        tmpDir.deleteRecursively()
+        println("fetchCores: all cores present:")
+        outDir.walkTopDown().filter { it.isFile }.sortedBy { it.path }.forEach {
+            println("fetchCores:   ${it.relativeTo(outDir).path} (${it.length()} bytes)")
         }
     }
 }
