@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.kurd.vpn.MainActivity
 import com.kurd.vpn.core.Aether
+import com.kurd.vpn.core.EngineId
+import com.kurd.vpn.core.Engines
 import com.kurd.vpn.core.Catalog
 import com.kurd.vpn.core.ConnState
 import com.kurd.vpn.core.Kind
@@ -20,6 +22,7 @@ import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.NetTools
 import com.kurd.vpn.core.Pool
 import com.kurd.vpn.core.Prefs
+import com.kurd.vpn.core.SingBox
 import com.kurd.vpn.core.VpnState
 import com.kurd.vpn.core.Xray
 import hev.htproxy.TProxyService
@@ -177,9 +180,9 @@ class KurdVpnService : VpnService() {
         }
         var running = false
         if (started) {
-            repeat(15) {
+            for (i in 0 until 15) {
                 running = try { TProxyService.TProxyIsRunning() } catch (_: Throwable) { false }
-                if (running) return@repeat
+                if (running) break
                 delay(200)
             }
         }
@@ -252,6 +255,7 @@ class KurdVpnService : VpnService() {
         val cancelled = { gen != generation.get() }
         return when (kind) {
             Kind.AETHER -> {
+                VpnState.setActiveEngine(EngineId.AETHER.name)
                 val def = Methods.byId(methodId)
                 // One-shot manual PattNG config from the Aether screen.
                 val manualOnce = Prefs.bool("aether_manual_once", false)
@@ -266,16 +270,17 @@ class KurdVpnService : VpnService() {
             }
             // AI: Psiphon with US region when chosen (default); other routes
             // get no forced exit country — WARP country is not ours to pick.
-            Kind.AI -> Aether.start(
+            Kind.AI -> { VpnState.setActiveEngine(EngineId.AETHER.name); Aether.start(
                 this, Catalog.method(Prefs.str("ai_method", "psiphon_gool")),
-                "US", port, aiMode = true, cancelled = cancelled)
-            Kind.GAME -> Aether.start(
+                "US", port, aiMode = true, cancelled = cancelled) }
+            Kind.GAME -> { VpnState.setActiveEngine(EngineId.AETHER.name); Aether.start(
                 this, Catalog.method(Prefs.str("game_method", "wg")),
-                "", port, gameMode = true, cancelled = cancelled)
+                "", port, gameMode = true, cancelled = cancelled) }
             // Anti-sanction DNS: full tunnel + freedom exit + sanction DNS.
-            Kind.DNS -> Xray.startDirect(this, port,
-                Prefs.str("dns_sanction_server", "178.22.122.100"), cancelled)
-            Kind.DIRECT -> Xray.startDirect(this, port, "", cancelled)
+            Kind.DNS -> { VpnState.setActiveEngine(EngineId.XRAY.name); Xray.startDirect(this, port,
+                Prefs.str("dns_sanction_server", "178.22.122.100"), cancelled) }
+            Kind.DIRECT -> { VpnState.setActiveEngine(EngineId.XRAY.name)
+                Xray.startDirect(this, port, "", cancelled) }
             Kind.XRAY -> {
                 val text = Prefs.str("config_$methodId", "").ifBlank {
                     Prefs.str("config_studio", "")
@@ -283,7 +288,14 @@ class KurdVpnService : VpnService() {
                 if (text.isBlank()) {
                     Result.failure(IllegalStateException(
                         "اول کانفیگ را در همین صفحه وارد کن، بعد اتصال را بزن."))
+                } else if (Engines.forConfig(methodId, text) == EngineId.SINGBOX) {
+                    VpnState.setActiveEngine(EngineId.SINGBOX.name)
+                    val parsed = SingBox.parseAny(text)
+                    if (parsed == null) Result.failure(IllegalStateException(
+                        "کانفیگ خوانده نشد. لینک tuic/hysteria2/anytls/vless/vmess/trojan/ss یا فایل وایرگارد را درست وارد کن."))
+                    else SingBox.start(this, parsed, port, cancelled)
                 } else {
+                    VpnState.setActiveEngine(EngineId.XRAY.name)
                     val parsed = Xray.parseAny(text)
                     if (parsed == null) Result.failure(IllegalStateException(
                         "کانفیگ خوانده نشد. لینک vless/vmess/trojan/ss یا فایل وایرگارد را درست وارد کن."))
@@ -295,7 +307,14 @@ class KurdVpnService : VpnService() {
         }
     }
 
-    /** Scout/FLUX/quick/pool: real-test configs, connect the winner; fall back to aether. */
+    /**
+     * Adaptive engine (our own): candidates are real-tested, scored by
+     * measured ping plus this network's remembered success, tried in score
+     * order with traffic proof, and the winner is remembered per network.
+     * Scout tests more candidates and logs the ranking; MAE trusts memory
+     * first; FLUX/quick take the fastest proven. Fallback is aether MASQUE
+     * and is announced honestly (active engine shows the real core).
+     */
     private suspend fun startFromPool(
         methodId: String, country: String, port: Int, gen: Int,
     ): Result<Unit> {
@@ -305,13 +324,39 @@ class KurdVpnService : VpnService() {
             Pool.fetch().onFailure { LogStore.error("NET", it.message ?: "fetch failed") }
         }
         if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
+        val remembered = Prefs.str("mae_best_${networkKey()}", "")
+        if (methodId == "mae" && remembered.isNotBlank() &&
+            remembered != methodId && Methods.byId(remembered).kind == Kind.AETHER) {
+            LogStore.net("حافظهٔ این شبکه: دفعهٔ قبل «${Methods.byId(remembered).fa}» جواب داد؛ اول همان")
+            VpnState.setActiveEngine(EngineId.AETHER.name)
+            val r = Aether.start(this, Catalog.method(Methods.byId(remembered).aetherId),
+                country, port, cancelled = cancelled)
+            if (r.isSuccess && NetTools.pingThroughSocks(port) >= 0) return r
+            LogStore.error("NET", "روش حافظه جواب نداد؛ تست بقیهٔ راه‌ها")
+            Aether.stop()
+            if (!waitPortFree(port)) return Result.failure(
+                IllegalStateException("پورت آزاد نشد؛ دوباره اتصال را بزن."))
+        }
         if (Pool.entries.isNotEmpty()) {
-            LogStore.net("تست واقعی ${minOf(Pool.entries.size, 60)} کانفیگ…")
-            val alive = Pool.test(60)
+            val limit = if (methodId == "scout") 120 else 60
+            LogStore.net("تست واقعی ${minOf(Pool.entries.size, limit)} کانفیگ…")
+            val tested = Pool.test(limit)
+            // Score: measured ping, minus a bonus for the config that won
+            // on this network before (memory), so MAE learning is real.
+            val lastBest = Prefs.str("config_pool_best", "")
+            val alive = tested.sortedBy { e ->
+                e.pingMs - if (e.parsed.link == lastBest) 150 else 0
+            }
+            if (methodId == "scout") {
+                alive.take(5).forEachIndexed { i, e ->
+                    LogStore.net("رتبه ${i + 1}: ${e.parsed.name} · ${e.pingMs}ms")
+                }
+            }
             if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
             LogStore.net("کانفیگ سالم: ${alive.size}")
             for (entry in alive.take(5)) {
                 LogStore.net("امتحان: ${entry.parsed.name} (${entry.pingMs}ms)")
+                VpnState.setActiveEngine(EngineId.XRAY.name)
                 val r = Xray.start(this, entry.parsed, port, cancelled)
                 if (r.isSuccess) {
                     val ping = NetTools.pingThroughSocks(port)
@@ -327,7 +372,8 @@ class KurdVpnService : VpnService() {
                 if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
             }
         }
-        LogStore.net("کانفیگ سالمی نبود؛ اتصال با ماسک (وارپ)")
+        LogStore.net("کانفیگ سالمی نبود؛ اتصال با ماسک (وارپ) — موتور واقعی: aether")
+        VpnState.setActiveEngine(EngineId.AETHER.name)
         return Aether.start(this, Catalog.method("masque"), "", port, cancelled = cancelled)
     }
 
@@ -364,7 +410,7 @@ class KurdVpnService : VpnService() {
         watchJob = scope.launch {
             delay(5000)
             while (gen == generation.get() && VpnState.state.value == ConnState.CONNECTED) {
-                val coreAlive = Aether.isRunning() || Xray.isRunning()
+                val coreAlive = Engines.anyRunning()
                 val hevAlive = tun == null || try {
                     TProxyService.TProxyIsRunning()
                 } catch (_: Throwable) { false }
@@ -520,8 +566,7 @@ class KurdVpnService : VpnService() {
                 LogStore.error("VPN", "توقف پل تونل خطا داد: ${t.message}")
             }
         }
-        Aether.stop()
-        Xray.stop()
+        Engines.stopAll()
         closeTun()
     }
 
@@ -556,7 +601,7 @@ class KurdVpnService : VpnService() {
         if (tun != null && TProxyService.loaded) {
             try { TProxyService.TProxyStopService() } catch (_: Throwable) {}
         }
-        Aether.stop(); Xray.stop(); closeTun(); scope.cancel(); super.onDestroy()
+        Engines.stopAll(); closeTun(); scope.cancel(); super.onDestroy()
     }
 
     /** Returns false (and logs) instead of swallowing startForeground errors. */

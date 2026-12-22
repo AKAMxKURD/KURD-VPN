@@ -162,6 +162,8 @@ object VpnState {
     val speed: StateFlow<Pair<Long, Long>> = _speed.asStateFlow()
     private val _activeMethod = MutableStateFlow("")
     val activeMethod: StateFlow<String> = _activeMethod.asStateFlow()
+    private val _activeEngine = MutableStateFlow("")
+    val activeEngine: StateFlow<String> = _activeEngine.asStateFlow()
     private val _ping = MutableStateFlow(-1L)
     val ping: StateFlow<Long> = _ping.asStateFlow()
 
@@ -172,10 +174,11 @@ object VpnState {
         if (s == ConnState.IDLE || s == ConnState.ERROR) {
             _exitIp.value = ""
             _speed.value = 0L to 0L
-            if (s == ConnState.IDLE) _activeMethod.value = ""
+            if (s == ConnState.IDLE) { _activeMethod.value = ""; _activeEngine.value = "" }
         }
     }
     fun setActiveMethod(id: String) { _activeMethod.value = id }
+    fun setActiveEngine(id: String) { _activeEngine.value = id }
     fun setPing(ms: Long) { if (_ping.value != ms) _ping.value = ms }
     fun setExitIp(ip: String) { _exitIp.value = ip }
     fun setSpeed(down: Long, up: Long) {

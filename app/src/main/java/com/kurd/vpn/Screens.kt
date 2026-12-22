@@ -56,6 +56,8 @@ import com.kurd.vpn.core.NetTools
 import com.kurd.vpn.core.Pool
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.VpnState
+import com.kurd.vpn.core.Engines
+import com.kurd.vpn.core.SingBox
 import com.kurd.vpn.core.Xray
 import com.kurd.vpn.ui.L
 import kotlinx.coroutines.Dispatchers
@@ -326,6 +328,8 @@ fun ConfigBox(def: MethodDef) {
     val key = "config_${def.id}"
     var text by remember(def.id) { mutableStateOf(Prefs.str(key, "")) }
     val parsed = remember(text) { if (text.isBlank()) null else Xray.parseAny(text) }
+    val parsedSb = remember(text) { if (text.isBlank()) null else SingBox.parseAny(text) }
+    val engineChoice = prefStr("engine_${def.id}", "")
     GlassCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -338,22 +342,33 @@ fun ConfigBox(def: MethodDef) {
                 },
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
             )
-            if (def.id == "proton") Text(
-                "قدم‌ها: سایت پروتون ← حساب ← Downloads ← WireGuard configuration " +
-                    "← فایل را بساز و متنش را اینجا بچسبان.",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            if (def.id == "proton") {
+                Text(
+                    "قدم‌ها: دکمهٔ زیر صفحهٔ رسمی پروتون را در مرورگر خودت باز می‌کند " +
+                        "← وارد حسابت شو ← Downloads ← WireGuard configuration " +
+                        "← فایل را بساز و متنش را اینجا بچسبان. رمزت هرگز داخل این برنامه نمی‌آید.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                OutlinedButton(onClick = {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://account.protonvpn.com/downloads")))
+                }) { Text("باز کردن صفحهٔ رسمی پروتون") }
+            }
             OutlinedTextField(
                 value = text, onValueChange = { text = it },
                 modifier = Modifier.fillMaxWidth().height(130.dp),
-                placeholder = { Text("vless://… یا متن فایل وایرگارد") },
+                placeholder = { Text("vless://… / tuic://… / hysteria2://… یا متن فایل وایرگارد") },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     Prefs.setStr(key, text.trim())
-                    toast(ctx, if (parsed != null)
-                        "ذخیره شد ✅ ${parsed.name} · ${parsed.address}:${parsed.port}"
-                    else "ذخیره شد، ولی کانفیگ خوانده نشد؛ متنش را بررسی کن")
+                    toast(ctx, when {
+                        parsed != null ->
+                            "ذخیره شد ✅ ${parsed.name} · ${parsed.address}:${parsed.port}"
+                        parsedSb != null ->
+                            "ذخیره شد ✅ ${parsedSb.name} · ${parsedSb.address}:${parsedSb.port} (sing-box)"
+                        else -> "ذخیره شد، ولی کانفیگ خوانده نشد؛ متنش را بررسی کن"
+                    })
                 }) { Text("ذخیره") }
                 OutlinedButton(onClick = {
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
@@ -364,6 +379,17 @@ fun ConfigBox(def: MethodDef) {
             if (parsed != null) Text(
                 "شناخته شد: ${parsed.protocol} · ${parsed.address}:${parsed.port}",
                 fontSize = 13.sp, color = Color(0xFF2ECC71))
+            else if (parsedSb != null) Text(
+                "شناخته شد: ${parsedSb.protocol} · ${parsedSb.address}:${parsedSb.port} · موتور sing-box",
+                fontSize = 13.sp, color = Color(0xFF2ECC71))
+            Text("موتور این کانفیگ", fontSize = 14.sp)
+            ChoiceChips(
+                listOf("" to "خودکار", "xray" to "Xray", "singbox" to "sing-box"),
+                engineChoice,
+            ) { Prefs.setStr("engine_${def.id}", it) }
+            Text("TUIC و AnyTLS و Hysteria2 خودکار با sing-box وصل می‌شوند.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
         }
     }
 }
@@ -644,7 +670,8 @@ fun ToolsBody(openSub: (String) -> Unit) {
             }
             OutlinedButton(onClick = { openSub("log") }) { Text("گزارش زنده") }
             Text("هسته‌ها: aether ${if (Aether.isInstalled(ctx)) "✅" else "❌"} · " +
-                "Xray ${if (Xray.isInstalled(ctx)) "✅" else "❌"}",
+                "Xray ${if (Xray.isInstalled(ctx)) "✅" else "❌"} · " +
+                "sing-box ${if (SingBox.isInstalled(ctx)) "✅" else "❌"}",
                 fontSize = 13.sp)
         }
     }
@@ -694,16 +721,14 @@ fun StoreRow(m: MethodDef, selected: Boolean = false, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val (status, size) = remember(m.id) {
         when (m.kind) {
-            Kind.AETHER, Kind.AI, Kind.GAME -> {
-                val f = File(ctx.applicationInfo.nativeLibraryDir, "libaether.so")
-                (if (f.exists()) "نصب شده ✅" else "هسته نیست ❌") to f.length()
-            }
-            Kind.XRAY, Kind.POOL, Kind.AUTO, Kind.DIRECT -> {
-                val f = File(ctx.applicationInfo.nativeLibraryDir, "libxray.so")
-                (if (f.exists()) "نصب شده ✅" else "هسته نیست ❌") to f.length()
-            }
-            Kind.DNS, Kind.TOOL -> "داخل برنامه ✅" to 0L
+            Kind.TOOL -> "داخل برنامه ✅" to 0L
             Kind.INFO -> "مسیر واقعی دارد" to 0L
+            else -> {
+                val engine = Engines.byId(Engines.forMethod(m))
+                val bytes = engine.coreBytes(ctx)
+                (if (engine.isInstalled(ctx)) "نصب شده ✅ · ${engine.id.fa}"
+                 else "هسته نیست ❌") to bytes
+            }
         }
     }
     GlassCard(Modifier.fillMaxWidth().clickable { onClick() }) {

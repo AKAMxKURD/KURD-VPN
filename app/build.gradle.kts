@@ -1,6 +1,7 @@
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.Base64
 import org.gradle.api.file.RelativePath
 
@@ -16,8 +17,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 5
-        versionName = "3.0.0"
+        versionCode = 6
+        versionName = "4.0.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     buildTypes {
@@ -80,8 +81,8 @@ dependencies {
 //  * hev-socks5-tunnel (heiher, MIT): hev-socks5-tunnel.aar
 //    -> libhev-socks5-tunnel.so per ABI
 //
-// Pinned official releases (v3): aether v2.5.0, hev-socks5-tunnel 2.21.0,
-// Xray-core v26.11.9. Direct versioned download URLs are used on purpose:
+// Pinned official releases (v4): aether v2.5.0, hev-socks5-tunnel 2.21.0,
+// Xray-core v26.11.9, sing-box v1.14.10 (SHA-256 verified below). Direct versioned download URLs are used on purpose:
 // the previous
 // version regex-parsed the releases API JSON ("name" ... "browser_download_url")
 // and the FIRST match paired the release's own "name" (e.g. "v2.5.0") with the
@@ -210,6 +211,53 @@ val fetchCores by tasks.registering {
                 includeEmptyDirs = false
             }
             requireCore(File(destDir, "libxray.so"), 5_000_000, "xray $abi libxray.so")
+        }
+
+        // --- sing-box (official SagerNet release, GPL-3.0-or-later) ---
+        // Real android CLI binaries for both ABIs; TUIC/AnyTLS/full
+        // Hysteria2 + rule-set routing. SHA-256 of each asset is pinned
+        // and verified before extraction; a mismatch fails the build.
+        val singBoxAssets = mapOf(
+            "arm64-v8a" to ("sing-box-1.14.10-android-arm64.tar.gz" to
+                "f0ba978bec169b8b1672c5c184915cf56de5f74507198c539866fe85048f0386"),
+            "armeabi-v7a" to ("sing-box-1.14.10-android-arm.tar.gz" to
+                "8803edac1d35141cc84b8c0b138195f03f0c38cb82215dd37d9554ee6507405d"),
+        )
+        for ((abi, assetAndHash) in singBoxAssets) {
+            val (asset, expectedSha) = assetAndHash
+            val tmp = File(tmpDir, asset)
+            download(
+                "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/$asset",
+                tmp
+            )
+            val digest = MessageDigest.getInstance("SHA-256")
+            tmp.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            if (actualSha != expectedSha) {
+                throw IllegalStateException(
+                    "fetchCores: sing-box $abi SHA-256 mismatch: $actualSha != $expectedSha")
+            }
+            println("fetchCores: sing-box $abi SHA-256 OK")
+            val destDir = File(outDir, abi).apply { mkdirs() }
+            project.copy {
+                from(project.tarTree(project.resources.gzip(tmp)))
+                into(destDir)
+                eachFile {
+                    val base = relativePath.pathString.substringAfterLast("/")
+                    if (base == "sing-box") setRelativePath(RelativePath(true, "libsingbox.so"))
+                    else exclude()
+                }
+                includeEmptyDirs = false
+            }
+            requireCore(File(destDir, "libsingbox.so"), 5_000_000,
+                "sing-box $abi libsingbox.so")
         }
 
         tmpDir.deleteRecursively()

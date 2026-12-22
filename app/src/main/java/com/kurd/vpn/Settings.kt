@@ -259,8 +259,9 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
             SectionCard("فیلتر تبلیغات و اسپم", if (adblock) "روشن" else "خاموش",
                 open == "adblock", { toggle("adblock") }) {
                 SwitchLine("فیلتر تبلیغات", "adblock", false,
-                    "در DNS ضدتبلیغات (AdGuard) اعمال می‌شود")
-                Text("برای اثر کامل، در لیست DNS گزینهٔ AdGuard را انتخاب کن.",
+                    "داخل هستهٔ sing-box با فهرست رسمی تبلیغات اعمال می‌شود")
+                Text("روی روش‌های sing-box واقعی کار می‌کند؛ برای بقیهٔ روش‌ها " +
+                    "در لیست DNS گزینهٔ AdGuard را انتخاب کن.",
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                 OutlinedButton(onClick = { openSub("dns") }) { Text("لیست DNS") }
@@ -384,6 +385,11 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                     "(${BuildConfig.VERSION_CODE})", fontSize = 14.sp)
                 Text("هەر بژی کورد", fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     color = accent)
+                Text("هسته‌های متن‌باز: aether و Xray و sing-box و hev-socks5-tunnel " +
+                    "از ریلیز رسمی خودشان گرفته شده‌اند. سورس sing-box: " +
+                    "github.com/SagerNet/sing-box (GPL-3.0)",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
             Spacer(Modifier.height(28.dp))
         }

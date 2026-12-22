@@ -26,6 +26,7 @@ data class MethodDef(
     val descFa: String,
     val category: String,       // store category
     val aetherId: String = "",  // for Kind.AETHER
+    val engine: String = "",    // v4: "aether" | "xray" | "singbox" ("" = by kind)
 )
 
 object Methods {
@@ -59,6 +60,8 @@ object Methods {
             "کانفیگ‌های رایگان عمومی را می‌گیرد، واقعی تست می‌کند و سریع‌ترین سالم را وصل می‌کند. صاحب سرور ناشناس است؛ برای کار حساس استفاده نکن.", "xray"),
         MethodDef("studio", "کانفیگ استدیو", "Config Studio", "✎", 0xFFFFCA28, Kind.XRAY,
             "کانفیگ خودت را بساز یا لینک vless/vmess/trojan/ss را وارد کن؛ با هستهٔ Xray وصل می‌شود.", "xray"),
+        MethodDef("singbox", "sing-box", "sing-box", "S", 0xFF00897B, Kind.XRAY,
+            "هستهٔ sing-box: کانفیگ TUIC و AnyTLS و Hysteria2 کامل و بقیهٔ پروتکل‌ها را اینجا بگذار؛ فیلتر تبلیغات هم داخل خود هسته کار می‌کند.", "xray", engine = "singbox"),
         MethodDef("outline", "اوتلاین", "Outline", "◍", 0xFF4DB6AC, Kind.XRAY,
             "کلید ss:// اوتلاین را وارد کن؛ همان شادوساکس است و با Xray وصل می‌شود.", "xray"),
         MethodDef("iran_config", "کانفیگ ایران", "Iran Config", "🇮🇷", 0xFF66BB6A, Kind.DIRECT,
@@ -79,7 +82,7 @@ object Methods {
             "آمنزیا وایرگارد مبهم‌سازی خاص خودش را دارد و هسته‌های داخل برنامه آن را نمی‌فهمند؛ وصل‌کردنش بدون هستهٔ خودش یعنی اتصال جعلی. کانفیگ وایرگارد معمولی را در کانفیگ استدیو می‌شود وصل کرد.", "xray"),
         // --- accounts / profiles ---
         MethodDef("proton", "پروتون", "Proton VPN", "P", 0xFF7C4DFF, Kind.XRAY,
-            "فایل وایرگارد رسمی حساب پروتونت (حتی رایگان) را وارد کن؛ با همان حساب خودت وصل می‌شود.", "accounts"),
+            "فایل وایرگارد رسمی حساب پروتونت (حتی رایگان) را وارد کن؛ با همان حساب خودت وصل می‌شود. ورود داخل برنامه انجام نمی‌شود تا رمزت دست هیچ برنامه‌ای نیفتد؛ صفحهٔ رسمی پروتون در مرورگر خودت باز می‌شود.", "accounts"),
         MethodDef("windscribe", "وینداسکرایب", "Windscribe", "W", 0xFF29B6F6, Kind.XRAY,
             "کانفیگ رسمی وینداسکرایب فقط برای حساب پولی داده می‌شود؛ فایلش را اینجا وارد کن.", "accounts"),
         MethodDef("openvpn", "OpenVPN", "OpenVPN", "O", 0xFFFF7043, Kind.INFO,
@@ -101,7 +104,7 @@ object Methods {
         MethodDef("geph", "گف", "Geph", "G", 0xFF5E35B1, Kind.INFO,
             "شبکهٔ مستقل گف؛ هسته‌اش باید از سورس برای اندروید ساخته شود و حساب گف می‌خواهد. در فروشگاه متدها وضعیتش را ببین.", "independent"),
         MethodDef("lantern", "لنترن", "Lantern", "L", 0xFFFFB300, Kind.INFO,
-            "شبکهٔ مستقل لنترن؛ هسته‌اش GPL است و ساخت جدا می‌خواهد. در فروشگاه متدها وضعیتش را ببین.", "independent"),
+            "لنترن موتور آمادهٔ رسمی برای برنامه‌های دیگر منتشر نمی‌کند و به سرورهای خودش وابسته است؛ سوارشدن روی آن درست نیست. معادل واقعی‌اش هستهٔ sing-box داخل همین برنامه است. اگر خود لنترن را می‌خواهی، برنامهٔ رسمی‌اش را نصب کن.", "independent"),
         MethodDef("urnetwork", "URnetwork", "URnetwork", "U", 0xFF00ACC1, Kind.INFO,
             "شبکهٔ همتا‌به‌همتای داوطلبان با SDK رسمی؛ تمیزترین گزینهٔ باندل‌کردن است و در فاز بعد می‌آید. وضعیتش در فروشگاه متدها هست.", "independent"),
         MethodDef("github_tunnel", "گیت‌هاب تانل", "GitHub Tunnel", "G", 0xFF616161, Kind.INFO,
