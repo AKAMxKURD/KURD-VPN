@@ -1,3 +1,6 @@
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Base64
 import org.gradle.api.file.RelativePath
 
@@ -83,8 +86,8 @@ val fetchCores by tasks.registering {
     outputs.dir(outDir)
     doLast {
         fun latestAssets(repo: String): List<Pair<String, String>> {
-            val conn = java.net.URL("https://api.github.com/repos/$repo/releases/latest")
-                .openConnection() as java.net.HttpURLConnection
+            val conn = URL("https://api.github.com/repos/$repo/releases/latest")
+                .openConnection() as HttpURLConnection
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("User-Agent", "KURD-VPN-build")
             conn.connectTimeout = 30000; conn.readTimeout = 30000
@@ -94,8 +97,8 @@ val fetchCores by tasks.registering {
                 .findAll(body).forEach { assets += it.groupValues[1] to it.groupValues[2] }
             return assets
         }
-        fun download(url: String, dest: java.io.File) {
-            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        fun download(url: String, dest: File) {
+            val conn = URL(url).openConnection() as HttpURLConnection
             conn.setRequestProperty("User-Agent", "KURD-VPN-build")
             conn.connectTimeout = 30000; conn.readTimeout = 180000
             conn.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
@@ -106,10 +109,10 @@ val fetchCores by tasks.registering {
             val assets = latestAssets("CluvexStudio/Aether")
             for ((arch, abi) in abiOf) {
                 val asset = assets.firstOrNull { it.first == "aether-android-$arch.tar.gz" } ?: continue
-                val tmp = java.io.File(outDir, "aether-$arch.tar.gz")
+                val tmp = File(outDir, "aether-$arch.tar.gz")
                 tmp.parentFile.mkdirs()
                 download(asset.second, tmp)
-                val destDir = java.io.File(outDir, abi).apply { mkdirs() }
+                val destDir = File(outDir, abi).apply { mkdirs() }
                 project.copy {
                     from(project.tarTree(project.resources.gzip(tmp)))
                     into(destDir)
@@ -136,7 +139,7 @@ val fetchCores by tasks.registering {
             val assets = latestAssets("heiher/hev-socks5-tunnel")
             val aar = assets.firstOrNull { it.first.endsWith(".aar") }
             if (aar != null) {
-                val tmp = java.io.File(outDir, "hev.aar")
+                val tmp = File(outDir, "hev.aar")
                 tmp.parentFile.mkdirs()
                 download(aar.second, tmp)
                 project.copy {
