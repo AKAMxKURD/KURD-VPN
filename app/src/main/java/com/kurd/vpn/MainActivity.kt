@@ -290,7 +290,7 @@ fun MainScaffold(accent: Color) {
                         start(methodId, Prefs.country)
                     },
                 )
-                subPage == "countries" -> CountryScreen { subPage = "" }
+                subPage == "countries" -> CountryScreen(back = { subPage = "" })
                 subPage == "dns" -> DnsListScreen(accent) { subPage = "" }
                 tab == "home" -> HomeScreen(
                     accent,

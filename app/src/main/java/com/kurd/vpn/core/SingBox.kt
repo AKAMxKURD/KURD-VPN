@@ -56,9 +56,9 @@ object SingBox {
         val port: Int,
         val outbound: JSONObject?,   // null for WireGuard (endpoint instead)
         val endpoint: JSONObject?,
+        val link: String,
         // Extra outbounds the main one detours through (ShadowTLS carrier).
         val extra: JSONArray? = null,
-        val link: String,
     )
 
     // ---------------- link parsing (our own code) ----------------
