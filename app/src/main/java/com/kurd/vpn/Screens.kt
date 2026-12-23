@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,15 +26,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,8 +50,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kurd.vpn.core.Aether
@@ -62,15 +72,123 @@ import com.kurd.vpn.core.SingBox
 import com.kurd.vpn.core.Xray
 import com.kurd.vpn.ui.L
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
+/** Only a real [A-Z]{2} code becomes a flag; anything else is 🌍. */
 fun flagEmoji(code: String): String {
-    if (code.length != 2) return "🌍"
-    val c = code.uppercase()
+    val c = code.trim().uppercase()
+    if (!c.matches(Regex("[A-Z]{2}"))) return "🌍"
     return String(Character.toChars(0x1F1E6 + (c[0] - 'A'))) +
         String(Character.toChars(0x1F1E6 + (c[1] - 'A')))
+}
+
+/** Persian country name for an exit-country code ("" / unknown = honest text). */
+fun countryFaName(code: String): String {
+    val c = code.trim().uppercase()
+    if (!c.matches(Regex("[A-Z]{2}"))) return "کشور نامشخص"
+    return CountryFa[c] ?: c
+}
+
+private val CountryFa = mapOf(
+    "AT" to "اتریش", "AU" to "استرالیا", "BE" to "بلژیک", "BG" to "بلغارستان",
+    "BR" to "برزیل", "CA" to "کانادا", "CH" to "سوئیس", "CZ" to "چک",
+    "DE" to "آلمان", "DK" to "دانمارک", "EE" to "استونی", "ES" to "اسپانیا",
+    "FI" to "فنلاند", "FR" to "فرانسه", "GB" to "انگلیس", "HR" to "کرواسی",
+    "HU" to "مجارستان", "ID" to "اندونزی", "IE" to "ایرلند", "IN" to "هند",
+    "IR" to "ایران", "IT" to "ایتالیا", "JP" to "ژاپن", "LT" to "لیتوانی",
+    "LV" to "لتونی", "NL" to "هلند", "NO" to "نروژ", "PL" to "لهستان",
+    "PT" to "پرتغال", "RO" to "رومانی", "RS" to "صربستان", "RU" to "روسیه",
+    "SE" to "سوئد", "SG" to "سنگاپور", "SK" to "اسلواکی", "TR" to "ترکیه",
+    "US" to "آمریکا",
+)
+
+fun fmtDuration(ms: Long): String {
+    val sec = (ms / 1000).coerceAtLeast(0)
+    val h = sec / 3600; val m = (sec % 3600) / 60; val ss = sec % 60
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, ss)
+    else String.format("%02d:%02d", m, ss)
+}
+
+/** Small pill button used for guide / single-test actions. */
+@Composable
+fun SmallChip(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(999.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(
+                alpha = if (enabled) 0.10f else 0.04f))
+            .border(1.dp, Color(0xFFFFB74D).copy(alpha = 0.30f),
+                RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(text, fontSize = 12.5.sp, maxLines = 1, softWrap = false,
+            color = MaterialTheme.colorScheme.onSurface.copy(
+                alpha = if (enabled) 1f else 0.45f))
+    }
+}
+
+/** Text guide dialog for one protocol (guideFa, falling back to descFa). */
+@Composable
+fun GuideDialog(def: MethodDef, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("راهنمای ${def.fa}", fontWeight = FontWeight.Bold) },
+        text = {
+            Text(
+                def.guideFa.ifBlank { def.descFa },
+                fontSize = 14.5.sp,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = {
+            Button(onClick = onClose) { Text("فهمیدم") }
+        },
+    )
+}
+
+/**
+ * Connection clock: ticks once a second, only while really connected
+ * (connectedSince > 0). Isolated so the tick recomposes nothing else.
+ */
+@Composable
+fun ConnectedClock() {
+    val state by VpnState.state.collectAsState()
+    val active by VpnState.activeMethod.collectAsState()
+    val since by VpnState.connectedSince.collectAsState()
+    val live = (state == ConnState.CONNECTED || state == ConnState.PROXY) && since > 0L
+    if (!live) return
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(since) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    GlassCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("⏱", fontSize = 20.sp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("مدت اتصال", fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text(
+                    Methods.byId(active).fa, fontSize = 14.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(fmtDuration(now - since), fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                    color = Color(0xFF2ECC71))
+            }
+        }
+    }
 }
 
 @Composable
@@ -125,11 +243,18 @@ fun MethodDetailScreen(
 ) {
     val ctx = LocalContext.current
     val start = useVpnStarter()
+    val startEx = useVpnStarterEx()
+    val scope = rememberCoroutineScope()
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
     val detail by VpnState.detail.collectAsState()
     val isThis = active == def.id
     val country = prefStr("country", "")
+    var showGuide by remember(def.id) { mutableStateOf(false) }
+    var testing by remember(def.id) { mutableStateOf(false) }
+    var cancelTest by remember(def.id) { mutableStateOf(false) }
+    val lastTest = prefStr("test_result_${def.id}", "")
+    if (showGuide) GuideDialog(def) { showGuide = false }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -138,11 +263,63 @@ fun MethodDetailScreen(
     ) {
         item(key = "head") {
             ScreenHeader(if (L.lang == "en") def.en else def.fa, back)
-            Text(def.en, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                fontSize = 14.sp)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(def.en, fontSize = 14.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                    modifier = Modifier.weight(1f))
+                SmallChip("؟ راهنما") { showGuide = true }
+            }
             Spacer(Modifier.height(6.dp))
             Text(def.descFa, textAlign = TextAlign.Center, fontSize = 15.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f))
+            if (def.kind != Kind.INFO && def.kind != Kind.TOOL) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SmallChip(
+                        if (testing) "⏹ توقف تست" else "تست این روش",
+                    ) {
+                        if (testing) {
+                            cancelTest = true
+                        } else {
+                            testing = true; cancelTest = false
+                            scope.launch {
+                                val prevSelected = Prefs.selectedMethod
+                                val prevProxy = Prefs.proxyOnly
+                                if (prevProxy) Prefs.setBool("proxy_only", false)
+                                runOneTest(ctx, startEx, def, testTimeoutMs(def)) {
+                                    cancelTest
+                                }
+                                stopVpn(ctx)
+                                Prefs.setSelectedMethod(prevSelected)
+                                if (prevProxy) Prefs.setBool("proxy_only", true)
+                                testing = false
+                            }
+                        }
+                    }
+                    if (testing) {
+                        Spacer(Modifier.width(10.dp))
+                        Text("در حال تست واقعی…", fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onBackground
+                                .copy(alpha = 0.7f))
+                    }
+                }
+                if (lastTest.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(lastTest, fontSize = 13.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                        color = if (lastTest.startsWith("✅")) Color(0xFF66BB6A)
+                            else Color(0xFFE57373))
+                }
+            }
         }
         item(key = "orb") {
             val orbState = if (isThis) state else ConnState.IDLE
@@ -208,10 +385,16 @@ fun MethodDetailScreen(
 fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
     val country = prefStr("country", "")
     val splitOn = prefBool("split_enabled", false)
-    ModeChip(
-        if (splitOn) "تقسیم تونل: روشن" else "همهٔ برنامه‌ها از تونل",
-        splitOn,
-    ) { openSub("split") }
+    // Split tunnel is a tunnel setting: not shown for tools/info/DNS-only.
+    if (def.kind != Kind.INFO && def.kind != Kind.TOOL && def.kind != Kind.DNS &&
+        def.id != "dns_changer") {
+        ModeChip(
+            if (splitOn) "تقسیم تونل: روشن" else "همهٔ برنامه‌ها از تونل",
+            splitOn,
+        ) { openSub("split") }
+    }
+    // Country picker only where the exit country is really selectable:
+    // the Psiphon family (Aethon has its own country field, AI is fixed US).
     if (def.id.startsWith("psiphon")) {
         GlassCard(Modifier.fillMaxWidth().clickable { openSub("countries") }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -219,9 +402,7 @@ fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
                     Modifier.weight(1f), fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (country.isBlank()) L("auto")
-                    else Catalog.countries.firstOrNull { it.first == country }
-                        ?.second ?: country,
+                    if (country.isBlank()) L("auto") else countryFaName(country),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                 )
                 Text("  ‹", fontSize = 20.sp)
@@ -230,16 +411,26 @@ fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
         Text(L("country_note"), fontSize = 12.5.sp,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
     }
-    when (def.kind) {
-        Kind.AETHER -> AetherSettings(def, openSub)
-        Kind.XRAY -> ConfigBox(def)
-        Kind.POOL, Kind.AUTO -> PoolBox(def)
-        Kind.DNS -> DnsBox(openSub)
-        Kind.AI -> AiBody(accent)
-        Kind.GAME -> GameBody()
-        Kind.DIRECT -> DirectBody(def)
-        Kind.TOOL -> ToolBody(def, accent, openSub)
-        Kind.INFO -> InfoBody(def, openSub)
+    when {
+        // Pool box ONLY for the three pool methods; AUTO selectors and
+        // everything else never show it.
+        def.id in listOf("free", "argo", "mami") -> PoolBox(def)
+        def.id == "aether_manual" -> AetherManualBody(openSub)
+        def.id == "aethon_config" -> AethonBody()
+        def.id == "dns_changer" -> DnsChangerBody()
+        def.id == "dns_sanction" -> DnsBox(openSub)
+        // Config box only for config methods (incl. the new sing-box ones).
+        def.id in listOf("hysteria2", "tuic", "amneziawg") -> ConfigBox(def)
+        def.kind == Kind.AETHER -> AetherSettings(def, openSub)
+        def.kind == Kind.XRAY -> ConfigBox(def)
+        def.kind == Kind.AUTO -> AutoBody(def)
+        def.kind == Kind.DNS -> DnsBox(openSub)
+        def.kind == Kind.AI -> AiBody(accent)
+        def.kind == Kind.GAME -> GameBody()
+        def.kind == Kind.DIRECT -> DirectBody(def)
+        def.kind == Kind.TOOL -> ToolBody(def, accent, openSub)
+        def.kind == Kind.INFO -> InfoBody(def, openSub)
+        else -> AutoBody(def)
     }
 }
 
@@ -265,6 +456,11 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
     val transport = prefStr("psiphon_transport", "auto")
     val fragment = prefBool("fragment_hello", false)
     val h2 = prefBool("masque_h2", false)
+    val isPsiphon = def.id.startsWith("psiphon")
+    // MASQUE-carrier methods are the only ones where H2/fragment apply.
+    val masqueCarrier = def.id in listOf(
+        "masque", "gool", "mim", "smart", "psiphon", "psiphon_masque",
+        "tor", "tor_masque")
     GlassCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("تنظیمات این روش", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
@@ -274,28 +470,30 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                     "thorough" to "کامل", "verified" to "مطمئن",
                     "ironclad" to "آهنین"), scan,
             ) { Prefs.setStr("scan_mode", it) }
-            if (def.id.startsWith("psiphon")) {
+            if (isPsiphon) {
                 Text("حمل‌ونقل سایفون", fontSize = 14.sp)
                 ChoiceChips(
                     listOf("auto" to "خودکار", "cdn" to "CDN", "direct" to "مستقیم"),
                     transport,
                 ) { Prefs.setStr("psiphon_transport", it) }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("تکه‌تکه‌کردن ClientHello", fontSize = 14.sp)
-                    Text("فقط همراه ماسک روی HTTP/2 کار می‌کند", fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            if (masqueCarrier) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("ماسک روی HTTP/2", fontSize = 14.sp)
+                        Text("وقتی QUIC بسته است", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    }
+                    Switch(h2, { Prefs.setBool("masque_h2", it) })
                 }
-                Switch(fragment, { Prefs.setBool("fragment_hello", it) })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("ماسک روی HTTP/2", fontSize = 14.sp)
-                    Text("وقتی QUIC بسته است", fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("تکه‌تکه‌کردن ClientHello", fontSize = 14.sp)
+                        Text("فقط همراه ماسک روی HTTP/2 کار می‌کند", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    }
+                    Switch(fragment, { Prefs.setBool("fragment_hello", it) })
                 }
-                Switch(h2, { Prefs.setBool("masque_h2", it) })
             }
         }
     }
@@ -319,6 +517,254 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
     }
 }
 
+/** AUTO selectors (quick/scout/flux/mae): explanation only, no pool box. */
+@Composable
+fun AutoBody(def: MethodDef) {
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("چطور کار می‌کند", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(def.descFa, fontSize = 14.sp)
+            Text("این روش خودش راه سالم را روی اینترنت تو واقعی تست و انتخاب " +
+                "می‌کند؛ استخر کانفیگ جدا ندارد. برای تست دستی همهٔ روش‌ها " +
+                "از دکمهٔ «تست همه» در صفحهٔ پروتکل‌ها استفاده کن.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        }
+    }
+}
+
+/**
+ * Aether manual entry (like every other method: orb on/off on top of the
+ * detail page, then these two buttons). Config creation + WARP key live
+ * in Settings.kt; here we only navigate: "aether" = existing manual page,
+ * "aether_configs" = saved configs.
+ */
+@Composable
+fun AetherManualBody(openSub: (String) -> Unit) {
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("کانفیگ دستی Aether", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text("یک بار کانفیگ خوب بساز و ذخیره کن، بعد با دکمهٔ بالا با همان " +
+                "وصل شو. هر کانفیگی که بسازی ذخیره می‌ماند.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { openSub("aether") },
+                    modifier = Modifier.weight(1f).height(50.dp)) {
+                    Text("ساخت کانفیگ", fontSize = 15.sp, maxLines = 1)
+                }
+                OutlinedButton(onClick = { openSub("aether_configs") },
+                    modifier = Modifier.weight(1f).height(50.dp)) {
+                    Text("کانفیگ‌ها", fontSize = 15.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Aethon-style configuration section: connection mode, protocol (incl.
+ * Psiphon/Tor chains), Psiphon transport + exit country (only for Psiphon
+ * protocols), scan mode. Saved in the aethon_* pref keys.
+ */
+@Composable
+fun AethonBody() {
+    var open by remember { mutableStateOf(true) }
+    val mode = prefStr("aethon_mode", "vpn")
+    val proto = prefStr("aethon_protocol", "masque")
+    val transport = prefStr("aethon_psiphon_transport", "auto")
+    val country = prefStr("aethon_country", "")
+    val scan = prefStr("aethon_scan", "balanced")
+    val isPsiphon = proto.startsWith("psiphon")
+    Button(onClick = { open = !open },
+        modifier = Modifier.fillMaxWidth().height(50.dp)) {
+        Text(if (open) "پیکربندی‌ها ‹" else "پیکربندی‌ها", fontSize = 15.sp)
+    }
+    if (open) {
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("حالت اتصال", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                ChoiceChips(
+                    listOf("vpn" to "دستگاه VPN (تونل کامل)",
+                        "proxy" to "پروکسی (بدون کلید VPN)"),
+                    mode,
+                ) { Prefs.setStr("aethon_mode", it) }
+                if (mode == "proxy") Text(
+                    "در حالت پروکسی فقط برنامه‌هایی که پروکسی محلی را بگیرند از " +
+                        "تونل رد می‌شوند؛ کلید VPN نمی‌آید.",
+                    fontSize = 12.5.sp,
+                    color = Color(0xFFFFC107))
+                Text("پروتکل", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                ChoiceChips(
+                    listOf(
+                        "masque" to "MASQUE",
+                        "wg" to "WireGuard",
+                        "gool" to "gool / وارپ در وارپ (WIW)",
+                        "mim" to "MIM (ماسک در ماسک)",
+                        "psiphon_wg" to "سایفون + WireGuard",
+                        "psiphon_gool" to "سایفون + gool",
+                        "psiphon_masque" to "سایفون + MASQUE",
+                        "tor_wg" to "تور + WireGuard",
+                        "tor_gool" to "تور + gool",
+                        "tor_masque" to "تور + MASQUE",
+                    ),
+                    proto,
+                ) { Prefs.setStr("aethon_protocol", it) }
+                if (isPsiphon) {
+                    Text("حمل‌ونقل سایفون", fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp)
+                    ChoiceChips(
+                        listOf("auto" to "خودکار", "cdn" to "CDN",
+                            "direct" to "مستقیم"),
+                        transport,
+                    ) { Prefs.setStr("aethon_psiphon_transport", it) }
+                    Text("کشور خروجی", fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp)
+                    ChoiceChips(
+                        listOf("" to "خودکار") + Catalog.countries
+                            .filter { it.first.isNotBlank() }
+                            .map { it.first to "${flagEmoji(it.first)} ${countryFaName(it.first)}" },
+                        country,
+                    ) { Prefs.setStr("aethon_country", it) }
+                } else {
+                    Text("کشور خروجی در این پروتکل انتخابی نیست؛ خروجی نزدیک " +
+                        "مکان واقعی است و بعد از اتصال نشان داده می‌شود. برای " +
+                        "کشور مشخص، پروتکل سایفون را انتخاب کن.",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                }
+                Text("حالت اسکن", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                ChoiceChips(
+                    listOf("turbo" to "توربو", "balanced" to "متعادل",
+                        "thorough" to "کامل", "verified" to "مطمئن",
+                        "ironclad" to "آهنین"),
+                    scan,
+                ) { Prefs.setStr("aethon_scan", it) }
+            }
+        }
+    }
+}
+
+/** DNS changer body: primary/secondary fields + real ping test for each. */
+@Composable
+fun DnsChangerBody() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var primary by remember {
+        mutableStateOf(Prefs.str("dns_changer_primary", "1.1.1.1"))
+    }
+    var secondary by remember {
+        mutableStateOf(Prefs.str("dns_changer_secondary", "1.0.0.1"))
+    }
+    var pingPrimary by remember { mutableStateOf("") }
+    var pingSecondary by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (Prefs.str("dns_changer_primary", "").isBlank())
+            Prefs.setStr("dns_changer_primary", primary.trim())
+        if (Prefs.str("dns_changer_secondary", "").isBlank())
+            Prefs.setStr("dns_changer_secondary", secondary.trim())
+    }
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("سرورهای DNS", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text("فقط DNS گوشی عوض می‌شود؛ آی‌پی و کشور عوض نمی‌شود و سایت " +
+                "فیلترشده باز نمی‌شود.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            ChoiceChips(
+                listOf("cf" to "Cloudflare", "gg" to "Google", "q9" to "Quad9"),
+                when (primary) {
+                    "1.1.1.1" -> "cf"; "8.8.8.8" -> "gg"; "9.9.9.9" -> "q9"
+                    else -> ""
+                },
+            ) {
+                when (it) {
+                    "cf" -> { primary = "1.1.1.1"; secondary = "1.0.0.1" }
+                    "gg" -> { primary = "8.8.8.8"; secondary = "8.8.4.4" }
+                    else -> { primary = "9.9.9.9"; secondary = "149.112.112.112" }
+                }
+            }
+            Text("DNS بالا (اصلی)", fontSize = 14.sp)
+            OutlinedTextField(primary, { primary = it },
+                Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("1.1.1.1") })
+            if (pingPrimary.isNotBlank()) Text(pingPrimary, fontSize = 13.sp)
+            Text("DNS پایین (دوم)", fontSize = 14.sp)
+            OutlinedTextField(secondary, { secondary = it },
+                Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("1.0.0.1") })
+            if (pingSecondary.isNotBlank()) Text(pingSecondary, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    Prefs.setStr("dns_changer_primary", primary.trim())
+                    Prefs.setStr("dns_changer_secondary", secondary.trim())
+                    toast(ctx, L("save"))
+                }) { Text("ذخیره") }
+                OutlinedButton(enabled = !testing, onClick = {
+                    testing = true
+                    pingPrimary = "در حال تست…"; pingSecondary = "در حال تست…"
+                    scope.launch {
+                        val p1 = NetTools.dnsTest(primary.trim())
+                        pingPrimary = if (p1 >= 0) "پینگ واقعی DNS بالا: $p1 ms"
+                            else "DNS بالا جواب نداد"
+                        val p2 = NetTools.dnsTest(secondary.trim())
+                        pingSecondary = if (p2 >= 0) "پینگ واقعی DNS پایین: $p2 ms"
+                            else "DNS پایین جواب نداد"
+                        testing = false
+                    }
+                }) { Text(if (testing) "در حال تست…" else "تست پینگ هر دو") }
+            }
+        }
+    }
+}
+
+/**
+ * Real speed test through the tunnel (NetTools.speedTest on the local
+ * SOCKS port): download/upload result + testing state. Disabled with an
+ * honest hint while not connected.
+ */
+@Composable
+fun SpeedTestCard() {
+    val scope = rememberCoroutineScope()
+    val state by VpnState.state.collectAsState()
+    val live = state == ConnState.CONNECTED || state == ConnState.PROXY
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("تست سرعت واقعی", fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp)
+                    Text(
+                        if (live) "از داخل تونل فعلی اندازه گرفته می‌شود."
+                        else "وصل نیستی؛ سرعت اینترنت مستقیم اندازه گرفته می‌شود.",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                }
+                Button(enabled = !testing, onClick = {
+                    testing = true; result = "در حال تست سرعت…"
+                    scope.launch {
+                        // speedTest: (downloadBps, uploadBps) bits/sec,
+                        // 0 = that leg failed; port 0 = direct.
+                        val r = NetTools.speedTest(
+                            if (live) Prefs.localPort else 0)
+                        fun leg(bps: Long) = if (bps <= 0L) "جواب نداد"
+                            else "${String.format("%.1f", bps / 1e6)} Mbps " +
+                                "(${fmtSpeed(bps / 8)})"
+                        result = if (r.first <= 0L && r.second <= 0L)
+                            "تست سرعت جواب نداد؛ اتصال را بررسی کن."
+                        else "↓ دانلود: ${leg(r.first)} · ↑ آپلود: ${leg(r.second)}"
+                        testing = false
+                    }
+                }) { Text(if (testing) "در حال تست…" else "تست سرعت") }
+            }
+            if (result.isNotBlank()) Text(result, fontSize = 14.sp)
+        }
+    }
+}
+
 @Composable
 fun ConfigBox(def: MethodDef) {
     val ctx = LocalContext.current
@@ -335,6 +781,10 @@ fun ConfigBox(def: MethodDef) {
                     "windscribe" -> "کانفیگ وینداسکرایب"
                     "outline" -> "کلید اوتلاین (ss://)"
                     "private" -> "اشتراک / کانفیگ اختصاصی تو"
+                    "hysteria2" -> "کانفیگ Hysteria2"
+                    "tuic" -> "کانفیگ TUIC"
+                    "amneziawg" -> "کانفیگ AmneziaWG"
+                    "mullvad" -> "فایل وایرگارد مولواد"
                     else -> "کانفیگ تو"
                 },
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
@@ -354,7 +804,15 @@ fun ConfigBox(def: MethodDef) {
             OutlinedTextField(
                 value = text, onValueChange = { text = it },
                 modifier = Modifier.fillMaxWidth().height(130.dp),
-                placeholder = { Text("vless://… / tuic://… / hysteria2://… یا متن فایل وایرگارد") },
+                placeholder = {
+                    Text(when (def.id) {
+                        "hysteria2" -> "hysteria2://…"
+                        "tuic" -> "tuic://…"
+                        "amneziawg" -> "متن کانفیگ AmneziaWG (با پارامترهای Jc/S1/H1…)"
+                        "outline" -> "ss://…"
+                        else -> "vless://… / vmess://… / trojan://… / ss://… یا متن فایل وایرگارد"
+                    })
+                },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
@@ -379,14 +837,26 @@ fun ConfigBox(def: MethodDef) {
             else if (parsedSb != null) Text(
                 "شناخته شد: ${parsedSb.protocol} · ${parsedSb.address}:${parsedSb.port} · موتور sing-box",
                 fontSize = 13.sp, color = Color(0xFF2ECC71))
-            Text("موتور این کانفیگ", fontSize = 14.sp)
-            ChoiceChips(
-                listOf("" to "خودکار", "xray" to "Xray", "singbox" to "sing-box"),
-                engineChoice,
-            ) { Prefs.setStr("engine_${def.id}", it) }
-            Text("TUIC و AnyTLS و Hysteria2 خودکار با sing-box وصل می‌شوند.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            // Engine choice only where both engines can really run it.
+            if (def.id in listOf("studio", "singbox", "private")) {
+                Text("موتور این کانفیگ", fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("" to "خودکار", "xray" to "Xray", "singbox" to "sing-box"),
+                    engineChoice,
+                ) { Prefs.setStr("engine_${def.id}", it) }
+                Text("TUIC و AnyTLS و Hysteria2 خودکار با sing-box وصل می‌شوند.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            } else if (def.id in listOf("hysteria2", "tuic")) {
+                Text("این پروتکل با هستهٔ sing-box وصل می‌شود؛ UDP لازم دارد.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            } else if (def.id == "amneziawg") {
+                Text("پارامترهای مبهم‌سازی آمنزیا (Jc/Jmin/Jmax و S1 تا S4 و " +
+                    "H1 تا H4) باید دقیقاً مثل سرور باشد.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
         }
     }
 }
@@ -481,7 +951,8 @@ fun DnsListScreen(accent: Color, back: () -> Unit) {
                 testing = true
                 scope.launch {
                     DnsList.forEach { e -> pings[e.ip] = NetTools.dnsTest(e.ip) }
-                    val best = pings.filter { it.value >= 0 }.minByOrNull { it.value }
+                    val sanctionIps = DnsList.filter { it.note.contains("ضدتحریم") }.map { it.ip }.toSet()
+                    val best = pings.filter { it.value >= 0 && it.key in sanctionIps }.minByOrNull { it.value }
                     if (best != null) Prefs.setStr("dns_sanction_server", best.key)
                     testing = false
                 }
@@ -493,7 +964,6 @@ fun DnsListScreen(accent: Color, back: () -> Unit) {
             val sel = selected == e.ip
             GlassCard(Modifier.fillMaxWidth().clickable {
                 Prefs.setStr("dns_sanction_server", e.ip)
-                Prefs.setStr("dns_server", e.ip)
             }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -674,6 +1144,7 @@ fun ToolsBody(openSub: (String) -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { openSub("dns") }) { Text("تست DNSها") }
             }
+            SpeedTestCard()
             OutlinedButton(onClick = { openSub("log") }) { Text("گزارش زنده") }
             Text("هسته‌ها: aether ${if (Aether.isInstalled(ctx)) "✅" else "❌"} · " +
                 "Xray ${if (Xray.isInstalled(ctx)) "✅" else "❌"} · " +
@@ -684,118 +1155,358 @@ fun ToolsBody(openSub: (String) -> Unit) {
 }
 
 /**
- * Protocols tab: every method, categorized, with its real core status.
- * Tapping one selects it and returns Home; the big K button connects it.
- * "ساخت کانفیگ Aether" is its own independent method here (v5.1): tapping
- * it opens its manual-config page, not another method's settings.
- * "تست همه" really connects each method one by one (full tunnel, traffic
- * proof, exit IP, ping) and writes the honest result on its card.
+ * Fast protocol test engine (v6).
+ *
+ * Same-mechanism duplicates are not re-tested: their result is copied from
+ * the representative (warp=wg, argo/mami=free pool, ai/game ride psiphon_wg
+ * / wg, iran_config = sni+dns). AUTO selectors are not tested either; they
+ * get the best tested method written on their card. Each representative
+ * gets a short cap (<=15s, test_mode extra for a fast connect) and the
+ * whole run has a hard ~110s budget, so "test all" always ends within
+ * about two minutes. Ping in the result is the real measured ping.
+ */
+private val TestDuplicates = mapOf(
+    "warp" to "wg",
+    "argo" to "free",
+    "mami" to "free",
+    "ai" to "psiphon_wg",
+    "game" to "wg",
+    "iran_config" to "sni",
+)
+private val TestSelectors = listOf("quick", "scout", "flux", "mae", "smart")
+private val ConfigMethodIds = listOf(
+    "studio", "singbox", "outline", "private", "proton", "windscribe",
+    "mullvad", "hysteria2", "tuic", "amneziawg")
+
+/** Representatives in priority order (most likely to work first). */
+private val TestOrder = listOf(
+    "wg", "masque", "psiphon_wg", "gool", "free", "dns_sanction",
+    "dns_changer", "sni", "direct", "wiw", "mim", "psiphon",
+    "psiphon_masque", "tor_wg", "tor", "tor_masque", "aether_manual",
+    "aethon_config") + ConfigMethodIds
+
+fun testTimeoutMs(def: MethodDef): Long = when {
+    def.id.startsWith("psiphon") || def.id.startsWith("tor") -> 15_000L
+    def.id in listOf("free", "argo", "mami") -> 15_000L
+    def.kind == Kind.DNS || def.kind == Kind.DIRECT ||
+        def.id == "dns_changer" -> 8_000L
+    def.id in ConfigMethodIds -> 10_000L
+    else -> 12_000L
+}
+
+private fun hasConfig(def: MethodDef): Boolean =
+    Prefs.str("config_${def.id}", "").isNotBlank() ||
+        (def.id == "studio" && Prefs.str("config_studio", "").isNotBlank())
+
+/**
+ * Really connect one method in test_mode and report honestly.
+ * Saves test_result_<id>; caller restores selection/proxy afterwards.
+ */
+suspend fun runOneTest(
+    ctx: Context,
+    startEx: (String, String, Boolean) -> Unit,
+    def: MethodDef,
+    timeoutMs: Long,
+    cancelled: () -> Boolean,
+): String {
+    fun save(r: String): String {
+        Prefs.setStr("test_result_${def.id}", r)
+        return r
+    }
+    if (def.kind == Kind.INFO || def.kind == Kind.TOOL)
+        return save("⏭ تست اتصال ندارد")
+    if (def.id in ConfigMethodIds && !hasConfig(def))
+        return save("⏭ کانفیگ ندارد")
+    stopVpn(ctx)
+    var idleWait = 0L
+    while (VpnState.state.value != ConnState.IDLE && idleWait < 3_000L &&
+        !cancelled()) {
+        delay(200); idleWait += 200
+    }
+    if (cancelled()) return save("⏹ تست متوقف شد")
+    val country = if (def.id == "aethon_config")
+        Prefs.str("aethon_country", "") else Prefs.country
+    startEx(def.id, country, true)
+    val deadline = System.currentTimeMillis() + timeoutMs
+    var result = ""
+    while (System.currentTimeMillis() < deadline && !cancelled()) {
+        delay(250)
+        val st = VpnState.state.value
+        if (VpnState.activeMethod.value != def.id) continue
+        when (st) {
+            ConnState.CONNECTED -> {
+                var ping = VpnState.ping.value
+                if (ping < 0) {
+                    ping = withTimeoutOrNull(3_000L) {
+                        NetTools.pingThroughSocks(Prefs.localPort)
+                    } ?: -1L
+                }
+                val ip = VpnState.exitIp.value
+                result = "✅ وصل شد" +
+                    (if (ping >= 0) " · پینگ ${ping}ms" else "") +
+                    (if (ip.isNotBlank())
+                        " · ${flagEmoji(VpnState.exitCountry.value)} $ip" else "")
+                break
+            }
+            ConnState.PROXY -> {
+                result = "❌ فقط پروکسی محلی شد، تونل کامل نشد"
+                break
+            }
+            ConnState.ERROR -> {
+                result = "❌ وصل نشد: " + VpnState.detail.value.take(80)
+                break
+            }
+            else -> Unit
+        }
+    }
+    if (result.isEmpty()) result = if (cancelled()) "⏹ تست متوقف شد"
+        else "❌ در ${timeoutMs / 1000} ثانیه وصل نشد"
+    stopVpn(ctx)
+    return save(result)
+}
+
+/**
+ * Best full-tunnel method from saved test results (lowest real ping),
+ * or null. DNS/direct/selectors never win auto-connect.
+ */
+fun bestTestedMethod(): MethodDef? {
+    val pingRe = Regex("پینگ (\\d+)ms")
+    return Methods.all
+        .filter { it.id !in TestSelectors && it.id !in TestDuplicates.keys }
+        .filter {
+            it.kind == Kind.AETHER || it.kind == Kind.XRAY ||
+                it.kind == Kind.POOL || it.id == "aethon_config" ||
+                it.id in ConfigMethodIds
+        }
+        .mapNotNull { m ->
+            val r = Prefs.str("test_result_${m.id}", "")
+            if (!r.startsWith("✅")) null
+            else m to (pingRe.find(r)?.groupValues?.get(1)?.toLongOrNull()
+                ?: 9_999L)
+        }
+        .minByOrNull { it.second }?.first
+}
+
+/**
+ * Protocols tab: auto-connect switch + connection clock on top, fast
+ * "test all" (<= ~2 min, progress + stop, result on every card), then
+ * every method categorized. Tapping a card selects it and returns Home;
+ * the small test/guide chips on each card act without selecting.
  */
 @Composable
 fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit) {
     val ctx = LocalContext.current
     val start = useVpnStarter()
+    val startEx = useVpnStarterEx()
     val scope = rememberCoroutineScope()
     val selectedPref = prefStr("selected_method", "")
     val methodPref = prefStr("method", "masque")
     val selectedId = selectedPref.ifBlank { methodPref }
+    val autoConnect = prefBool("auto_connect", false)
     var testing by remember { mutableStateOf(false) }
+    var testingId by remember { mutableStateOf("") }
     var testProgress by remember { mutableStateOf("") }
+    var testDone by remember { mutableStateOf(0) }
+    var testTotal by remember { mutableStateOf(0) }
     var cancelTest by remember { mutableStateOf(false) }
+    var guideFor by remember { mutableStateOf<MethodDef?>(null) }
     val results = remember { mutableStateMapOf<String, String>() }
+    guideFor?.let { GuideDialog(it) { guideFor = null } }
+
+    // Fast test-all; optionally connect the winner afterwards (auto-connect).
+    fun launchTestAll(connectBestAfter: Boolean) {
+        if (testing) return
+        testing = true; cancelTest = false
+        scope.launch {
+            val prevSelected = Prefs.selectedMethod
+            val prevProxy = Prefs.proxyOnly
+            if (prevProxy) Prefs.setBool("proxy_only", false)
+            val reps = TestOrder.mapNotNull { id ->
+                Methods.all.firstOrNull { it.id == id }
+            }.filter { it.kind != Kind.INFO && it.kind != Kind.TOOL }
+            testTotal = reps.size; testDone = 0
+            val budgetEnd = System.currentTimeMillis() + 110_000L
+            for (m in reps) {
+                if (cancelTest) break
+                testDone++
+                testingId = m.id
+                val remaining = budgetEnd - System.currentTimeMillis()
+                if (remaining < 4_000L) {
+                    val r = "⏭ به سقف زمانی تست (۲ دقیقه) رسید"
+                    results[m.id] = r
+                    Prefs.setStr("test_result_${m.id}", r)
+                    continue
+                }
+                testProgress = "تست $testDone از ${reps.size}: ${m.fa}…"
+                results[m.id] = runOneTest(
+                    ctx, startEx, m,
+                    minOf(testTimeoutMs(m), remaining),
+                ) { cancelTest }
+            }
+            testingId = ""
+            // Copy results to same-mechanism duplicates (no re-test).
+            TestDuplicates.forEach { (dup, rep) ->
+                val r = results[rep] ?: Prefs.str("test_result_$rep", "")
+                if (r.isNotBlank()) {
+                    val copied = r + " (هم‌مکانیزم با ${Methods.byId(rep).fa})"
+                    results[dup] = copied
+                    Prefs.setStr("test_result_$dup", copied)
+                }
+            }
+            Methods.all.filter {
+                it.id in ConfigMethodIds && it.kind == Kind.INFO
+            }.forEach { m ->
+                val r = "⏭ هستهٔ خودش داخل برنامه نیست؛ کانفیگ فقط نگه داشته می‌شود"
+                results[m.id] = r
+                Prefs.setStr("test_result_${m.id}", r)
+            }
+            val best = bestTestedMethod()
+            TestSelectors.forEach { id ->
+                val r = if (best != null)
+                    "⏭ انتخاب‌گر است؛ بهترین روش تست‌شده: ${best.fa}"
+                else "⏭ انتخاب‌گر است؛ روش سالمی در تست پیدا نشد"
+                results[id] = r
+                Prefs.setStr("test_result_$id", r)
+            }
+            if (best != null && !cancelTest)
+                Prefs.setStr("last_method", best.id)
+            stopVpn(ctx)
+            Prefs.setSelectedMethod(prevSelected)
+            if (prevProxy) Prefs.setBool("proxy_only", true)
+            testProgress = when {
+                cancelTest -> "تست متوقف شد؛ اتصال قطع است."
+                connectBestAfter && best != null ->
+                    "بهترین روش: ${best.fa}؛ در حال اتصال…"
+                connectBestAfter ->
+                    "روش سالمی پیدا نشد؛ اتصال خودکار خاموش شد."
+                else -> "تست همه تمام شد؛ نتیجه روی هر کارت نوشته شده."
+            }
+            testing = false
+            if (connectBestAfter && !cancelTest) {
+                if (best != null) {
+                    Prefs.setSelectedMethod(best.id)
+                    Prefs.setStr("last_method", best.id)
+                    start(best.id, if (best.id == "aethon_config")
+                        Prefs.str("aethon_country", "") else Prefs.country)
+                    goHome()
+                } else {
+                    Prefs.setBool("auto_connect", false)
+                    toast(ctx, "روش سالمی برای اتصال خودکار پیدا نشد")
+                }
+            }
+        }
+    }
+
+    fun launchSingleTest(m: MethodDef) {
+        if (testing) return
+        testing = true; cancelTest = false
+        testTotal = 1; testDone = 0; testingId = m.id
+        testProgress = "تست ${m.fa}…"
+        scope.launch {
+            val prevSelected = Prefs.selectedMethod
+            val prevProxy = Prefs.proxyOnly
+            if (prevProxy) Prefs.setBool("proxy_only", false)
+            results[m.id] = runOneTest(ctx, startEx, m, testTimeoutMs(m)) {
+                cancelTest
+            }
+            testDone = 1; testingId = ""
+            stopVpn(ctx)
+            Prefs.setSelectedMethod(prevSelected)
+            if (prevProxy) Prefs.setBool("proxy_only", true)
+            testProgress = if (cancelTest) "تست متوقف شد."
+                else "تست ${m.fa} تمام شد."
+            testing = false
+        }
+    }
+
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "head") {
             ScreenHeader(L("protocols"))
+            // Auto-connect: best method for this network, from test
+            // results / network memory (last_method); tests first if
+            // there is no memory yet. Turning it off disconnects.
+            GlassCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("اتصال خودکار", fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp)
+                        Text("بهترین روش برای اینترنت تو را پیدا و وصل می‌کند.",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.65f))
+                    }
+                    Switch(autoConnect, { on ->
+                        Prefs.setBool("auto_connect", on)
+                        if (!on) {
+                            cancelTest = true
+                            stopVpn(ctx)
+                        } else if (!testing) {
+                            val best = bestTestedMethod()
+                            val memory = Methods.all.firstOrNull {
+                                it.id == Prefs.str("last_method", "")
+                            }?.takeIf {
+                                it.kind == Kind.AETHER || it.kind == Kind.XRAY ||
+                                    it.kind == Kind.POOL ||
+                                    it.id == "aethon_config" ||
+                                    it.id in ConfigMethodIds
+                            }
+                            val pick = best ?: memory
+                            if (pick != null) {
+                                Prefs.setSelectedMethod(pick.id)
+                                Prefs.setStr("last_method", pick.id)
+                                toast(ctx, "اتصال خودکار: ${pick.fa}")
+                                start(pick.id, if (pick.id == "aethon_config")
+                                    Prefs.str("aethon_country", "")
+                                    else Prefs.country)
+                                goHome()
+                            } else {
+                                toast(ctx, "اول روش‌ها را سریع تست می‌کنم…")
+                                launchTestAll(connectBestAfter = true)
+                            }
+                        }
+                    })
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            ConnectedClock()
+            Spacer(Modifier.height(10.dp))
             Text("یک روش را انتخاب کن؛ روی خانه می‌نشیند و دکمهٔ بزرگ K همان را " +
                 "وصل و قطع می‌کند. وضعیت هر هسته واقعی است.",
                 fontSize = 13.5.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
             Spacer(Modifier.height(10.dp))
             if (!testing) {
-                Button(onClick = {
-                    testing = true; cancelTest = false
-                    scope.launch {
-                        val prevSelected = Prefs.selectedMethod
-                        val prevProxy = Prefs.proxyOnly
-                        if (prevProxy) Prefs.setBool("proxy_only", false)
-                        val testable = Methods.all.filter {
-                            it.kind != Kind.INFO && it.kind != Kind.TOOL
-                        }
-                        var done = 0
-                        for (m in testable) {
-                            if (cancelTest) break
-                            done++
-                            testProgress = "تست $done از ${testable.size}: ${m.fa}…"
-                            val noConfig = m.kind == Kind.XRAY &&
-                                Prefs.str("config_${m.id}", "").isBlank() &&
-                                Prefs.str("config_studio", "").isBlank()
-                            if (noConfig) {
-                                results[m.id] = "⏭ کانفیگ ندارد"
-                                Prefs.setStr("test_result_${m.id}", results[m.id]!!)
-                                continue
-                            }
-                            stopVpn(ctx)
-                            var waitIdle = 0
-                            while (VpnState.state.value != ConnState.IDLE &&
-                                waitIdle < 20 && !cancelTest) {
-                                delay(500); waitIdle++
-                            }
-                            if (cancelTest) break
-                            start(m.id, Prefs.country)
-                            val timeoutSec = when (m.kind) {
-                                Kind.AETHER, Kind.AI, Kind.POOL, Kind.AUTO -> 170
-                                else -> 70
-                            }
-                            var waited = 0
-                            var result = ""
-                            while (waited < timeoutSec && !cancelTest) {
-                                delay(1000); waited++
-                                val st = VpnState.state.value
-                                val active = VpnState.activeMethod.value
-                                if (active == m.id && st == ConnState.CONNECTED) {
-                                    result = "✅ وصل شد · پینگ ${VpnState.ping.value}ms · " +
-                                        VpnState.exitIp.value
-                                    break
-                                }
-                                if (active == m.id && st == ConnState.ERROR) {
-                                    result = "❌ وصل نشد: " +
-                                        VpnState.detail.value.take(90)
-                                    break
-                                }
-                            }
-                            if (result.isEmpty()) {
-                                result = if (cancelTest) "⏹ تست متوقف شد"
-                                    else "❌ در ${timeoutSec} ثانیه وصل نشد"
-                            }
-                            results[m.id] = result
-                            Prefs.setStr("test_result_${m.id}", result)
-                            stopVpn(ctx)
-                        }
-                        stopVpn(ctx)
-                        Prefs.setSelectedMethod(prevSelected)
-                        if (prevProxy) Prefs.setBool("proxy_only", true)
-                        testProgress = if (cancelTest) "تست متوقف شد؛ اتصال قطع است."
-                            else "تست همه تمام شد؛ اتصال قطع است. نتیجه روی هر کارت نوشته شده."
-                        testing = false
-                    }
-                }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-                    Text("تست همهٔ پروتکل‌ها (واقعی)", fontSize = 15.sp)
+                Button(onClick = { launchTestAll(connectBestAfter = false) },
+                    modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text("تست همهٔ پروتکل‌ها (سریع، حداکثر ۲ دقیقه)",
+                        fontSize = 15.sp)
                 }
             } else {
                 OutlinedButton(onClick = { cancelTest = true },
                     modifier = Modifier.fillMaxWidth().height(50.dp)) {
                     Text("توقف تست", fontSize = 15.sp)
                 }
+                if (testTotal > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            if (testTotal == 0) 0f
+                            else testDone.toFloat() / testTotal.toFloat()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             if (testProgress.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(testProgress, fontSize = 13.5.sp,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f))
-                Text("تست‌ها پشت سر هم و واقعی‌اند و ممکن است چند دقیقه طول بکشد؛ " +
-                    "در این مدت اینترنت گوشی از تونل‌های تست رد می‌شود.",
+                if (testing) Text(
+                    "تست‌ها واقعی و پشت سر هم‌اند؛ روش‌های هم‌مکانیزم دوباره " +
+                        "تست نمی‌شوند تا کل تست از ۲ دقیقه بیشتر نشود.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
             }
@@ -807,17 +1518,21 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                     Text(catTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
                 items(itemsInCat, key = { it.id }) { m ->
-                    StoreRow(m, selected = m.id == selectedId,
+                    StoreRow(
+                        m, selected = m.id == selectedId,
                         testResult = results[m.id]
-                            ?: Prefs.str("test_result_${m.id}", "")) {
+                            ?: Prefs.str("test_result_${m.id}", ""),
+                        testingThis = testing && testingId == m.id,
+                        onTest = if (m.kind != Kind.INFO && m.kind != Kind.TOOL)
+                            ({ launchSingleTest(m) }) else null,
+                        onGuide = { guideFor = m },
+                    ) {
                         if (testing) return@StoreRow
-                        if (m.id == "aether_manual") {
-                            Prefs.setSelectedMethod(m.id)
-                            openSub("aether")
-                        } else {
-                            Prefs.setSelectedMethod(m.id)
-                            goHome()
-                        }
+                        // Every method (incl. aether_manual) enters the
+                        // same way: select it, Home orb connects it, its
+                        // own page holds its buttons/settings.
+                        Prefs.setSelectedMethod(m.id)
+                        goHome()
                     }
                 }
             }
@@ -827,7 +1542,15 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
 }
 
 @Composable
-fun StoreRow(m: MethodDef, selected: Boolean = false, testResult: String = "", onClick: () -> Unit) {
+fun StoreRow(
+    m: MethodDef,
+    selected: Boolean = false,
+    testResult: String = "",
+    testingThis: Boolean = false,
+    onTest: (() -> Unit)? = null,
+    onGuide: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     val ctx = LocalContext.current
     val (status, size) = remember(m.id) {
         when (m.kind) {
@@ -853,36 +1576,79 @@ fun StoreRow(m: MethodDef, selected: Boolean = false, testResult: String = "", o
             .clickable { onClick() }
             .padding(16.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            MethodGlyph(m, 52)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(m.fa, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                Text(m.en, fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                if (testResult.isNotBlank()) Text(testResult, fontSize = 12.5.sp,
-                    color = if (testResult.startsWith("✅")) Color(0xFF66BB6A)
-                        else Color(0xFFE57373))
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MethodGlyph(m, 52)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(m.fa, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(m.en, fontSize = 12.5.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+                if (selected) Box(
+                    Modifier.size(30.dp).clip(CircleShape)
+                        .background(Color(0xFFFFB300)),
+                    contentAlignment = Alignment.Center,
+                ) { Text("✓", color = Color.Black, fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp) }
+                Spacer(Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(status, fontSize = 13.sp, maxLines = 1,
+                        softWrap = false)
+                    if (size > 0) Text(fmtBytes(size), fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
             }
-            if (selected) Box(
-                Modifier.size(30.dp).clip(CircleShape)
-                    .background(Color(0xFFFFB300)),
-                contentAlignment = Alignment.Center,
-            ) { Text("✓", color = Color.Black, fontWeight = FontWeight.Bold,
-                fontSize = 17.sp) }
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(status, fontSize = 13.sp)
-                if (size > 0) Text(fmtBytes(size), fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            if (testResult.isNotBlank() || testingThis) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (testingThis) "در حال تست واقعی…" else testResult,
+                    fontSize = 12.5.sp,
+                    color = when {
+                        testingThis -> Color(0xFFFFC107)
+                        testResult.startsWith("✅") -> Color(0xFF66BB6A)
+                        testResult.startsWith("⏭") ->
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        else -> Color(0xFFE57373)
+                    },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onTest != null) SmallChip(
+                    if (testingThis) "در حال تست…" else "تست",
+                    enabled = !testingThis,
+                ) { onTest() }
+                if (onGuide != null) SmallChip("؟ راهنما") { onGuide() }
             }
         }
     }
 }
 
+/**
+ * Country picker (only reached from Psiphon methods, where the exit
+ * country is real). "Ping all" measures a real TCP ping to a test server
+ * in each country (that country's Google host) in parallel and saves it
+ * as country_ping_<CC>; it is honestly NOT the Psiphon ping, which is
+ * only known after connecting.
+ */
 @Composable
 fun CountryScreen(back: () -> Unit) {
     val selected = prefStr("country", "")
+    val scope = rememberCoroutineScope()
+    var testing by remember { mutableStateOf(false) }
+    val pings = remember {
+        mutableStateMapOf<String, Long>().apply {
+            Catalog.countries.forEach { (code, _) ->
+                if (code.isNotBlank()) {
+                    val v = Prefs.long("country_ping_$code", -2L)
+                    if (v != -2L) put(code, v)
+                }
+            }
+        }
+    }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -891,6 +1657,38 @@ fun CountryScreen(back: () -> Unit) {
             ScreenHeader(L("country"), back)
             Text(L("country_note"), fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+            Spacer(Modifier.height(10.dp))
+            Button(enabled = !testing, onClick = {
+                testing = true
+                scope.launch {
+                    val codes = Catalog.countries.map { it.first }
+                        .filter { it.isNotBlank() }
+                    val found = withContext(Dispatchers.IO) {
+                        codes.map { code ->
+                            async {
+                                code to Pool.tcpPing(
+                                    countryTestHost(code), 443, 3_000)
+                            }
+                        }.awaitAll()
+                    }
+                    found.forEach { (code, ms) ->
+                        pings[code] = ms
+                        Prefs.setLong("country_ping_$code", ms)
+                    }
+                    testing = false
+                }
+            }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                Text(
+                    if (testing) "در حال تست پینگ کشورها…"
+                    else "تست پینگ همهٔ کشورها",
+                    fontSize = 15.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("پینگ واقعی به سرور تست همان کشور است (گوگل همان کشور)، " +
+                "نه پینگ خود سایفون؛ پینگ واقعی سایفون فقط بعد از اتصال " +
+                "معلوم می‌شود.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
         }
         items(Catalog.countries, key = { it.first }) { (code, name) ->
             val sel = selected == code
@@ -898,14 +1696,47 @@ fun CountryScreen(back: () -> Unit) {
                 Prefs.setStr("country", code); back()
             }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${flagEmoji(code)}  ${if (code.isBlank()) L("auto") else name}",
-                        Modifier.weight(1f), fontSize = 16.sp)
-                    if (sel) Text("✅")
+                    Text(
+                        "${flagEmoji(code)}  " +
+                            if (code.isBlank()) L("auto")
+                            else countryFaName(code),
+                        Modifier.weight(1f), fontSize = 16.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (code.isNotBlank()) {
+                        val p = pings[code]
+                        Text(
+                            when {
+                                testing && p == null -> "…"
+                                p == null -> ""
+                                p < 0 -> "جواب نداد"
+                                else -> "$p ms"
+                            },
+                            fontSize = 13.5.sp, maxLines = 1, softWrap = false,
+                            color = if (p != null && p >= 0) Color(0xFF66BB6A)
+                                else Color(0xFFE57373),
+                        )
+                    }
+                    if (sel) Text("  ✅")
                 }
             }
         }
         item(key = "foot") { Spacer(Modifier.height(24.dp)) }
     }
+}
+
+/** Real per-country test host (that country's Google domain, port 443). */
+private fun countryTestHost(code: String): String = when (code.uppercase()) {
+    "AU" -> "www.google.com.au"
+    "BR" -> "www.google.com.br"
+    "GB" -> "www.google.co.uk"
+    "ID" -> "www.google.co.id"
+    "IN" -> "www.google.co.in"
+    "JP" -> "www.google.co.jp"
+    "SG" -> "www.google.com.sg"
+    "TR" -> "www.google.com.tr"
+    "US", "IR" -> "www.google.com"
+    else -> "www.google.${code.lowercase()}"
 }
 
 @Composable
@@ -915,13 +1746,14 @@ fun AiBody(accent: Color) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(L("ai_route"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             ChoiceChips(
-                listOf("psiphon_wgmasque" to "سایفون + وایرگارد روی ماسک (آمریکا)",
-                    "psiphon_wiw" to "سایفون + وارپ در وارپ (آمریکا)",
-                    "wiw" to "وارپ در وارپ", "masque" to "ماسک"),
+                listOf("psiphon_wg" to "سایفون + وایرگارد (آمریکا)",
+                    "psiphon_wgmasque" to "سایفون + وایرگارد روی ماسک (آمریکا)",
+                    "psiphon_masque" to "سایفون + ماسک (آمریکا)"),
                 route,
             ) { Prefs.setStr("ai_method", it) }
             Text("فقط سایفون خروجی آمریکا را می‌دهد و قبل از «متصل» اثبات " +
-                "می‌شود؛ اگر خروجی آمریکا نبود، اتصال قبول نمی‌شود.",
+                "می‌شود؛ اگر خروجی آمریکا نبود، اتصال قبول نمی‌شود. وارپ " +
+                "تنها کشور آمریکا را نمی‌دهد، برای همین اینجا نیست.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
         }

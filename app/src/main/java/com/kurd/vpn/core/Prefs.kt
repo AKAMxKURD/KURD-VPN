@@ -46,6 +46,36 @@ object Prefs {
                 e.putBoolean("v51_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v6_migrated", false)) {
+                val e = sp.edit()
+                // v6: kill switch key renamed (legacy fail_closed kept as
+                // an alias in Prefs.killSwitch).
+                if (sp.contains("fail_closed") && !sp.contains("kill_switch"))
+                    e.putBoolean("kill_switch", sp.getBoolean("fail_closed", false))
+                // The sanction-DNS screen used to also write dns_server, so
+                // every method (AI included) inherited the Shecan resolver.
+                // Un-pollute it once; sanction DNS lives only in
+                // dns_sanction_server from now on.
+                val sanction = sp.getString("dns_sanction_server", "") ?: ""
+                if (sanction.isNotBlank() &&
+                    sp.getString("dns_server", "") == sanction)
+                    e.putString("dns_server", "1.1.1.1")
+                if ((sp.getString("ai_method", "") ?: "").isBlank())
+                    e.putString("ai_method", "psiphon_wg")
+                // Saved Psiphon country that Psiphon does not actually
+                // offer (old list had BR/ID/LT/IR/TR/RU/CN) -> auto,
+                // instead of a connect that can never prove that country.
+                val savedCountry = (sp.getString("country", "") ?: "").uppercase()
+                if (savedCountry.isNotBlank() &&
+                    savedCountry !in Catalog.psiphonRegions)
+                    e.putString("country", "")
+                val aethonCountry = (sp.getString("aethon_country", "") ?: "").uppercase()
+                if (aethonCountry.isNotBlank() &&
+                    aethonCountry !in Catalog.psiphonRegions)
+                    e.putString("aethon_country", "")
+                e.putBoolean("v6_migrated", true)
+                e.apply()
+            }
         }
     }
 
@@ -120,6 +150,26 @@ object Prefs {
     val proxyOnly: Boolean get() = bool("proxy_only", false)
     val lanShare: Boolean get() = bool("lan_share", false)
     val scanMode: String get() = str("scan_mode", "balanced")
+
+    // v6 shared-contract keys (exact names; UI/other workers use these).
+    /** Kill switch: unexpected drop keeps the TUN blackholed. Legacy
+     *  fail_closed is honored as an alias so old settings keep working. */
+    val killSwitch: Boolean get() = bool("kill_switch", false) || bool("fail_closed", false)
+    val autoConnect: Boolean get() = bool("auto_connect", false)
+    val lastMethod: String get() = str("last_method", "")
+    fun setLastMethod(id: String) = setStr("last_method", id)
+    /** JSON string of saved manual Aether configs (UI owns the schema). */
+    val aetherSavedConfigs: String get() = str("aether_saved_configs", "")
+    val dnsChangerPrimary: String get() = str("dns_changer_primary", "")
+    val dnsChangerSecondary: String get() = str("dns_changer_secondary", "")
+    /** Anti-sanction DNS server; deliberately separate from dns_server. */
+    val dnsSanctionServer: String get() =
+        str("dns_sanction_server", "178.22.122.100").ifBlank { "178.22.122.100" }
+    val aethonMode: String get() = str("aethon_mode", "")
+    val aethonProtocol: String get() = str("aethon_protocol", "")
+    val aethonPsiphonTransport: String get() = str("aethon_psiphon_transport", "")
+    val aethonCountry: String get() = str("aethon_country", "")
+    val aethonScan: String get() = str("aethon_scan", "")
 }
 
 /** One aether-backed protocol combination (ids unchanged from v1). */
@@ -156,15 +206,29 @@ object Catalog {
     )
     fun method(id: String): Method = methods.firstOrNull { it.id == id } ?: methods[0]
 
+    // Psiphon exit countries ONLY (research: PROTOCOLS_DEEP_RESEARCH_FA.md
+    // section 3). Country selection is real only for Psiphon
+    // (--psiphon-region); other methods must not promise a country.
+    // akma's requested list, limited to real Psiphon regions: BR, IR, ID,
+    // LT, TR, RU and CN were REMOVED because Psiphon has no exit there —
+    // offering them would promise a country that can never be proven.
+    // Extra real Psiphon regions added: BG, CZ, EE, FI, HR, HU, LV, NO,
+    // PT, SK. Availability of a given region at a given moment is still
+    // proven from the real exit IP before CONNECTED is announced.
     val countries = listOf(
         "" to "auto", "AT" to "Austria", "AU" to "Australia", "BE" to "Belgium",
-        "BR" to "Brazil", "CA" to "Canada", "CH" to "Switzerland", "DE" to "Germany",
+        "CA" to "Canada", "CH" to "Switzerland", "DE" to "Germany",
         "DK" to "Denmark", "ES" to "Spain", "FR" to "France", "GB" to "United Kingdom",
-        "ID" to "Indonesia", "IE" to "Ireland", "IN" to "India", "IT" to "Italy",
-        "JP" to "Japan", "LT" to "Lithuania", "NL" to "Netherlands", "RO" to "Romania",
+        "IE" to "Ireland", "IN" to "India", "IT" to "Italy",
+        "JP" to "Japan", "NL" to "Netherlands", "PL" to "Poland", "RO" to "Romania",
         "RS" to "Serbia", "SE" to "Sweden", "SG" to "Singapore", "US" to "United States",
-        "IR" to "Iran", "RU" to "Russia", "TR" to "Turkey",
+        "BG" to "Bulgaria", "CZ" to "Czechia", "EE" to "Estonia", "FI" to "Finland",
+        "HR" to "Croatia", "HU" to "Hungary", "LV" to "Latvia", "NO" to "Norway",
+        "PT" to "Portugal", "SK" to "Slovakia",
     )
+    /** Valid --psiphon-region codes (everything except auto). */
+    val psiphonRegions: Set<String> =
+        countries.map { it.first }.filter { it.isNotBlank() }.toSet()
 
     val aiServices = listOf(
         "ChatGPT", "Claude", "Gemini", "Google Flow (Veo)", "Perplexity", "Grok",
@@ -204,6 +268,14 @@ object VpnState {
     val ping: StateFlow<Long> = _ping.asStateFlow()
     private val _exitCountry = MutableStateFlow("")
     val exitCountry: StateFlow<String> = _exitCountry.asStateFlow()
+    /** Epoch ms when the current connection was proven; 0 when not connected. */
+    private val _connectedSince = MutableStateFlow(0L)
+    val connectedSince: StateFlow<Long> = _connectedSince.asStateFlow()
+    /** Session totals in bytes (raw deltas, not the averaged speed). */
+    private val _sessionDown = MutableStateFlow(0L)
+    val sessionDown: StateFlow<Long> = _sessionDown.asStateFlow()
+    private val _sessionUp = MutableStateFlow(0L)
+    val sessionUp: StateFlow<Long> = _sessionUp.asStateFlow()
     /** Last ~60 one-second speed samples (down, up) for the live chart. */
     private val _history = MutableStateFlow<List<Pair<Long, Long>>>(emptyList())
     val history: StateFlow<List<Pair<Long, Long>>> = _history.asStateFlow()
@@ -211,20 +283,47 @@ object VpnState {
     fun set(s: ConnState, detail: String = "") {
         _state.value = s
         _detail.value = detail
-        if (s != ConnState.CONNECTED && s != ConnState.PROXY) _ping.value = -1L
+        if (s != ConnState.CONNECTED && s != ConnState.PROXY) {
+            _ping.value = -1L
+            _connectedSince.value = 0L
+        }
+        if (s == ConnState.CONNECTING) {
+            // New session: totals/history start from zero so a reconnect
+            // never inherits the previous connection's numbers.
+            _sessionDown.value = 0L
+            _sessionUp.value = 0L
+            _speed.value = 0L to 0L
+            _history.value = emptyList()
+            _exitIp.value = ""
+            _exitCountry.value = ""
+        }
         if (s == ConnState.IDLE || s == ConnState.ERROR) {
             _exitIp.value = ""
             _exitCountry.value = ""
             _speed.value = 0L to 0L
             _history.value = emptyList()
+            // Session totals intentionally survive disconnect (final
+            // numbers stay visible); they reset on the next CONNECTING.
             if (s == ConnState.IDLE) { _activeMethod.value = ""; _activeEngine.value = "" }
         }
     }
     fun setActiveMethod(id: String) { _activeMethod.value = id }
     fun setActiveEngine(id: String) { _activeEngine.value = id }
     fun setPing(ms: Long) { if (_ping.value != ms) _ping.value = ms }
-    fun setExitIp(ip: String) { _exitIp.value = ip }
-    fun setExitCountry(cc: String) { _exitCountry.value = cc }
+    /** exitIp is the pure IP only; country lives in exitCountry. Any
+     *  legacy "ip · CC" value is stripped here so callers cannot mix them. */
+    fun setExitIp(ip: String) {
+        _exitIp.value = ip.trim().substringBefore(" ").substringBefore("·").trim()
+    }
+    fun setExitCountry(cc: String) {
+        val v = cc.trim().uppercase()
+        _exitCountry.value = if (v.matches(Regex("""^[A-Z]{2}$"""))) v else ""
+    }
+    fun setConnectedSince(epochMs: Long) { _connectedSince.value = epochMs }
+    fun setSessionTotals(downBytes: Long, upBytes: Long) {
+        if (_sessionDown.value != downBytes) _sessionDown.value = downBytes
+        if (_sessionUp.value != upBytes) _sessionUp.value = upBytes
+    }
     fun setSpeed(down: Long, up: Long) {
         val v = down to up
         if (_speed.value != v) _speed.value = v

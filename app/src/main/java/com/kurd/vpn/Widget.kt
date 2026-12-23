@@ -6,65 +6,154 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import com.kurd.vpn.core.ConnState
+import com.kurd.vpn.core.Kind
 import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.VpnState
 import com.kurd.vpn.vpn.KurdVpnService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
-/** Home-screen widget: one-tap connect/disconnect with real state. */
+/**
+ * Home-screen widget + quick-settings tile (v6): one big coloured K,
+ * one tap toggles. Tap while idle connects the last method that really
+ * worked ("last_method"); if there is none, or that attempt ends in
+ * ERROR, it falls back once to the automatic best ("quick"). Tap while
+ * connected/connecting disconnects. State changes refresh the widget
+ * and tile as far as the process is alive to observe them.
+ */
 class KurdWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
+        startObserving(ctx)
         ids.forEach { update(ctx, mgr, it) }
+    }
+
+    override fun onEnabled(ctx: Context) {
+        super.onEnabled(ctx)
+        startObserving(ctx)
+        refresh(ctx)
     }
 
     override fun onReceive(ctx: Context, intent: Intent) {
         super.onReceive(ctx, intent)
+        startObserving(ctx)
         if (intent.action == ACTION_TOGGLE) toggle(ctx)
     }
 
     companion object {
         const val ACTION_TOGGLE = "com.kurd.vpn.WIDGET_TOGGLE"
 
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        @Volatile private var observing = false
+        /** Method a widget/tile tap started, for the one-shot quick fallback. */
+        @Volatile private var widgetAttempt: String = ""
+        @Volatile private var widgetAttemptAt: Long = 0L
+
+        /**
+         * Keep widget + tile in sync with the real connection state while
+         * this process lives. Safe to call from anywhere (service, boot,
+         * activity); only the first call starts the collector.
+         */
+        fun startObserving(ctx: Context) {
+            if (observing) return
+            synchronized(this) {
+                if (observing) return
+                observing = true
+            }
+            val app = ctx.applicationContext
+            scope.launch {
+                combine(VpnState.state, VpnState.activeMethod) { s, m -> s to m }
+                    .collect { (state, _) ->
+                        refresh(app)
+                        requestTileRefresh(app)
+                        maybeFallbackToQuick(app, state)
+                    }
+            }
+        }
+
         fun refresh(ctx: Context) {
-            val mgr = AppWidgetManager.getInstance(ctx)
+            val mgr = AppWidgetManager.getInstance(ctx) ?: return
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, KurdWidget::class.java))
             ids.forEach { update(ctx, mgr, it) }
         }
 
+        fun requestTileRefresh(ctx: Context) {
+            try {
+                TileService.requestListeningState(
+                    ctx, ComponentName(ctx, KurdTile::class.java))
+            } catch (_: Exception) { /* tile not added yet */ }
+        }
+
+        /** Colour + label for the current real state. */
+        fun statusOf(state: ConnState): Pair<Int, String> = when (state) {
+            ConnState.CONNECTED -> Color.parseColor("#2ECC71") to
+                "متصل · ${Methods.byId(VpnState.activeMethod.value).fa}"
+            ConnState.PROXY -> Color.parseColor("#29B6F6") to
+                "پروکسی محلی · بدون کلید VPN"
+            ConnState.CONNECTING -> Color.parseColor("#FFB300") to "در حال اتصال…"
+            ConnState.ERROR -> Color.parseColor("#E53935") to
+                "وصل نشد · بزن تا دوباره تلاش کند"
+            ConnState.IDLE -> Color.parseColor("#9E9E9E") to
+                "وصل نیست · بزن تا وصل شود"
+        }
+
         private fun update(ctx: Context, mgr: AppWidgetManager, id: Int) {
             Prefs.init(ctx)
-            val connected = VpnState.state.value == ConnState.CONNECTED
-            val proxy = VpnState.state.value == ConnState.PROXY
+            val (color, status) = statusOf(VpnState.state.value)
             val views = RemoteViews(ctx.packageName, R.layout.widget_kurd)
+            views.setTextViewText(R.id.widget_k, "K")
+            views.setTextColor(R.id.widget_k, color)
             views.setTextViewText(R.id.widget_title, "KURD VPN")
-            views.setTextViewText(
-                R.id.widget_status,
-                when {
-                    connected -> "متصل · ${Methods.byId(VpnState.activeMethod.value).fa}"
-                    proxy -> "پروکسی محلی · بدون کلید VPN"
-                    else -> "وصل نیست · بزن تا وصل شود"
-                },
-            )
+            views.setTextViewText(R.id.widget_status, status)
+            views.setTextColor(R.id.widget_status, color)
             val toggle = PendingIntent.getBroadcast(
                 ctx, 0,
                 Intent(ctx, KurdWidget::class.java).setAction(ACTION_TOGGLE),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_root, toggle)
+            views.setOnClickPendingIntent(R.id.widget_k, toggle)
             mgr.updateAppWidget(id, views)
+        }
+
+        /** A method a one-tap surface may really start (never TOOL/INFO). */
+        fun connectable(id: String): Boolean {
+            if (id.isBlank()) return false
+            val def = Methods.all.firstOrNull { it.id == id } ?: return false
+            return def.kind != Kind.TOOL && def.kind != Kind.INFO
+        }
+
+        /**
+         * last_method first; if it is missing/unusable, the automatic
+         * best ("quick") — never a method that only explains itself.
+         */
+        fun tapMethod(): String {
+            val last = Prefs.str("last_method", "")
+            return if (connectable(last)) last else "quick"
         }
 
         fun toggle(ctx: Context) {
             Prefs.init(ctx)
+            startObserving(ctx)
+            vibrate(ctx)
             if (VpnState.state.value in listOf(ConnState.CONNECTED,
                     ConnState.PROXY, ConnState.CONNECTING)) {
+                widgetAttempt = ""
                 stopVpn(ctx)
             } else if (!Prefs.proxyOnly && VpnService.prepare(ctx) != null) {
                 // VPN consent must happen inside the app (proxy mode needs none).
@@ -72,37 +161,89 @@ class KurdWidget : AppWidgetProvider() {
                     Intent(ctx, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } else {
-                val intent = Intent(ctx, KurdVpnService::class.java).apply {
-                    action = KurdVpnService.ACTION_START
-                    putExtra(KurdVpnService.EXTRA_METHOD, Prefs.selectedMethod)
-                    putExtra(KurdVpnService.EXTRA_COUNTRY, Prefs.country)
-                }
-                ContextCompat.startForegroundService(ctx, intent)
+                startMethod(ctx, tapMethod(), fromWidget = true)
             }
             refresh(ctx)
+            requestTileRefresh(ctx)
+        }
+
+        fun startMethod(ctx: Context, methodId: String, fromWidget: Boolean = false) {
+            if (fromWidget) {
+                widgetAttempt = methodId
+                widgetAttemptAt = System.currentTimeMillis()
+            }
+            val intent = Intent(ctx, KurdVpnService::class.java).apply {
+                action = KurdVpnService.ACTION_START
+                putExtra(KurdVpnService.EXTRA_METHOD, methodId)
+                putExtra(KurdVpnService.EXTRA_COUNTRY, Prefs.country)
+            }
+            ContextCompat.startForegroundService(ctx, intent)
+        }
+
+        /**
+         * «اگر نشد»: a widget-started last_method that ends in ERROR is
+         * retried once with the automatic best. Only for fresh widget
+         * attempts, so a failure inside the app never surprises the user.
+         */
+        private fun maybeFallbackToQuick(ctx: Context, state: ConnState) {
+            if (state == ConnState.CONNECTED || state == ConnState.PROXY) {
+                widgetAttempt = ""
+                return
+            }
+            if (state != ConnState.ERROR) return
+            val attempt = widgetAttempt
+            widgetAttempt = ""
+            if (attempt.isBlank() || attempt == "quick") return
+            if (System.currentTimeMillis() - widgetAttemptAt > 5 * 60_000L) return
+            if (!Prefs.proxyOnly && VpnService.prepare(ctx) != null) return
+            startMethod(ctx, "quick", fromWidget = true)
+        }
+
+        private fun vibrate(ctx: Context) {
+            try {
+                val vibrator: Vibrator? =
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE)
+                            as? VibratorManager)?.defaultVibrator
+                    } else {
+                        @Suppress("DEPRECATION")
+                        ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                    }
+                vibrator?.vibrate(
+                    VibrationEffect.createOneShot(40L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } catch (_: Exception) { /* no vibrator / no permission: stay silent */ }
         }
     }
 }
 
-/** Quick-settings tile: same one-tap toggle. */
+/** Quick-settings tile: same one-tap toggle, K icon, coloured state. */
 class KurdTile : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         Prefs.init(this)
-        val tile = qsTile ?: return
-        val connected = VpnState.state.value == ConnState.CONNECTED
-        tile.state = if (connected) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = "KURD VPN"
-        if (Build.VERSION.SDK_INT >= 29) {
-            tile.subtitle = if (connected)
-                Methods.byId(VpnState.activeMethod.value).fa else "وصل نیست"
-        }
-        tile.updateTile()
+        KurdWidget.startObserving(this)
+        updateTile()
     }
 
     override fun onClick() {
         super.onClick()
         KurdWidget.toggle(this)
-        onStartListening()
+        updateTile()
+    }
+
+    private fun updateTile() {
+        val tile = qsTile ?: return
+        val state = VpnState.state.value
+        val (_, status) = KurdWidget.statusOf(state)
+        tile.state = when (state) {
+            ConnState.CONNECTED, ConnState.PROXY, ConnState.CONNECTING ->
+                Tile.STATE_ACTIVE
+            else -> Tile.STATE_INACTIVE
+        }
+        tile.label = "KURD VPN"
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_k)
+        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = status
+        tile.contentDescription = "KURD VPN · $status"
+        tile.updateTile()
     }
 }

@@ -264,11 +264,20 @@ object Xray {
         if (v.matches(Regex("""^(\d{1,3}\.){3}\d{1,3}$""")) &&
             v.split(".").all { (it.toIntOrNull() ?: 999) in 0..255 }) v else "1.1.1.1"
 
+    /** General tunnel DNS, un-polluted: if dns_server was overwritten by
+     *  the sanction-DNS screen (equal to dns_sanction_server), fall back
+     *  to 1.1.1.1 instead of silently using Shecan for everything. */
+    fun generalDns(): String {
+        val dns = validDns(Prefs.dnsServer)
+        return if (dns == Prefs.dnsSanctionServer) "1.1.1.1" else dns
+    }
+
     private fun buildConfig(
         outbound: JSONObject, port: Int, dnsOverride: String = "",
     ): JSONObject {
         val sniffing = Prefs.bool("sniffing", true)
-        val dns = validDns(dnsOverride.ifBlank { Prefs.dnsServer })
+        val dnsOnly = dnsOverride.isNotBlank()
+        val dns = if (dnsOnly) validDns(dnsOverride) else generalDns()
         val rules = JSONArray()
             // Internal DNS resolution goes through the proxy, never direct
             // (except freedom methods, where proxy IS direct, honestly).
@@ -322,8 +331,13 @@ object Xray {
                 .put("rules", rules))
             .put("dns", JSONObject().put("tag", "dns-in")
                 .put("servers", JSONArray().put(JSONObject()
-                    .put("address", dns).put("port", 53))
-                    .put("1.1.1.1")))
+                    .put("address", dns).put("port", 53)).apply {
+                    // Sanction/changer/AI DNS: ONLY the chosen server, no
+                    // silent 1.1.1.1 fallback behind the user's back.
+                    // General methods keep the fallback for reliability
+                    // (it still resolves inside the tunnel via dns-in).
+                    if (!dnsOnly && dns != "1.1.1.1") put("1.1.1.1")
+                }))
     }
 
     /** Real ClientHello fragmentation on a freedom outbound (finalmask). */
@@ -349,7 +363,9 @@ object Xray {
     suspend fun start(
         ctx: Context, parsed: Xray.Parsed, port: Int,
         cancelled: () -> Boolean = { false },
-    ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port, parsed.name, "", cancelled)
+        dnsOverride: String = "", deadlineMs: Long = 30_000,
+    ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port, parsed.name,
+        dnsOverride, cancelled, deadlineMs)
 
     /**
      * Direct family, three honestly different things, no server, IP stays
@@ -360,6 +376,7 @@ object Xray {
     suspend fun startDirect(
         ctx: Context, port: Int, dnsOverride: String = "",
         cancelled: () -> Boolean = { false }, mode: String = "direct",
+        deadlineMs: Long = 30_000,
     ): Result<Unit> {
         val fragment = mode in listOf("sni", "iran") &&
             Prefs.bool("sni_fragment", true)
@@ -367,15 +384,18 @@ object Xray {
             "sni" -> "ضدفیلتر SNI: تکه‌تکه‌کردن ClientHello " +
                 if (fragment) "روشن" else "خاموش (سوییچ)"
             "iran" -> "کانفیگ ایران: تکه‌تکه‌کردن ClientHello + DNS ضدتحریم؛ آی‌پی ایران می‌ماند"
+            "dns" -> "DNS تحریم: فقط DNS عوض می‌شود ($dnsOverride)؛ ترافیک مستقیم و آی‌پی ایران می‌ماند"
+            "dns_changer" -> "DNS چنجر: فقط DNS عوض می‌شود ($dnsOverride)؛ ترافیک مستقیم و آی‌پی عوض نمی‌شود"
             else -> "اتصال مستقیم: بدون سرور و بدون تکه‌تکه‌کردن؛ آی‌پی عوض نمی‌شود"
         })
         return startWithOutbound(ctx, freedomOutbound(fragment),
-            port, mode, dnsOverride, cancelled)
+            port, mode, dnsOverride, cancelled, deadlineMs)
     }
 
     private suspend fun startWithOutbound(
         ctx: Context, outbound: JSONObject, port: Int, name: String,
         dnsOverride: String = "", cancelled: () -> Boolean = { false },
+        deadlineMs: Long = 30_000,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
@@ -406,7 +426,7 @@ object Xray {
                     }
                 } catch (_: Exception) {}
             }.apply { isDaemon = true }.start()
-            val deadline = System.currentTimeMillis() + 30_000
+            val deadline = System.currentTimeMillis() + deadlineMs
             while (System.currentTimeMillis() < deadline) {
                 if (cancelled()) {
                     stop()
@@ -424,7 +444,8 @@ object Xray {
                 delay(500)
             }
             stop()
-            Result.failure(IllegalStateException("هستهٔ Xray در ۳۰ ثانیه آماده نشد."))
+            Result.failure(IllegalStateException(
+                "هستهٔ Xray در ${deadlineMs / 1000} ثانیه آماده نشد."))
         } catch (e: Exception) {
             Result.failure(e)
         }

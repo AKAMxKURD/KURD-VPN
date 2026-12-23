@@ -48,17 +48,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.kurd.vpn.core.Aether
+import com.kurd.vpn.core.ConnState
 import com.kurd.vpn.core.Catalog
 import com.kurd.vpn.core.LogStore
 import com.kurd.vpn.core.NetTools
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.Updater
+import com.kurd.vpn.core.VpnState
 import com.kurd.vpn.ui.L
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 
 /**
  * Sectioned settings (Aimobix-style accordion): one big card per section
@@ -107,20 +112,49 @@ internal fun SwitchLine(title: String, key: String, def: Boolean = false, sub: S
     }
 }
 
+/**
+ * Text field that saves itself: every keystroke goes straight to Prefs
+ * (v6, no separate "ذخیره" button), and external writes (e.g. the server
+ * scan filling address/port) flow back into the field.
+ */
 @Composable
 internal fun TextLine(title: String, key: String, def: String, numeric: Boolean = false) {
-    var value by remember(key) { mutableStateOf(Prefs.str(key, def)) }
+    var value by remember(key) {
+        mutableStateOf(
+            if (numeric) Prefs.int(key, def.toIntOrNull() ?: 0).toString()
+            else Prefs.str(key, def))
+    }
+    val stored by Prefs.flow(key).collectAsState()
+    LaunchedEffect(stored) {
+        val v = when (stored) {
+            is String -> stored as String
+            is Int -> (stored as Int).toString()
+            else -> null
+        }
+        if (v != null && v != value && v.trim() != value.trim()) value = v
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, fontSize = 14.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value, { value = it }, Modifier.weight(1f),
-                singleLine = true)
-            Button(onClick = {
-                if (numeric) Prefs.setInt(key, value.toIntOrNull() ?: def.toIntOrNull() ?: 0)
-                else Prefs.setStr(key, value.trim())
-            }) { Text("ذخیره") }
-        }
+        OutlinedTextField(
+            value,
+            { v ->
+                value = v
+                if (numeric) {
+                    v.trim().toIntOrNull()?.let { n ->
+                        val ok = when (key) {
+                            "local_port" -> n in 1024..65532
+                            "mtu" -> n in 576..1500
+                            else -> true
+                        }
+                        if (ok) Prefs.setInt(key, n)
+                    }
+                } else {
+                    Prefs.setStr(key, v)
+                }
+            },
+            Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
     }
 }
 
@@ -139,6 +173,8 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
     val splitOn = prefBool("split_enabled", false)
     val adblock = prefBool("adblock", false)
     val dnsMode = prefStr("dns_mode", "auto")
+    val savedConfigsRaw = prefStr("aether_saved_configs", "")
+    val savedConfigsCount = remember(savedConfigsRaw) { savedAetherConfigs().size }
 
     fun toggle(id: String) { open = if (open == id) "" else id }
 
@@ -224,12 +260,19 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                 }
                 SwitchLine("رفرش خودکار آی‌پی بعد از اتصال", "auto_ip_refresh", true)
                 SwitchLine("اتصال بعد از روشن‌شدن گوشی", "boot_connect", false,
-                    "فقط در حالت پروکسی ممکن است")
+                    "اگر اجازهٔ VPN قبلاً داده شده باشد خودش وصل می‌شود")
             }
         }
         item(key = "conn") {
             SectionCard("اتصال", if (prefBool("proxy_only", false)) "پروکسی" else "تونل کامل",
                 open == "conn", { toggle("conn") }) {
+                SwitchLine("اتصال خودکار", "auto_connect", false,
+                    "با بازکردن برنامه یا روشن‌شدن گوشی خودش به آخرین روش وصل " +
+                        "می‌شود (اجازهٔ VPN باید قبلاً داده شده باشد)")
+                SwitchLine("قطع اضطراری (Kill Switch)", "kill_switch", false,
+                    "اگر VPN قطع شود اینترنت گوشی کامل قطع می‌ماند تا هیچ " +
+                        "برنامه‌ای بدون VPN وصل نشود؛ با وصل‌کردن دوبارهٔ VPN " +
+                        "اینترنت برمی‌گردد")
                 var showProxyWarn by remember { mutableStateOf(false) }
                 val proxyOn = prefBool("proxy_only", false)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -275,8 +318,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                         "ironclad" to "آهنین"),
                     prefStr("scan_mode", "balanced"),
                 ) { Prefs.setStr("scan_mode", it) }
-                SwitchLine("کلید قطع (fail-closed)", "fail_closed", false,
-                    "اگر اتصال بمیرد، تونل مسدود می‌ماند تا نشت نکنی")
                 SwitchLine("مسیریابی هوشمند ایران", "smart_iran", false,
                     "سایت‌های .ir مستقیم، بقیه از تونل (روش‌های Xray)")
                 Text("کشور خروجی وارپ اجباری نمی‌شود و اتصال مجدد سریع هسته " +
@@ -317,6 +358,11 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
             SectionCard("تنظیمات DNS و MTU", dnsMode.uppercase(),
                 open == "dns", { toggle("dns") }) {
                 TextLine("سرور DNS", "dns_server", "1.1.1.1")
+                TextLine("DNS چنجر · DNS اول", "dns_changer_primary", "1.1.1.1")
+                TextLine("DNS چنجر · DNS دوم", "dns_changer_secondary", "1.0.0.1")
+                Text("DNS چنجر فقط DNS را عوض می‌کند؛ آی‌پی عوض نمی‌شود و " +
+                    "سایت فیلترشده باز نمی‌شود.", fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                 SwitchLine("MTU خودکار سنجیده", "mtu_auto", true,
                     "از شبکهٔ فعلی اندازه گرفته می‌شود")
                 TextLine("MTU دستی", "mtu", "1400", numeric = true)
@@ -353,6 +399,24 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                 Text("ساخت کانفیگ Aether بخش مستقل خودش را در زبانهٔ «پروتکل‌ها» دارد.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            }
+        }
+        item(key = "aether_configs") {
+            SectionCard("کانفیگ‌های Aether",
+                if (savedConfigsCount > 0) "$savedConfigsCount ذخیره‌شده" else "خالی",
+                open == "aether_configs", { toggle("aether_configs") }) {
+                Text("هر کانفیگ دستی که بسازی یا با آن وصل شوی خودکار ذخیره " +
+                    "و ماندگار می‌ماند؛ از اینجا انتخاب، وصل یا حذفش کن.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Button(onClick = { openSub("aether_configs") },
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text("کانفیگ‌های ذخیره‌شدهٔ Aether")
+                }
+                OutlinedButton(onClick = { openSub("aether") },
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text("ساخت کانفیگ دستی Aether")
+                }
             }
         }
         item(key = "cf") {
@@ -598,6 +662,299 @@ fun SplitScreen(back: () -> Unit) {
     }
 }
 
+
+/**
+ * Saved manual Aether configs (v6): every config the user builds or
+ * connects with is snapshotted (ALL manual fields) into
+ * Prefs "aether_saved_configs" as a JSON array:
+ * [{"name": remarks, "savedAt": epochMs, "fields": {prefKey: value}}].
+ * Newest first; saving under an existing name replaces that entry, so a
+ * config is never lost and never duplicated by auto-save.
+ */
+private val AETHER_BOOL_KEYS = setOf(
+    "aether_fragment", "aether_ech", "aether_psiphon_server_entries",
+    "aether_tor_relays", "lan_share",
+)
+private val AETHER_INT_KEYS = setOf("local_port")
+private val AETHER_FIELD_KEYS = listOf(
+    "aether_remarks", "aether_manual_proto", "aether_manual_transport",
+    "aether_masque_sni", "aether_fragment", "aether_fragment_size",
+    "aether_fragment_delay", "aether_ech", "aether_ech_dns",
+    "aether_ech_domain", "aether_fingerprint", "aether_opener",
+    "scan_mode", "aether_noize", "aether_exit_node", "aether_final_mask",
+    "aether_dial_mode", "aether_tcp_user_timeout", "aether_target_strategy",
+    "aether_manual_psiphon_mode", "psiphon_transport", "country",
+    "aether_psiphon_cdn_ips", "aether_psiphon_cdn_sni",
+    "aether_psiphon_cdn_sets", "aether_psiphon_tactics",
+    "aether_psiphon_server_entries", "aether_manual_tor_mode",
+    "aether_tor_bridges_mode", "aether_tor_bridge_lines", "aether_tor_relays",
+    "aether_peer_addr", "aether_peer_port", "aether_outer", "aether_inner",
+    "aether_gool_peer", "aether_nat64", "ip_version", "aether_dns",
+    "aether_exit_loc", "local_port", "lan_share", "aether_api_address",
+    "aether_api_sni", "aether_api_host", "aether_custom_command",
+)
+private val AETHER_FIELD_DEFAULTS: Map<String, Any> = mapOf(
+    "aether_manual_proto" to "masque", "aether_manual_transport" to "h3",
+    "aether_masque_sni" to "www.cloudflare.com",
+    "aether_ech_dns" to "udp://1.1.1.1",
+    "aether_ech_domain" to "cloudflare-ech.com",
+    "aether_fingerprint" to "chrome", "aether_opener" to "auto",
+    "scan_mode" to "balanced", "aether_noize" to "auto",
+    "aether_manual_psiphon_mode" to "off", "psiphon_transport" to "auto",
+    "aether_psiphon_server_entries" to true,
+    "aether_manual_tor_mode" to "off", "aether_tor_bridges_mode" to "auto",
+    "ip_version" to "v4", "local_port" to 10808,
+)
+
+data class SavedAetherConfig(val name: String, val savedAt: Long, val fields: JSONObject)
+
+fun savedAetherConfigs(): List<SavedAetherConfig> {
+    val raw = Prefs.str("aether_saved_configs", "")
+    if (raw.isBlank()) return emptyList()
+    return try {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.optString("name").trim()
+            if (name.isEmpty()) null
+            else SavedAetherConfig(name, o.optLong("savedAt", 0L),
+                o.optJSONObject("fields") ?: JSONObject())
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun writeSavedAetherConfigs(list: List<SavedAetherConfig>) {
+    val arr = JSONArray()
+    list.forEach { cfg ->
+        arr.put(JSONObject()
+            .put("name", cfg.name)
+            .put("savedAt", cfg.savedAt)
+            .put("fields", cfg.fields))
+    }
+    Prefs.setStr("aether_saved_configs", arr.toString())
+}
+
+/** Snapshot of every manual-Aether field exactly as it stands now. */
+fun currentAetherFields(): JSONObject {
+    val all = Prefs.all()
+    val fields = JSONObject()
+    for (key in AETHER_FIELD_KEYS) {
+        val v = all[key] ?: AETHER_FIELD_DEFAULTS[key]
+            ?: if (key in AETHER_BOOL_KEYS) false else ""
+        fields.put(key, v)
+    }
+    return fields
+}
+
+private fun sameAetherFields(a: JSONObject, b: JSONObject): Boolean =
+    AETHER_FIELD_KEYS.all { key ->
+        if (key == "aether_remarks") true
+        else a.opt(key)?.toString() == b.opt(key)?.toString()
+    }
+
+private fun aetherProtoLabel(proto: String): String = when (proto) {
+    "wg" -> "WireGuard"; "wiw" -> "WARP-in-WARP"; "mim" -> "MASQUE-in-MASQUE"
+    "wgmasque" -> "WireGuard over MASQUE"; else -> "MASQUE"
+}
+
+/** One-line protocol summary shown under a saved config's name. */
+fun aetherConfigSummary(fields: JSONObject): String {
+    val parts = mutableListOf<String>()
+    val proto = fields.optString("aether_manual_proto", "masque")
+    parts += aetherProtoLabel(proto)
+    if (proto in listOf("masque", "mim", "wgmasque")) {
+        parts += if (fields.optString("aether_manual_transport", "h3") == "h2")
+            "HTTP/2" else "HTTP/3"
+    }
+    fun modeLabel(mode: String): String = when (mode) {
+        "chain" -> "داخل تونل"; "reverse" -> "حامل تونل"; "only" -> "تنها"
+        else -> ""
+    }
+    modeLabel(fields.optString("aether_manual_psiphon_mode", "off"))
+        .takeIf { it.isNotEmpty() }?.let { parts += "سایفون: $it" }
+    modeLabel(fields.optString("aether_manual_tor_mode", "off"))
+        .takeIf { it.isNotEmpty() }?.let { parts += "تور: $it" }
+    val addr = fields.optString("aether_peer_addr").trim()
+    val port = fields.optString("aether_peer_port").trim()
+    if (addr.isNotEmpty()) parts += "سرور: $addr" + if (port.isNotEmpty()) ":$port" else ""
+    val scan = fields.optString("scan_mode", "balanced")
+    if (scan.isNotBlank() && scan != "balanced") parts += "اسکن: $scan"
+    return parts.joinToString(" · ")
+}
+
+/**
+ * Save the current manual fields under the remarks name (generated from
+ * the protocol when remarks is blank). Returns the saved name. Called by
+ * the explicit «ذخیرهٔ کانفیگ» button and automatically on build/connect.
+ */
+fun saveCurrentAetherConfig(): String {
+    val fields = currentAetherFields()
+    val existing = savedAetherConfigs()
+    var name = Prefs.str("aether_remarks", "").trim()
+    if (name.isBlank()) {
+        existing.firstOrNull { sameAetherFields(it.fields, fields) }?.let {
+            Prefs.setStr("aether_selected_config", it.name)
+            return it.name
+        }
+        name = "Aether · " + aetherConfigSummary(fields)
+            .substringBefore(" · سرور")
+        if (existing.any { it.name == name }) {
+            name += " · " + DateFormat.getTimeInstance(DateFormat.SHORT)
+                .format(Date())
+        }
+    }
+    fields.put("aether_remarks", name)
+    writeSavedAetherConfigs(
+        listOf(SavedAetherConfig(name, System.currentTimeMillis(), fields)) +
+            existing.filter { it.name != name })
+    Prefs.setStr("aether_remarks", name)
+    Prefs.setStr("aether_selected_config", name)
+    return name
+}
+
+/** Load a saved config back into every manual field and select it. */
+fun applySavedAetherConfig(cfg: SavedAetherConfig) {
+    for (key in AETHER_FIELD_KEYS) {
+        if (!cfg.fields.has(key)) continue
+        when {
+            key in AETHER_BOOL_KEYS ->
+                Prefs.setBool(key, cfg.fields.optBoolean(key, false))
+            key in AETHER_INT_KEYS ->
+                Prefs.setInt(key, cfg.fields.optInt(key, 10808))
+            else -> Prefs.setStr(key, cfg.fields.optString(key, ""))
+        }
+    }
+    Prefs.setStr("aether_remarks", cfg.name)
+    Prefs.setStr("aether_selected_config", cfg.name)
+    Prefs.setSelectedMethod("aether_manual")
+}
+
+fun deleteSavedAetherConfig(name: String) {
+    writeSavedAetherConfigs(savedAetherConfigs().filter { it.name != name })
+    if (Prefs.str("aether_selected_config", "") == name) {
+        Prefs.setStr("aether_selected_config", "")
+    }
+}
+
+/** finalMask must be blank or one JSON object (PattNG validation). */
+fun aetherFinalMaskValid(raw: String): Boolean {
+    val v = raw.trim()
+    if (v.isEmpty()) return true
+    return try { JSONObject(v); true } catch (_: Exception) { false }
+}
+
+/**
+ * Route "aether_configs": saved manual Aether configs — name, its
+ * protocols under it, select / connect / delete. Persisted in
+ * "aether_saved_configs"; nothing here is ever thrown away silently.
+ */
+@Composable
+fun AetherConfigsScreen(
+    back: () -> Unit,
+    connect: (String) -> Unit,
+    openSub: (String) -> Unit = {},
+) {
+    val ctx = LocalContext.current
+    val raw = prefStr("aether_saved_configs", "")
+    val configs = remember(raw) { savedAetherConfigs() }
+    val selected = prefStr("aether_selected_config", "")
+    var deleteName by remember { mutableStateOf("") }
+
+    if (deleteName.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { deleteName = "" },
+            title = { Text("حذف کانفیگ؟") },
+            text = { Text("«$deleteName» برای همیشه حذف شود؟") },
+            confirmButton = {
+                Button(onClick = {
+                    deleteSavedAetherConfig(deleteName)
+                    toast(ctx, "حذف شد")
+                    deleteName = ""
+                }) { Text("حذف") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { deleteName = "" }) { Text("نه") }
+            },
+        )
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "head") {
+            ScreenHeader("کانفیگ‌های ذخیره‌شدهٔ Aether", back)
+            Text("هر کانفیگی که بسازی یا با آن وصل شوی اینجا می‌ماند. " +
+                "روی کانفیگ بزن تا انتخاب شود، یا مستقیم با همان وصل شو.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = { openSub("aether") },
+                modifier = Modifier.fillMaxWidth()) {
+                Text("ساخت کانفیگ دستی جدید")
+            }
+        }
+        if (configs.isEmpty()) {
+            item(key = "empty") {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Text("هنوز کانفیگ ذخیره‌شده‌ای نیست. یک کانفیگ دستی بساز؛ " +
+                        "هنگام ساخت و اتصال خودش ذخیره می‌شود.",
+                        fontSize = 14.sp)
+                }
+            }
+        }
+        items(configs, key = { it.name }) { cfg ->
+            val isSelected = cfg.name == selected
+            GlassCard(Modifier.fillMaxWidth().clickable {
+                applySavedAetherConfig(cfg)
+                toast(ctx, "انتخاب شد: ${cfg.name}")
+            }) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(cfg.name, Modifier.weight(1f), fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold)
+                        if (isSelected) Text("✅ انتخاب‌شده", fontSize = 13.sp,
+                            color = Color(0xFF2ECC71))
+                    }
+                    Text(aetherConfigSummary(cfg.fields), fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.7f))
+                    if (cfg.savedAt > 0) {
+                        Text("ذخیره‌شده: " + DateFormat
+                            .getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                            .format(Date(cfg.savedAt)),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.55f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            applySavedAetherConfig(cfg)
+                            connect("aether_manual")
+                        }) { Text("اتصال") }
+                        OutlinedButton(onClick = {
+                            applySavedAetherConfig(cfg)
+                            toast(ctx, "انتخاب شد: ${cfg.name}")
+                        }) { Text("انتخاب") }
+                        OutlinedButton(onClick = { deleteName = cfg.name }) {
+                            Text("حذف")
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "foot") { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** Alias with the other natural name, same screen. */
+@Composable
+fun AetherSavedConfigsScreen(
+    back: () -> Unit,
+    connect: (String) -> Unit,
+    openSub: (String) -> Unit = {},
+) = AetherConfigsScreen(back, connect, openSub)
+
 /**
  * Manual Aether config + WARP key registration (PattNG-style fields,
  * our own code). Everything here really reaches the core: protocol
@@ -626,6 +983,15 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
     val fingerprint = prefStr("aether_fingerprint", "chrome")
     val opener = prefStr("aether_opener", "auto")
     val custom = prefStr("aether_custom_command", "")
+    // v6: a manual config that really connected is saved automatically.
+    val connState by VpnState.state.collectAsState()
+    val activeMethod by VpnState.activeMethod.collectAsState()
+    val connectedSince by VpnState.connectedSince.collectAsState()
+    LaunchedEffect(connState, activeMethod, connectedSince) {
+        if (connState == ConnState.CONNECTED && activeMethod == "aether_manual") {
+            saveCurrentAetherConfig()
+        }
+    }
     val registerChoice = prefStr("aether_register_choice", "all")
     val regFingerprint = prefStr("reg_fingerprint", "chrome")
     // Recompute the displayed command when any field changes.
@@ -633,20 +999,42 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
         transport, fingerprint, opener, custom,
         prefStr("aether_masque_sni", ""), prefStr("aether_peer_addr", ""),
         prefStr("aether_peer_port", ""), prefStr("country", ""),
+        prefStr("aether_outer", ""), prefStr("aether_inner", ""),
+        prefStr("aether_gool_peer", ""), prefStr("aether_nat64", ""),
+        prefStr("aether_dns", ""), prefStr("aether_exit_loc", ""),
+        prefStr("aether_fragment_size", ""), prefStr("aether_fragment_delay", ""),
+        prefStr("aether_ech_dns", ""), prefStr("aether_ech_domain", ""),
+        prefStr("psiphon_transport", "auto"),
+        prefStr("aether_psiphon_cdn_ips", ""), prefStr("aether_psiphon_cdn_sni", ""),
+        prefStr("aether_psiphon_cdn_sets", ""), prefStr("aether_psiphon_tactics", ""),
+        prefStr("aether_tor_bridges_mode", "auto"),
+        prefStr("aether_tor_bridge_lines", ""),
+        prefStr("aether_api_address", ""), prefStr("aether_api_sni", ""),
+        prefStr("aether_api_host", ""),
         prefBool("aether_ech", false).toString(),
-        prefBool("aether_fragment", false).toString()).joinToString("|")
+        prefBool("aether_fragment", false).toString(),
+        prefBool("aether_psiphon_server_entries", true).toString(),
+        prefBool("aether_tor_relays", false).toString()).joinToString("|")
     val command = remember(tick) {
         try { Aether.displayCommand(ctx, Aether.manualArgs(ctx)) }
         catch (_: Exception) { "" }
     }
     var editedCommand by remember(command) { mutableStateOf(command) }
     val registerCommand = remember(registerChoice, regFingerprint,
-        prefStr("reg_api_host", ""), prefBool("reg_ech", false)) {
+        prefStr("reg_api_address", ""), prefStr("reg_api_sni", ""),
+        prefStr("reg_api_host", ""), prefBool("reg_fragment", false),
+        prefStr("reg_fragment_size", ""), prefStr("reg_fragment_delay", ""),
+        prefBool("reg_ech", false), prefStr("reg_ech_dns", ""),
+        prefStr("reg_ech_domain", "")) {
         try {
             Aether.displayCommand(ctx,
                 listOf(Aether.binary(ctx).absolutePath) +
                     Aether.registerArgs(registerChoice))
         } catch (_: Exception) { "" }
+    }
+
+    var editedRegisterCommand by remember(registerCommand) {
+        mutableStateOf(registerCommand)
     }
 
     fun copy(text: String) {
@@ -668,6 +1056,18 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             TextLine("ملاحظات (اسم این کانفیگ)", "aether_remarks", "")
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                if (!aetherFinalMaskValid(Prefs.str("aether_final_mask", ""))) {
+                    toast(ctx, "finalMask باید خالی یا یک JSON درست باشد")
+                } else {
+                    toast(ctx, "ذخیره شد: ${saveCurrentAetherConfig()} ✅")
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("ذخیرهٔ کانفیگ") }
+            Text("همهٔ فیلدها خودکار ذخیره می‌شوند و این کانفیگ هنگام ساخت " +
+                "و اتصال موفق هم خودش در «کانفیگ‌های ذخیره‌شده» می‌نشیند.",
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
         }
         item(key = "proto") {
             GlassCard(Modifier.fillMaxWidth()) {
@@ -685,6 +1085,11 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                             listOf("h3" to "HTTP/3", "h2" to "HTTP/2"), transport,
                         ) { Prefs.setStr("aether_manual_transport", it) }
                         TextLine("SNI ماسک", "aether_masque_sni", "www.cloudflare.com")
+                        ChoiceChips(
+                            listOf("www.cloudflare.com" to "www.cloudflare.com",
+                                "chatgpt.com" to "chatgpt.com"),
+                            prefStr("aether_masque_sni", "www.cloudflare.com"),
+                        ) { Prefs.setStr("aether_masque_sni", it) }
                         SwitchLine("تکه‌تکه‌کردن ClientHello", "aether_fragment",
                             false, "فقط روی HTTP/2")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -746,6 +1151,12 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                     TextLine("exit-node", "aether_exit_node", "")
                     TextLine("finalMask (JSON خام)", "aether_final_mask", "")
                     TextLine("dialMode", "aether_dial_mode", "")
+                    ChoiceChips(
+                        listOf("" to "dialMode خالی", "oob.0" to "oob.0"),
+                        prefStr("aether_dial_mode", ""),
+                    ) { Prefs.setStr("aether_dial_mode", it) }
+                    TextLine("tcpUserTimeout", "aether_tcp_user_timeout", "")
+                    TextLine("targetStrategy", "aether_target_strategy", "")
                 }
             }
         }
@@ -771,6 +1182,9 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                         TextLine("CDN SNI", "aether_psiphon_cdn_sni", "")
                         TextLine("CDN sets", "aether_psiphon_cdn_sets", "")
                         TextLine("tactics (0/1)", "aether_psiphon_tactics", "")
+                        SwitchLine("فهرست سرور داخلی سایفون",
+                            "aether_psiphon_server_entries", true,
+                            "--psiphon-server-entries shipped-list")
                     }
                     Text("تور", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                     ChoiceChips(
@@ -839,6 +1253,7 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                     TextLine("میزبان API", "aether_api_host", "")
                     ChoiceChips(
                         listOf("" to "خودکار (پیشنهادی)",
+                            "api.devices.cloudflare.com" to "api.devices.cloudflare.com",
                             "api.cloudflareclient.com" to "api.cloudflareclient.com"),
                         prefStr("aether_api_host", ""),
                     ) { Prefs.setStr("aether_api_host", it) }
@@ -875,6 +1290,7 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                             busy = "scan"; result = "در حال اسکن سرور… (تا ۸ دقیقه)"
                             scope.launch {
                                 val r = Aether.scanOnce(ctx)
+                                if (r.isSuccess) saveCurrentAetherConfig()
                                 result = r.getOrNull()?.let {
                                     "سرور پیدا شد و در فیلد نشانی/پورت نوشته شد: $it ✅"
                                 } ?: "اسکن نشد: ${r.exceptionOrNull()?.message}"
@@ -888,11 +1304,18 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                         }
                     }
                     Button(onClick = {
+                        if (!aetherFinalMaskValid(
+                                Prefs.str("aether_final_mask", ""))) {
+                            toast(ctx, "finalMask باید خالی یا یک JSON درست باشد")
+                            return@Button
+                        }
                         if (editedCommand.trim() != command.trim()) {
                             Prefs.setStr("aether_custom_command", editedCommand.trim())
                         } else {
                             Prefs.setStr("aether_custom_command", "")
                         }
+                        // v6: building/connecting saves the config by itself.
+                        saveCurrentAetherConfig()
                         // v5.1: manual Aether is its own independent method.
                         Prefs.setSelectedMethod("aether_manual")
                         connect("aether_manual")
@@ -924,6 +1347,12 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                     TextLine("نشانی API", "reg_api_address", "")
                     TextLine("نام سرور SNI", "reg_api_sni", "")
                     TextLine("میزبان API (خالی=خودکار)", "reg_api_host", "")
+                    ChoiceChips(
+                        listOf("" to "خودکار (پیشنهادی)",
+                            "api.devices.cloudflare.com" to "api.devices.cloudflare.com",
+                            "api.cloudflareclient.com" to "api.cloudflareclient.com"),
+                        prefStr("reg_api_host", ""),
+                    ) { Prefs.setStr("reg_api_host", it) }
                     SwitchLine("تکه‌تکه‌کردن ClientHello", "reg_fragment", false,
                         "روی تماس‌های API وارپ")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -947,18 +1376,54 @@ fun AetherManualScreen(back: () -> Unit, connect: (String) -> Unit) {
                     TextLine("exit-node", "reg_exit_node", "")
                     TextLine("finalMask (JSON خام)", "reg_final_mask", "")
                     TextLine("dialMode", "reg_dial_mode", "")
+                    ChoiceChips(
+                        listOf("" to "dialMode خالی", "oob.0" to "oob.0"),
+                        prefStr("reg_dial_mode", ""),
+                    ) { Prefs.setStr("reg_dial_mode", it) }
+                    TextLine("tcpUserTimeout", "reg_tcp_user_timeout", "")
+                    TextLine("targetStrategy", "reg_target_strategy", "")
                     Text("فرمان دریافت کلید", fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold)
-                    Text(registerCommand, fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace)
+                    OutlinedTextField(
+                        value = editedRegisterCommand,
+                        onValueChange = { editedRegisterCommand = it },
+                        modifier = Modifier.fillMaxWidth().height(90.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                    )
+                    Text("اگر فرمان را دستی عوض کنی باید --register داشته باشد؛ " +
+                        "«استفاده از تنظیمات» برش می‌گرداند.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { copy(registerCommand) }) {
+                        OutlinedButton(onClick = { copy(editedRegisterCommand) }) {
                             Text(L("copy"))
                         }
+                        OutlinedButton(onClick = {
+                            Prefs.setStr("reg_custom_command", "")
+                            editedRegisterCommand = registerCommand
+                        }) { Text("استفاده از تنظیمات") }
                         Button(enabled = busy.isEmpty(), onClick = {
+                            if (!aetherFinalMaskValid(
+                                    Prefs.str("reg_final_mask", ""))) {
+                                toast(ctx,
+                                    "finalMask باید خالی یا یک JSON درست باشد")
+                                return@Button
+                            }
+                            val edited = editedRegisterCommand.trim()
+                            if (edited != registerCommand.trim()) {
+                                if (!edited.contains("--register")) {
+                                    toast(ctx, "فرمان دستی باید --register داشته باشد")
+                                    return@Button
+                                }
+                                Prefs.setStr("reg_custom_command", edited)
+                            } else {
+                                Prefs.setStr("reg_custom_command", "")
+                            }
                             busy = "register"; result = "در حال گرفتن کلید جدید WARP…"
                             scope.launch {
                                 val r = Aether.registerKeys(ctx, registerChoice)
+                                if (r.isSuccess) saveCurrentAetherConfig()
                                 result = r.getOrNull()
                                     ?: "نشد: ${r.exceptionOrNull()?.message}"
                                 busy = ""

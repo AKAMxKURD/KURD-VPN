@@ -239,6 +239,14 @@ fun MainScaffold(accent: Color, dark: Boolean) {
                         start(methodId, Prefs.country)
                     },
                 )
+                subPage == "aether_configs" -> AetherConfigsScreen(
+                    back = { subPage = "" },
+                    connect = { methodId ->
+                        subPage = ""; tab = "home"
+                        start(methodId, Prefs.country)
+                    },
+                    openSub = { subPage = it },
+                )
                 subPage == "countries" -> CountryScreen { subPage = "" }
                 subPage == "dns" -> DnsListScreen(accent) { subPage = "" }
                 tab == "home" -> HomeScreen(
@@ -401,6 +409,7 @@ fun HomeScreen(
             }
         }
         item(key = "stats") { LiveStats() }
+        item(key = "speedtest") { SpeedTestCard() }
         item(key = "buttons") {
             Row(
                 Modifier.fillMaxWidth(),
@@ -433,18 +442,37 @@ fun LiveStats() {
     val ping by VpnState.ping.collectAsState()
     val speed by VpnState.speed.collectAsState()
     val history by VpnState.history.collectAsState()
+    val sessionDown by VpnState.sessionDown.collectAsState()
+    val sessionUp by VpnState.sessionUp.collectAsState()
     val live = state == ConnState.CONNECTED || state == ConnState.PROXY
     GlassCard(Modifier.fillMaxWidth()) {
         Column {
+            // Clean exit line: flag + IP (forced LTR, never truncated) +
+            // Persian country name; ping on the other side.
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatCell(
-                    "${L("exit")} ${if (live && exitCountry.isNotBlank()) flagEmoji(exitCountry) else ""}",
-                    if (live && exitIp.isNotBlank()) exitIp else "—")
+                Text(if (live) flagEmoji(exitCountry) else "🌍", fontSize = 26.sp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            if (live && exitIp.isNotBlank()) exitIp else "—",
+                            fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, softWrap = false,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text(
+                        if (live) countryFaName(exitCountry) else L("not_connected"),
+                        fontSize = 13.sp, maxLines = 1, softWrap = false,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
                 StatCell(L("ping"),
-                    if (live && ping >= 0) "$ping ms" else "—")
+                    if (live && ping >= 0) "$ping ms" else "—", ltr = true)
             }
             Spacer(Modifier.height(10.dp))
             // Live traffic chart: two polylines, draw-phase only.
@@ -479,21 +507,41 @@ fun LiveStats() {
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 StatCell("↓ ${L("download")}",
-                    if (state == ConnState.CONNECTED) fmtSpeed(speed.first) else "—")
+                    if (state == ConnState.CONNECTED) fmtSpeed(speed.first) else "—",
+                    ltr = true)
                 StatCell("↑ ${L("upload")}",
-                    if (state == ConnState.CONNECTED) fmtSpeed(speed.second) else "—")
+                    if (state == ConnState.CONNECTED) fmtSpeed(speed.second) else "—",
+                    ltr = true)
+            }
+            Spacer(Modifier.height(8.dp))
+            // Session totals (whole connection, from VpnState).
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                StatCell("مجموع دانلود جلسه",
+                    if (live) fmtBytes(sessionDown) else "—", ltr = true)
+                StatCell("مجموع آپلود جلسه",
+                    if (live) fmtBytes(sessionUp) else "—", ltr = true)
             }
         }
     }
 }
 
 @Composable
-private fun StatCell(label: String, value: String) {
+private fun StatCell(label: String, value: String, ltr: Boolean = false) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, fontSize = 12.sp, maxLines = 1,
+        Text(label, fontSize = 12.sp, maxLines = 1, softWrap = false,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-        Text(value, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (ltr) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(value, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, softWrap = false)
+            }
+        } else {
+            Text(value, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, softWrap = false)
+        }
     }
 }
 
@@ -522,9 +570,24 @@ fun StatusLine() {
 @Composable
 fun ExitIpText() {
     val exitIp by VpnState.exitIp.collectAsState()
+    val exitCountry by VpnState.exitCountry.collectAsState()
     if (exitIp.isNotBlank()) {
-        Text("${L("exit")}: $exitIp", fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Text(flagEmoji(exitCountry), fontSize = 18.sp)
+            Spacer(Modifier.width(8.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(exitIp, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, softWrap = false)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(countryFaName(exitCountry), fontSize = 13.sp, maxLines = 1,
+                softWrap = false,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+        }
     }
 }
 
@@ -601,8 +664,14 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Extended starter: testMode=true puts the "test_mode" extra on the start
+ * intent so the service runs a short/fast connect for protocol tests.
+ * The plain useVpnStarter() below keeps the old signature for every
+ * existing caller.
+ */
 @Composable
-fun useVpnStarter(): (method: String, country: String) -> Unit {
+fun useVpnStarterEx(): (method: String, country: String, testMode: Boolean) -> Unit {
     val ctx = LocalContext.current
     var pending by remember { mutableStateOf<Intent?>(null) }
     val launcher = rememberLauncherForActivityResult(
@@ -613,7 +682,7 @@ fun useVpnStarter(): (method: String, country: String) -> Unit {
         } else toast(ctx, "اجازهٔ VPN داده نشد")
         pending = null
     }
-    return { method, country ->
+    return { method, country, testMode ->
         val def = Methods.byId(method)
         if (def.kind == Kind.INFO || def.kind == Kind.TOOL) {
             toast(ctx, def.descFa)
@@ -622,8 +691,10 @@ fun useVpnStarter(): (method: String, country: String) -> Unit {
                 action = KurdVpnService.ACTION_START
                 putExtra(KurdVpnService.EXTRA_METHOD, method)
                 putExtra(KurdVpnService.EXTRA_COUNTRY, country)
+                if (testMode) putExtra("test_mode", true)
             }
-            if (Prefs.proxyOnly) {
+            // A test must prove the full device tunnel, never proxy-only.
+            if (Prefs.proxyOnly && !testMode) {
                 ContextCompat.startForegroundService(ctx, intent)
             } else {
                 val prepare = VpnService.prepare(ctx)
@@ -632,6 +703,12 @@ fun useVpnStarter(): (method: String, country: String) -> Unit {
             }
         }
     }
+}
+
+@Composable
+fun useVpnStarter(): (method: String, country: String) -> Unit {
+    val startEx = useVpnStarterEx()
+    return { method, country -> startEx(method, country, false) }
 }
 
 fun stopVpn(ctx: Context) {

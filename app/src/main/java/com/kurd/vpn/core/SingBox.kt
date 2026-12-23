@@ -263,8 +263,11 @@ object SingBox {
 
     // ---------------- config + process ----------------
 
-    private fun buildConfig(parsed: Parsed, port: Int): JSONObject {
-        val dns = Xray.validDns(Prefs.dnsServer)
+    private fun buildConfig(
+        parsed: Parsed, port: Int, dnsOverride: String = "",
+    ): JSONObject {
+        val dns = if (dnsOverride.isNotBlank()) Xray.validDns(dnsOverride)
+            else Xray.generalDns()
         val rules = JSONArray()
             .put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
             .put(JSONObject().put("action", "sniff"))
@@ -288,10 +291,14 @@ object SingBox {
             .put("log", JSONObject().put("level", Prefs.str("log_level", "warning")))
             .put("dns", JSONObject()
                 .put("servers", JSONArray()
-                    // App DNS resolves through the proxy (no leak); only
-                    // resolving the proxy server's own name goes direct.
-                    .put(JSONObject().put("type", "udp").put("tag", "dns")
-                        .put("server", dns).put("detour", "proxy"))
+                    // App DNS resolves through the proxy (no leak) over
+                    // TCP, so it works even when the proxy's UDP relay is
+                    // dead; hijack-dns above feeds app queries here. Only
+                    // resolving the proxy server's own name goes direct
+                    // (UDP, before the proxy exists).
+                    .put(JSONObject().put("type", "tcp").put("tag", "dns")
+                        .put("server", dns).put("server_port", 53)
+                        .put("detour", "proxy"))
                     .put(JSONObject().put("type", "udp").put("tag", "dns-direct")
                         .put("server", dns).put("detour", "direct")))
                 .put("final", "dns")
@@ -315,6 +322,7 @@ object SingBox {
     suspend fun start(
         ctx: Context, parsed: Parsed, port: Int,
         cancelled: () -> Boolean = { false },
+        dnsOverride: String = "", deadlineMs: Long = 30_000,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
@@ -325,7 +333,7 @@ object SingBox {
         lastConfigName = parsed.name
         val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }
         val cfg = File(dir, "config.json")
-        cfg.writeText(buildConfig(parsed, port).toString())
+        cfg.writeText(buildConfig(parsed, port, dnsOverride).toString())
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
         // Validate before connecting so config errors are honest and early.
@@ -334,7 +342,8 @@ object SingBox {
                 cfg.absolutePath).directory(dir).redirectErrorStream(true)
                 .redirectInput(File("/dev/null")).start()
             val out = check.inputStream.bufferedReader().readText()
-            if (!check.waitFor(15, java.util.concurrent.TimeUnit.SECONDS) ||
+            if (!check.waitFor(minOf(deadlineMs, 10_000L),
+                    java.util.concurrent.TimeUnit.MILLISECONDS) ||
                 check.exitValue() != 0) {
                 LogStore.error("NET", "sing-box check: ${out.take(400)}")
                 return@withContext Result.failure(IllegalStateException(
@@ -360,7 +369,7 @@ object SingBox {
                     }
                 } catch (_: Exception) {}
             }.apply { isDaemon = true }.start()
-            val deadline = System.currentTimeMillis() + 30_000
+            val deadline = System.currentTimeMillis() + deadlineMs
             while (System.currentTimeMillis() < deadline) {
                 if (cancelled()) {
                     stop()
@@ -378,7 +387,8 @@ object SingBox {
                 delay(500)
             }
             stop()
-            Result.failure(IllegalStateException("هستهٔ sing-box در ۳۰ ثانیه آماده نشد."))
+            Result.failure(IllegalStateException(
+                "هستهٔ sing-box در ${deadlineMs / 1000} ثانیه آماده نشد."))
         } catch (e: Exception) {
             Result.failure(e)
         }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification / quick-settings tile icon: single-colour K silhouette.
+     White fill only; Android tints it for the status bar and tile. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M6,3 L9.2,3 L9.2,10.2 L15.6,3 L19.4,3 L13.2,10.4 L19.8,21 L15.7,21 L9.2,13.6 L9.2,21 L6,21 Z" />
+</vector>

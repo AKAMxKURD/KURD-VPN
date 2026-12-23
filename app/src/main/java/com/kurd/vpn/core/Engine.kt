@@ -58,6 +58,10 @@ object Engines {
 
     /** Which engine a method runs on (explicit field wins, else by kind). */
     fun forMethod(def: MethodDef): EngineId = when {
+        // v6 method ids route by id first, whatever kind the catalog uses.
+        def.id in listOf("hysteria2", "tuic") -> EngineId.SINGBOX
+        def.id == "aethon_config" -> EngineId.AETHER
+        def.id == "dns_changer" -> EngineId.XRAY
         def.engine == "singbox" -> EngineId.SINGBOX
         def.engine == "xray" -> EngineId.XRAY
         def.engine == "aether" -> EngineId.AETHER
@@ -66,6 +70,16 @@ object Engines {
             else -> EngineId.XRAY
         }
     }
+
+    /**
+     * AmneziaWG config detection: its obfuscation parameters (Jc/Jmin/
+     * Jmax, S1-S4, H1-H4, I1-I5) need the AmneziaWG core, which is not
+     * bundled in this APK. Such a config must fail honestly instead of
+     * being run as plain WireGuard (that would be a fake connection).
+     */
+    fun isAmneziaConfig(text: String): Boolean =
+        Regex("""(?im)^\s*(Jc|Jmin|Jmax|S[1-4]|H[1-4]|I[1-5])\s*=""")
+            .containsMatchIn(text)
 
     /**
      * Engine for a user config: TUIC/AnyTLS/Hysteria links only sing-box
@@ -85,7 +99,11 @@ object Engines {
         }
     }
 
-    fun stopAll() { all.forEach { it.stop() }; Xray.stopExitHop() }
+    fun stopAll() {
+        // One engine failing to stop must not leave the others running.
+        all.forEach { try { it.stop() } catch (_: Exception) {} }
+        try { Xray.stopExitHop() } catch (_: Exception) {}
+    }
     fun anyRunning(): Boolean = all.any { it.isRunning() }
     fun running(): Engine? = all.firstOrNull { it.isRunning() }
 }

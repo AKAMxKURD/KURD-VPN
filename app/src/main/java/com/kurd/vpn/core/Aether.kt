@@ -170,16 +170,20 @@ object Aether {
         aiMode: Boolean = false, gameMode: Boolean = false,
         manual: Boolean = false, forceH2: Boolean? = null,
         scanVariant: Boolean = false,
+        scanOverride: String? = null,
+        psiphonTransportOverride: String? = null,
+        psiphonModeOverride: String? = null,
     ): List<String> {
         val args = mutableListOf(binary(ctx).absolutePath)
         val bindHost = if (Prefs.lanShare && !scanVariant) "0.0.0.0" else "127.0.0.1"
         val (coreProto, classic) = coreProtocol(method.protocol)
         args += listOf("--protocol", coreProto)
         if (classic) args += "--gool-classic"
+        val scanModes = listOf("turbo", "balanced", "thorough", "verified", "ironclad")
         val scan = when {
             gameMode -> "turbo"
-            Prefs.scanMode in listOf("turbo", "balanced", "thorough", "verified", "ironclad") ->
-                Prefs.scanMode
+            scanOverride in scanModes -> scanOverride!!
+            Prefs.scanMode in scanModes -> Prefs.scanMode
             else -> "balanced"
         }
         args += listOf("--scan", scan)
@@ -269,6 +273,10 @@ object Aether {
             psiMode = manualMode("aether_manual_psiphon")
             torMode = manualMode("aether_manual_tor")
         }
+        // Aethon-style explicit Psiphon mode (chain/only/reverse/off).
+        if (psiphonModeOverride in listOf("off", "chain", "only", "reverse")) {
+            psiMode = psiphonModeOverride!!
+        }
         if (scanVariant) {
             if (psiMode in listOf("chain", "only")) psiMode = "off"
             if (torMode in listOf("chain", "only")) torMode = "off"
@@ -298,11 +306,19 @@ object Aether {
             }
             val psiHost = if (psiPort == port) bindHost else "127.0.0.1"
             args += listOf("--psiphon-bind", "$psiHost:$psiPort")
+            // Country selection is real only here, and only for regions
+            // Psiphon actually offers; anything else is not sent (the
+            // service rejects it honestly before connecting).
             val region = if (aiMode) "US" else country.uppercase()
-            if (region.matches(Regex("""^[A-Z]{2}$"""))) {
+            if (region in Catalog.psiphonRegions) {
                 args += listOf("--psiphon-region", region)
+            } else if (region.isNotBlank()) {
+                LogStore.error("NET",
+                    "کشور $region در سایفون نیست و فرستاده نشد؛ کشور دیگری انتخاب کن.")
             }
-            val transport = Prefs.str("psiphon_transport", "auto")
+            val transport = psiphonTransportOverride?.takeIf {
+                it in listOf("auto", "cdn", "direct")
+            } ?: Prefs.str("psiphon_transport", "auto")
             if (transport in listOf("auto", "cdn", "direct")) {
                 args += listOf("--psiphon-mode", transport)
             }
@@ -460,6 +476,9 @@ object Aether {
         manual: Boolean = false, forceH2: Boolean? = null,
         deadlineMs: Long = 180_000,
         cancelled: () -> Boolean = { false },
+        scanOverride: String? = null,
+        psiphonTransportOverride: String? = null,
+        psiphonModeOverride: String? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
@@ -468,7 +487,10 @@ object Aether {
         stop()
         logHelpers(ctx)
         var args = if (manual) manualArgs(ctx) else
-            buildArgs(ctx, method, country, port, aiMode, gameMode, forceH2 = forceH2)
+            buildArgs(ctx, method, country, port, aiMode, gameMode,
+                forceH2 = forceH2, scanOverride = scanOverride,
+                psiphonTransportOverride = psiphonTransportOverride,
+                psiphonModeOverride = psiphonModeOverride)
         if (manual && "--upstream" !in args) {
             val hop = Xray.startExitHop(ctx, port + 3,
                 Prefs.str("aether_exit_node", ""),
@@ -480,6 +502,7 @@ object Aether {
         lastCommand = displayCommand(ctx, args)
         LogStore.net("شروع هستهٔ aether: $lastCommand")
         val needPsiphon = method.psiphon ||
+            psiphonModeOverride in listOf("chain", "only") ||
             (manual && manualMode("aether_manual_psiphon") in listOf("chain", "only"))
         psiphonReady = false
         try {
@@ -768,14 +791,19 @@ object Aether {
 object NetTools {
     data class ExitInfo(val ip: String, val loc: String, val warp: String)
 
+    /** port > 0 = through the core SOCKS; port = 0 = direct connection. */
+    private fun proxyFor(port: Int): Proxy =
+        if (port > 0) Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+        else Proxy.NO_PROXY
+
     suspend fun pingThroughSocks(
         port: Int, url: String = "https://www.gstatic.com/generate_204",
+        timeoutMs: Int = 10_000,
     ): Long = withContext(Dispatchers.IO) {
         try {
-            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
             val t0 = System.currentTimeMillis()
-            val conn = URL(url).openConnection(proxy) as HttpsURLConnection
-            conn.connectTimeout = 10000; conn.readTimeout = 10000
+            val conn = URL(url).openConnection(proxyFor(port)) as HttpsURLConnection
+            conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
             conn.requestMethod = "HEAD"; conn.instanceFollowRedirects = false
             conn.connect()
             val code = conn.responseCode
@@ -786,12 +814,13 @@ object NetTools {
         } catch (_: Exception) { -1L }
     }
 
-    suspend fun exitInfoFull(port: Int): ExitInfo? = withContext(Dispatchers.IO) {
+    suspend fun exitInfoFull(
+        port: Int, timeoutMs: Int = 10_000,
+    ): ExitInfo? = withContext(Dispatchers.IO) {
         try {
-            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
             val conn = URL("https://www.cloudflare.com/cdn-cgi/trace")
-                .openConnection(proxy) as HttpsURLConnection
-            conn.connectTimeout = 10000; conn.readTimeout = 10000
+                .openConnection(proxyFor(port)) as HttpsURLConnection
+            conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
             if (conn.responseCode != 200) { conn.disconnect(); return@withContext null }
             val body = conn.inputStream.bufferedReader().readText(); conn.disconnect()
             fun field(k: String) = body.lineSequence()
@@ -803,8 +832,7 @@ object NetTools {
 
     suspend fun exitCountrySecond(port: Int): String = withContext(Dispatchers.IO) {
         try {
-            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
-            val conn = URL("https://ipapi.co/json/").openConnection(proxy)
+            val conn = URL("https://ipapi.co/json/").openConnection(proxyFor(port))
                 as HttpsURLConnection
             conn.connectTimeout = 10000; conn.readTimeout = 10000
             conn.setRequestProperty("User-Agent", "KURD-VPN")
@@ -819,38 +847,87 @@ object NetTools {
         return if (e.loc.isBlank()) e.ip else "${e.ip} · ${e.loc}"
     }
 
-    private fun dnsQuery(): ByteArray = byteArrayOf(
-        0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0,
-        7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(),
-        'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
-        3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(), 0, 0, 1, 0, 1)
+    /** Real A-record query for [domain] (proof uses a real domain, and
+     *  the exact DNS server the tunnel will hand to apps). */
+    private fun dnsQuery(domain: String = "example.com"): ByteArray {
+        val out = mutableListOf<Byte>(
+            0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0)
+        for (label in domain.trim().trimEnd('.').split(".")) {
+            if (label.isEmpty() || label.length > 63) continue
+            out += label.length.toByte()
+            label.forEach { out += it.code.toByte() }
+        }
+        out += listOf<Byte>(0, 0, 1, 0, 1)
+        return out.toByteArray()
+    }
 
     private fun dnsAnswerOk(buf: ByteArray, len: Int, offset: Int): Boolean {
         if (len < offset + 12) return false
         val txidOk = buf[offset].toInt() == 0x12 && buf[offset + 1].toInt() == 0x34
+        val isResponse = (buf[offset + 2].toInt() and 0x80) != 0
         val answers = ((buf[offset + 6].toInt() and 0xFF) shl 8) or
             (buf[offset + 7].toInt() and 0xFF)
-        return txidOk && answers > 0
+        return txidOk && isResponse && answers > 0
     }
 
     suspend fun dnsThroughSocks(
         port: Int, server: String = "1.1.1.1", udpOnly: Boolean = false,
+        domain: String = "example.com", timeoutMs: Int = 5_000,
     ): Long =
         withContext(Dispatchers.IO) {
             val t0 = System.currentTimeMillis()
-            if (dnsUdpAssociate(port, server)) {
+            if (dnsUdpAssociate(port, server, domain, timeoutMs)) {
                 return@withContext System.currentTimeMillis() - t0
             }
             if (udpOnly) return@withContext -1L
-            if (dnsTcpThroughSocks(port, server)) {
+            if (dnsTcpThroughSocks(port, server, domain, timeoutMs)) {
                 System.currentTimeMillis() - t0
             } else -1L
         }
 
-    private fun dnsUdpAssociate(port: Int, server: String): Boolean = try {
+    /** Real UDP DNS through the SOCKS UDP ASSOCIATE (the exact path app
+     *  DNS takes with hev udp:udp). -1 when UDP does not answer. */
+    suspend fun dnsUdpThroughSocks(
+        port: Int, server: String = "1.1.1.1",
+        domain: String = "example.com", timeoutMs: Int = 5_000,
+    ): Long = withContext(Dispatchers.IO) {
+        val t0 = System.currentTimeMillis()
+        if (dnsUdpAssociate(port, server, domain, timeoutMs))
+            System.currentTimeMillis() - t0 else -1L
+    }
+
+    /** DNS-over-TCP through the SOCKS (the path app DNS takes with hev
+     *  udp:tcp: UDP query encapsulated to a TCP connect to server:53).
+     *  Proving this proves app DNS works on TCP-only chains
+     *  (Psiphon/Tor) even when UDP ASSOCIATE is dead. */
+    suspend fun dnsTcpThroughSocksMs(
+        port: Int, server: String = "1.1.1.1",
+        domain: String = "example.com", timeoutMs: Int = 6_000,
+    ): Long = withContext(Dispatchers.IO) {
+        val t0 = System.currentTimeMillis()
+        if (dnsTcpThroughSocks(port, server, domain, timeoutMs))
+            System.currentTimeMillis() - t0 else -1L
+    }
+
+    private fun dnsUdpAssociate(
+        port: Int, server: String, domain: String = "example.com",
+        timeoutMs: Int = 5_000,
+    ): Boolean = try {
+        if (port <= 0) {
+            // Direct UDP DNS (no SOCKS): same query, straight to server.
+            DatagramSocket().use { udp ->
+                udp.soTimeout = timeoutMs
+                val q = dnsQuery(domain)
+                udp.send(DatagramPacket(q, q.size, InetSocketAddress(server, 53)))
+                val buf = ByteArray(1024)
+                val resp = DatagramPacket(buf, buf.size)
+                udp.receive(resp)
+                return dnsAnswerOk(buf, resp.length, 0)
+            }
+        }
         Socket().use { s ->
-            s.connect(InetSocketAddress("127.0.0.1", port), 4000)
-            s.soTimeout = 5000
+            s.connect(InetSocketAddress("127.0.0.1", port), timeoutMs)
+            s.soTimeout = timeoutMs
             val out = s.getOutputStream(); val inp = s.getInputStream()
             out.write(byteArrayOf(5, 1, 0)); out.flush()
             val greet = ByteArray(2); inp.read(greet)
@@ -873,15 +950,16 @@ object NetTools {
             val relayHost = if (head[3].toInt() == 1) {
                 InetAddress.getByAddress(rest.copyOf(4)).hostAddress ?: "127.0.0.1"
             } else "127.0.0.1"
-            val query = dnsQuery()
+            val query = dnsQuery(domain)
             val serverBytes = InetAddress.getByName(server).address
-            val packet = ByteArray(10 + query.size)
-            packet[3] = 1
+            val headerLen = if (serverBytes.size == 16) 22 else 10
+            val packet = ByteArray(headerLen + query.size)
+            packet[3] = (if (serverBytes.size == 16) 4 else 1).toByte()
             serverBytes.copyInto(packet, 4)
-            packet[8] = 0; packet[9] = 53
-            query.copyInto(packet, 10)
+            packet[headerLen - 2] = 0; packet[headerLen - 1] = 53
+            query.copyInto(packet, headerLen)
             DatagramSocket().use { udp ->
-                udp.soTimeout = 5000
+                udp.soTimeout = timeoutMs
                 udp.send(DatagramPacket(packet, packet.size,
                     InetSocketAddress(relayHost, relayPort)))
                 val buf = ByteArray(1024)
@@ -895,12 +973,14 @@ object NetTools {
         }
     } catch (_: Exception) { false }
 
-    private fun dnsTcpThroughSocks(port: Int, server: String): Boolean = try {
-        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
-        Socket(proxy).use { s ->
-            s.connect(InetSocketAddress(server, 53), 6000)
-            s.soTimeout = 6000
-            val q = dnsQuery()
+    private fun dnsTcpThroughSocks(
+        port: Int, server: String, domain: String = "example.com",
+        timeoutMs: Int = 6_000,
+    ): Boolean = try {
+        Socket(proxyFor(port)).use { s ->
+            s.connect(InetSocketAddress(server, 53), timeoutMs)
+            s.soTimeout = timeoutMs
+            val q = dnsQuery(domain)
             val out = s.getOutputStream()
             out.write(byteArrayOf(0, q.size.toByte())); out.write(q); out.flush()
             val inp = s.getInputStream()
@@ -914,6 +994,76 @@ object NetTools {
             dnsAnswerOk(buf, len, 0)
         }
     } catch (_: Exception) { false }
+
+    /**
+     * Real speed test through the core SOCKS (port > 0) or direct
+     * (port = 0): capped download from the Cloudflare speed CDN and a
+     * capped upload POST to the same CDN. Returns (downloadBps,
+     * uploadBps) in bits per second; a leg that fails or moves too
+     * little data to measure honestly returns 0 for that leg.
+     * Caps: 8 MB / 10 s download, 2 MB upload.
+     */
+    suspend fun speedTest(port: Int): Pair<Long, Long> = withContext(Dispatchers.IO) {
+        val down = speedDownload(port)
+        val up = speedUpload(port)
+        LogStore.net("تست سرعت: دانلود ${down / 1000} kbps · آپلود ${up / 1000} kbps" +
+            if (port > 0) " (از داخل اتصال)" else " (مستقیم)")
+        down to up
+    }
+
+    private fun speedDownload(port: Int): Long = try {
+        val capBytes = 8_000_000L
+        val conn = URL("https://speed.cloudflare.com/__down?bytes=$capBytes")
+            .openConnection(proxyFor(port)) as HttpsURLConnection
+        conn.connectTimeout = 10_000; conn.readTimeout = 10_000
+        conn.setRequestProperty("User-Agent", "KURD-VPN")
+        conn.setRequestProperty("Accept-Encoding", "identity")
+        val t0 = System.currentTimeMillis()
+        if (conn.responseCode != 200) { conn.disconnect(); 0L }
+        else {
+            var total = 0L
+            val buf = ByteArray(32_768)
+            conn.inputStream.use { inp ->
+                while (total < capBytes &&
+                    System.currentTimeMillis() - t0 < 10_000) {
+                    val r = inp.read(buf)
+                    if (r < 0) break
+                    total += r
+                }
+            }
+            conn.disconnect()
+            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1)
+            if (total < 65_536) 0L else total * 8 * 1000 / elapsed
+        }
+    } catch (_: Exception) { 0L }
+
+    private fun speedUpload(port: Int): Long = try {
+        val size = 2_000_000
+        val conn = URL("https://speed.cloudflare.com/__up")
+            .openConnection(proxyFor(port)) as HttpsURLConnection
+        conn.connectTimeout = 10_000; conn.readTimeout = 15_000
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("User-Agent", "KURD-VPN")
+        conn.setRequestProperty("Content-Type", "application/octet-stream")
+        conn.setFixedLengthStreamingMode(size)
+        val chunk = ByteArray(32_768)
+        val t0 = System.currentTimeMillis()
+        conn.outputStream.use { out ->
+            var sent = 0
+            while (sent < size) {
+                val n = minOf(chunk.size, size - sent)
+                out.write(chunk, 0, n)
+                sent += n
+            }
+            out.flush()
+        }
+        val code = conn.responseCode
+        try { conn.inputStream.bufferedReader().readText() } catch (_: Exception) {}
+        conn.disconnect()
+        val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1)
+        if (code !in 200..399) 0L else size.toLong() * 8 * 1000 / elapsed
+    } catch (_: Exception) { 0L }
 
     suspend fun dnsTest(server: String): Long = withContext(Dispatchers.IO) {
         try {

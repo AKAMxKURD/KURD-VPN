@@ -1,2 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources><string name="app_name">KURD VPN</string></resources>
+<resources>
+    <string name="app_name">KURD VPN</string>
+    <string name="widget_desc">وصل و قطع KURD VPN با یک لمس</string>
+</resources>
