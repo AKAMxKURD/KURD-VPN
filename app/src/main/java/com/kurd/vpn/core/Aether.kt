@@ -1,7 +1,13 @@
 package com.kurd.vpn.core
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -461,7 +467,10 @@ object Aether {
             try {
                 p.inputStream.bufferedReader().forEachLine { line ->
                     if (line.contains("psiphon is ready", true)) psiphonReady = true
-                    collect?.let { synchronized(it) { it += line } }
+                    collect?.let { synchronized(it) {
+                        it += line
+                        while (it.size > 2_000) it.removeAt(0)
+                    } }
                     val lvl = if (line.contains("error", true) ||
                         line.contains("fail", true)) "error" else "info"
                     LogStore.add("NET", line, lvl)
@@ -537,8 +546,12 @@ object Aether {
                 if (needPsiphon && !psiphonReady)
                     "سایفون در این زمان آماده نشد. کشور یا حمل‌ونقل سایفون را عوض کن و لاگ را ببین."
                 else "هسته در این زمان وصل نشد. روش یا شبکه را عوض کن."))
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (e: CancellationException) {
+            stop(); throw e
+        } catch (t: Throwable) {
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ aether خطای داخلی داد (${t.javaClass.simpleName}: ${t.message})"))
         }
     }
 
@@ -546,15 +559,15 @@ object Aether {
         val p = process
         process = null
         if (p != null) {
-            try { p.destroy() } catch (_: Exception) {}
+            try { p.destroy() } catch (_: Throwable) {}
             try {
                 if (!p.waitFor(3, TimeUnit.SECONDS)) {
                     p.destroyForcibly()
                     p.waitFor(2, TimeUnit.SECONDS)
                 }
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
-        Xray.stopExitHop()
+        try { Xray.stopExitHop() } catch (_: Throwable) {}
     }
 
     fun socksReady(port: Int): Boolean = try {
@@ -646,8 +659,11 @@ object Aether {
                 }
                 LogStore.net("کلید تازهٔ WARP ساخته و جایگزین شد ✅")
                 Result.success("کلید تازه ساخته شد ✅")
-            } catch (e: Exception) {
-                Result.failure(e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(IllegalStateException(
+                    "گرفتن کلید خطای داخلی داد (${t.javaClass.simpleName})؛ کلید قبلی سالم ماند."))
             } finally {
                 registerProcess = null
                 Xray.stopExitHop()
@@ -728,8 +744,11 @@ object Aether {
                         Result.success(ep)
                     }
                 }
-            } catch (e: Exception) {
-                Result.failure(e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(IllegalStateException(
+                    "اسکن خطای داخلی داد (${t.javaClass.simpleName})"))
             } finally {
                 scanProcess = null
                 Xray.stopExitHop()
@@ -784,7 +803,11 @@ object Aether {
                 Result.success(synchronized(lines) { lines.joinToString("\n") })
             } else Result.failure(
                 IllegalStateException("aether با کد ${p.exitValue()} تمام شد"))
-        } catch (e: Exception) { Result.failure(e) }
+        } catch (e: CancellationException) { throw e
+            } catch (t: Throwable) {
+                Result.failure(IllegalStateException(
+                    "aether خطای داخلی داد (${t.javaClass.simpleName})"))
+            }
     }
 }
 
@@ -830,11 +853,13 @@ object NetTools {
         } catch (_: Exception) { null }
     }
 
-    suspend fun exitCountrySecond(port: Int): String = withContext(Dispatchers.IO) {
+    suspend fun exitCountrySecond(
+        port: Int, timeoutMs: Int = 10_000,
+    ): String = withContext(Dispatchers.IO) {
         try {
             val conn = URL("https://ipapi.co/json/").openConnection(proxyFor(port))
                 as HttpsURLConnection
-            conn.connectTimeout = 10000; conn.readTimeout = 10000
+            conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
             conn.setRequestProperty("User-Agent", "KURD-VPN")
             if (conn.responseCode != 200) { conn.disconnect(); return@withContext "" }
             val body = conn.inputStream.bufferedReader().readText(); conn.disconnect()
@@ -994,6 +1019,258 @@ object NetTools {
             dnsAnswerOk(buf, len, 0)
         }
     } catch (_: Exception) { false }
+
+
+    /** First A record in a DNS response at [offset], "" when none. */
+    private fun parseFirstA(buf: ByteArray, len: Int, offset: Int): String {
+        try {
+            if (len < offset + 12) return ""
+            val qd = ((buf[offset + 4].toInt() and 0xFF) shl 8) or
+                (buf[offset + 5].toInt() and 0xFF)
+            val an = ((buf[offset + 6].toInt() and 0xFF) shl 8) or
+                (buf[offset + 7].toInt() and 0xFF)
+            var i = offset + 12
+            fun skipName(): Boolean {
+                while (i < len) {
+                    val l = buf[i].toInt() and 0xFF
+                    if (l == 0) { i++; return true }
+                    if (l and 0xC0 == 0xC0) { i += 2; return true }
+                    i += 1 + l
+                }
+                return false
+            }
+            repeat(qd) { if (!skipName()) return ""; i += 4 }
+            repeat(an) {
+                if (!skipName() || i + 10 > len) return ""
+                val type = ((buf[i].toInt() and 0xFF) shl 8) or
+                    (buf[i + 1].toInt() and 0xFF)
+                val rdlen = ((buf[i + 8].toInt() and 0xFF) shl 8) or
+                    (buf[i + 9].toInt() and 0xFF)
+                i += 10
+                if (type == 1 && rdlen == 4 && i + 4 <= len) {
+                    return (0..3).joinToString(".") {
+                        (buf[i + it].toInt() and 0xFF).toString()
+                    }
+                }
+                i += rdlen
+            }
+        } catch (_: Exception) {}
+        return ""
+    }
+
+    /**
+     * Resolve [domain] through the tunnel DNS exactly as apps will
+     * (UDP ASSOCIATE first, DNS-over-TCP fallback) and return the first
+     * A record, "" on failure. AI proof uses this to catch filtered DNS
+     * answers (10.x) that a plain "answers > 0" check would pass.
+     */
+    suspend fun dnsResolveThroughSocks(
+        port: Int, server: String, domain: String, timeoutMs: Int = 5_000,
+    ): String = withContext(Dispatchers.IO) {
+        // UDP path: reuse the associate exchange, parse the answer.
+        try {
+            val udp = dnsUdpRaw(port, server, domain, timeoutMs)
+            if (udp != null) {
+                val ip = parseFirstA(udp.first, udp.second, udp.third)
+                if (ip.isNotBlank()) return@withContext ip
+            }
+        } catch (_: Exception) {}
+        // TCP path.
+        try {
+            Socket(proxyFor(port)).use { s ->
+                s.connect(InetSocketAddress(server, 53), timeoutMs)
+                s.soTimeout = timeoutMs
+                val q = dnsQuery(domain)
+                val out = s.getOutputStream()
+                out.write(byteArrayOf(0, q.size.toByte())); out.write(q)
+                out.flush()
+                val inp = s.getInputStream()
+                val lenBuf = ByteArray(2)
+                var n = 0
+                while (n < 2) {
+                    val r = inp.read(lenBuf, n, 2 - n)
+                    if (r < 0) return@withContext ""
+                    n += r
+                }
+                val len = ((lenBuf[0].toInt() and 0xFF) shl 8) or
+                    (lenBuf[1].toInt() and 0xFF)
+                if (len <= 0 || len > 4096) return@withContext ""
+                val buf = ByteArray(len)
+                n = 0
+                while (n < len) {
+                    val r = inp.read(buf, n, len - n)
+                    if (r < 0) return@withContext ""
+                    n += r
+                }
+                return@withContext parseFirstA(buf, len, 0)
+            }
+        } catch (_: Exception) { "" }
+    }
+
+    /** Raw UDP DNS answer via SOCKS UDP ASSOCIATE: (packet, length,
+     *  DNS offset inside packet), null on failure. */
+    private fun dnsUdpRaw(
+        port: Int, server: String, domain: String, timeoutMs: Int,
+    ): Triple<ByteArray, Int, Int>? = try {
+        if (port <= 0) {
+            DatagramSocket().use { udp ->
+                udp.soTimeout = timeoutMs
+                val q = dnsQuery(domain)
+                udp.send(DatagramPacket(q, q.size, InetSocketAddress(server, 53)))
+                val buf = ByteArray(1024)
+                val resp = DatagramPacket(buf, buf.size)
+                udp.receive(resp)
+                Triple(buf, resp.length, 0)
+            }
+        } else Socket().use { s ->
+            s.connect(InetSocketAddress("127.0.0.1", port), timeoutMs)
+            s.soTimeout = timeoutMs
+            val out = s.getOutputStream(); val inp = s.getInputStream()
+            out.write(byteArrayOf(5, 1, 0)); out.flush()
+            val greet = ByteArray(2); inp.read(greet)
+            if (greet[0].toInt() != 5) return null
+            out.write(byteArrayOf(5, 3, 0, 1, 0, 0, 0, 0, 0, 0)); out.flush()
+            val head = ByteArray(4)
+            var n = 0
+            while (n < 4) {
+                val r = inp.read(head, n, 4 - n)
+                if (r < 0) return null
+                n += r
+            }
+            if (head[1].toInt() != 0) return null
+            val addrLen = when (head[3].toInt()) {
+                1 -> 4; 3 -> inp.read(); 4 -> 16; else -> return null
+            }
+            val rest = ByteArray(addrLen + 2)
+            n = 0
+            while (n < rest.size) {
+                val r = inp.read(rest, n, rest.size - n)
+                if (r < 0) return null
+                n += r
+            }
+            val relayPort = ((rest[addrLen].toInt() and 0xFF) shl 8) or
+                (rest[addrLen + 1].toInt() and 0xFF)
+            val relayHost = if (head[3].toInt() == 1) {
+                InetAddress.getByAddress(rest.copyOf(4)).hostAddress ?: "127.0.0.1"
+            } else "127.0.0.1"
+            val query = dnsQuery(domain)
+            val serverBytes = InetAddress.getByName(server).address
+            val headerLen = if (serverBytes.size == 16) 22 else 10
+            val packet = ByteArray(headerLen + query.size)
+            packet[3] = (if (serverBytes.size == 16) 4 else 1).toByte()
+            serverBytes.copyInto(packet, 4)
+            packet[headerLen - 2] = 0; packet[headerLen - 1] = 53
+            query.copyInto(packet, headerLen)
+            DatagramSocket().use { udp ->
+                udp.soTimeout = timeoutMs
+                udp.send(DatagramPacket(packet, packet.size,
+                    InetSocketAddress(relayHost, relayPort)))
+                val buf = ByteArray(1024)
+                val resp = DatagramPacket(buf, buf.size)
+                udp.receive(resp)
+                val off = when (buf[3].toInt()) {
+                    1 -> 10; 3 -> 7 + (buf[4].toInt() and 0xFF); 4 -> 22
+                    else -> -1
+                }
+                if (off <= 0) null else Triple(buf, resp.length, off)
+            }
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * Real AI reachability from inside the tunnel: HTTPS to
+     * gemini.google.com and generativelanguage.googleapis.com through
+     * the core SOCKS. Any HTTP answer counts as reachable EXCEPT
+     * region-block markers in the body ("not available in your
+     * country", "User location is not supported", ...), which Google
+     * serves with HTTP 200/403 to unsupported exits — exactly the
+     * "connected but Gemini does not open" case. Returns (ok, detail).
+     */
+    suspend fun aiReachability(
+        port: Int, timeoutMs: Int = 10_000,
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val markers = listOf(
+            "not available in your country",
+            "isn't currently supported in your country",
+            "not supported in your country",
+            "user location is not supported",
+            "gemini isn't available",
+        )
+        fun probe(url: String): Pair<Boolean, String> = try {
+            val conn = URL(url).openConnection(proxyFor(port))
+                as HttpsURLConnection
+            conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+            val code = conn.responseCode
+            val body = try {
+                val stream = if (code in 200..399) conn.inputStream
+                    else conn.errorStream
+                stream?.bufferedReader()?.use { r ->
+                    val buf = CharArray(8192)
+                    val n = r.read(buf)
+                    if (n > 0) String(buf, 0, n) else ""
+                } ?: ""
+            } catch (_: Exception) { "" }
+            conn.disconnect()
+            val lower = body.lowercase()
+            val blocked = markers.any { lower.contains(it) }
+            when {
+                blocked -> false to "$url مسدود منطقه‌ای (HTTP $code)"
+                code in 200..499 -> true to "$url HTTP $code"
+                else -> false to "$url HTTP $code"
+            }
+        } catch (e: Exception) {
+            false to "$url ${e.javaClass.simpleName}"
+        }
+        val gemini = probe("https://gemini.google.com/")
+        if (!gemini.first) return@withContext gemini
+        val api = probe("https://generativelanguage.googleapis.com/")
+        if (!api.first) return@withContext api
+        true to "${gemini.second} · ${api.second}"
+    }
+
+    /** Test host per country (that country's Google domain). Covers
+     *  akma's full list; used only for the honest country-row ping. */
+    fun countryTestHost(code: String): String = when (code.uppercase()) {
+        "AU" -> "www.google.com.au"
+        "BR" -> "www.google.com.br"
+        "GB" -> "www.google.co.uk"
+        "ID" -> "www.google.co.id"
+        "IN" -> "www.google.co.in"
+        "JP" -> "www.google.co.jp"
+        "SG" -> "www.google.com.sg"
+        "TR" -> "www.google.com.tr"
+        "US", "IR", "CN" -> "www.google.com"
+        else -> "www.google.${code.lowercase()}"
+    }
+
+    /**
+     * Real ping of one country from the user's own internet (direct TCP
+     * connect to that country's test host, port 443; -1 = no answer).
+     * This is NOT the tunnel ping — that is only known after connecting
+     * and is what the protocol card shows. UI: call countryPings(codes)
+     * for the list above the country picker; results are ms or -1.
+     */
+    suspend fun countryPingMs(code: String, timeoutMs: Int = 3_000): Long =
+        withContext(Dispatchers.IO) {
+            if (code.isBlank()) -1L
+            else Pool.tcpPing(countryTestHost(code), 443, timeoutMs)
+        }
+
+    /** Bounded-parallel country pings (max 8 sockets at once). */
+    suspend fun countryPings(
+        codes: List<String>, timeoutMs: Int = 3_000,
+    ): Map<String, Long> = coroutineScope {
+        val sem = Semaphore(8)
+        codes.filter { it.isNotBlank() }.map { code ->
+            async(Dispatchers.IO) {
+                sem.withPermit { code to countryPingMs(code, timeoutMs) }
+            }
+        }.awaitAll().toMap()
+    }
 
     /**
      * Real speed test through the core SOCKS (port > 0) or direct

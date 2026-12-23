@@ -2,6 +2,7 @@ package com.kurd.vpn.core
 
 import android.content.Context
 import android.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -15,8 +16,13 @@ import java.net.URLDecoder
  * process from nativeLibraryDir (libsingbox.so, downloaded at build time
  * from the official GitHub release, pinned + SHA-256 verified). Same
  * contract as aether/Xray: local SOCKS5 (mixed) inbound, TUN bridged by
- * hev-socks5-tunnel. It complements Xray: TUIC, AnyTLS and full Hysteria2
- * (salamander obfs + port hopping) live here; XHTTP/mKCP stay on Xray.
+ * hev-socks5-tunnel. It complements Xray: TUIC, AnyTLS, full Hysteria2
+ * (salamander obfs + port hopping), ShadowTLS and NaiveProxy live here;
+ * XHTTP/mKCP stay on Xray. The pinned official Android binary (1.14.10,
+ * default build tags for Android incl. with_naive_outbound) carries the
+ * naive + shadowtls outbounds; `sing-box check` runs before every start,
+ * so if a future pinned binary lacked one, the error is honest and early,
+ * never a fake connect.
  * Source of the exact binary: https://github.com/SagerNet/sing-box
  * (version pinned in app/build.gradle.kts).
  */
@@ -35,7 +41,12 @@ object SingBox {
         val t = text.trim().lowercase()
         return t.startsWith("tuic://") || t.startsWith("hysteria2://") ||
             t.startsWith("hy2://") || t.startsWith("hysteria://") ||
-            t.startsWith("anytls://")
+            t.startsWith("anytls://") || t.startsWith("naive://") ||
+            t.startsWith("naive+https://") || t.startsWith("naive+quic://") ||
+            t.startsWith("shadowtls://") ||
+            (t.startsWith("ss://") &&
+                (t.contains("plugin=shadow-tls") ||
+                    t.contains("plugin=shadowtls")))
     }
 
     data class Parsed(
@@ -45,6 +56,8 @@ object SingBox {
         val port: Int,
         val outbound: JSONObject?,   // null for WireGuard (endpoint instead)
         val endpoint: JSONObject?,
+        // Extra outbounds the main one detours through (ShadowTLS carrier).
+        val extra: JSONArray? = null,
         val link: String,
     )
 
@@ -164,11 +177,37 @@ object SingBox {
                     val ob = base("shadowsocks", x.address, x.port)
                         .put("method", server.getString("method"))
                         .put("password", server.getString("password"))
-                    if (x.plugin.isNotBlank()) {
-                        ob.put("plugin", x.plugin)
-                        if (x.pluginOpts.isNotBlank()) ob.put("plugin_opts", x.pluginOpts)
+                    if (x.plugin in listOf("shadow-tls", "shadowtls")) {
+                        // ShadowTLS: ss rides inside the TLS-camouflage
+                        // carrier (detour), exactly as sing-box expects.
+                        val opts = x.pluginOpts.split(";")
+                            .filter { it.contains("=") }.associate {
+                                val (k, v) = it.split("=", limit = 2)
+                                k.trim() to v.trim()
+                            }
+                        val cover = opts["host"] ?: opts["sni"] ?: x.address
+                        val carrier = base("shadowtls", x.address, x.port)
+                            .put("tag", "shadowtls-out")
+                            .put("version",
+                                opts["version"]?.toIntOrNull() ?: 3)
+                            .put("password", opts["password"] ?: "")
+                            .put("tls", JSONObject().put("enabled", true)
+                                .put("server_name", cover)
+                                .put("utls", JSONObject()
+                                    .put("enabled", true)
+                                    .put("fingerprint", "chrome")))
+                        ob.put("detour", "shadowtls-out")
+                        Parsed(x.name, "shadowtls", x.address, x.port, ob,
+                            null, t, JSONArray().put(carrier))
+                    } else {
+                        if (x.plugin.isNotBlank()) {
+                            ob.put("plugin", x.plugin)
+                            if (x.pluginOpts.isNotBlank())
+                                ob.put("plugin_opts", x.pluginOpts)
+                        }
+                        Parsed(x.name, "shadowsocks", x.address, x.port,
+                            ob, null, t)
                     }
-                    Parsed(x.name, "shadowsocks", x.address, x.port, ob, null, t)
                 }
                 t.startsWith("tuic://") -> {
                     val (name, userInfo, p) = splitLink(t, "tuic://")
@@ -225,6 +264,70 @@ object SingBox {
                     tls(p, true)?.let { ob.put("tls", it) }
                     Parsed(name.ifBlank { "AnyTLS" }, "anytls", host, port, ob, null, t)
                 }
+                t.startsWith("naive://") || t.startsWith("naive+https://") ||
+                    t.startsWith("naive+quic://") -> {
+                    val scheme = when {
+                        t.startsWith("naive+https://") -> "naive+https://"
+                        t.startsWith("naive+quic://") -> "naive+quic://"
+                        else -> "naive://"
+                    }
+                    val (name, userInfo, p) = splitLink(t, scheme)
+                    val host = p["_host"]!!; val port = p["_port"]!!.toInt()
+                    val ob = base("naive", host, port)
+                        .put("username", URLDecoder.decode(
+                            userInfo.substringBefore(":"), "UTF-8"))
+                        .put("password", URLDecoder.decode(
+                            userInfo.substringAfter(":", ""), "UTF-8"))
+                        .put("quic", scheme == "naive+quic://" ||
+                            p["quic"] == "1" || p["quic"] == "true")
+                        // Only server_name is supported in naive TLS
+                        // (Cronet stack); utls/insecure would fail check.
+                        .put("tls", JSONObject().put("enabled", true)
+                            .put("server_name",
+                                (p["sni"] ?: host).ifBlank { host }))
+                    if (p["udp-over-tcp"] != "false" &&
+                        p["udp_over_tcp"] != "false") {
+                        ob.put("udp_over_tcp",
+                            JSONObject().put("enabled", true))
+                    }
+                    Parsed(name.ifBlank { "NaiveProxy" }, "naive", host,
+                        port, ob, null, t)
+                }
+                t.startsWith("shadowtls://") -> {
+                    // No standard shadowtls:// scheme exists; ours is
+                    // shadowtls://<outer-password>@host:port?version=3
+                    // &sni=<cover>&method=<ss-method>&ss-password=<inner>
+                    val (name, outer, p) = splitLink(t, "shadowtls://")
+                    val host = p["_host"]!!; val port = p["_port"]!!.toInt()
+                    val method = p["method"] ?: ""
+                    val inner = p["ss-password"] ?: p["ss_password"] ?: ""
+                    if (method.isBlank() || inner.isBlank()) {
+                        LogStore.error("NET",
+                            "ShadowTLS به شادوساکس داخلی نیاز دارد: در لینک " +
+                                "method و ss-password را هم بده، یا لینک ss:// " +
+                                "با پلاگین shadow-tls بگذار.")
+                        null
+                    } else {
+                        val cover = p["sni"] ?: p["host"] ?: host
+                        val carrier = base("shadowtls", host, port)
+                            .put("tag", "shadowtls-out")
+                            .put("version", p["version"]?.toIntOrNull() ?: 3)
+                            .put("password",
+                                URLDecoder.decode(outer, "UTF-8"))
+                            .put("tls", JSONObject().put("enabled", true)
+                                .put("server_name", cover)
+                                .put("utls", JSONObject()
+                                    .put("enabled", true)
+                                    .put("fingerprint", "chrome")))
+                        val ob = base("shadowsocks", host, port)
+                            .put("method", method)
+                            .put("password", inner)
+                            .put("detour", "shadowtls-out")
+                        Parsed(name.ifBlank { "ShadowTLS" }, "shadowtls",
+                            host, port, ob, null, t,
+                            JSONArray().put(carrier))
+                    }
+                }
                 else -> null
             }
         } catch (e: Exception) {
@@ -274,19 +377,6 @@ object SingBox {
         val route = JSONObject().put("rules", rules).put("final", "proxy")
             .put("auto_detect_interface", true)
             .put("default_domain_resolver", "dns-direct")
-        // Real ad-block inside the core (rule-set from the official
-        // SagerNet/sing-geosite repo, fetched through the proxy).
-        if (Prefs.bool("adblock", false)) {
-            route.put("rule_set", JSONArray().put(JSONObject()
-                .put("type", "remote").put("tag", "ads").put("format", "binary")
-                .put("url",
-                    "https://raw.githubusercontent.com/SagerNet/sing-geosite/" +
-                        "rule-set/geosite-category-ads-all.srs")
-                .put("download_detour", "proxy")
-                .put("update_interval", "15m")))
-            rules.put(JSONObject().put("rule_set", JSONArray().put("ads"))
-                .put("action", "reject"))
-        }
         val cfg = JSONObject()
             .put("log", JSONObject().put("level", Prefs.str("log_level", "warning")))
             .put("dns", JSONObject()
@@ -313,6 +403,11 @@ object SingBox {
         if (parsed.outbound != null) {
             cfg.getJSONArray("outbounds").put(parsed.outbound)
         }
+        if (parsed.extra != null) {
+            for (i in 0 until parsed.extra.length()) {
+                cfg.getJSONArray("outbounds").put(parsed.extra.getJSONObject(i))
+            }
+        }
         if (parsed.endpoint != null) {
             cfg.put("endpoints", JSONArray().put(parsed.endpoint))
         }
@@ -324,6 +419,7 @@ object SingBox {
         cancelled: () -> Boolean = { false },
         dnsOverride: String = "", deadlineMs: Long = 30_000,
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
                 "هستهٔ sing-box داخل برنامه نیست (دانلود هنگام ساخت ناموفق بوده). اتصال برقرار نشد."))
@@ -342,15 +438,20 @@ object SingBox {
                 cfg.absolutePath).directory(dir).redirectErrorStream(true)
                 .redirectInput(File("/dev/null")).start()
             val out = check.inputStream.bufferedReader().readText()
-            if (!check.waitFor(minOf(deadlineMs, 10_000L),
-                    java.util.concurrent.TimeUnit.MILLISECONDS) ||
-                check.exitValue() != 0) {
+            val finished = check.waitFor(minOf(deadlineMs, 10_000L),
+                java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!finished) {
+                try { check.destroyForcibly() } catch (_: Throwable) {}
+            }
+            if (!finished || check.exitValue() != 0) {
                 LogStore.error("NET", "sing-box check: ${out.take(400)}")
                 return@withContext Result.failure(IllegalStateException(
                     "کانفیگ sing-box درست نیست؛ متنش را بررسی کن. جزئیات در لاگ است."))
             }
-        } catch (e: Exception) {
-            LogStore.error("NET", "sing-box check failed: ${e.message}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            LogStore.error("NET", "sing-box check failed: ${t.message}")
             return@withContext Result.failure(IllegalStateException(
                 "بررسی کانفیگ sing-box انجام نشد؛ اتصال شروع نشد. جزئیات در لاگ است."))
         }
@@ -389,8 +490,19 @@ object SingBox {
             stop()
             Result.failure(IllegalStateException(
                 "هستهٔ sing-box در ${deadlineMs / 1000} ثانیه آماده نشد."))
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (e: CancellationException) {
+            stop(); throw e
+        } catch (t: Throwable) {
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ sing-box خطای داخلی داد (${t.javaClass.simpleName}: ${t.message})"))
+        }
+        } catch (e: CancellationException) {
+            stop(); throw e
+        } catch (t: Throwable) {
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ sing-box خطای داخلی داد (${t.javaClass.simpleName}: ${t.message})"))
         }
     }
 
@@ -398,13 +510,13 @@ object SingBox {
     fun stop() {
         val p = process ?: return
         process = null
-        try { p.destroy() } catch (_: Exception) {}
+        try { p.destroy() } catch (_: Throwable) {}
         try {
             if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
                 p.destroyForcibly()
                 p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
             }
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
     }
 
     fun isRunning(): Boolean = process?.isAlive == true

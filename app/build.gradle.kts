@@ -17,8 +17,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 10
-        versionName = "6.0.0"
+        versionCode = 11
+        versionName = "6.1.0"
         // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -255,8 +255,14 @@ val fetchCores by tasks.registering {
                 into(destDir)
                 eachFile {
                     val base = relativePath.pathString.substringAfterLast("/")
-                    if (base == "sing-box") setRelativePath(RelativePath(true, "libsingbox.so"))
-                    else exclude()
+                    when (base) {
+                        "sing-box" -> setRelativePath(RelativePath(true, "libsingbox.so"))
+                        // NaiveProxy outbound (Cronet) may ship its native
+                        // library beside the binary; keep it if present so
+                        // the naive outbound can really load at runtime.
+                        "libcronet.so" -> setRelativePath(RelativePath(true, "libcronet.so"))
+                        else -> exclude()
+                    }
                 }
                 includeEmptyDirs = false
             }

@@ -76,6 +76,53 @@ object Prefs {
                 e.putBoolean("v6_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v61_migrated", false)) {
+                val e = sp.edit()
+                // v6.1: exact duplicates merged and non-connecting tiles
+                // removed from Methods. A saved selection pointing at a
+                // gone id must land on its representative (or quick),
+                // never crash or silently connect something else.
+                val remap = mapOf(
+                    "warp" to "wg", "flux" to "quick",
+                    "argo" to "free", "mami" to "free",
+                    "store" to "quick", "tools" to "quick",
+                    "telegram" to "quick", "widget" to "quick",
+                    "npv" to "studio", "github_tunnel" to "quick",
+                    "gscript" to "quick", "fronting" to "quick",
+                    "fenix" to "proton", "mozilla" to "proton",
+                    "softether" to "quick", "openvpn" to "quick",
+                    "amneziawg" to "studio", "zerotrust" to "aether_manual",
+                    "geph" to "quick", "lantern" to "quick",
+                    "urnetwork" to "quick", "whitedns" to "dns_sanction",
+                    "cottendns" to "dns_sanction", "slipnet" to "dns_sanction",
+                )
+                for (key in listOf("selected_method", "method", "last_method")) {
+                    val cur = sp.getString(key, "") ?: ""
+                    remap[cur]?.let { e.putString(key, it) }
+                }
+                // Removed settings must not keep acting invisibly:
+                // ad/spam filter, boot connect, auto connect and the
+                // header-traffic toggle are gone from Settings in v6.1.
+                // (speed_notification replaces header_traffic; its old
+                // value is kept as-is, default off.)
+                e.remove("adblock")
+                e.remove("boot_connect")
+                e.remove("auto_connect")
+                e.remove("header_traffic")
+                // Themes are only red/white/green/yellow/custom now;
+                // map any older accent to its nearest survivor.
+                val accentMap = mapOf(
+                    "gold" to "yellow", "orange" to "yellow",
+                    "emerald" to "green", "neon" to "green",
+                    "teal" to "green", "platinum" to "white",
+                    "black" to "white", "blue" to "red", "pink" to "red",
+                    "purple" to "red", "ocean" to "red", "ruby" to "red",
+                )
+                val accent = sp.getString("accent", "") ?: ""
+                accentMap[accent]?.let { e.putString("accent", it) }
+                e.putBoolean("v61_migrated", true)
+                e.apply()
+            }
         }
     }
 
@@ -138,15 +185,29 @@ object Prefs {
     // Frequently used keys (unchanged from v1)
     val language: String get() = str("language", "fa")
     val darkMode: String get() = str("dark_mode", "dark")
-    val accent: String get() = str("accent", "gold")
+    /** Theme accent: only red/white/green/yellow/custom (Catalog.accents);
+     *  "custom" reads its ARGB color from accent_custom. */
+    val accent: String get() = str("accent", "red")
     val method: String get() = str("method", "masque")
     /** Method chosen on the Protocols tab; the big K button connects this one. */
     val selectedMethod: String get() = str("selected_method", "").ifBlank { method }
     fun setSelectedMethod(id: String) { setStr("selected_method", id); setStr("method", id) }
     val country: String get() = str("country", "")
     val localPort: Int get() = int("local_port", 10808).coerceIn(1024, 65532) // +1/+2 chain, +3 secondary-socks
+    // Engine-internal only in v6.1: DNS/MTU are no longer general
+    // Settings items (per-protocol DNS lives in the DNS protocol), but
+    // the cores still need a value, so the saved/default one is honored.
     val dnsServer: String get() = str("dns_server", "1.1.1.1").ifBlank { "1.1.1.1" }
     val mtu: Int get() = int("mtu", 1400).coerceIn(576, 1500)
+    /** Show live speed in the notification (replaces header traffic). */
+    val speedNotification: Boolean get() = bool("speed_notification", false)
+    // Cloudflare account, entered ONCE in Settings; every protocol that
+    // needs it reads these same keys (cf_token / cf_email / cf_account_id).
+    val cfToken: String get() = str("cf_token", "")
+    val cfEmail: String get() = str("cf_email", "")
+    val cfAccountId: String get() = str("cf_account_id", "")
+    val hasCloudflareAccount: Boolean
+        get() = cfToken.isNotBlank() && cfAccountId.isNotBlank()
     val proxyOnly: Boolean get() = bool("proxy_only", false)
     val lanShare: Boolean get() = bool("lan_share", false)
     val scanMode: String get() = str("scan_mode", "balanced")
@@ -155,7 +216,8 @@ object Prefs {
     /** Kill switch: unexpected drop keeps the TUN blackholed. Legacy
      *  fail_closed is honored as an alias so old settings keep working. */
     val killSwitch: Boolean get() = bool("kill_switch", false) || bool("fail_closed", false)
-    val autoConnect: Boolean get() = bool("auto_connect", false)
+    // v6.1: auto_connect / boot_connect settings removed (keys cleared
+    // by the v61 migration); there is deliberately no accessor.
     val lastMethod: String get() = str("last_method", "")
     fun setLastMethod(id: String) = setStr("last_method", id)
     /** JSON string of saved manual Aether configs (UI owns the schema). */
@@ -236,15 +298,22 @@ object Catalog {
         "Suno / ElevenLabs / Video AI", "Meta AI / Kimi / Qwen / HF",
     )
 
+    // v6.1 themes: only red / white / green / yellow / custom.
+    // "custom" has no fixed color here; accentColor reads the user's
+    // ARGB value from the accent_custom pref (red until they pick one).
     val accents = listOf(
-        "red" to 0xFFE53935, "white" to 0xFFF5F5F5, "black" to 0xFF9E9E9E,
-        "blue" to 0xFF1E88E5, "yellow" to 0xFFFDD835, "green" to 0xFF43A047,
-        "pink" to 0xFFEC407A, "gold" to 0xFFFFB300, "orange" to 0xFFFB8C00,
-        "purple" to 0xFF8E24AA, "teal" to 0xFF00897B, "emerald" to 0xFF00C853,
-        "ocean" to 0xFF039BE5, "ruby" to 0xFFD81B60, "neon" to 0xFF76FF03,
-        "platinum" to 0xFFB0BEC5,
+        "red" to 0xFFE53935, "white" to 0xFFF5F5F5,
+        "green" to 0xFF43A047, "yellow" to 0xFFFDD835,
+        "custom" to 0xFFE53935,
     )
-    fun accentColor(id: String): Long = accents.firstOrNull { it.first == id }?.second ?: 0xFFFFB300
+    fun accentColor(id: String): Long =
+        if (id == "custom") try {
+            val hex = Prefs.str("accent_custom", "#E53935")
+                .trim().removePrefix("#")
+            val v = hex.toLongOrNull(16) ?: 0xE53935L
+            if (hex.length <= 6) 0xFF000000L or v else v
+        } catch (_: Exception) { 0xFFE53935 }
+        else accents.firstOrNull { it.first == id }?.second ?: 0xFFE53935
 }
 
 // CONNECTED means full device tunnel with the VPN key, proven. PROXY is a

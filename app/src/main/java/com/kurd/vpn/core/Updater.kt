@@ -8,6 +8,7 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import com.kurd.vpn.BuildConfig
 import com.kurd.vpn.MainActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -63,7 +64,9 @@ object Updater {
                 Prefs.setStr("update_available", "")
                 Result.success(null)
             }
-        } catch (e: Exception) { Result.failure(e) }
+        } catch (e: CancellationException) { throw e
+        } catch (t: Throwable) { Result.failure(
+            IllegalStateException("بررسی به‌روزرسانی خطا داد: ${t.message}")) }
     }
 
     private fun isNewer(candidate: String, current: String): Boolean {
@@ -120,6 +123,8 @@ object Updater {
                 }
                 ctx.startActivity(intent)
                 Result.success(Unit)
-            } catch (e: Exception) { Result.failure(e) }
+            } catch (e: CancellationException) { throw e
+            } catch (t: Throwable) { Result.failure(
+                IllegalStateException("دانلود به‌روزرسانی خطا داد: ${t.message}")) }
         }
 }

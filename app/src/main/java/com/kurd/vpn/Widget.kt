@@ -10,9 +10,6 @@ import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.RemoteViews
@@ -77,12 +74,16 @@ class KurdWidget : AppWidgetProvider() {
             }
             val app = ctx.applicationContext
             scope.launch {
-                combine(VpnState.state, VpnState.activeMethod) { s, m -> s to m }
-                    .collect { (state, _) ->
-                        refresh(app)
-                        requestTileRefresh(app)
-                        maybeFallbackToQuick(app, state)
-                    }
+                try {
+                    combine(VpnState.state, VpnState.activeMethod) { s, m -> s to m }
+                        .collect { (state, _) ->
+                            try {
+                                refresh(app)
+                                requestTileRefresh(app)
+                                maybeFallbackToQuick(app, state)
+                            } catch (_: Throwable) {}
+                        }
+                } catch (_: Throwable) { observing = false }
             }
         }
 
@@ -150,7 +151,8 @@ class KurdWidget : AppWidgetProvider() {
         fun toggle(ctx: Context) {
             Prefs.init(ctx)
             startObserving(ctx)
-            vibrate(ctx)
+            // No vibration on tap: the service vibrates only when the
+            // VPN really turns on (proven) or off.
             if (VpnState.state.value in listOf(ConnState.CONNECTED,
                     ConnState.PROXY, ConnState.CONNECTING)) {
                 widgetAttempt = ""
@@ -177,7 +179,15 @@ class KurdWidget : AppWidgetProvider() {
                 putExtra(KurdVpnService.EXTRA_METHOD, methodId)
                 putExtra(KurdVpnService.EXTRA_COUNTRY, Prefs.country)
             }
-            ContextCompat.startForegroundService(ctx, intent)
+            try {
+                ContextCompat.startForegroundService(ctx, intent)
+            } catch (_: Throwable) {
+                // Background FGS limits: open the app instead of crashing.
+                try {
+                    ctx.startActivity(Intent(ctx, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Throwable) {}
+            }
         }
 
         /**
@@ -199,20 +209,6 @@ class KurdWidget : AppWidgetProvider() {
             startMethod(ctx, "quick", fromWidget = true)
         }
 
-        private fun vibrate(ctx: Context) {
-            try {
-                val vibrator: Vibrator? =
-                    if (Build.VERSION.SDK_INT >= 31) {
-                        (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE)
-                            as? VibratorManager)?.defaultVibrator
-                    } else {
-                        @Suppress("DEPRECATION")
-                        ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                    }
-                vibrator?.vibrate(
-                    VibrationEffect.createOneShot(40L, VibrationEffect.DEFAULT_AMPLITUDE))
-            } catch (_: Exception) { /* no vibrator / no permission: stay silent */ }
-        }
     }
 }
 

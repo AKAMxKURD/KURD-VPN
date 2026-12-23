@@ -14,6 +14,14 @@ import java.io.File
  * full Hysteria2 + rule-set routing). No engine code is copied from any
  * other app; each core is the official upstream binary run as a process.
  */
+/** Test-all depth (v6.1): hard per-protocol cap, same connect+proof path
+ *  as a manual connect, only deadlines/attempts scaled to the cap.
+ *  FAST = 15s/protocol, DEEP = 30s/protocol (manual scan + one recovery
+ *  attempt inside the budget). UI sends it as the "test_depth" extra
+ *  ("fast"/"deep") on KurdVpnService.ACTION_START; the legacy boolean
+ *  "test_mode" extra still works and means FAST. */
+enum class TestDepth(val capMs: Long) { FAST(15_000L), DEEP(30_000L) }
+
 enum class EngineId(val fa: String, val libName: String) {
     AETHER("aether", "libaether.so"),
     XRAY("Xray", "libxray.so"),
@@ -59,7 +67,7 @@ object Engines {
     /** Which engine a method runs on (explicit field wins, else by kind). */
     fun forMethod(def: MethodDef): EngineId = when {
         // v6 method ids route by id first, whatever kind the catalog uses.
-        def.id in listOf("hysteria2", "tuic") -> EngineId.SINGBOX
+        def.id in listOf("hysteria2", "tuic", "shadowtls", "naiveproxy") -> EngineId.SINGBOX
         def.id == "aethon_config" -> EngineId.AETHER
         def.id == "dns_changer" -> EngineId.XRAY
         def.engine == "singbox" -> EngineId.SINGBOX
@@ -101,8 +109,8 @@ object Engines {
 
     fun stopAll() {
         // One engine failing to stop must not leave the others running.
-        all.forEach { try { it.stop() } catch (_: Exception) {} }
-        try { Xray.stopExitHop() } catch (_: Exception) {}
+        all.forEach { try { it.stop() } catch (_: Throwable) {} }
+        try { Xray.stopExitHop() } catch (_: Throwable) {}
     }
     fun anyRunning(): Boolean = all.any { it.isRunning() }
     fun running(): Engine? = all.firstOrNull { it.isRunning() }

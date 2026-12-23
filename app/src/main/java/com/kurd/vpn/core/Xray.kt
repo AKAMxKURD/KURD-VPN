@@ -2,7 +2,10 @@ package com.kurd.vpn.core
 
 import android.content.Context
 import android.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -298,19 +301,6 @@ object Xray {
                     .put("192.168.0.0/16").put("127.0.0.0/8"))
                 .put("outboundTag", "direct"))
         }
-        if (Prefs.bool("adblock", false)) {
-            rules.put(JSONObject().put("type", "field")
-                .put("domain", JSONArray()
-                    .put("domain:doubleclick.net")
-                    .put("domain:googlesyndication.com")
-                    .put("domain:googleadservices.com")
-                    .put("domain:adservice.google.com")
-                    .put("domain:ads.yahoo.com")
-                    .put("domain:adnxs.com")
-                    .put("domain:taboola.com")
-                    .put("domain:outbrain.com"))
-                .put("outboundTag", "block"))
-        }
         return JSONObject()
             .put("log", JSONObject().put("loglevel", Prefs.str("log_level", "warning")))
             .put("inbounds", JSONArray().put(JSONObject()
@@ -397,6 +387,7 @@ object Xray {
         dnsOverride: String = "", cancelled: () -> Boolean = { false },
         deadlineMs: Long = 30_000,
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
                 "هستهٔ Xray داخل برنامه نیست (دانلود هنگام ساخت ناموفق بوده). اتصال برقرار نشد."))
@@ -410,7 +401,6 @@ object Xray {
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
         LogStore.net("شروع هستهٔ Xray: $name روی پورت $port")
-        try {
             val pb = ProcessBuilder(binary(ctx).absolutePath, "run", "-c", cfg.absolutePath)
                 .directory(dir).redirectErrorStream(true)
                 .redirectInput(File("/dev/null"))
@@ -446,8 +436,12 @@ object Xray {
             stop()
             Result.failure(IllegalStateException(
                 "هستهٔ Xray در ${deadlineMs / 1000} ثانیه آماده نشد."))
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (e: CancellationException) {
+            stop(); throw e
+        } catch (t: Throwable) {
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ Xray خطای داخلی داد (${t.javaClass.simpleName}: ${t.message})"))
         }
     }
 
@@ -513,10 +507,10 @@ object Xray {
                     .put("outboundTag", "exit-node"))))
         val dir = File(ctx.filesDir, "xray").apply { mkdirs() }
         val cfg = File(dir, "exit-hop.json")
+        try {
         cfg.writeText(cfgJson.toString())
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
-        try {
             val pb = ProcessBuilder(binary(ctx).absolutePath, "run", "-c", cfg.absolutePath)
                 .directory(dir).redirectErrorStream(true)
                 .redirectInput(File("/dev/null"))
@@ -544,19 +538,24 @@ object Xray {
             }
             stopExitHop()
             Result.failure(IllegalStateException("هاپ خروجی در ۱۵ ثانیه آماده نشد."))
-        } catch (e: Exception) { Result.failure(e) }
+        } catch (e: CancellationException) { stopExitHop(); throw e
+        } catch (t: Throwable) {
+            stopExitHop()
+            Result.failure(IllegalStateException(
+                "هاپ خروجی خطای داخلی داد (${t.javaClass.simpleName})"))
+        }
     }
 
     fun stopExitHop() {
         val p = hopProcess ?: return
         hopProcess = null
-        try { p.destroy() } catch (_: Exception) {}
+        try { p.destroy() } catch (_: Throwable) {}
         try {
             if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
                 p.destroyForcibly()
                 p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
             }
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
     }
 
     fun isHopRunning(): Boolean = hopProcess?.isAlive == true
@@ -565,13 +564,13 @@ object Xray {
     fun stop() {
         val p = process ?: return
         process = null
-        try { p.destroy() } catch (_: Exception) {}
+        try { p.destroy() } catch (_: Throwable) {}
         try {
             if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
                 p.destroyForcibly()
                 p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
             }
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
     }
 
     fun isRunning(): Boolean = process?.isAlive == true
@@ -603,12 +602,12 @@ object Pool {
         }
     }
 
-    suspend fun fetch(): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun fetch(timeoutMs: Int = 20_000): Result<Int> = withContext(Dispatchers.IO) {
         val links = LinkedHashSet<String>()
         var ok = 0
         for (url in subscriptionUrls()) {
             try {
-                val body = httpGet(url) ?: continue
+                val body = httpGet(url, timeoutMs) ?: continue
                 ok++
                 val text = if (body.contains("://")) body else try {
                     String(Base64.decode(body.replace("\\s".toRegex(), ""), Base64.DEFAULT))
@@ -616,14 +615,15 @@ object Pool {
                 text.lineSequence().map { it.trim() }
                     .filter { it.startsWith("vless://") || it.startsWith("vmess://") ||
                         it.startsWith("trojan://") || it.startsWith("ss://") }
-                    .take(400).forEach { links.add(it) }
-            } catch (e: Exception) {
-                LogStore.error("NET", "pool fetch $url: ${e.message}")
+                    .take(250).forEach { links.add(it) }
+            } catch (e: CancellationException) { throw e
+            } catch (t: Throwable) {
+                LogStore.error("NET", "pool fetch $url: ${t.message}")
             }
         }
         if (ok == 0) return@withContext Result.failure(
             IllegalStateException("هیچ اشتراکی دانلود نشد. اینترنت یا آدرس اشتراک را بررسی کن."))
-        val parsed = links.mapNotNull { Xray.parseLink(it) }.take(300)
+        val parsed = links.mapNotNull { Xray.parseLink(it) }.take(200)
         entries = parsed.map { Entry(it) }
         lastFetch = System.currentTimeMillis()
         LogStore.net("استخر کانفیگ: ${entries.size} کانفیگ گرفته شد")
@@ -635,16 +635,26 @@ object Pool {
      * when the config uses TLS/REALITY (where filtering usually hits).
      * The final proof is still traffic through the started core.
      */
-    suspend fun test(limit: Int = 60): List<Entry> = coroutineScope {
+    suspend fun test(
+        limit: Int = 60, timeoutMs: Int = 4_000,
+    ): List<Entry> = coroutineScope {
         val sample = entries.shuffled().take(limit)
+        // Bounded: 60-120 simultaneous sockets+TLS handshakes was an
+        // OOM/FD-exhaustion crash path during test-all on weak phones.
+        val sem = Semaphore(12)
         sample.map { e ->
             async(Dispatchers.IO) {
-                e.pingMs = tcpPing(e.parsed.address, e.parsed.port)
-                if (e.pingMs >= 0 && needsTls(e.parsed)) {
-                    val tls = tlsPing(e.parsed)
-                    e.pingMs = if (tls >= 0) e.pingMs + tls else -1
+                sem.withPermit {
+                    try {
+                        e.pingMs = tcpPing(e.parsed.address, e.parsed.port,
+                            timeoutMs)
+                        if (e.pingMs >= 0 && needsTls(e.parsed)) {
+                            val tls = tlsPing(e.parsed, timeoutMs)
+                            e.pingMs = if (tls >= 0) e.pingMs + tls else -1
+                        }
+                    } catch (_: Throwable) { e.pingMs = -1 }
+                    e
                 }
-                e
             }
         }.awaitAll().filter { it.pingMs >= 0 }.sortedBy { it.pingMs }
     }
@@ -654,7 +664,7 @@ object Pool {
         return ss.optString("security") in listOf("tls", "reality")
     }
 
-    private fun tlsPing(parsed: Xray.Parsed): Long = try {
+    private fun tlsPing(parsed: Xray.Parsed, timeoutMs: Int = 5_000): Long = try {
         val ss = parsed.outbound.optJSONObject("streamSettings")
         val sni = ss?.optJSONObject("tlsSettings")?.optString("serverName")
             ?.ifBlank { null }
@@ -666,8 +676,8 @@ object Pool {
             as javax.net.ssl.SSLSocketFactory
         val socket = factory.createSocket() as javax.net.ssl.SSLSocket
         socket.use { s ->
-            s.connect(InetSocketAddress(parsed.address, parsed.port), 5000)
-            s.soTimeout = 5000
+            s.connect(InetSocketAddress(parsed.address, parsed.port), timeoutMs)
+            s.soTimeout = timeoutMs
             val params = s.sslParameters
             params.serverNames = listOf(javax.net.ssl.SNIHostName(sni))
             s.sslParameters = params
@@ -682,13 +692,24 @@ object Pool {
         System.currentTimeMillis() - t0
     } catch (_: Exception) { -1L }
 
-    private fun httpGet(url: String): String? {
+    private fun httpGet(url: String, timeoutMs: Int = 20_000): String? {
         val conn = URL(url).openConnection() as HttpsURLConnection
-        conn.connectTimeout = 15000; conn.readTimeout = 20000
+        conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
         conn.setRequestProperty("User-Agent", "KURD-VPN")
         if (conn.responseCode != 200) { conn.disconnect(); return null }
-        val body = conn.inputStream.bufferedReader().readText()
+        // Capped read: a huge/hostile subscription body must not OOM
+        // the app during test-all (unbounded readText did exactly that).
+        val cap = 2_000_000
+        val out = StringBuilder()
+        conn.inputStream.bufferedReader().use { r ->
+            val buf = CharArray(8192)
+            while (out.length < cap) {
+                val n = r.read(buf)
+                if (n < 0) break
+                out.append(buf, 0, minOf(n, cap - out.length))
+            }
+        }
         conn.disconnect()
-        return body
+        return out.toString()
     }
 }

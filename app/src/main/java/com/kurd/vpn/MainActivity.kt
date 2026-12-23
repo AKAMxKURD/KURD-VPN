@@ -20,7 +20,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,13 +41,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,7 +67,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.kurd.vpn.core.Catalog
+import com.kurd.vpn.core.NetTools
 import com.kurd.vpn.core.ConnState
 import com.kurd.vpn.core.Kind
 import com.kurd.vpn.core.MethodDef
@@ -122,22 +121,57 @@ fun prefInt(key: String, def: Int): Int {
     return (v as? Int) ?: Prefs.int(key, def)
 }
 
+/** Three-language label helper for strings not (yet) in Strings.kt. */
+internal fun tr(fa: String, en: String, ckb: String): String = when (L.lang) {
+    "en" -> en
+    "ckb" -> ckb
+    else -> fa
+}
+
+/** v6.1 themes ONLY: red / white / green / yellow / custom (Aimobix-style).
+ *  Any older accent id (gold, blue, ...) falls back instead of surviving. */
+internal fun effectiveTheme(id: String): String = when (id) {
+    "red", "white", "green", "yellow", "custom" -> id
+    "gold", "orange" -> "yellow"
+    else -> "red"
+}
+
+internal fun parseHexColor(raw: String, fallback: Color): Color {
+    val hex = raw.trim().removePrefix("#")
+    val v = hex.toLongOrNull(16) ?: return fallback
+    return if (hex.length == 6) Color(0xFF000000 or v) else fallback
+}
+
+internal fun hexColor(r: Int, g: Int, b: Int): String {
+    val digits = "0123456789ABCDEF"
+    fun two(v: Int) = "" + digits[(v shr 4) and 15] + digits[v and 15]
+    return "#" + two(r) + two(g) + two(b)
+}
+
+internal fun themeAccent(id: String, customHex: String): Color =
+    when (effectiveTheme(id)) {
+        "white" -> Color(0xFFF5F5F5)
+        "green" -> Color(0xFF43A047)
+        "yellow" -> Color(0xFFFDD835)
+        "custom" -> parseHexColor(customHex, Color(0xFFE53935))
+        else -> Color(0xFFE53935)
+    }
+
 @Composable
 fun KurdApp() {
     val lang = prefStr("language", "fa")
     L.lang = lang
-    val darkMode = prefStr("dark_mode", "dark")
-    val accentId = prefStr("accent", "gold")
-    val systemDark = isSystemInDarkTheme()
-    val dark = when (darkMode) { "light" -> false; "system" -> systemDark; else -> true }
-    val accent = remember(accentId) { Color(Catalog.accentColor(accentId)) }
-    val scheme = remember(dark, accent) {
-        if (dark) darkColorScheme(
-            primary = accent, background = Color(0xFF0B0705), surface = Color(0xFF1E1A17),
+    val accentId = prefStr("accent", "red")
+    val customHex = prefStr("accent_custom", "#E53935")
+    val accent = remember(accentId, customHex) { themeAccent(accentId, customHex) }
+    // Background is always black (Aimobix); the theme only picks the accent.
+    val scheme = remember(accent) {
+        val lum = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
+        darkColorScheme(
+            primary = accent,
+            onPrimary = if (lum > 0.6f) Color(0xFF141414) else Color.White,
+            background = Color.Black, surface = Color(0xFF17171C),
             onBackground = Color(0xFFF2F2F7), onSurface = Color(0xFFF2F2F7),
-        ) else lightColorScheme(
-            primary = accent, background = Color(0xFFF4F4F8), surface = Color.White,
-            onBackground = Color(0xFF14141C), onSurface = Color(0xFF14141C),
         )
     }
     MaterialTheme(colorScheme = scheme) {
@@ -146,7 +180,7 @@ fun KurdApp() {
         ) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (!prefBool("welcomed", false)) WelcomeScreen()
-                else MainScaffold(accent, dark)
+                else MainScaffold(accent)
             }
         }
     }
@@ -157,10 +191,16 @@ private val CardShape = RoundedCornerShape(26.dp)
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val surface = MaterialTheme.colorScheme.surface
-    val border = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    val rim = MaterialTheme.colorScheme.primary
     Box(
-        modifier.clip(CardShape).background(surface)
-            .border(1.dp, Color(0xFFFFB74D).copy(alpha = 0.16f), CardShape)
+        modifier.clip(CardShape)
+            .background(Brush.verticalGradient(listOf(
+                lerp(surface, Color.White, 0.10f), surface,
+                lerp(surface, Color.Black, 0.35f))))
+            .border(1.dp, Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.22f),
+                rim.copy(alpha = 0.35f),
+                Color.White.copy(alpha = 0.04f))), CardShape)
             .padding(16.dp)
     ) { content() }
 }
@@ -182,7 +222,8 @@ fun WelcomeScreen() {
             Spacer(Modifier.height(6.dp))
             Text(L("methods_list"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }
-        items(Methods.all, key = { it.id }) { m ->
+        items(Methods.all.filter { it.id != "store" && it.id != "tools" },
+            key = { it.id }) { m ->
             GlassCard(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     MethodGlyph(m, 40)
@@ -206,9 +247,12 @@ fun WelcomeScreen() {
 
 @Composable
 fun MethodGlyph(m: MethodDef, sizeDp: Int) {
+    val base = Color(m.color)
     Box(
         Modifier.size(sizeDp.dp).clip(RoundedCornerShape(12.dp))
-            .background(Color(m.color)),
+            .background(Brush.verticalGradient(listOf(
+                lerp(base, Color.White, 0.35f), base, lerp(base, Color.Black, 0.30f))))
+            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Text(m.glyph, color = Color.White, fontWeight = FontWeight.Bold,
@@ -217,7 +261,7 @@ fun MethodGlyph(m: MethodDef, sizeDp: Int) {
 }
 
 @Composable
-fun MainScaffold(accent: Color, dark: Boolean) {
+fun MainScaffold(accent: Color) {
     val start = useVpnStarter()
     var tab by rememberSaveable { mutableStateOf("home") }
     var subPage by rememberSaveable { mutableStateOf("") }
@@ -232,20 +276,19 @@ fun MainScaffold(accent: Color, dark: Boolean) {
                 )
                 subPage == "log" -> LogScreen { subPage = "" }
                 subPage == "split" -> SplitScreen { subPage = "" }
-                subPage == "aether" -> AetherManualScreen(
+                subPage == "aether" -> AetherConfigBuilderScreen(
                     back = { subPage = "" },
                     connect = { methodId ->
                         subPage = ""; tab = "home"
                         start(methodId, Prefs.country)
                     },
                 )
-                subPage == "aether_configs" -> AetherConfigsScreen(
+                subPage == "aether_configs" -> AetherConfigBuilderScreen(
                     back = { subPage = "" },
                     connect = { methodId ->
                         subPage = ""; tab = "home"
                         start(methodId, Prefs.country)
                     },
-                    openSub = { subPage = it },
                 )
                 subPage == "countries" -> CountryScreen { subPage = "" }
                 subPage == "dns" -> DnsListScreen(accent) { subPage = "" }
@@ -260,45 +303,50 @@ fun MainScaffold(accent: Color, dark: Boolean) {
                 else -> SettingsScreen(accent) { subPage = it }
             }
         }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFF14100D))
-                .border(1.dp, Color(0xFFFFB74D).copy(alpha = 0.18f),
-                    RoundedCornerShape(999.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // RTL: first item sits on the right.
-            DockItem("≋", if (L.lang == "en") "Protocols" else if (L.lang == "ckb") "پڕۆتۆکۆڵ" else "پروتکل",
-                tab == "protocols" && subPage.isEmpty() && detailId.isEmpty(), accent) {
-                tab = "protocols"; subPage = ""; detailId = ""
-            }
-            // Home in the middle: circular K button.
-            val homeSel = tab == "home" && subPage.isEmpty() && detailId.isEmpty()
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(60.dp).clip(CircleShape)
-                        .background(Brush.radialGradient(listOf(
-                            Color(0xFF3A2415), Color(0xFF120B07))))
-                        .border(1.5.dp,
-                            if (homeSel) Color(0xFFFFB74D) else Color(0xFFFFB74D).copy(alpha = 0.35f),
-                            CircleShape)
-                        .clickable { tab = "home"; subPage = ""; detailId = "" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("K", fontSize = 28.sp, fontWeight = FontWeight.Bold,
-                        style = TextStyle(brush = Brush.verticalGradient(listOf(
-                            Color(0xFFFFD54F), Color(0xFFFF9E2C), Color(0xFFFF5722)))))
+        // Dock is fixed in every language: Protocols right, Home centre,
+        // Settings left (forced RTL row, Aimobix placement).
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Brush.verticalGradient(listOf(
+                        Color(0xFF232329), Color(0xFF101014))))
+                    .border(1.dp, Brush.verticalGradient(listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        accent.copy(alpha = 0.40f))), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DockItem("≋", tr("پروتکل‌ها", "Protocols", "پڕۆتۆکۆڵەکان"),
+                    tab == "protocols" && subPage.isEmpty() && detailId.isEmpty(), accent) {
+                    tab = "protocols"; subPage = ""; detailId = ""
                 }
-                Text(L("home"), fontSize = 11.sp,
-                    color = if (homeSel) Color(0xFFFFB74D)
-                    else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
-            }
-            DockItem("⚙", L("settings"),
-                tab == "settings" && subPage.isEmpty() && detailId.isEmpty(), accent) {
-                tab = "settings"; subPage = ""; detailId = ""
+                val homeSel = tab == "home" && subPage.isEmpty() && detailId.isEmpty()
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.size(60.dp).clip(CircleShape)
+                            .background(Brush.radialGradient(listOf(
+                                lerp(accent, Color.Black, 0.55f), Color(0xFF0D0D10))))
+                            .border(1.5.dp,
+                                if (homeSel) accent else accent.copy(alpha = 0.35f),
+                                CircleShape)
+                            .clickable { tab = "home"; subPage = ""; detailId = "" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("K", fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                            style = TextStyle(brush = Brush.verticalGradient(listOf(
+                                lerp(accent, Color.White, 0.45f), accent,
+                                lerp(accent, Color.Black, 0.25f)))))
+                    }
+                    Text(L("home"), fontSize = 11.sp,
+                        color = if (homeSel) accent
+                        else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+                }
+                DockItem("⚙", L("settings"),
+                    tab == "settings" && subPage.isEmpty() && detailId.isEmpty(), accent) {
+                    tab = "settings"; subPage = ""; detailId = ""
+                }
             }
         }
     }
@@ -308,25 +356,26 @@ fun MainScaffold(accent: Color, dark: Boolean) {
 fun DockItem(icon: String, label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
     Column(
         Modifier.clip(RoundedCornerShape(999.dp))
-            .background(if (selected) Color(0xFF2A211B) else Color.Transparent)
+            .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
             .clickable { onClick() }
             .padding(horizontal = 26.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(icon, fontSize = 19.sp,
-            color = if (selected) Color(0xFFFFB74D)
+            color = if (selected) accent
             else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
-        Text(label, fontSize = 11.sp,
-            color = if (selected) Color(0xFFFFB74D)
+        Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false,
+            color = if (selected) accent
             else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
     }
 }
 
 /**
- * Home (Aimobix-style, clean): KURD VPN top-right, «هەر بژی کورد» top-left
- * with safe padding, one big animated 3D K button, exit IP/flag/country/
- * ping, Configs + Method-settings buttons, live traffic card. No method
- * settings and no proxy chip on Home (v5: those misled the user).
+ * Home (Aimobix-style): KURD VPN + «هەر بژی کورد» on top, one big animated
+ * 3D K button, the protocol selected in Protocols shown as its own card
+ * (connect / protocol settings / change, all from Home), connection clock,
+ * clean exit IP + flag + country, and a lone speed-test button.
+ * No tools button.
  */
 @Composable
 fun HomeScreen(
@@ -341,12 +390,21 @@ fun HomeScreen(
     val active by VpnState.activeMethod.collectAsState()
     val selectedPref = prefStr("selected_method", "")
     val methodPref = prefStr("method", "masque")
-    val selectedId = selectedPref.ifBlank { methodPref }
-    val def = Methods.byId(selectedId)
+    val rawId = selectedPref.ifBlank { methodPref }
+    // store/tools were removed in v6.1; never let an old selection strand Home.
+    val def = Methods.byId(if (rawId == "store" || rawId == "tools") "masque" else rawId)
     val country = prefStr("country", "")
     val isThis = active == def.id
     val busy = isThis && state in
         listOf(ConnState.CONNECTED, ConnState.PROXY, ConnState.CONNECTING)
+    val openOnly = def.kind == Kind.INFO || def.kind == Kind.TOOL
+    fun toggle() {
+        when {
+            busy -> stopVpn(ctx)
+            openOnly -> openDetail(def.id)
+            else -> start(def.id, country)
+        }
+    }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -363,10 +421,11 @@ fun HomeScreen(
                     Text("KURD VPN", fontSize = 24.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, softWrap = false,
                         style = TextStyle(brush = Brush.horizontalGradient(listOf(
-                            Color(0xFFFFD54F), Color(0xFFFF9E2C), Color(0xFFFF5722)))))
+                            lerp(accent, Color.White, 0.45f), accent,
+                            lerp(accent, Color.Black, 0.20f)))))
                     Spacer(Modifier.weight(1f))
                     Text("هەر بژی کورد", fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D),
+                        fontWeight = FontWeight.Bold, color = accent,
                         maxLines = 1, softWrap = false,
                         modifier = Modifier.padding(start = 8.dp))
                 }
@@ -383,49 +442,144 @@ fun HomeScreen(
                 label = when {
                     busy && state != ConnState.CONNECTING -> L("disconnect")
                     busy -> L("connecting")
-                    def.kind == Kind.INFO -> "راه واقعی"
-                    def.kind == Kind.TOOL -> "ابزار"
+                    openOnly -> tr("باز کردن", "Open", "کردنەوە")
                     else -> L("connect")
                 },
-            ) {
-                when {
-                    busy -> stopVpn(ctx)
-                    def.kind == Kind.INFO || def.kind == Kind.TOOL ->
-                        toast(ctx, def.descFa)
-                    else -> start(def.id, country)
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MethodGlyph(def, 34)
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(if (L.lang == "en") def.en else def.fa,
-                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(L("selected"), fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+            ) { toggle() }
+        }
+        item(key = "selected") {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MethodGlyph(def, 46)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(if (L.lang == "en") def.en else def.fa,
+                                fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                when {
+                                    isThis && state == ConnState.CONNECTED ->
+                                        tr("متصل با همین پروتکل", "Connected with this protocol",
+                                            "بەم پڕۆتۆکۆڵە پەیوەستە")
+                                    isThis && state == ConnState.CONNECTING ->
+                                        L("connecting")
+                                    else -> tr("پروتکل انتخاب‌شده", "Selected protocol",
+                                        "پڕۆتۆکۆڵی هەڵبژێردراو")
+                                },
+                                fontSize = 12.5.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface
+                                    .copy(alpha = 0.65f))
+                        }
+                        if (busy) Text("●", color = Color(0xFF2ECC71),
+                            fontSize = 16.sp)
+                    }
+                    if (def.countries && def.id.startsWith("psiphon")) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.onSurface
+                                    .copy(alpha = 0.07f))
+                                .clickable { openSub("countries") }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${flagEmoji(country)}  ${L("country")}",
+                                Modifier.weight(1f), fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (country.isBlank()) L("auto")
+                                else countryFaName(country),
+                                fontSize = 13.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                                    .copy(alpha = 0.7f))
+                            Text("  ‹", fontSize = 18.sp)
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(onClick = { toggle() },
+                            modifier = Modifier.weight(1f).height(48.dp)) {
+                            Text(
+                                when {
+                                    busy -> L("disconnect")
+                                    openOnly -> tr("باز کردن", "Open", "کردنەوە")
+                                    else -> L("connect")
+                                },
+                                fontSize = 14.5.sp, maxLines = 1, softWrap = false)
+                        }
+                        if (def.hasSettings) {
+                            OutlinedButton(onClick = { openDetail(def.id) },
+                                modifier = Modifier.weight(1.2f).height(48.dp)) {
+                                Text(tr("تنظیمات پروتکل", "Protocol settings",
+                                    "ڕێکخستنی پڕۆتۆکۆڵ"),
+                                    fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+                            }
+                        }
+                        OutlinedButton(onClick = { goProtocols() },
+                            modifier = Modifier.weight(0.85f).height(48.dp)) {
+                            Text(tr("تغییر پروتکل", "Change", "گۆڕین"),
+                                fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }
+        item(key = "clock") { ConnectedClock() }
         item(key = "stats") { LiveStats() }
-        item(key = "speedtest") { SpeedTestCard() }
-        item(key = "buttons") {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(onClick = { goProtocols() },
-                    modifier = Modifier.weight(1f).height(50.dp)) {
-                    Text(L("configs"), fontSize = 15.sp, maxLines = 1)
+        item(key = "speedtest") { SpeedTestButton() }
+        item(key = "foot") { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** Speed test on Home is just this button (result appears under it). */
+@Composable
+fun SpeedTestButton() {
+    val scope = rememberCoroutineScope()
+    val state by VpnState.state.collectAsState()
+    val live = state == ConnState.CONNECTED || state == ConnState.PROXY
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        OutlinedButton(
+            enabled = !testing,
+            onClick = {
+                testing = true; result = ""
+                scope.launch {
+                    val r = NetTools.speedTest(if (live) Prefs.localPort else 0)
+                    fun leg(bps: Long) = if (bps <= 0L)
+                        tr("جواب نداد", "no answer", "وەڵامی نەدا")
+                    else "${String.format("%.1f", bps / 1e6)} Mbps"
+                    result = if (r.first <= 0L && r.second <= 0L)
+                        tr("تست سرعت جواب نداد؛ اتصال را بررسی کن.",
+                            "Speed test got no answer; check the connection.",
+                            "تاقیکردنەوەی خێرایی وەڵامی نەدا؛ پەیوەندییەکە بپشکنە.")
+                    else "↓ ${leg(r.first)} · ↑ ${leg(r.second)}" +
+                        if (live) "" else tr(" (مستقیم، بدون VPN)",
+                            " (direct, no VPN)", " (ڕاستەوخۆ، بەبێ VPN)")
+                    testing = false
                 }
-                OutlinedButton(onClick = { openDetail(def.id) },
-                    modifier = Modifier.weight(1f).height(50.dp)) {
-                    Text(L("method_settings"), fontSize = 15.sp, maxLines = 1)
-                }
+            },
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) {
+            Text(
+                if (testing) tr("در حال تست سرعت…", "Testing speed…",
+                    "خێرایی تاقی دەکرێتەوە…")
+                else tr("تست سرعت", "Speed test", "تاقیکردنەوەی خێرایی"),
+                fontSize = 15.sp, maxLines = 1, softWrap = false)
+        }
+        if (result.isNotBlank()) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(result, fontSize = 13.5.sp, textAlign = TextAlign.Center)
             }
         }
-        item(key = "foot") { Spacer(Modifier.height(24.dp)) }
     }
 }
 
@@ -475,6 +629,7 @@ fun LiveStats() {
                     if (live && ping >= 0) "$ping ms" else "—", ltr = true)
             }
             Spacer(Modifier.height(10.dp))
+            val accentLine = MaterialTheme.colorScheme.primary
             // Live traffic chart: two polylines, draw-phase only.
             Canvas(Modifier.fillMaxWidth().height(56.dp)) {
                 val maxV = (history.maxOfOrNull { maxOf(it.first, it.second) } ?: 1L)
@@ -493,10 +648,11 @@ fun LiveStats() {
                     }
                 }
                 line(history.map { it.first }, Color(0xFF2ECC71))
-                line(history.map { it.second }, Color(0xFFFFB74D))
+                line(history.map { it.second }, accentLine)
             }
             if (!live || history.isEmpty()) {
-                Text("آماده — بدون ترافیک زنده", fontSize = 12.sp,
+                Text(tr("آماده — بدون ترافیک زنده", "Ready — no live traffic",
+                        "ئامادە — بەبێ هاتوچۆی زیندوو"), fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth())
@@ -519,9 +675,9 @@ fun LiveStats() {
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                StatCell("مجموع دانلود جلسه",
+                StatCell(tr("مجموع دانلود جلسه", "Session download", "کۆی داگرتنی دانیشتن"),
                     if (live) fmtBytes(sessionDown) else "—", ltr = true)
-                StatCell("مجموع آپلود جلسه",
+                StatCell(tr("مجموع آپلود جلسه", "Session upload", "کۆی بارکردنی دانیشتن"),
                     if (live) fmtBytes(sessionUp) else "—", ltr = true)
             }
         }
@@ -604,7 +760,7 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
         ConnState.PROXY -> Color(0xFFFFB74D)
         ConnState.CONNECTING -> Color(0xFFFFC107)
         ConnState.ERROR -> Color(0xFFE53935)
-        ConnState.IDLE -> Color(0xFFFF9E2C)
+        ConnState.IDLE -> accent
     }
     val pulseState = if (state == ConnState.CONNECTING || state == ConnState.CONNECTED) {
         val transition = rememberInfiniteTransition(label = "orb")
@@ -630,7 +786,8 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
                 }
                 .clip(CircleShape)
                 .background(Brush.radialGradient(
-                    colors = listOf(Color(0xFF3A2415), Color(0xFF1B110A), Color(0xFF120B07)),
+                    colors = listOf(lerp(accent, Color.Black, 0.62f),
+                        Color(0xFF17171C), Color(0xFF0B0B0E)),
                     center = androidx.compose.ui.geometry.Offset(360f, 220f),
                     radius = 460f))
                 .border(1.5.dp, stateColor.copy(alpha = 0.40f), CircleShape),
@@ -656,7 +813,8 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
                 Text("K", fontSize = 96.sp, fontWeight = FontWeight.Bold,
                     lineHeight = 96.sp,
                     style = TextStyle(brush = Brush.verticalGradient(listOf(
-                        Color(0xFFFFD54F), Color(0xFFFF9E2C), Color(0xFFFF5722)))))
+                        lerp(accent, Color.White, 0.45f), accent,
+                        lerp(accent, Color.Black, 0.25f)))))
                 Text(label, fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp)
             }
@@ -671,7 +829,7 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
  * existing caller.
  */
 @Composable
-fun useVpnStarterEx(): (method: String, country: String, testMode: Boolean) -> Unit {
+fun useVpnStarterEx(): (method: String, country: String, testMode: Boolean, depth: String) -> Unit {
     val ctx = LocalContext.current
     var pending by remember { mutableStateOf<Intent?>(null) }
     val launcher = rememberLauncherForActivityResult(
@@ -682,7 +840,7 @@ fun useVpnStarterEx(): (method: String, country: String, testMode: Boolean) -> U
         } else toast(ctx, "اجازهٔ VPN داده نشد")
         pending = null
     }
-    return { method, country, testMode ->
+    return { method, country, testMode, depth ->
         val def = Methods.byId(method)
         if (def.kind == Kind.INFO || def.kind == Kind.TOOL) {
             toast(ctx, def.descFa)
@@ -691,7 +849,7 @@ fun useVpnStarterEx(): (method: String, country: String, testMode: Boolean) -> U
                 action = KurdVpnService.ACTION_START
                 putExtra(KurdVpnService.EXTRA_METHOD, method)
                 putExtra(KurdVpnService.EXTRA_COUNTRY, country)
-                if (testMode) putExtra("test_mode", true)
+                if (testMode) { putExtra("test_mode", true); putExtra(KurdVpnService.EXTRA_TEST_DEPTH, depth) }
             }
             // A test must prove the full device tunnel, never proxy-only.
             if (Prefs.proxyOnly && !testMode) {
@@ -708,7 +866,7 @@ fun useVpnStarterEx(): (method: String, country: String, testMode: Boolean) -> U
 @Composable
 fun useVpnStarter(): (method: String, country: String) -> Unit {
     val startEx = useVpnStarterEx()
-    return { method, country -> startEx(method, country, false) }
+    return { method, country -> startEx(method, country, false, "fast") }
 }
 
 fun stopVpn(ctx: Context) {
