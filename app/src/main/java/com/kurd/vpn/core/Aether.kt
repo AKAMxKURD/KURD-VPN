@@ -1328,7 +1328,7 @@ object NetTools {
         // Disconnect on cancellation so a blocked read/write unblocks
         // and no socket outlives the test.
         val cancelHook = currentCoroutineContext()[
-            kotlinx.coroutines.Job]?.invokeOnCancellation {
+            kotlinx.coroutines.Job]?.invokeOnCompletion { cause -> if (cause is CancellationException)
             try { conn?.disconnect() } catch (_: Throwable) {}
         }
         return try {
@@ -1372,7 +1372,7 @@ object NetTools {
     private suspend fun speedUpload(port: Int): Long {
         var conn: HttpsURLConnection? = null
         val cancelHook = currentCoroutineContext()[
-            kotlinx.coroutines.Job]?.invokeOnCancellation {
+            kotlinx.coroutines.Job]?.invokeOnCompletion { cause -> if (cause is CancellationException)
             try { conn?.disconnect() } catch (_: Throwable) {}
         }
         return try {

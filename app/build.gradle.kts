@@ -3,7 +3,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import org.gradle.api.file.RelativePath
 
@@ -445,11 +447,11 @@ val fetchCores by tasks.registering {
             // Android either way, same as the armv7 Xray core above).
             val pool = Executors.newFixedThreadPool(4)
             try {
-                val futures = mutableListOf<java.util.concurrent.Future<String>>()
+                val futures = mutableListOf<Future<String>>()
                 for (core in goCores) {
                     val src = srcDirs[core.name] ?: continue
                     for ((abi, goarch, goarm) in goAbis) {
-                        futures += pool.submit(java.util.concurrent.Callable<String> {
+                        futures.add(pool.submit(Callable<String> {
                             val destFile = File(outDir, "$abi/${core.lib}")
                             try {
                                 destFile.parentFile.mkdirs()
@@ -502,7 +504,7 @@ val fetchCores by tasks.registering {
                                     "continues): ${e.message}")
                                 "${core.name} $abi FAILED"
                             }
-                        })
+                        }))
                     }
                 }
                 futures.forEach { println("fetchCores: go-core result: ${it.get()}") }

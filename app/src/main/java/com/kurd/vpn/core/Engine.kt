@@ -1,7 +1,6 @@
 package com.kurd.vpn.core
 
 import android.content.Context
-import android.os.Process
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -152,8 +151,8 @@ object CoreProcesses {
     }
 
     private fun killPid(pid: Int) {
-        if (pid <= 0 || pid == Process.myPid()) return
-        try { Process.killProcess(pid) } catch (_: Throwable) {}
+        if (pid <= 0 || pid == android.os.Process.myPid()) return
+        try { android.os.Process.killProcess(pid) } catch (_: Throwable) {}
     }
 
     /**
@@ -178,7 +177,7 @@ object CoreProcesses {
         }
         // Descendants captured before the parent died may have been
         // reparented and survived; they are ours (same uid), kill again.
-        val myUid = Process.myUid()
+        val myUid = android.os.Process.myUid()
         for (kid in kids) {
             if (File("/proc/$kid").exists() && uidOf(kid) == myUid) {
                 killPid(kid)
@@ -199,8 +198,8 @@ object CoreProcesses {
      * many were killed. Bounded wait (~600ms) for them to disappear.
      */
     fun killOrphans(): Int {
-        val myUid = Process.myUid()
-        val myPid = Process.myPid()
+        val myUid = android.os.Process.myUid()
+        val myPid = android.os.Process.myPid()
         val victims = procPids().filter { pid ->
             pid != myPid && argv0Base(pid) in coreLibs && uidOf(pid) == myUid
         }
