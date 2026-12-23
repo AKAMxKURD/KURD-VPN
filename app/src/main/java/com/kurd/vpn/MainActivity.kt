@@ -47,7 +47,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,7 +66,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.kurd.vpn.core.NetTools
 import com.kurd.vpn.core.ConnState
 import com.kurd.vpn.core.Kind
 import com.kurd.vpn.core.MethodDef
@@ -85,6 +83,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
+        ConnectionController.init(this)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -222,13 +221,17 @@ fun WelcomeScreen() {
             Spacer(Modifier.height(6.dp))
             Text(L("methods_list"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }
-        items(Methods.all.filter { it.id != "store" && it.id != "tools" },
+        items(Methods.all.filter {
+                it.id != "store" && it.id != "tools" &&
+                    it.id != "aethon_config"
+            },
             key = { it.id }) { m ->
             GlassCard(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     MethodGlyph(m, 40)
                     Spacer(Modifier.size(12.dp))
-                    Text(if (L.lang == "en") m.en else m.fa, fontSize = 16.sp)
+                    Text(if (L.lang == "en") m.en else m.fa, fontSize = 16.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -245,23 +248,71 @@ fun WelcomeScreen() {
     }
 }
 
+/** Unique logo per protocol id: its own glyph AND its own colour, so no
+ *  two protocols ever share a logo (the catalog glyph/colour repeat). */
+private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
+    "quick" to ("⚡" to 0xFFFFB300), "scout" to ("⌖" to 0xFF26A69A),
+    "mae" to ("✦" to 0xFFEC407A), "smart" to ("◈" to 0xFFFF8F00),
+    "masque" to ("MQ" to 0xFF29B6F6), "wg" to ("WG" to 0xFF66BB6A),
+    "wiw" to ("W²" to 0xFFAB47BC), "gool" to ("W/M" to 0xFF7E57C2),
+    "mim" to ("M²" to 0xFF5C6BC0), "psiphon" to ("P" to 0xFF42A5F5),
+    "psiphon_wg" to ("P·W" to 0xFF1E88E5),
+    "psiphon_masque" to ("P·M" to 0xFF0288D1),
+    "tor" to ("To" to 0xFF8E24AA), "tor_wg" to ("T·W" to 0xFF6A1B9A),
+    "tor_masque" to ("T·M" to 0xFF7B1FA2),
+    "aether_manual" to ("Æ✎" to 0xFFFFA000),
+    "aethon_config" to ("Æ☰" to 0xFF00ACC1),
+    "aether_group" to ("Æ" to 0xFFFF6D00),
+    "free" to ("☁" to 0xFF26C6DA), "studio" to ("✎" to 0xFFFFCA28),
+    "outline" to ("◍" to 0xFF4DB6AC), "private" to ("⛨" to 0xFF607D8B),
+    "iran_config" to ("IR" to 0xFF43A047), "sni" to ("SNI" to 0xFF9CCC65),
+    "direct" to ("➔" to 0xFF90A4AE), "singbox" to ("SB" to 0xFF00838F),
+    "hysteria2" to ("H2" to 0xFF9575CD), "tuic" to ("TU" to 0xFF00B8D4),
+    "shadowtls" to ("ST" to 0xFF37474F),
+    "naiveproxy" to ("NP" to 0xFF00897B),
+    "proton" to ("Pr" to 0xFF7C4DFF), "windscribe" to ("Ws" to 0xFF039BE5),
+    "mullvad" to ("Mv" to 0xFF294D73),
+    "dns_sanction" to ("D✓" to 0xFF2E7D32),
+    "dns_changer" to ("D⇄" to 0xFF1565C0),
+    "ai" to ("AI" to 0xFFBA68C8), "game" to ("G▶" to 0xFFE53935),
+    "clean_ip" to ("IP" to 0xFF00E5FF),
+    "lantern" to ("La" to 0xFFFF7043), "geph" to ("Ge" to 0xFF8BC34A),
+    "urnetwork" to ("UR" to 0xFF5E35B1), "openvpn" to ("OV" to 0xFFEF6C00),
+    "softether" to ("SE" to 0xFF6D4C41),
+    "amneziawg" to ("AW" to 0xFF3949AB),
+    "zerotrust" to ("ZT" to 0xFFF4511E), "mozilla" to ("Mz" to 0xFFD81B60),
+    "fenix" to ("Fx" to 0xFFFB8C00), "npv" to ("NPV" to 0xFF7CB342),
+    "fronting" to ("Fr" to 0xFF0097A7), "gscript" to ("GS" to 0xFF388E3C),
+    "whitedns" to ("WD" to 0xFF78909C),
+    "cottendns" to ("CD" to 0xFF455A64), "slipnet" to ("Sl" to 0xFF00BCD4),
+    "telegram" to ("✈" to 0xFF229ED9), "brook" to ("Br" to 0xFF1DE9B6),
+    "trusttunnel" to ("TT" to 0xFF673AB7), "ikev2" to ("IK" to 0xFF3F51B5),
+    "lokinet" to ("Lo" to 0xFF558B2F),
+)
+
 @Composable
 fun MethodGlyph(m: MethodDef, sizeDp: Int) {
-    val base = Color(m.color)
+    val (glyph, argb) = MethodLogos[m.id] ?: (m.glyph to m.color)
+    val base = Color(argb)
+    val shape = RoundedCornerShape((sizeDp * 0.30f).dp)
     Box(
-        Modifier.size(sizeDp.dp).clip(RoundedCornerShape(12.dp))
+        Modifier.size(sizeDp.dp).clip(shape)
             .background(Brush.verticalGradient(listOf(
-                lerp(base, Color.White, 0.35f), base, lerp(base, Color.Black, 0.30f))))
-            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                lerp(base, Color.White, 0.35f), base,
+                lerp(base, Color.Black, 0.30f))))
+            .border(1.dp, Color.White.copy(alpha = 0.25f), shape),
         contentAlignment = Alignment.Center,
     ) {
-        Text(m.glyph, color = Color.White, fontWeight = FontWeight.Bold,
-            fontSize = (sizeDp * 0.38f).sp, maxLines = 1)
+        Text(glyph, color = Color.White, fontWeight = FontWeight.Bold,
+            fontSize = (sizeDp * if (glyph.length > 2) 0.30f
+                else if (glyph.length > 1) 0.36f else 0.44f).sp,
+            maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 fun MainScaffold(accent: Color) {
+    RegisterVpnStarter()
     val start = useVpnStarter()
     var tab by rememberSaveable { mutableStateOf("home") }
     var subPage by rememberSaveable { mutableStateOf("") }
@@ -270,9 +321,11 @@ fun MainScaffold(accent: Color) {
         Box(Modifier.weight(1f)) {
             when {
                 detailId.isNotEmpty() -> MethodDetailScreen(
-                    Methods.byId(detailId), accent,
+                    if (detailId == "aethon_config") AethonReadyDef
+                    else Methods.byId(detailId), accent,
                     back = { detailId = "" },
                     openSub = { subPage = it; detailId = "" },
+                    goHome = { detailId = ""; tab = "home" },
                 )
                 subPage == "log" -> LogScreen { subPage = "" }
                 subPage == "split" -> SplitScreen { subPage = "" }
@@ -296,7 +349,6 @@ fun MainScaffold(accent: Color) {
                     accent,
                     openDetail = { detailId = it },
                     openSub = { subPage = it },
-                    goProtocols = { tab = "protocols" },
                 )
                 tab == "protocols" -> ProtocolsScreen(accent,
                     goHome = { tab = "home" }, openSub = { subPage = it })
@@ -373,7 +425,7 @@ fun DockItem(icon: String, label: String, selected: Boolean, accent: Color, onCl
 /**
  * Home (Aimobix-style): KURD VPN + «هەر بژی کورد» on top, one big animated
  * 3D K button, the protocol selected in Protocols shown as its own card
- * (connect / protocol settings / change, all from Home), connection clock,
+ * (its «پروتکل» button opens that protocol's own page), connection clock,
  * clean exit IP + flag + country, and a lone speed-test button.
  * No tools button.
  */
@@ -382,7 +434,6 @@ fun HomeScreen(
     accent: Color,
     openDetail: (String) -> Unit,
     openSub: (String) -> Unit,
-    goProtocols: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val start = useVpnStarter()
@@ -391,13 +442,17 @@ fun HomeScreen(
     val selectedPref = prefStr("selected_method", "")
     val methodPref = prefStr("method", "masque")
     val rawId = selectedPref.ifBlank { methodPref }
-    // store/tools were removed in v6.1; never let an old selection strand Home.
-    val def = Methods.byId(if (rawId == "store" || rawId == "tools") "masque" else rawId)
+    // store/tools were removed in v6.1; never let an old selection
+    // strand Home. ("aether"/aethon_config resolve to smart in byId.)
+    val def = Methods.byId(
+        if (rawId == "store" || rawId == "tools") "masque" else rawId)
+    val selectedCfgName = prefStr("aether_selected_config", "")
     val country = prefStr("country", "")
     val isThis = active == def.id
     val busy = isThis && state in
         listOf(ConnState.CONNECTED, ConnState.PROXY, ConnState.CONNECTING)
-    val openOnly = def.kind == Kind.INFO || def.kind == Kind.TOOL
+    val openOnly = def.kind == Kind.INFO ||
+        (def.kind == Kind.TOOL && def.id != "clean_ip")
     fun toggle() {
         when {
             busy -> stopVpn(ctx)
@@ -459,6 +514,9 @@ fun HomeScreen(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 when {
+                                    def.id == "aether_manual" &&
+                                        selectedCfgName.isNotBlank() ->
+                                        selectedCfgName
                                     isThis && state == ConnState.CONNECTED ->
                                         tr("متصل با همین پروتکل", "Connected with this protocol",
                                             "بەم پڕۆتۆکۆڵە پەیوەستە")
@@ -497,33 +555,13 @@ fun HomeScreen(
                             Text("  ‹", fontSize = 18.sp)
                         }
                     }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(onClick = { toggle() },
-                            modifier = Modifier.weight(1f).height(48.dp)) {
-                            Text(
-                                when {
-                                    busy -> L("disconnect")
-                                    openOnly -> tr("باز کردن", "Open", "کردنەوە")
-                                    else -> L("connect")
-                                },
-                                fontSize = 14.5.sp, maxLines = 1, softWrap = false)
-                        }
-                        if (def.hasSettings) {
-                            OutlinedButton(onClick = { openDetail(def.id) },
-                                modifier = Modifier.weight(1.2f).height(48.dp)) {
-                                Text(tr("تنظیمات پروتکل", "Protocol settings",
-                                    "ڕێکخستنی پڕۆتۆکۆڵ"),
-                                    fontSize = 13.5.sp, maxLines = 1, softWrap = false)
-                            }
-                        }
-                        OutlinedButton(onClick = { goProtocols() },
-                            modifier = Modifier.weight(0.85f).height(48.dp)) {
-                            Text(tr("تغییر پروتکل", "Change", "گۆڕین"),
-                                fontSize = 13.5.sp, maxLines = 1, softWrap = false)
-                        }
+                    // One button only: «پروتکل» opens this protocol's own
+                    // page (settings/configs) — for EVERY protocol. The
+                    // big K above is the connect button.
+                    OutlinedButton(onClick = { openDetail(def.id) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                        Text(L("protocol"),
+                            fontSize = 15.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -535,49 +573,32 @@ fun HomeScreen(
     }
 }
 
-/** Speed test on Home is just this button (result appears under it). */
+/** Speed test on Home is just this button (result appears under it).
+ *  The run lives in [UiTaskController] (app scope), so leaving Home
+ *  mid-test neither cancels it nor loses the result. */
 @Composable
 fun SpeedTestButton() {
-    val scope = rememberCoroutineScope()
-    val state by VpnState.state.collectAsState()
-    val live = state == ConnState.CONNECTED || state == ConnState.PROXY
-    var testing by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf("") }
+    val speed by UiTaskController.speedState.collectAsState()
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         OutlinedButton(
-            enabled = !testing,
-            onClick = {
-                testing = true; result = ""
-                scope.launch {
-                    val r = NetTools.speedTest(if (live) Prefs.localPort else 0)
-                    fun leg(bps: Long) = if (bps <= 0L)
-                        tr("جواب نداد", "no answer", "وەڵامی نەدا")
-                    else "${String.format("%.1f", bps / 1e6)} Mbps"
-                    result = if (r.first <= 0L && r.second <= 0L)
-                        tr("تست سرعت جواب نداد؛ اتصال را بررسی کن.",
-                            "Speed test got no answer; check the connection.",
-                            "تاقیکردنەوەی خێرایی وەڵامی نەدا؛ پەیوەندییەکە بپشکنە.")
-                    else "↓ ${leg(r.first)} · ↑ ${leg(r.second)}" +
-                        if (live) "" else tr(" (مستقیم، بدون VPN)",
-                            " (direct, no VPN)", " (ڕاستەوخۆ، بەبێ VPN)")
-                    testing = false
-                }
-            },
+            enabled = !speed.running,
+            onClick = { UiTaskController.startSpeedTest() },
             modifier = Modifier.fillMaxWidth().height(48.dp),
         ) {
             Text(
-                if (testing) tr("در حال تست سرعت…", "Testing speed…",
+                if (speed.running) tr("در حال تست سرعت…", "Testing speed…",
                     "خێرایی تاقی دەکرێتەوە…")
                 else tr("تست سرعت", "Speed test", "تاقیکردنەوەی خێرایی"),
                 fontSize = 15.sp, maxLines = 1, softWrap = false)
         }
-        if (result.isNotBlank()) {
+        if (speed.result.isNotBlank()) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Text(result, fontSize = 13.5.sp, textAlign = TextAlign.Center)
+                Text(speed.result, fontSize = 13.5.sp,
+                    textAlign = TextAlign.Center)
             }
         }
     }
@@ -823,51 +844,115 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
 }
 
 /**
- * Extended starter: testMode=true puts the "test_mode" extra on the start
- * intent so the service runs a short/fast connect for protocol tests.
- * The plain useVpnStarter() below keeps the old signature for every
- * existing caller.
+ * App-level connection starter: starting a connection never depends on
+ * which page is on screen. The application context is registered in
+ * [MainActivity.onCreate]; only the VPN-permission launcher needs an
+ * Activity, and that is registered once from the root scaffold
+ * ([RegisterVpnStarter]) — page changes never unregister it, and a
+ * pending start intent survives navigation.
  */
-@Composable
-fun useVpnStarterEx(): (method: String, country: String, testMode: Boolean, depth: String) -> Unit {
-    val ctx = LocalContext.current
-    var pending by remember { mutableStateOf<Intent?>(null) }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        if (res.resultCode == Activity.RESULT_OK) pending?.let {
-            ContextCompat.startForegroundService(ctx, it)
-        } else toast(ctx, "اجازهٔ VPN داده نشد")
-        pending = null
+object ConnectionController {
+    private var appCtx: Context? = null
+    private var permissionRequest: ((Intent) -> Unit)? = null
+    private var pending: Intent? = null
+
+    fun init(ctx: Context) { appCtx = ctx.applicationContext }
+
+    fun registerPermissionRequest(request: (Intent) -> Unit) {
+        permissionRequest = request
     }
-    return { method, country, testMode, depth ->
+
+    /** Permission dialog answered; start the pending connection if granted. */
+    fun onPermissionResult(granted: Boolean) {
+        val intent = pending
+        pending = null
+        val ctx = appCtx ?: return
+        if (granted && intent != null) {
+            ContextCompat.startForegroundService(ctx, intent)
+        } else if (!granted) {
+            toast(ctx, "اجازهٔ VPN داده نشد")
+        }
+    }
+
+    fun start(method: String, country: String,
+              testMode: Boolean = false, depth: String = "fast") {
+        val ctx = appCtx ?: return
         val def = Methods.byId(method)
-        if (def.kind == Kind.INFO || def.kind == Kind.TOOL) {
+        if (def.kind == Kind.INFO ||
+            (def.kind == Kind.TOOL && method != "clean_ip")) {
             toast(ctx, def.descFa)
-        } else {
-            val intent = Intent(ctx, KurdVpnService::class.java).apply {
-                action = KurdVpnService.ACTION_START
-                putExtra(KurdVpnService.EXTRA_METHOD, method)
-                putExtra(KurdVpnService.EXTRA_COUNTRY, country)
-                if (testMode) { putExtra("test_mode", true); putExtra(KurdVpnService.EXTRA_TEST_DEPTH, depth) }
-            }
-            // A test must prove the full device tunnel, never proxy-only.
-            if (Prefs.proxyOnly && !testMode) {
-                ContextCompat.startForegroundService(ctx, intent)
-            } else {
-                val prepare = VpnService.prepare(ctx)
-                if (prepare != null) { pending = intent; launcher.launch(prepare) }
-                else ContextCompat.startForegroundService(ctx, intent)
+            return
+        }
+        // A manual connect must not fight a running protocol test (the
+        // test itself starts through here with testMode=true).
+        if (!testMode && UiTaskController.testState.value.running) {
+            toast(ctx, tr("تست پروتکل در حال اجراست؛ اول آن را متوقف کن.",
+                "A protocol test is running; stop it first.",
+                "تاقیکردنەوەی پرۆتۆکۆڵ لە کاردایە؛ سەرەتا بیوەستێنە."))
+            return
+        }
+        val intent = Intent(ctx, KurdVpnService::class.java).apply {
+            action = KurdVpnService.ACTION_START
+            putExtra(KurdVpnService.EXTRA_METHOD, method)
+            putExtra(KurdVpnService.EXTRA_COUNTRY, country)
+            if (testMode) {
+                putExtra("test_mode", true)
+                putExtra(KurdVpnService.EXTRA_TEST_DEPTH, depth)
             }
         }
+        // A test must prove the full device tunnel, never proxy-only.
+        if (Prefs.proxyOnly && !testMode) {
+            ContextCompat.startForegroundService(ctx, intent)
+            return
+        }
+        val prepare = VpnService.prepare(ctx)
+        if (prepare == null) {
+            ContextCompat.startForegroundService(ctx, intent)
+        } else {
+            pending = intent
+            val request = permissionRequest
+            if (request != null) request(prepare)
+            else toast(ctx, "اجازهٔ VPN داده نشد")
+        }
+    }
+
+    fun stop() {
+        appCtx?.let { stopVpn(it) }
+    }
+
+    fun showToast(msg: String) {
+        appCtx?.let { toast(it, msg) }
     }
 }
 
+/** Registers the Activity-result launcher for VPN permission at the root
+ *  of the UI tree, once, for [ConnectionController]. */
 @Composable
-fun useVpnStarter(): (method: String, country: String) -> Unit {
-    val startEx = useVpnStarterEx()
-    return { method, country -> startEx(method, country, false, "fast") }
+fun RegisterVpnStarter() {
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        ConnectionController.onPermissionResult(
+            res.resultCode == Activity.RESULT_OK)
+    }
+    ConnectionController.registerPermissionRequest { launcher.launch(it) }
 }
+
+/**
+ * Extended starter: testMode=true puts the "test_mode" extra on the start
+ * intent so the service runs a short/fast connect for protocol tests.
+ * Delegates to the app-level [ConnectionController], so the caller page
+ * can leave the screen without affecting the start.
+ */
+@Composable
+fun useVpnStarterEx(): (method: String, country: String, testMode: Boolean, depth: String) -> Unit =
+    { method, country, testMode, depth ->
+        ConnectionController.start(method, country, testMode, depth)
+    }
+
+@Composable
+fun useVpnStarter(): (method: String, country: String) -> Unit =
+    { method, country -> ConnectionController.start(method, country) }
 
 fun stopVpn(ctx: Context) {
     try {

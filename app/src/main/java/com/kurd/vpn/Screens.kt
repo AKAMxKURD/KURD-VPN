@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,10 +52,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +68,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -86,11 +88,19 @@ import com.kurd.vpn.core.SingBox
 import com.kurd.vpn.core.VpnState
 import com.kurd.vpn.core.Xray
 import com.kurd.vpn.ui.L
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -99,17 +109,30 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * v6.1.0 protocols + Aether screens.
+ * v6.2.0 protocols + Aether screens (Aimobix big-card list).
  *
  * Model contract (applied by the model team): [MethodDef] carries
  * group:String, hasConfig:Boolean, hasSettings:Boolean, countries:Boolean.
- * Aether methods collect under the "Aether" group; aether_manual and
- * aethon_config are their own entries; store/tools and non-connecting INFO
+ * Only the Aether methods collect inside the Aether group card; every
+ * other method is its own big card. aethon_config has NO list card: its
+ * ready-config section lives inside the Aether page (and its detail page
+ * still opens from Home when it is the selected protocol).
  * entries are gone from the catalog (filtered here too, defensively).
  * This file only reads that contract — it never invents a method.
  */
 
 // tr(fa, en, ckb) is the shared three-language helper from MainActivity.kt.
+
+/** Forces LTR layout for Latin fields/logs inside the RTL UI, so IPs,
+ *  links, JSON and log lines never come out jumbled. */
+@Composable
+fun Ltr(content: @Composable () -> Unit) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Ltr) { content() }
+}
+
+/** LTR text style for Latin field content (layout direction stays RTL). */
+private val LtrTextStyle = TextStyle(textDirection = TextDirection.Ltr)
 
 /** Method display name: en name in English, fa name otherwise (no ckb field). */
 fun methodName(def: MethodDef): String = if (L.lang == "en") def.en else def.fa
@@ -166,13 +189,13 @@ fun GlassPanel(
 ) {
     val surface = MaterialTheme.colorScheme.surface
     val top by animateColorAsState(
-        if (selected) Color(0xFF3A2812) else surface.copy(alpha = 0.96f),
+        if (selected) Color(0xFF3D2712) else surface.copy(alpha = 0.96f),
         tween(220), label = "glassTop")
     val bottom by animateColorAsState(
-        if (selected) Color(0xFF241708) else surface.copy(alpha = 0.72f),
+        if (selected) Color(0xFF241407) else surface.copy(alpha = 0.72f),
         tween(220), label = "glassBottom")
     val edge by animateColorAsState(
-        if (selected) Gold else Gold.copy(alpha = 0.16f),
+        if (selected) Color(0xFFFF7A1A) else Gold.copy(alpha = 0.16f),
         tween(220), label = "glassEdge")
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -382,7 +405,8 @@ fun ChoiceChips(
                     .clickable { onPick(id) }
                     .padding(horizontal = 14.dp, vertical = 9.dp),
             ) {
-                Text(label, fontSize = 14.sp,
+                Text(label, fontSize = 14.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = if (sel) Color.White
                     else MaterialTheme.colorScheme.onSurface)
             }
@@ -391,7 +415,7 @@ fun ChoiceChips(
 }
 
 // ---------------------------------------------------------------------------
-// Protocol settings page («تنظیمات پروتکل»).
+// Protocol page: the protocol's own settings/configs.
 // ✕ at the top closes it; there is NO power/connect button here — after
 // closing, the big K on Home connects the selected protocol.
 // «کانفیگ‌ها» shows only when hasConfig, settings only when hasSettings,
@@ -400,19 +424,25 @@ fun ChoiceChips(
 
 @Composable
 fun MethodDetailScreen(
-    def: MethodDef, accent: Color, back: () -> Unit, openSub: (String) -> Unit,
+    def: MethodDef, accent: Color, back: () -> Unit,
+    openSub: (String) -> Unit, goHome: () -> Unit = back,
 ) {
-    val ctx = LocalContext.current
-    val startEx = useVpnStarterEx()
-    val scope = rememberCoroutineScope()
+    if (def.id == "clean_ip") {
+        CleanIpScreen(back = back, goHome = goHome)
+        return
+    }
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
     val detail by VpnState.detail.collectAsState()
     val isThis = active == def.id
     var showGuide by remember(def.id) { mutableStateOf(false) }
     var showCountries by remember(def.id) { mutableStateOf(false) }
-    var testing by remember(def.id) { mutableStateOf(false) }
-    var cancelTest by remember(def.id) { mutableStateOf(false) }
+    // Test runs in the app-level controller: leaving this page mid-test
+    // neither cancels it nor loses the result.
+    val testState by UiTaskController.testState.collectAsState()
+    val testing = testState.running && testState.testingId == def.id
+    val anyTesting = testState.running
+    val selectedCfgName = prefStr("aether_selected_config", "")
     // Default tab: configs when there are no settings (or Aether builder),
     // otherwise the protocol's own settings.
     var tab by remember(def.id) {
@@ -440,12 +470,14 @@ fun MethodDetailScreen(
                 CloseButton(back)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        tr("تنظیمات پروتکل", "Protocol settings",
-                            "ڕێکخستنی پرۆتۆکۆڵ"),
+                    Text(methodName(def),
                         fontSize = 20.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(methodName(def), fontSize = 13.5.sp, maxLines = 1,
+                    Text(
+                        if (def.id == "aether_manual" &&
+                            selectedCfgName.isNotBlank()) selectedCfgName
+                        else L("protocol"),
+                        fontSize = 13.5.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onBackground
                             .copy(alpha = 0.65f))
@@ -481,19 +513,19 @@ fun MethodDetailScreen(
             Spacer(Modifier.height(12.dp))
             // Action row: each button exists only when the contract says so.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (def.hasSettings) {
+                if (def.hasSettings && def.hasConfig &&
+                    def.id != "aether_manual") {
                     val sel = tab == "settings"
                     if (sel) Button(onClick = { tab = "settings" },
                         modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(tr("تنظیمات پروتکل", "Protocol settings",
-                            "ڕێکخستنی پرۆتۆکۆڵ"), fontSize = 14.sp, maxLines = 1)
+                        Text(L("settings"), fontSize = 14.sp, maxLines = 1)
                     } else OutlinedButton(onClick = { tab = "settings" },
                         modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(tr("تنظیمات پروتکل", "Protocol settings",
-                            "ڕێکخستنی پرۆتۆکۆڵ"), fontSize = 14.sp, maxLines = 1)
+                        Text(L("settings"), fontSize = 14.sp, maxLines = 1)
                     }
                 }
-                if (def.hasConfig) {
+                if (def.hasConfig && def.hasSettings &&
+                    def.id != "aether_manual") {
                     val sel = tab == "config"
                     if (sel) Button(onClick = { tab = "config" },
                         modifier = Modifier.weight(1f).height(48.dp)) {
@@ -514,29 +546,17 @@ fun MethodDetailScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (def.kind != Kind.TOOL && def.kind != Kind.INFO) Row(
+                verticalAlignment = Alignment.CenterVertically) {
                 SmallChip(
                     if (testing) tr("⏹ توقف تست", "⏹ Stop test",
                         "⏹ وەستاندنی تاقیکردنەوە")
                     else tr("تست این پروتکل", "Test this protocol",
                         "تاقیکردنەوەی ئەم پرۆتۆکۆڵە"),
+                    enabled = testing || !anyTesting,
                 ) {
-                    if (testing) {
-                        cancelTest = true
-                    } else {
-                        testing = true; cancelTest = false
-                        scope.launch {
-                            val prevSelected = Prefs.selectedMethod
-                            val prevProxy = Prefs.proxyOnly
-                            if (prevProxy) Prefs.setBool("proxy_only", false)
-                            runOneTest(ctx, startEx, def,
-                                testTimeoutMs(def)) { cancelTest }
-                            stopVpn(ctx)
-                            Prefs.setSelectedMethod(prevSelected)
-                            if (prevProxy) Prefs.setBool("proxy_only", true)
-                            testing = false
-                        }
-                    }
+                    if (testing) UiTaskController.cancelTest()
+                    else UiTaskController.startSingleTest(def)
                 }
                 if (testing) {
                     Spacer(Modifier.width(10.dp))
@@ -556,7 +576,9 @@ fun MethodDetailScreen(
         item(key = "body") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when {
-                    tab == "config" && def.hasConfig ->
+                    def.id == "aether_manual" ->
+                        AetherManualBody(openSub)
+                    tab == "config" && def.hasConfig && def.hasSettings ->
                         ProtocolConfigBody(def, openSub)
                     def.hasSettings ->
                         ProtocolSettingsBody(def, accent, openSub)
@@ -587,6 +609,7 @@ fun MethodDetailScreen(
 fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
     when {
         def.id == "aether_manual" -> AetherManualBody(openSub)
+        def.id == "telegram" -> TelegramBody()
         def.id in listOf("free") -> PoolBox(def)
         else -> ConfigBox(def)
     }
@@ -695,9 +718,8 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
         "tor", "tor_masque")
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("تنظیمات پروتکل", "Protocol settings",
-                "ڕێکخستنی پرۆتۆکۆڵ"),
-                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text("Aether", fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp)
             Text(L("scan"), fontSize = 14.sp)
             ChoiceChips(scanOptions(), scan) { Prefs.setStr("scan_mode", it) }
             if (isPsiphon) {
@@ -840,16 +862,16 @@ fun AethonBody() {
 @Composable
 fun DnsChangerBody() {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var primary by remember {
         mutableStateOf(Prefs.str("dns_changer_primary", "1.1.1.1"))
     }
     var secondary by remember {
         mutableStateOf(Prefs.str("dns_changer_secondary", "1.0.0.1"))
     }
-    var pingPrimary by remember { mutableStateOf<Long?>(null) }
-    var pingSecondary by remember { mutableStateOf<Long?>(null) }
-    var testing by remember { mutableStateOf(false) }
+    val dnsPing by UiTaskController.dnsChangerState.collectAsState()
+    val pingPrimary = dnsPing.primaryMs
+    val pingSecondary = dnsPing.secondaryMs
+    val testing = dnsPing.running
     LaunchedEffect(Unit) {
         if (Prefs.str("dns_changer_primary", "").isBlank())
             Prefs.setStr("dns_changer_primary", primary.trim())
@@ -876,15 +898,25 @@ fun DnsChangerBody() {
             }
             Text(tr("DNS بالا (اصلی)", "Primary DNS", "DNSی سەرەکی"),
                 fontSize = 14.sp)
-            OutlinedTextField(primary, { primary = it },
-                Modifier.fillMaxWidth(), singleLine = true,
-                placeholder = { Text("1.1.1.1") })
+            Ltr {
+                OutlinedTextField(primary, { primary = it },
+                    Modifier.fillMaxWidth(), singleLine = true,
+                    textStyle = LtrTextStyle,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number),
+                    placeholder = { Text("1.1.1.1") })
+            }
             pingPrimary?.let { PingBadge(it) }
             Text(tr("DNS پایین (دوم)", "Secondary DNS", "DNSی دووەم"),
                 fontSize = 14.sp)
-            OutlinedTextField(secondary, { secondary = it },
-                Modifier.fillMaxWidth(), singleLine = true,
-                placeholder = { Text("1.0.0.1") })
+            Ltr {
+                OutlinedTextField(secondary, { secondary = it },
+                    Modifier.fillMaxWidth(), singleLine = true,
+                    textStyle = LtrTextStyle,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number),
+                    placeholder = { Text("1.0.0.1") })
+            }
             pingSecondary?.let { PingBadge(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
@@ -893,14 +925,8 @@ fun DnsChangerBody() {
                     toast(ctx, L("save"))
                 }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
                 OutlinedButton(enabled = !testing, onClick = {
-                    testing = true
-                    scope.launch {
-                        pingPrimary = NetTools.dnsTest(primary.trim())
-                            .let { if (it >= 0) it else 0L }
-                        pingSecondary = NetTools.dnsTest(secondary.trim())
-                            .let { if (it >= 0) it else 0L }
-                        testing = false
-                    }
+                    UiTaskController.startDnsChangerPing(
+                        primary.trim(), secondary.trim())
                 }) {
                     Text(if (testing) tr("در حال تست…", "Testing…",
                         "تاقیکردنەوە…")
@@ -913,44 +939,32 @@ fun DnsChangerBody() {
 }
 
 /**
- * Speed test: ONLY the button (no title, no explanation). The measured
- * result line appears under it after a run — that is the outcome, not
- * instructions. Through the tunnel when connected, direct otherwise.
+ * Speed test: ONLY the button (no title, no explanation). The run lives
+ * in [UiTaskController] (app scope): leaving the page mid-test neither
+ * cancels it nor loses the result. Through the tunnel when connected,
+ * direct otherwise.
  */
 @Composable
 fun SpeedTestCard() {
-    val scope = rememberCoroutineScope()
-    val state by VpnState.state.collectAsState()
-    val live = state == ConnState.CONNECTED || state == ConnState.PROXY
-    var testing by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf("") }
+    val speed by UiTaskController.speedState.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Button(
-            enabled = !testing,
-            onClick = {
-                testing = true; result = ""
-                scope.launch {
-                    val r = NetTools.speedTest(if (live) Prefs.localPort else 0)
-                    fun leg(bps: Long) = if (bps <= 0L) "0"
-                        else "${String.format("%.1f", bps / 1e6)} Mbps"
-                    result = "↓ ${leg(r.first)} · ↑ ${leg(r.second)}"
-                    testing = false
-                }
-            },
+            enabled = !speed.running,
+            onClick = { UiTaskController.startSpeedTest() },
             modifier = Modifier.fillMaxWidth().height(52.dp)
                 .shadow(6.dp, RoundedCornerShape(18.dp), clip = false),
             shape = RoundedCornerShape(18.dp),
         ) {
             Text(
-                if (testing) tr("در حال تست سرعت…", "Testing speed…",
-                    "تاقیکردنەوەی خێرایی…")
+                if (speed.running) tr("در حال تست سرعت…", "Testing speed…",
+                    "خێرایی تاقی دەکرێتەوە…")
                 else tr("تست سرعت", "Speed test", "تاقیکردنەوەی خێرایی"),
                 fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
-        if (result.isNotBlank()) {
-            CompositionLocalProvider(
-                LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Text(result, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+        if (speed.result.isNotBlank()) {
+            Ltr {
+                Text(speed.result, fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                     color = Color(0xFF2ECC71))
@@ -1014,7 +1028,8 @@ fun ConfigBox(def: MethodDef) {
                     "naiveproxy" -> "کانفیگ NaiveProxy"
                     "mullvad" -> tr("فایل وایرگارد مولواد",
                         "Mullvad WireGuard file", "فایلی وایەرگاردی مولڤاد")
-                    else -> tr("کانفیگ تو", "Your config", "کانفیگەکەت")
+                    else -> tr("کانفیگ ", "Config: ", "کانفیگی ") +
+                        methodName(def)
                 },
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
             )
@@ -1028,20 +1043,25 @@ fun ConfigBox(def: MethodDef) {
                         "کردنەوەی پەڕەی فەرمی پرۆتۆن"))
                 }
             }
-            OutlinedTextField(
-                value = text, onValueChange = { text = it },
-                modifier = Modifier.fillMaxWidth().height(130.dp),
-                placeholder = {
-                    Text(when (def.id) {
-                        "hysteria2" -> "hysteria2://…"
-                        "tuic" -> "tuic://…"
-                        "shadowtls" -> "shadowtls://…"
-                        "naiveproxy" -> "naive+https://…"
-                        "outline" -> "ss://…"
-                        else -> "vless://… / vmess://… / trojan://… / ss://…"
-                    })
-                },
-            )
+            Ltr {
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth().height(130.dp),
+                    textStyle = TextStyle(
+                        fontFamily = FontFamily.Monospace, fontSize = 12.5.sp,
+                        textDirection = TextDirection.Ltr),
+                    placeholder = {
+                        Text(when (def.id) {
+                            "hysteria2" -> "hysteria2://…"
+                            "tuic" -> "tuic://…"
+                            "shadowtls" -> "shadowtls://…"
+                            "naiveproxy" -> "naive+https://…"
+                            "outline" -> "ss://…"
+                            else -> "vless://… / vmess://… / trojan://… / ss://…"
+                        }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     Prefs.setStr(key, text.trim())
@@ -1062,13 +1082,16 @@ fun ConfigBox(def: MethodDef) {
                     text = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
                 }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
             }
-            if (parsed != null) Text(
-                "✅ ${parsed.protocol} · ${parsed.address}:${parsed.port}",
-                fontSize = 13.sp, color = Color(0xFF2ECC71))
-            else if (parsedSb != null) Text(
-                "✅ ${parsedSb.protocol} · ${parsedSb.address}:" +
+            if (parsed != null) Ltr {
+                Text("✅ ${parsed.protocol} · ${parsed.address}:${parsed.port}",
+                    fontSize = 13.sp, color = Color(0xFF2ECC71),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else if (parsedSb != null) Ltr {
+                Text("✅ ${parsedSb.protocol} · ${parsedSb.address}:" +
                     "${parsedSb.port} · sing-box",
-                fontSize = 13.sp, color = Color(0xFF2ECC71))
+                    fontSize = 13.sp, color = Color(0xFF2ECC71),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -1076,9 +1099,9 @@ fun ConfigBox(def: MethodDef) {
 @Composable
 fun PoolBox(def: MethodDef) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    val pool by UiTaskController.poolState.collectAsState()
+    val status = pool.status
+    val busy = pool.running
     var subs by remember { mutableStateOf(Prefs.str("pool_subs", "")) }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1086,23 +1109,7 @@ fun PoolBox(def: MethodDef) {
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             if (status.isNotBlank()) Text(status, fontSize = 14.sp)
             Button(enabled = !busy, onClick = {
-                busy = true
-                status = tr("در حال گرفتن کانفیگ‌ها…", "Fetching configs…",
-                    "وەرگرتنی کانفیگەکان…")
-                scope.launch {
-                    val r = Pool.fetch()
-                    status = if (r.isSuccess) {
-                        val alive = Pool.test(60)
-                        tr("گرفته شد", "Fetched", "وەرگیرا") +
-                            ": ${r.getOrNull()} · " +
-                            tr("سالم", "alive", "ساغ") + ": ${alive.size}" +
-                            (alive.firstOrNull()?.let {
-                                " · ${it.parsed.name} (${it.pingMs}ms)"
-                            } ?: "")
-                    } else tr("نشد", "Failed", "نەبوو") +
-                        ": ${r.exceptionOrNull()?.message}"
-                    busy = false
-                }
+                UiTaskController.startPoolFetch()
             }) {
                 Text(tr("گرفتن و تست کانفیگ‌ها", "Fetch & test configs",
                     "وەرگرتن و تاقیکردنەوەی کانفیگەکان"))
@@ -1111,9 +1118,14 @@ fun PoolBox(def: MethodDef) {
                 "Your subscription URLs (one per line; empty = default)",
                 "ناونیشانی بەشدارییەکانت (هەر دێڕێک یەکێک؛ بەتاڵ = بنەڕەتی)"),
                 fontSize = 13.sp)
-            OutlinedTextField(subs, { subs = it },
-                Modifier.fillMaxWidth().height(80.dp),
-                placeholder = { Text("https://…/sub.txt") })
+            Ltr {
+                OutlinedTextField(subs, { subs = it },
+                    Modifier.fillMaxWidth().height(80.dp),
+                    textStyle = TextStyle(
+                        fontFamily = FontFamily.Monospace, fontSize = 12.5.sp,
+                        textDirection = TextDirection.Ltr),
+                    placeholder = { Text("https://…/sub.txt") })
+            }
             OutlinedButton(onClick = {
                 Prefs.setStr("pool_subs", subs.trim()); toast(ctx, L("save"))
             }) {
@@ -1161,10 +1173,10 @@ fun DnsBox(openSub: (String) -> Unit) {
 
 @Composable
 fun DnsListScreen(accent: Color, back: () -> Unit) {
-    val scope = rememberCoroutineScope()
     val selected = prefStr("dns_sanction_server", "178.22.122.100")
-    val pings = remember { mutableStateMapOf<String, Long>() }
-    var testing by remember { mutableStateOf(false) }
+    val dnsState by UiTaskController.dnsListState.collectAsState()
+    val pings = dnsState.pings
+    val testing = dnsState.running
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1172,22 +1184,7 @@ fun DnsListScreen(accent: Color, back: () -> Unit) {
         item(key = "head") {
             ScreenHeader(tr("لیست DNS", "DNS list", "لیستی DNS"), back)
             Button(enabled = !testing, onClick = {
-                testing = true
-                scope.launch {
-                    DnsList.forEach { e ->
-                        val ms = NetTools.dnsTest(e.ip)
-                        pings[e.ip] = if (ms >= 0) ms else 0L
-                    }
-                    val sanctionIps = DnsList
-                        .filter { it.note.contains("ضدتحریم") }
-                        .map { it.ip }.toSet()
-                    val best = pings
-                        .filter { it.value > 0 && it.key in sanctionIps }
-                        .minByOrNull { it.value }
-                    if (best != null)
-                        Prefs.setStr("dns_sanction_server", best.key)
-                    testing = false
-                }
+                UiTaskController.startDnsListTest()
             }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 Text(if (testing) tr("در حال تست…", "Testing…",
                         "تاقیکردنەوە…")
@@ -1204,8 +1201,10 @@ fun DnsListScreen(accent: Color, back: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(e.name, fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp)
+                            fontSize = 16.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
                         Text("${e.ip} · ${e.note}", fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface
                                 .copy(alpha = 0.7f))
                     }
@@ -1274,20 +1273,23 @@ fun ToolBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
 @Composable
 fun TelegramBody() {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf("") }
     val saved = prefStr("tg_proxies", "")
     val proxies = remember(saved) { saved.lines().filter { it.isNotBlank() } }
-    val pings = remember { mutableStateMapOf<String, Long>() }
+    val pings by UiTaskController.telegramPings.collectAsState()
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("پروکسی‌های تلگرام", "Telegram proxies",
                 "پرۆکسییەکانی تەلەگرام"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(),
-                placeholder = {
-                    Text("tg://proxy?server=…&port=…&secret=…")
-                })
+            Ltr {
+                OutlinedTextField(link, { link = it },
+                    Modifier.fillMaxWidth(), textStyle = LtrTextStyle,
+                    placeholder = {
+                        Text("tg://proxy?server=…&port=…&secret=…",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    })
+            }
             Button(onClick = {
                 val l = link.trim()
                 if (l.contains("proxy")) {
@@ -1307,15 +1309,15 @@ fun TelegramBody() {
         GlassPanel(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("$server:$port", fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold)
+                    Ltr {
+                        Text("$server:$port", fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
                     PingBadge(pings[p])
                 }
                 OutlinedButton(onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        val ms = Pool.tcpPing(server, port)
-                        pings[p] = if (ms >= 0) ms else 0L
-                    }
+                    UiTaskController.startTelegramPing(p, server, port)
                 }) { Text(L("test")) }
                 Spacer(Modifier.width(6.dp))
                 Button(onClick = {
@@ -1350,29 +1352,16 @@ fun WidgetBody() {
 
 @Composable
 fun ToolsBody(openSub: (String) -> Unit) {
-    val scope = rememberCoroutineScope()
-    var result by remember { mutableStateOf("") }
+    val result by UiTaskController.toolResult.collectAsState()
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (result.isNotBlank()) Text(result, fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
-                    scope.launch {
-                        val p = NetTools.pingThroughSocks(Prefs.localPort)
-                        result = if (p >= 0) "${L("ping")}: $p ms"
-                        else tr("تونل وصل نیست یا جواب نداد",
-                            "Tunnel is not connected or did not answer",
-                            "تونێل پەیوەست نییە یان وەڵامی نەدایەوە")
-                    }
+                    UiTaskController.startToolPing()
                 }) { Text(tr("پینگ تونل", "Tunnel ping", "پینگی تونێل")) }
                 OutlinedButton(onClick = {
-                    scope.launch {
-                        val info = NetTools.exitInfo(Prefs.localPort)
-                        result = if (info.isNotBlank()) "${L("exit")}: $info"
-                        else tr("تونل وصل نیست یا جواب نداد",
-                            "Tunnel is not connected or did not answer",
-                            "تونێل پەیوەست نییە یان وەڵامی نەدایەوە")
-                    }
+                    UiTaskController.startToolExitInfo()
                 }) { Text(tr("آی‌پی خروجی", "Exit IP", "IPی دەرچوون")) }
             }
             OutlinedButton(onClick = { openSub("dns") }) {
@@ -1576,15 +1565,32 @@ fun aetherCfgSummary(fields: JSONObject): String {
     return parts.joinToString(" · ")
 }
 
+/** Names the user deleted: auto-save must never resurrect them. An
+ *  explicit save of the same name clears the mark again. */
+private fun deletedAetherCfgNames(): MutableSet<String> =
+    Prefs.str("aether_deleted_config_names", "")
+        .lines().map { it.trim() }.filter { it.isNotEmpty() }
+        .toMutableSet()
+
+private fun writeDeletedAetherCfgNames(names: Set<String>) {
+    Prefs.setStr("aether_deleted_config_names", names.joinToString("\n"))
+}
+
 /**
  * Save the current builder fields under the remarks name (generated from
  * the protocol when remarks is blank). Same name replaces that entry;
- * nothing already saved is ever dropped. Returns the saved name.
+ * nothing already saved is ever dropped. The saved config becomes the
+ * selected one and aether_manual the selected protocol, so its name
+ * shows on the Home card and the protocol card. Returns the saved name,
+ * or "" when an auto-save was refused (blank/deleted remarks).
  */
-fun saveCurrentAetherCfg(): String {
+fun saveCurrentAetherCfg(explicit: Boolean = true): String {
     val fields = currentAetherCfgFields()
     val existing = loadSavedAetherCfgs()
     var name = Prefs.str("aether_remarks", "").trim()
+    if (!explicit && (name.isBlank() || name in deletedAetherCfgNames())) {
+        return ""
+    }
     if (name.isBlank()) {
         name = "Aether · " + aetherCfgSummary(fields)
             .substringBefore(" · ")
@@ -1597,8 +1603,10 @@ fun saveCurrentAetherCfg(): String {
     writeSavedAetherCfgs(
         listOf(SavedAetherCfg(name, System.currentTimeMillis(), fields)) +
             existing.filter { it.name != name })
+    writeDeletedAetherCfgNames(deletedAetherCfgNames() - name)
     Prefs.setStr("aether_remarks", name)
     Prefs.setStr("aether_selected_config", name)
+    Prefs.setSelectedMethod("aether_manual")
     return name
 }
 
@@ -1610,10 +1618,28 @@ fun applySavedAetherCfg(cfg: SavedAetherCfg) {
     Prefs.setSelectedMethod("aether_manual")
 }
 
+/**
+ * Really delete a saved config: the entry, its ping/result keys, the
+ * selection, the remarks field and any exit-node pointing at it are all
+ * cleared, and the name is marked deleted so no auto-save (connected /
+ * scan / register) can bring it back.
+ */
 fun deleteSavedAetherCfg(name: String) {
     writeSavedAetherCfgs(loadSavedAetherCfgs().filter { it.name != name })
+    writeDeletedAetherCfgNames(deletedAetherCfgNames() + name)
+    Prefs.setStr("aether_cfg_result_${name.hashCode()}", "")
+    Prefs.setLong("aether_cfg_ping_${name.hashCode()}", 0L)
     if (Prefs.str("aether_selected_config", "") == name) {
         Prefs.setStr("aether_selected_config", "")
+    }
+    if (Prefs.str("aether_remarks", "").trim() == name) {
+        Prefs.setStr("aether_remarks", "")
+    }
+    if (Prefs.str("aether_exit_node", "") == name) {
+        Prefs.setStr("aether_exit_node", "")
+    }
+    if (Prefs.str("reg_exit_node", "") == name) {
+        Prefs.setStr("reg_exit_node", "")
     }
 }
 
@@ -1640,6 +1666,7 @@ fun PattTextField(
     def: String = "",
     singleLine: Boolean = true,
     helper: String = "",
+    ltr: Boolean = true,
 ) {
     var value by remember(prefKey) { mutableStateOf(Prefs.str(prefKey, def)) }
     val stored by Prefs.flow(prefKey).collectAsState()
@@ -1648,18 +1675,27 @@ fun PattTextField(
         if (v != null && v != value && v.trim() != value.trim()) value = v
     }
     Column {
-        OutlinedTextField(
-            value = value,
-            onValueChange = { v ->
-                value = v
-                Prefs.setStr(prefKey, v)
-            },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(label) },
-            singleLine = singleLine,
-            minLines = if (singleLine) 1 else 2,
-            shape = RoundedCornerShape(8.dp),
-        )
+        // Latin values (address/port/SNI/JSON/…) are forced LTR so they
+        // never render jumbled inside the RTL page; remarks stay RTL.
+        val field: @Composable () -> Unit = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { v ->
+                    value = v
+                    Prefs.setStr(prefKey, v)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = {
+                    Text(label, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                },
+                singleLine = singleLine,
+                minLines = if (singleLine) 1 else 2,
+                textStyle = if (ltr) LtrTextStyle else TextStyle.Default,
+                shape = RoundedCornerShape(8.dp),
+            )
+        }
+        if (ltr) Ltr { field() } else field()
         if (helper.isNotBlank()) {
             Text(helper, fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onBackground
@@ -1675,19 +1711,26 @@ fun PattIntField(label: String, prefKey: String, def: Int) {
     var value by remember(prefKey) {
         mutableStateOf(Prefs.int(prefKey, def).toString())
     }
-    OutlinedTextField(
-        value = value,
-        onValueChange = { v ->
-            value = v
-            v.trim().toIntOrNull()?.let { n ->
-                if (n in 1024..65532) Prefs.setInt(prefKey, n)
-            }
-        },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(label) },
-        singleLine = true,
-        shape = RoundedCornerShape(8.dp),
-    )
+    Ltr {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { v ->
+                value = v
+                v.trim().toIntOrNull()?.let { n ->
+                    if (n in 1024..65532) Prefs.setInt(prefKey, n)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = {
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            singleLine = true,
+            textStyle = LtrTextStyle,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number),
+            shape = RoundedCornerShape(8.dp),
+        )
+    }
 }
 
 /**
@@ -1707,7 +1750,7 @@ fun PattDropdown(
     val valueLabel = options.firstOrNull { it.first == selected }?.second
         ?: selected
     Column {
-        Box {
+        Box(Modifier.padding(top = 8.dp)) {
             Box(
                 Modifier.fillMaxWidth().height(58.dp)
                     .clip(RoundedCornerShape(8.dp))
@@ -1730,21 +1773,26 @@ fun PattDropdown(
                             .copy(alpha = 0.7f))
                 }
             }
+            // Floating label sits ON the border: offset in dp (not px),
+            // with a surface-coloured pill behind it so the border line
+            // never strikes through the text.
             Text(
-                label, fontSize = 12.sp,
+                label, fontSize = 12.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onBackground
                     .copy(alpha = 0.75f),
                 modifier = Modifier.align(Alignment.TopStart)
-                    .padding(start = 12.dp)
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(horizontal = 4.dp)
-                    .graphicsLayer { translationY = -22f },
+                    .offset(x = 12.dp, y = (-8).dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 4.dp),
             )
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 options.forEach { (id, text) ->
                     DropdownMenuItem(
                         text = {
-                            Text(text,
+                            Text(text, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (id == selected)
                                     FontWeight.Bold else FontWeight.Normal)
                         },
@@ -1867,17 +1915,20 @@ fun AetherLogBox() {
                 Text("—", color = Color.White.copy(alpha = 0.5f),
                     fontSize = 12.sp)
             } else {
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    tail.forEach { line ->
-                        Text("${line.time} [${line.tag}] ${line.text}",
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (line.level == "error")
-                                Color(0xFFFF8A80)
-                            else Color.White.copy(alpha = 0.88f))
+                Ltr {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        tail.forEach { line ->
+                            Text("${line.time} [${line.tag}] ${line.text}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                style = LtrTextStyle,
+                                color = if (line.level == "error")
+                                    Color(0xFFFF8A80)
+                                else Color.White.copy(alpha = 0.88f))
+                        }
                     }
                 }
             }
@@ -1886,45 +1937,112 @@ fun AetherLogBox() {
 }
 
 /**
- * The aether_manual protocol body: builder (photo 1) or WARP-keys page
- * (photo 2), then the saved configs — all inside this protocol.
- * [connect] lets Main route home after connecting; without it the local
- * starter connects in place.
+ * The aether_manual protocol body. Default page is the protocol page:
+ * on/off for the selected config, «ساخت کانفیگ» and the saved configs.
+ * The builder is its own page; saving there returns here, with the new
+ * config already selected. [connect] lets Main route home after
+ * connecting; without it the app-level starter connects in place.
  */
 @Composable
 fun AetherManualBody(
     openSub: (String) -> Unit,
     connect: ((String) -> Unit)? = null,
 ) {
-    val start = useVpnStarter()
-    var page by remember { mutableStateOf("builder") }
+    var page by remember { mutableStateOf("protocol") }
     val doConnect: (String) -> Unit = { methodId ->
         Prefs.setSelectedMethod(methodId)
         if (connect != null) connect(methodId)
-        else start(methodId, Prefs.country)
+        else ConnectionController.start(methodId, Prefs.country)
     }
-    // A manual config that really connected is saved automatically.
+    // A manual config that really connected is saved automatically —
+    // but never a deleted one and never with blank remarks.
     val connState by VpnState.state.collectAsState()
     val activeMethod by VpnState.activeMethod.collectAsState()
     val connectedSince by VpnState.connectedSince.collectAsState()
     LaunchedEffect(connState, activeMethod, connectedSince) {
         if (connState == ConnState.CONNECTED &&
             activeMethod == "aether_manual") {
-            saveCurrentAetherCfg()
+            saveCurrentAetherCfg(explicit = false)
         }
     }
-    if (page == "register") {
-        WarpKeysPage(back = { page = "builder" })
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    when (page) {
+        "register" -> WarpKeysPage(back = { page = "builder" })
+        "builder" -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CloseButton { page = "protocol" }
+                Spacer(Modifier.width(12.dp))
+                Text(tr("ساخت کانفیگ Aether", "Build Aether config",
+                    "دروستکردنی کانفیگی Aether"),
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             AetherBuilderFields(
                 onRegister = { page = "register" },
                 connect = doConnect,
+                onSaved = { page = "protocol" },
             )
-            SavedAetherConfigsSection(
-                connect = doConnect,
-                onEdit = { page = "builder" },
-            )
+        }
+        else -> {
+            val selectedName = prefStr("aether_selected_config", "")
+            val savedRaw = prefStr("aether_saved_configs", "")
+            val selectedCfg = remember(savedRaw, selectedName) {
+                loadSavedAetherCfgs().firstOrNull { it.name == selectedName }
+            }
+            val live = activeMethod == "aether_manual" &&
+                connState in listOf(ConnState.CONNECTED, ConnState.PROXY,
+                    ConnState.CONNECTING)
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                GlassPanel(Modifier.fillMaxWidth(),
+                    selected = selectedCfg != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                selectedCfg?.name ?: tr(
+                                    "کانفیگی انتخاب نشده",
+                                    "No config selected",
+                                    "هیچ کانفیگێک هەڵنەبژێردراوە"),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(
+                                selectedCfg?.let {
+                                    aetherCfgSummary(it.fields)
+                                } ?: tr(
+                                    "یک کانفیگ بساز یا از پایین انتخاب کن.",
+                                    "Build a config or pick one below.",
+                                    "کانفیگێک دروست بکە یان لە خوارەوە " +
+                                        "هەڵیبژێرە."),
+                                fontSize = 13.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface
+                                    .copy(alpha = 0.7f))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(horizontalAlignment =
+                            Alignment.CenterHorizontally) {
+                            Switch(live, { on ->
+                                if (on) doConnect("aether_manual")
+                                else ConnectionController.stop()
+                            })
+                            Text(
+                                if (live) tr("روشن", "On", "چالاک")
+                                else tr("خاموش", "Off", "کوژاوە"),
+                                fontSize = 12.sp)
+                        }
+                    }
+                }
+                Button(onClick = { page = "builder" },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    Text(tr("ساخت کانفیگ Aether", "Build Aether config",
+                        "دروستکردنی کانفیگی Aether"),
+                        fontSize = 16.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                SavedAetherConfigsSection(
+                    connect = doConnect,
+                    onEdit = { page = "builder" },
+                )
+            }
         }
     }
 }
@@ -1955,12 +2073,18 @@ fun AetherConfigBuilderScreen(back: () -> Unit, connect: (String) -> Unit) {
  * version, other settings (collapsed), scan pill, command, log.
  */
 @Composable
-fun AetherBuilderFields(onRegister: () -> Unit, connect: (String) -> Unit) {
+fun AetherBuilderFields(
+    onRegister: () -> Unit,
+    connect: (String) -> Unit,
+    onSaved: () -> Unit = {},
+) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf("") }
     var showOther by remember { mutableStateOf(false) }
+    // Scan runs in the app-level controller: leaving the builder mid-scan
+    // neither cancels it nor loses the found server / save button.
+    val scanState by UiTaskController.aetherScanState.collectAsState()
+    val busy = if (scanState.running) "scan" else ""
+    val result = scanState.result
 
     val proto = prefStr("aether_manual_proto", "masque")
     val scan = prefStr("scan_mode", "balanced")
@@ -2014,8 +2138,13 @@ fun AetherBuilderFields(onRegister: () -> Unit, connect: (String) -> Unit) {
                 "finalMask must be empty or one valid JSON object",
                 "finalMask دەبێت بەتاڵ بێت یان JSONێکی دروست"))
         } else {
+            val name = saveCurrentAetherCfg()
+            UiTaskController.clearAetherScanReady()
             toast(ctx, tr("ذخیره شد: ", "Saved: ", "پاشەکەوت کرا: ") +
-                saveCurrentAetherCfg() + " ✅")
+                name + " ✅")
+            // Back to the protocol page (on/off + saved configs), with
+            // the new config already selected.
+            onSaved()
         }
     }
 
@@ -2054,7 +2183,8 @@ fun AetherBuilderFields(onRegister: () -> Unit, connect: (String) -> Unit) {
                     fontSize = 14.5.sp)
             }
         }
-        PattTextField(tr("ملاحظات", "Remarks", "تێبینی"), "aether_remarks")
+        PattTextField(tr("ملاحظات", "Remarks", "تێبینی"), "aether_remarks",
+            ltr = false)
         PattDropdown(
             tr("پروتکل", "Protocol", "پرۆتۆکۆڵ"),
             listOf("wg" to "WireGuard", "masque" to "MASQUE",
@@ -2100,8 +2230,57 @@ fun AetherBuilderFields(onRegister: () -> Unit, connect: (String) -> Unit) {
         ) { Prefs.setStr("aether_dial_mode", it) }
         PattDropdown(tr("سایفون", "Psiphon", "سایفۆن"), chainOptions,
             psiMode) { Prefs.setStr("aether_manual_psiphon_mode", it) }
+        // Psiphon settings appear IMMEDIATELY under the Psiphon dropdown.
+        if (psiMode != "off") {
+            PattDropdown(
+                tr("حمل‌ونقل سایفون", "Psiphon transport",
+                    "گواستنەوەی سایفۆن"),
+                listOf("auto" to L("auto"), "cdn" to "CDN",
+                    "direct" to tr("مستقیم", "Direct", "ڕاستەوخۆ")),
+                prefStr("psiphon_transport", "auto"),
+            ) { Prefs.setStr("psiphon_transport", it) }
+            PattDropdown(
+                L("country"),
+                listOf("" to L("auto")) + Catalog.countries
+                    .filter { it.first.isNotBlank() }
+                    .map { it.first to
+                        "${flagEmoji(it.first)} " +
+                            countryFaName(it.first) },
+                prefStr("country", ""),
+            ) { Prefs.setStr("country", it) }
+            PattTextField("CDN IPs", "aether_psiphon_cdn_ips")
+            PattTextField("CDN SNI", "aether_psiphon_cdn_sni")
+            PattTextField("CDN sets", "aether_psiphon_cdn_sets")
+            PattTextField("tactics (0/1)", "aether_psiphon_tactics")
+            PattSwitchRow(
+                tr("فهرست سرور داخلی سایفون",
+                    "Built-in Psiphon server list",
+                    "لیستی ڕاژەی ناوخۆیی سایفۆن"),
+                "--psiphon-server-entries shipped-list",
+                prefBool("aether_psiphon_server_entries", true),
+            ) { Prefs.setBool("aether_psiphon_server_entries", it) }
+        }
         PattDropdown(tr("تور (Tor)", "Tor", "تۆر (Tor)"), chainOptions,
             torMode) { Prefs.setStr("aether_manual_tor_mode", it) }
+        // Tor settings likewise, right under the Tor dropdown.
+        if (torMode != "off") {
+            PattDropdown(
+                tr("پل‌های تور", "Tor bridges", "پردەکانی تۆر"),
+                listOf("auto" to L("auto"),
+                    "on" to tr("از اول پل", "Bridges first",
+                        "سەرەتا پرد"),
+                    "off" to tr("بدون پل", "No bridges", "بەبێ پرد")),
+                prefStr("aether_tor_bridges_mode", "auto"),
+            ) { Prefs.setStr("aether_tor_bridges_mode", it) }
+            PattTextField(tr("خط پل (هر خط یکی)",
+                "Bridge lines (one per line)",
+                "دێڕی پرد (هەر دێڕێک یەکێک)"),
+                "aether_tor_bridge_lines", singleLine = false)
+            PattSwitchRow(tr("رله‌های تور", "Tor relays",
+                "ڕێڵەکانی تۆر"), "",
+                prefBool("aether_tor_relays", false),
+            ) { Prefs.setBool("aether_tor_relays", it) }
+        }
         PattTextField(tr("نشانی", "Address", "ناونیشان"), "aether_peer_addr")
         PattTextField(tr("پورت", "Port", "پۆرت"), "aether_peer_port")
         PattDropdown(
@@ -2173,53 +2352,6 @@ fun AetherBuilderFields(onRegister: () -> Unit, connect: (String) -> Unit) {
                         ) { Prefs.setStr("aether_opener", it) }
                     }
                 }
-                if (psiMode != "off") {
-                    PattDropdown(
-                        tr("حمل‌ونقل سایفون", "Psiphon transport",
-                            "گواستنەوەی سایفۆن"),
-                        listOf("auto" to L("auto"), "cdn" to "CDN",
-                            "direct" to tr("مستقیم", "Direct", "ڕاستەوخۆ")),
-                        prefStr("psiphon_transport", "auto"),
-                    ) { Prefs.setStr("psiphon_transport", it) }
-                    PattDropdown(
-                        L("country"),
-                        listOf("" to L("auto")) + Catalog.countries
-                            .filter { it.first.isNotBlank() }
-                            .map { it.first to
-                                "${flagEmoji(it.first)} " +
-                                    countryFaName(it.first) },
-                        prefStr("country", ""),
-                    ) { Prefs.setStr("country", it) }
-                    PattTextField("CDN IPs", "aether_psiphon_cdn_ips")
-                    PattTextField("CDN SNI", "aether_psiphon_cdn_sni")
-                    PattTextField("CDN sets", "aether_psiphon_cdn_sets")
-                    PattTextField("tactics (0/1)", "aether_psiphon_tactics")
-                    PattSwitchRow(
-                        tr("فهرست سرور داخلی سایفون",
-                            "Built-in Psiphon server list",
-                            "لیستی ڕاژەی ناوخۆیی سایفۆن"),
-                        "--psiphon-server-entries shipped-list",
-                        prefBool("aether_psiphon_server_entries", true),
-                    ) { Prefs.setBool("aether_psiphon_server_entries", it) }
-                }
-                if (torMode != "off") {
-                    PattDropdown(
-                        tr("پل‌های تور", "Tor bridges", "پردەکانی تۆر"),
-                        listOf("auto" to L("auto"),
-                            "on" to tr("از اول پل", "Bridges first",
-                                "سەرەتا پرد"),
-                            "off" to tr("بدون پل", "No bridges", "بەبێ پرد")),
-                        prefStr("aether_tor_bridges_mode", "auto"),
-                    ) { Prefs.setStr("aether_tor_bridges_mode", it) }
-                    PattTextField(tr("خط پل (هر خط یکی)",
-                        "Bridge lines (one per line)",
-                        "دێڕی پرد (هەر دێڕێک یەکێک)"),
-                        "aether_tor_bridge_lines", singleLine = false)
-                    PattSwitchRow(tr("رله‌های تور", "Tor relays",
-                        "ڕێڵەکانی تۆر"), "",
-                        prefBool("aether_tor_relays", false),
-                    ) { Prefs.setBool("aether_tor_relays", it) }
-                }
                 if (proto in listOf("wiw", "mim")) {
                     PattTextField(tr("هاپ بیرونی (آی‌پی:پورت)",
                         "Outer hop (ip:port)", "هۆپی دەرەکی (ip:port)"),
@@ -2258,7 +2390,9 @@ fun AetherBuilderFields(onRegister: () -> Unit, connect: (String) -> Unit) {
             }
         }
 
-        // Scan pill (photo) + cancel while scanning.
+        // Scan pill (photo) + cancel while scanning. A successful scan
+        // does NOT auto-save: the save button below appears and the user
+        // saves (which returns to the protocol page).
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             PattPillButton(
@@ -2266,27 +2400,21 @@ fun AetherBuilderFields(onRegister: () -> Unit, connect: (String) -> Unit) {
                     "سکان بۆ دۆزینەوەی ڕاژە"),
                 enabled = busy.isEmpty(),
                 modifier = Modifier.fillMaxWidth(0.62f),
-            ) {
-                busy = "scan"
-                result = tr("در حال اسکن سرور…", "Scanning for a server…",
-                    "سکانکردنی ڕاژە…")
-                scope.launch {
-                    val r = Aether.scanOnce(ctx)
-                    if (r.isSuccess) saveCurrentAetherCfg()
-                    result = r.getOrNull()?.let {
-                        tr("سرور پیدا شد و در نشانی/پورت نوشته شد: ",
-                            "Server found, written to address/port: ",
-                            "ڕاژە دۆزرایەوە و لە ناونیشان/پۆرت نووسرا: ") +
-                            "$it ✅"
-                    } ?: tr("اسکن نشد: ", "Scan failed: ",
-                        "سکان نەبوو: ") + "${r.exceptionOrNull()?.message}"
-                    busy = ""
-                }
-            }
+            ) { UiTaskController.startAetherScan(ctx) }
             if (busy == "scan") {
                 OutlinedButton(onClick = { Aether.cancelScan() }) {
                     Text(tr("لغو اسکن", "Cancel scan", "هەڵوەشاندنەوەی سکان"))
                 }
+            }
+        }
+        if (scanState.readyEndpoint.isNotBlank()) {
+            Button(onClick = { saveConfig() },
+                modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text(tr("ذخیرهٔ کانفیگ با سرور پیدا‌شده",
+                    "Save config with the found server",
+                    "پاشەکەوتکردنی کانفیگ بە ڕاژە دۆزراوەکە"),
+                    fontSize = 15.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
             }
         }
         AetherCommandBox(command, editedCommand,
@@ -2307,7 +2435,6 @@ fun AetherBuilderFields(onRegister: () -> Unit, connect: (String) -> Unit) {
                 Prefs.setStr("aether_custom_command",
                     if (editedCommand.trim() != command.trim())
                         editedCommand.trim() else "")
-                saveCurrentAetherCfg()
                 connect("aether_manual")
             }, modifier = Modifier.weight(1f).height(50.dp)) {
                 Text(tr("اتصال با همین کانفیگ", "Connect with this config",
@@ -2337,9 +2464,9 @@ fun fingerprintOptions(): List<Pair<String, String>> = listOf(
 @Composable
 fun WarpKeysPage(back: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf("") }
+    val registerState by UiTaskController.registerState.collectAsState()
+    val busy = registerState.running
+    val result = registerState.result
     val choice = prefStr("aether_register_choice", "all")
     val fingerprint = prefStr("reg_fingerprint", "chrome")
     val exitNode = prefStr("reg_exit_node", "")
@@ -2532,17 +2659,7 @@ fun WarpKeysPage(back: () -> Unit) {
                 } else {
                     Prefs.setStr("reg_custom_command", "")
                 }
-                busy = true
-                result = tr("در حال گرفتن کلید جدید WARP…",
-                    "Getting new WARP keys…", "وەرگرتنی کلیلی نوێی WARP…")
-                scope.launch {
-                    val r = Aether.registerKeys(ctx, choice)
-                    if (r.isSuccess) saveCurrentAetherCfg()
-                    result = r.getOrNull()
-                        ?: tr("نشد: ", "Failed: ", "نەبوو: ") +
-                            "${r.exceptionOrNull()?.message}"
-                    busy = false
-                }
+                UiTaskController.startRegisterKeys(ctx, choice)
             }
         }
         if (result.isNotBlank()) Text(result, fontSize = 13.5.sp)
@@ -2557,9 +2674,50 @@ fun WarpKeysPage(back: () -> Unit) {
 }
 
 /**
+ * Really test one saved config, then restore the builder exactly as it
+ * was (fields + selection + proxy), so testing never destroys work —
+ * in a finally, so even a crash mid-test restores everything.
+ */
+suspend fun testSavedAetherCfg(
+    cfg: SavedAetherCfg,
+    cancelled: () -> Boolean,
+): String {
+    val def = Methods.byId("aether_manual")
+    val snapshot = currentAetherCfgFields()
+    val prevSelectedCfg = Prefs.str("aether_selected_config", "")
+    val prevSelectedMethod = Prefs.selectedMethod
+    val prevProxy = Prefs.proxyOnly
+    var r = ""
+    try {
+        if (prevProxy) Prefs.setBool("proxy_only", false)
+        applySavedAetherCfg(cfg)
+        r = runOneTest(
+            { m, c, t, d -> ConnectionController.start(m, c, t, d) },
+            def, 15_000L, cancelled = cancelled)
+        val ping = savedPingMs(def.id) ?: 0L
+        Prefs.setLong("aether_cfg_ping_${cfg.name.hashCode()}", ping)
+        Prefs.setStr("aether_cfg_result_${cfg.name.hashCode()}", r)
+    } catch (t: Throwable) {
+        r = "❌ " + tr("تست خطا داد: ", "Test error: ",
+            "تاقیکردنەوە هەڵەی دا: ") + (t.message ?: t.javaClass.simpleName)
+        Prefs.setStr("aether_cfg_result_${cfg.name.hashCode()}", r)
+        Prefs.setLong("aether_cfg_ping_${cfg.name.hashCode()}", 0L)
+    } finally {
+        ConnectionController.stop()
+        applyAetherCfgFields(snapshot)
+        Prefs.setStr("aether_selected_config", prevSelectedCfg)
+        Prefs.setSelectedMethod(prevSelectedMethod)
+        if (prevProxy) Prefs.setBool("proxy_only", true)
+    }
+    return r
+}
+
+/**
  * Saved Aether configs inside the aether_manual protocol: name, its
  * protocols under it, ping, select / connect / edit / test / delete,
- * plus a test-all-configs button. Persisted; never silently dropped.
+ * plus a test-all-configs button. Tapping a config selects it.
+ * Persisted; never silently dropped, and deletion really deletes.
+ * Tests run in [UiTaskController] (app scope).
  */
 @Composable
 fun SavedAetherConfigsSection(
@@ -2567,40 +2725,15 @@ fun SavedAetherConfigsSection(
     onEdit: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val startEx = useVpnStarterEx()
     val raw = prefStr("aether_saved_configs", "")
     val configs = remember(raw) { loadSavedAetherCfgs() }
     val selected = prefStr("aether_selected_config", "")
     var deleteName by remember { mutableStateOf("") }
-    var testingName by remember { mutableStateOf("") }
-    var testingAll by remember { mutableStateOf(false) }
-    var cancelTest by remember { mutableStateOf(false) }
-    val results = remember { mutableStateMapOf<String, String>() }
-
-    // Really test one saved config, then restore the builder exactly as
-    // it was (fields + selection), so testing never destroys work.
-    suspend fun testOne(cfg: SavedAetherCfg) {
-        val def = Methods.byId("aether_manual")
-        val snapshot = currentAetherCfgFields()
-        val prevSelectedCfg = Prefs.str("aether_selected_config", "")
-        val prevSelectedMethod = Prefs.selectedMethod
-        val prevProxy = Prefs.proxyOnly
-        if (prevProxy) Prefs.setBool("proxy_only", false)
-        applySavedAetherCfg(cfg)
-        testingName = cfg.name
-        val r = runOneTest(ctx, startEx, def, 15_000L) { cancelTest }
-        stopVpn(ctx)
-        val ping = savedPingMs(def.id) ?: 0L
-        Prefs.setLong("aether_cfg_ping_${cfg.name.hashCode()}", ping)
-        Prefs.setStr("aether_cfg_result_${cfg.name.hashCode()}", r)
-        results[cfg.name] = r
-        applyAetherCfgFields(snapshot)
-        Prefs.setStr("aether_selected_config", prevSelectedCfg)
-        Prefs.setSelectedMethod(prevSelectedMethod)
-        if (prevProxy) Prefs.setBool("proxy_only", true)
-        testingName = ""
-    }
+    val testState by UiTaskController.testState.collectAsState()
+    val testingAll = testState.running && testState.kind == "configs"
+    val testingName = if (testState.running &&
+        testState.kind in listOf("config", "configs"))
+        testState.testingId else ""
 
     if (deleteName.isNotBlank()) {
         AlertDialog(
@@ -2635,18 +2768,14 @@ fun SavedAetherConfigsSection(
                 fontSize = 17.sp)
             if (testingAll || testingName.isNotBlank()) {
                 SmallChip(tr("⏹ توقف تست", "⏹ Stop test",
-                    "⏹ وەستاندنی تاقیکردنەوە")) { cancelTest = true }
+                    "⏹ وەستاندنی تاقیکردنەوە")) {
+                    UiTaskController.cancelTest()
+                }
             } else if (configs.isNotEmpty()) {
                 SmallChip(tr("تست کانفیگ‌ها", "Test configs",
-                    "تاقیکردنەوەی کانفیگەکان")) {
-                    testingAll = true; cancelTest = false
-                    scope.launch {
-                        for (cfg in configs) {
-                            if (cancelTest) break
-                            testOne(cfg)
-                        }
-                        testingAll = false
-                    }
+                    "تاقیکردنەوەی کانفیگەکان"),
+                    enabled = !testState.running) {
+                    UiTaskController.startSavedConfigTests(configs)
                 }
             }
         }
@@ -2664,11 +2793,10 @@ fun SavedAetherConfigsSection(
         configs.forEach { cfg ->
             val isSelected = cfg.name == selected
             val pingKey = "aether_cfg_ping_${cfg.name.hashCode()}"
-            val ping = if (Prefs.str(pingKey, "").isNotBlank() ||
-                Prefs.all().containsKey(pingKey))
+            val resultText =
+                Prefs.str("aether_cfg_result_${cfg.name.hashCode()}", "")
+            val ping = if (resultText.isNotBlank())
                 Prefs.long(pingKey, 0L) else null
-            val resultText = results[cfg.name]
-                ?: Prefs.str("aether_cfg_result_${cfg.name.hashCode()}", "")
             GlassPanel(Modifier.fillMaxWidth(), selected = isSelected,
                 onClick = {
                     applySavedAetherCfg(cfg)
@@ -2717,9 +2845,8 @@ fun SavedAetherConfigsSection(
                                 "دەستکاری: ") + cfg.name)
                         }
                         SmallChip(L("test"),
-                            enabled = testingName.isBlank() && !testingAll) {
-                            cancelTest = false
-                            scope.launch { testOne(cfg) }
+                            enabled = !testState.running) {
+                            UiTaskController.startSavedConfigTest(cfg)
                         }
                         SmallChip(tr("حذف", "Delete", "سڕینەوە")) {
                             deleteName = cfg.name
@@ -2756,7 +2883,11 @@ private val TestDuplicates = mapOf(
 private val TestSelectors = listOf("quick", "scout", "mae", "smart")
 private val ConfigMethodIds = listOf(
     "studio", "singbox", "outline", "private", "proton", "windscribe",
-    "mullvad", "hysteria2", "tuic", "shadowtls", "naiveproxy")
+    "mullvad", "hysteria2", "tuic", "shadowtls", "naiveproxy",
+    "lantern", "geph", "urnetwork", "openvpn", "softether", "amneziawg",
+    "zerotrust", "mozilla", "fenix", "npv", "fronting", "gscript",
+    "whitedns", "cottendns", "slipnet", "brook", "trusttunnel", "ikev2",
+    "lokinet")
 
 /** Representatives in priority order (most likely to work first). */
 private val TestOrder = listOf(
@@ -2765,10 +2896,10 @@ private val TestOrder = listOf(
     "psiphon_masque", "tor_wg", "tor", "tor_masque", "aether_manual",
     "aethon_config") + ConfigMethodIds
 
-/** Connectable catalog entries (store/tools/INFO never appear). */
+/** Catalog entries shown as cards (INFO/store/tools never appear;
+ *  TOOL entries telegram/clean_ip are real protocols with own cards). */
 fun connectableMethods(): List<MethodDef> = Methods.all.filter {
-    it.kind != Kind.INFO && it.kind != Kind.TOOL &&
-        it.id != "store" && it.id != "tools"
+    it.kind != Kind.INFO && it.id != "store" && it.id != "tools"
 }
 
 fun testTimeoutMs(def: MethodDef): Long = 18_000L // service hard cap 15s + stop grace
@@ -2787,7 +2918,6 @@ private fun hasStoredConfig(def: MethodDef): Boolean =
  * selection/proxy afterwards.
  */
 suspend fun runOneTest(
-    ctx: Context,
     startEx: (String, String, Boolean, String) -> Unit,
     def: MethodDef,
     timeoutMs: Long,
@@ -2799,12 +2929,13 @@ suspend fun runOneTest(
         Prefs.setLong("test_ping_${def.id}", ping)
         return r
     }
-    if (def.kind == Kind.INFO || def.kind == Kind.TOOL)
+    if (def.kind == Kind.INFO ||
+        (def.kind == Kind.TOOL && def.id != "clean_ip"))
         return save("⏭ " + tr("تست اتصال ندارد", "No connection test",
             "تاقیکردنەوەی پەیوەندی نییە"))
     if (def.id in ConfigMethodIds && !hasStoredConfig(def))
         return save("⏭ " + tr("کانفیگ ندارد", "No config", "کانفیگی نییە"))
-    stopVpn(ctx)
+    ConnectionController.stop()
     var idleWait = 0L
     while (VpnState.state.value != ConnState.IDLE && idleWait < 3_000L &&
         !cancelled()) {
@@ -2858,7 +2989,7 @@ suspend fun runOneTest(
     else "❌ " + tr("در ${timeoutMs / 1000} ثانیه وصل نشد",
         "Did not connect in ${timeoutMs / 1000}s",
         "لە ${timeoutMs / 1000} چرکەدا پەیوەست نەبوو")
-    stopVpn(ctx)
+    ConnectionController.stop()
     return save(result, resultPing)
 }
 
@@ -2872,7 +3003,7 @@ fun bestTestedMethod(): MethodDef? {
         .filter {
             it.kind == Kind.AETHER || it.kind == Kind.XRAY ||
                 it.kind == Kind.POOL || it.id == "aethon_config" ||
-                it.id in ConfigMethodIds
+                it.id == "clean_ip" || it.id in ConfigMethodIds
         }
         .mapNotNull { m ->
             val r = Prefs.str("test_result_${m.id}", "")
@@ -2883,13 +3014,735 @@ fun bestTestedMethod(): MethodDef? {
 }
 
 // ---------------------------------------------------------------------------
-// Protocols tab (Aimobix-style menu): auto-connect + fast/deep test on top,
-// then small group buttons with small protocol names. Aether methods live
-// inside the Aether group; aether_manual / aethon_config stand alone.
-// Tapping a single protocol selects it (saved) and goes Home, where the
-// big K connects it and «تنظیمات پروتکل» opens its settings. Inside a
-// group its methods sit side by side, each selectable / testable alone.
-// Tiles show ping + test + guide only — no installed/size/description.
+// App-level task controller (v6.2): protocol tests (all / single / group /
+// saved configs), speed test, Aether scan/register, pool fetch, DNS and
+// country pings and the clean-IP scan all run HERE — in a scope that is
+// independent of any Composition, with persistent StateFlow state. Going
+// to another section (or Home/Settings) never cancels a run and never
+// loses its result; coming back shows the live/final state. Every job
+// has a single-run guard and try/catch(Throwable)/finally that restores
+// the previous selection and proxy mode.
+// ---------------------------------------------------------------------------
+
+object UiTaskController {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    data class TestState(
+        val running: Boolean = false,
+        val kind: String = "",          // all-fast/all-deep/single/group/config/configs
+        val testingId: String = "",     // method id, or config name for configs
+        val progress: String = "",
+        val done: Int = 0,
+        val total: Int = 0,
+        val results: Map<String, String> = emptyMap(),
+    )
+    data class SpeedState(val running: Boolean = false, val result: String = "")
+    data class SimpleState(
+        val running: Boolean = false, val result: String = "",
+        val readyEndpoint: String = "",
+    )
+    data class PoolState(val running: Boolean = false, val status: String = "")
+    data class DnsListState(
+        val running: Boolean = false, val pings: Map<String, Long> = emptyMap(),
+    )
+    data class DnsChangerState(
+        val running: Boolean = false,
+        val primaryMs: Long? = null, val secondaryMs: Long? = null,
+    )
+    data class CountryState(
+        val running: Boolean = false, val pings: Map<String, Long> = emptyMap(),
+    )
+    data class CleanIpState(
+        val running: Boolean = false, val progress: String = "",
+        val results: List<Pair<String, Long>> = emptyList(),
+    )
+
+    private val _testState = MutableStateFlow(TestState())
+    val testState: StateFlow<TestState> = _testState.asStateFlow()
+    private val _speedState = MutableStateFlow(SpeedState())
+    val speedState: StateFlow<SpeedState> = _speedState.asStateFlow()
+    private val _aetherScanState = MutableStateFlow(
+        SimpleState(readyEndpoint = try {
+            Prefs.str("aether_scan_ready", "")
+        } catch (_: Throwable) { "" }))
+    val aetherScanState: StateFlow<SimpleState> = _aetherScanState.asStateFlow()
+    private val _registerState = MutableStateFlow(SimpleState())
+    val registerState: StateFlow<SimpleState> = _registerState.asStateFlow()
+    private val _poolState = MutableStateFlow(PoolState())
+    val poolState: StateFlow<PoolState> = _poolState.asStateFlow()
+    private val _dnsListState = MutableStateFlow(DnsListState())
+    val dnsListState: StateFlow<DnsListState> = _dnsListState.asStateFlow()
+    private val _dnsChangerState = MutableStateFlow(DnsChangerState())
+    val dnsChangerState: StateFlow<DnsChangerState> =
+        _dnsChangerState.asStateFlow()
+    private val _countryState = MutableStateFlow(CountryState())
+    val countryState: StateFlow<CountryState> = _countryState.asStateFlow()
+    private val _telegramPings =
+        MutableStateFlow<Map<String, Long>>(emptyMap())
+    val telegramPings: StateFlow<Map<String, Long>> =
+        _telegramPings.asStateFlow()
+    private val _toolResult = MutableStateFlow("")
+    val toolResult: StateFlow<String> = _toolResult.asStateFlow()
+    private val _cleanIpState = MutableStateFlow(
+        CleanIpState(results = loadCleanIpResults()))
+    val cleanIpState: StateFlow<CleanIpState> = _cleanIpState.asStateFlow()
+
+    private val testGuard = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val speedGuard = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val scanGuard = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val registerGuard = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val poolGuard = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val dnsGuard = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val countryGuard = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val cleanIpGuard = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @Volatile private var cancelRequested = false
+    @Volatile private var cleanIpCancel = false
+
+    fun cancelTest() { cancelRequested = true }
+    fun cancelCleanIpScan() { cleanIpCancel = true }
+
+    private fun startEx(m: String, c: String, t: Boolean, d: String) =
+        ConnectionController.start(m, c, t, d)
+
+    private fun report(done: Int, total: Int, testingId: String,
+                       progress: String) {
+        _testState.update {
+            it.copy(done = done, total = total, testingId = testingId,
+                progress = progress)
+        }
+    }
+
+    private fun putResult(id: String, r: String) {
+        _testState.update { it.copy(results = it.results + (id to r)) }
+    }
+
+    /**
+     * Single-run test job: snapshots selection/proxy, runs [block], and
+     * ALWAYS restores them (finally), whatever happens. [onFinished]
+     * runs after the restore (used to connect the best method).
+     */
+    private fun launchTest(
+        kind: String, total: Int,
+        onFinished: (() -> Unit)? = null,
+        block: suspend () -> Unit,
+    ): Boolean {
+        if (!testGuard.compareAndSet(false, true)) return false
+        cancelRequested = false
+        _testState.value = TestState(running = true, kind = kind, total = total)
+        scope.launch {
+            val prevSelected = Prefs.selectedMethod
+            val prevProxy = Prefs.proxyOnly
+            try {
+                if (prevProxy) Prefs.setBool("proxy_only", false)
+                block()
+            } catch (t: Throwable) {
+                _testState.update {
+                    it.copy(progress = "❌ " + tr("تست خطا داد: ",
+                        "Test error: ", "تاقیکردنەوە هەڵەی دا: ") +
+                        (t.message ?: t.javaClass.simpleName))
+                }
+            } finally {
+                try { ConnectionController.stop() } catch (_: Throwable) {}
+                try { Prefs.setSelectedMethod(prevSelected) }
+                catch (_: Throwable) {}
+                try {
+                    if (prevProxy) Prefs.setBool("proxy_only", true)
+                } catch (_: Throwable) {}
+                _testState.update { it.copy(running = false, testingId = "") }
+                testGuard.set(false)
+            }
+            try { onFinished?.invoke() } catch (_: Throwable) {}
+        }
+        return true
+    }
+
+    fun startSingleTest(def: MethodDef): Boolean =
+        launchTest("single", 1) {
+            report(0, 1, def.id, tr("تست", "Test", "تاقیکردنەوە") +
+                " ${methodName(def)}…")
+            putResult(def.id, runOneTest(::startEx, def,
+                testTimeoutMs(def)) { cancelRequested })
+            report(1, 1, "", if (cancelRequested)
+                tr("تست متوقف شد.", "Test stopped.", "تاقیکردنەوە وەستا.")
+            else tr("تست", "Test", "تاقیکردنەوە") + " ${methodName(def)} " +
+                tr("تمام شد.", "finished.", "تەواو بوو."))
+        }
+
+    fun startGroupTest(members: List<MethodDef>): Boolean =
+        launchTest("group", members.size) {
+            var done = 0
+            for (m in members) {
+                if (cancelRequested) break
+                done++
+                report(done, members.size, m.id,
+                    tr("تست", "Test", "تاقیکردنەوە") +
+                        " $done/${members.size}: ${methodName(m)}…")
+                putResult(m.id, runOneTest(::startEx, m,
+                    testTimeoutMs(m)) { cancelRequested })
+            }
+            report(done, members.size, "", if (cancelRequested)
+                tr("تست متوقف شد.", "Test stopped.", "تاقیکردنەوە وەستا.")
+            else tr("تست گروه تمام شد.", "Group test finished.",
+                "تاقیکردنەوەی گروپەکە تەواو بوو."))
+        }
+
+    fun startSavedConfigTest(cfg: SavedAetherCfg): Boolean =
+        launchTest("config", 1) {
+            report(0, 1, cfg.name, tr("تست کانفیگ", "Test config",
+                "تاقیکردنەوەی کانفیگ") + " ${cfg.name}…")
+            putResult(cfg.name, testSavedAetherCfg(cfg) { cancelRequested })
+            report(1, 1, "", tr("تست کانفیگ تمام شد.",
+                "Config test finished.", "تاقیکردنەوەی کانفیگ تەواو بوو."))
+        }
+
+    fun startSavedConfigTests(configs: List<SavedAetherCfg>): Boolean =
+        launchTest("configs", configs.size) {
+            var done = 0
+            for (cfg in configs) {
+                if (cancelRequested) break
+                done++
+                report(done, configs.size, cfg.name,
+                    tr("تست کانفیگ", "Test config", "تاقیکردنەوەی کانفیگ") +
+                        " $done/${configs.size}: ${cfg.name}…")
+                putResult(cfg.name,
+                    testSavedAetherCfg(cfg) { cancelRequested })
+            }
+            report(done, configs.size, "", if (cancelRequested)
+                tr("تست متوقف شد.", "Test stopped.", "تاقیکردنەوە وەستا.")
+            else tr("تست کانفیگ‌ها تمام شد.", "Config tests finished.",
+                "تاقیکردنەوەی کانفیگەکان تەواو بوو."))
+        }
+
+    /**
+     * Test all: fast = representatives + same-mechanism copies inside a
+     * ~110s budget; deep = every connectable protocol, patient caps.
+     * With [connectBestAfter], the best proven method is connected after
+     * the restore and [onConnectBest] runs (navigation to Home).
+     */
+    fun startAllTests(
+        deep: Boolean,
+        connectBestAfter: Boolean,
+        onConnectBest: (() -> Unit)? = null,
+    ): Boolean {
+        val methods = connectableMethods()
+        var bestToConnect: MethodDef? = null
+        var noBest = false
+        return launchTest(if (deep) "all-deep" else "all-fast", 0,
+            onFinished = {
+                val best = bestToConnect
+                if (connectBestAfter && best != null) {
+                    Prefs.setSelectedMethod(best.id)
+                    Prefs.setStr("last_method", best.id)
+                    ConnectionController.start(best.id,
+                        if (best.id == "aethon_config")
+                            Prefs.str("aethon_country", "") else Prefs.country)
+                    onConnectBest?.invoke()
+                } else if (connectBestAfter && noBest) {
+                    Prefs.setBool("auto_connect", false)
+                    ConnectionController.showToast(tr(
+                        "روش سالمی برای اتصال خودکار پیدا نشد",
+                        "No working method for auto-connect",
+                        "شێوازی ساغ بۆ پەیوەندی خۆکار نەدۆزرایەوە"))
+                }
+            }) {
+            val queue: List<MethodDef> = if (deep) {
+                val ordered = TestOrder.mapNotNull { id ->
+                    methods.firstOrNull { it.id == id }
+                }
+                ordered + methods.filter { it !in ordered }
+            } else {
+                TestOrder.mapNotNull { id ->
+                    methods.firstOrNull { it.id == id }
+                }
+            }
+            val budgetEnd = System.currentTimeMillis() +
+                if (deep) 20 * 60_000L else 110_000L
+            var done = 0
+            for (m in queue) {
+                if (cancelRequested) break
+                done++
+                val remaining = budgetEnd - System.currentTimeMillis()
+                if (remaining < 4_000L) {
+                    val r = "⏭ " + tr("به سقف زمانی تست رسید",
+                        "Test time budget reached",
+                        "گەیشتە سنووری کاتی تاقیکردنەوە")
+                    putResult(m.id, r)
+                    Prefs.setStr("test_result_${m.id}", r)
+                    Prefs.setLong("test_ping_${m.id}", 0L)
+                    report(done, queue.size, m.id, _testState.value.progress)
+                    continue
+                }
+                report(done, queue.size, m.id,
+                    tr("تست", "Test", "تاقیکردنەوە") +
+                        " $done/${queue.size}: ${methodName(m)}…")
+                val cap = if (deep) deepTestTimeoutMs(m)
+                    else testTimeoutMs(m)
+                putResult(m.id, runOneTest(::startEx, m,
+                    minOf(cap, remaining),
+                    if (deep) "deep" else "fast") { cancelRequested })
+            }
+            if (!deep) {
+                TestDuplicates.forEach { (dup, rep) ->
+                    val r = _testState.value.results[rep]
+                        ?: Prefs.str("test_result_$rep", "")
+                    if (r.isNotBlank()) {
+                        val copied = r + " (" + tr("هم‌مکانیزم با",
+                            "same mechanism as", "هەمان میکانیزم لەگەڵ") +
+                            " ${methodName(Methods.byId(rep))})"
+                        putResult(dup, copied)
+                        Prefs.setStr("test_result_$dup", copied)
+                        Prefs.setLong("test_ping_$dup",
+                            savedPingMs(rep) ?: 0L)
+                    }
+                }
+                val best0 = bestTestedMethod()
+                TestSelectors.forEach { id ->
+                    val r = if (best0 != null)
+                        "⏭ " + tr("بهترین روش تست‌شده:",
+                            "Best tested method:",
+                            "باشترین شێوازی تاقیکراوە:") +
+                            " ${methodName(best0)}"
+                    else "⏭ " + tr("روش سالمی در تست پیدا نشد",
+                        "No working method found in the test",
+                        "هیچ شێوازێکی ساغ نەدۆزرایەوە")
+                    putResult(id, r)
+                    Prefs.setStr("test_result_$id", r)
+                }
+            }
+            val best = bestTestedMethod()
+            if (best != null && !cancelRequested)
+                Prefs.setStr("last_method", best.id)
+            if (connectBestAfter && !cancelRequested) {
+                if (best != null) bestToConnect = best else noBest = true
+            }
+            report(done, queue.size, "", when {
+                cancelRequested -> tr("تست متوقف شد؛ اتصال قطع است.",
+                    "Test stopped; disconnected.",
+                    "تاقیکردنەوە وەستا؛ پەیوەندی بڕاوە.")
+                connectBestAfter && best != null ->
+                    tr("بهترین روش:", "Best method:", "باشترین شێواز:") +
+                        " ${methodName(best)}…"
+                connectBestAfter -> tr(
+                    "روش سالمی پیدا نشد؛ اتصال خودکار خاموش شد.",
+                    "No working method found; auto-connect turned off.",
+                    "شێوازی ساغ نەدۆزرایەوە؛ پەیوەندی خۆکار کوژایەوە.")
+                else -> tr("تست تمام شد؛ پینگ هر پروتکل روی خودش است.",
+                    "Test finished; each protocol shows its ping.",
+                    "تاقیکردنەوە تەواو بوو؛ پینگی هەر پرۆتۆکۆڵێک " +
+                        "لەسەر خۆیەتی.")
+            })
+        }
+    }
+
+    /** Speed test (through the tunnel when live, direct otherwise). */
+    fun startSpeedTest(): Boolean {
+        if (!speedGuard.compareAndSet(false, true)) return false
+        val live = VpnState.state.value == ConnState.CONNECTED ||
+            VpnState.state.value == ConnState.PROXY
+        _speedState.value = SpeedState(running = true)
+        scope.launch {
+            try {
+                val r = NetTools.speedTest(if (live) Prefs.localPort else 0)
+                fun leg(bps: Long) = if (bps <= 0L)
+                    tr("جواب نداد", "no answer", "وەڵامی نەدا")
+                else "${String.format("%.1f", bps / 1e6)} Mbps"
+                _speedState.value = SpeedState(result =
+                    if (r.first <= 0L && r.second <= 0L)
+                        tr("تست سرعت جواب نداد؛ اتصال را بررسی کن.",
+                            "Speed test got no answer; check the connection.",
+                            "تاقیکردنەوەی خێرایی وەڵامی نەدا؛ " +
+                                "پەیوەندییەکە بپشکنە.")
+                    else "↓ ${leg(r.first)} · ↑ ${leg(r.second)}" +
+                        if (live) "" else tr(" (مستقیم، بدون VPN)",
+                            " (direct, no VPN)", " (ڕاستەوخۆ، بەبێ VPN)"))
+            } catch (t: Throwable) {
+                _speedState.value = SpeedState(result = tr(
+                    "تست سرعت خطا داد: ", "Speed test error: ",
+                    "تاقیکردنەوەی خێرایی هەڵەی دا: ") +
+                    (t.message ?: t.javaClass.simpleName))
+            } finally {
+                _speedState.update { it.copy(running = false) }
+                speedGuard.set(false)
+            }
+        }
+        return true
+    }
+
+    /** Aether server scan. Success does NOT auto-save; it arms the
+     *  save button (readyEndpoint, persisted across pages/restarts). */
+    fun startAetherScan(ctx: Context): Boolean {
+        if (!scanGuard.compareAndSet(false, true)) return false
+        val appCtx = ctx.applicationContext
+        _aetherScanState.value = SimpleState(running = true, result = tr(
+            "در حال اسکن سرور…", "Scanning for a server…",
+            "سکانکردنی ڕاژە…"))
+        scope.launch {
+            try {
+                val r = Aether.scanOnce(appCtx)
+                val ep = r.getOrNull()
+                if (ep != null) {
+                    Prefs.setStr("aether_scan_ready", ep)
+                    _aetherScanState.value = SimpleState(
+                        result = tr(
+                            "سرور پیدا شد و در نشانی/پورت نوشته شد: ",
+                            "Server found, written to address/port: ",
+                            "ڕاژە دۆزرایەوە و لە ناونیشان/پۆرت نووسرا: ") +
+                            "$ep ✅",
+                        readyEndpoint = ep)
+                } else {
+                    _aetherScanState.value = SimpleState(result = tr(
+                        "اسکن نشد: ", "Scan failed: ", "سکان نەبوو: ") +
+                        "${r.exceptionOrNull()?.message}")
+                }
+            } catch (t: Throwable) {
+                _aetherScanState.value = SimpleState(result = tr(
+                    "اسکن خطا داد: ", "Scan error: ", "سکان هەڵەی دا: ") +
+                    (t.message ?: t.javaClass.simpleName))
+            } finally {
+                _aetherScanState.update { it.copy(running = false) }
+                scanGuard.set(false)
+            }
+        }
+        return true
+    }
+
+    fun clearAetherScanReady() {
+        Prefs.setStr("aether_scan_ready", "")
+        _aetherScanState.update { it.copy(readyEndpoint = "") }
+    }
+
+    /** WARP keys registration. No auto-save (a deleted config must stay
+     *  deleted); the user saves explicitly from the builder. */
+    fun startRegisterKeys(ctx: Context, choice: String): Boolean {
+        if (!registerGuard.compareAndSet(false, true)) return false
+        val appCtx = ctx.applicationContext
+        _registerState.value = SimpleState(running = true, result = tr(
+            "در حال گرفتن کلید جدید WARP…", "Getting new WARP keys…",
+            "وەرگرتنی کلیلی نوێی WARP…"))
+        scope.launch {
+            try {
+                val r = Aether.registerKeys(appCtx, choice)
+                _registerState.value = SimpleState(result = r.getOrNull()
+                    ?: tr("نشد: ", "Failed: ", "نەبوو: ") +
+                        "${r.exceptionOrNull()?.message}")
+            } catch (t: Throwable) {
+                _registerState.value = SimpleState(result = tr(
+                    "نشد: ", "Failed: ", "نەبوو: ") +
+                    (t.message ?: t.javaClass.simpleName))
+            } finally {
+                _registerState.update { it.copy(running = false) }
+                registerGuard.set(false)
+            }
+        }
+        return true
+    }
+
+    fun startPoolFetch(): Boolean {
+        if (!poolGuard.compareAndSet(false, true)) return false
+        _poolState.value = PoolState(running = true, status = tr(
+            "در حال گرفتن کانفیگ‌ها…", "Fetching configs…",
+            "وەرگرتنی کانفیگەکان…"))
+        scope.launch {
+            try {
+                val r = Pool.fetch()
+                _poolState.value = PoolState(status = if (r.isSuccess) {
+                    val alive = Pool.test(60)
+                    tr("گرفته شد", "Fetched", "وەرگیرا") +
+                        ": ${r.getOrNull()} · " +
+                        tr("سالم", "alive", "ساغ") + ": ${alive.size}" +
+                        (alive.firstOrNull()?.let {
+                            " · ${it.parsed.name} (${it.pingMs}ms)"
+                        } ?: "")
+                } else tr("نشد", "Failed", "نەبوو") +
+                    ": ${r.exceptionOrNull()?.message}")
+            } catch (t: Throwable) {
+                _poolState.value = PoolState(status = tr(
+                    "نشد: ", "Failed: ", "نەبوو: ") +
+                    (t.message ?: t.javaClass.simpleName))
+            } finally {
+                _poolState.update { it.copy(running = false) }
+                poolGuard.set(false)
+            }
+        }
+        return true
+    }
+
+    fun startDnsListTest(): Boolean {
+        if (!dnsGuard.compareAndSet(false, true)) return false
+        _dnsListState.update { it.copy(running = true) }
+        scope.launch {
+            try {
+                val found = mutableMapOf<String, Long>()
+                for (e in DnsList) {
+                    val ms = NetTools.dnsTest(e.ip)
+                    found[e.ip] = if (ms >= 0) ms else 0L
+                    _dnsListState.value =
+                        DnsListState(running = true, pings = found.toMap())
+                }
+                val sanctionIps = DnsList
+                    .filter { it.note.contains("ضدتحریم") }
+                    .map { it.ip }.toSet()
+                val best = found
+                    .filter { it.value > 0 && it.key in sanctionIps }
+                    .minByOrNull { it.value }
+                if (best != null)
+                    Prefs.setStr("dns_sanction_server", best.key)
+            } catch (_: Throwable) {
+            } finally {
+                _dnsListState.update { it.copy(running = false) }
+                dnsGuard.set(false)
+            }
+        }
+        return true
+    }
+
+    fun startDnsChangerPing(primary: String, secondary: String): Boolean {
+        if (!dnsGuard.compareAndSet(false, true)) return false
+        _dnsChangerState.value = DnsChangerState(running = true)
+        scope.launch {
+            try {
+                val a = NetTools.dnsTest(primary).let { if (it >= 0) it else 0L }
+                val b = NetTools.dnsTest(secondary)
+                    .let { if (it >= 0) it else 0L }
+                _dnsChangerState.value =
+                    DnsChangerState(primaryMs = a, secondaryMs = b)
+            } catch (_: Throwable) {
+                _dnsChangerState.value =
+                    DnsChangerState(primaryMs = 0L, secondaryMs = 0L)
+            } finally {
+                _dnsChangerState.update { it.copy(running = false) }
+                dnsGuard.set(false)
+            }
+        }
+        return true
+    }
+
+    fun startCountryPing(): Boolean {
+        if (!countryGuard.compareAndSet(false, true)) return false
+        _countryState.update { it.copy(running = true) }
+        scope.launch {
+            try {
+                val codes = Catalog.countries.map { it.first }
+                    .filter { it.isNotBlank() }
+                val sem = Semaphore(16)
+                val found = withContext(Dispatchers.IO) {
+                    codes.map { code ->
+                        async {
+                            sem.withPermit {
+                                val ms = Pool.tcpPing(
+                                    countryTestHost(code), 443, 3_000)
+                                code to if (ms >= 0) ms else 0L
+                            }
+                        }
+                    }.awaitAll()
+                }
+                found.forEach { (code, ms) ->
+                    Prefs.setLong("country_ping_$code", ms)
+                }
+                _countryState.value =
+                    CountryState(pings = found.toMap())
+            } catch (_: Throwable) {
+            } finally {
+                _countryState.update { it.copy(running = false) }
+                countryGuard.set(false)
+            }
+        }
+        return true
+    }
+
+    fun startTelegramPing(link: String, server: String, port: Int) {
+        scope.launch {
+            try {
+                val ms = withContext(Dispatchers.IO) {
+                    Pool.tcpPing(server, port)
+                }
+                _telegramPings.update {
+                    it + (link to if (ms >= 0) ms else 0L)
+                }
+            } catch (_: Throwable) {
+                _telegramPings.update { it + (link to 0L) }
+            }
+        }
+    }
+
+    fun startToolPing() {
+        scope.launch {
+            try {
+                val p = NetTools.pingThroughSocks(Prefs.localPort)
+                _toolResult.value = if (p >= 0) "${L("ping")}: $p ms"
+                else tr("تونل وصل نیست یا جواب نداد",
+                    "Tunnel is not connected or did not answer",
+                    "تونێل پەیوەست نییە یان وەڵامی نەدایەوە")
+            } catch (_: Throwable) {
+                _toolResult.value = tr("تونل وصل نیست یا جواب نداد",
+                    "Tunnel is not connected or did not answer",
+                    "تونێل پەیوەست نییە یان وەڵامی نەدایەوە")
+            }
+        }
+    }
+
+    fun startToolExitInfo() {
+        scope.launch {
+            try {
+                val info = NetTools.exitInfo(Prefs.localPort)
+                _toolResult.value = if (info.isNotBlank())
+                    "${L("exit")}: $info"
+                else tr("تونل وصل نیست یا جواب نداد",
+                    "Tunnel is not connected or did not answer",
+                    "تونێل پەیوەست نییە یان وەڵامی نەدایەوە")
+            } catch (_: Throwable) {
+                _toolResult.value = tr("تونل وصل نیست یا جواب نداد",
+                    "Tunnel is not connected or did not answer",
+                    "تونێل پەیوەست نییە یان وەڵامی نەدایەوە")
+            }
+        }
+    }
+
+    // --- Clean-IP scan: real TCP ping to Cloudflare ranges ---------------
+    private fun loadCleanIpResults(): List<Pair<String, Long>> = try {
+        Prefs.str("clean_ip_results", "").split(";")
+            .mapNotNull { part ->
+                val kv = part.split("=")
+                if (kv.size == 2) kv[0] to (kv[1].toLongOrNull() ?: 0L)
+                else null
+            }.filter { it.second > 0 }
+    } catch (_: Throwable) { emptyList() }
+
+    /** Save a clean IP as the chosen one (also into the Aether peer). */
+    fun saveCleanIp(ip: String, pingMs: Long) {
+        Prefs.setStr("clean_ip_best", ip)
+        Prefs.setLong("clean_ip_best_ping", pingMs)
+        Prefs.setStr("aether_peer_addr", ip)
+        Prefs.setStr("aether_peer_port", "443")
+        Prefs.setStr("aether_peer", "$ip:443")
+    }
+
+    /** Connect with the saved best clean IP (the service's clean_ip
+     *  method reads clean_ip_best and connects via MASQUE). */
+    fun connectBestCleanIp(): Boolean {
+        val ip = Prefs.str("clean_ip_best", "").trim()
+            .ifBlank { _cleanIpState.value.results.firstOrNull()?.first ?: "" }
+        if (ip.isBlank()) return false
+        saveCleanIp(ip, Prefs.long("clean_ip_best_ping", 0L))
+        Prefs.setSelectedMethod("clean_ip")
+        ConnectionController.start("clean_ip", Prefs.country)
+        return true
+    }
+
+    fun startCleanIpScan(): Boolean {
+        if (!cleanIpGuard.compareAndSet(false, true)) return false
+        cleanIpCancel = false
+        val candidates = cleanIpCandidates()
+        _cleanIpState.value = CleanIpState(running = true, progress = tr(
+            "در حال اسکن IPهای کلادفلر…", "Scanning Cloudflare IPs…",
+            "سکانکردنی IPەکانی کلادفلەر…") + " 0/${candidates.size}")
+        scope.launch {
+            try {
+                val doneCount = java.util.concurrent.atomic.AtomicInteger(0)
+                val sem = Semaphore(32)
+                val found = withContext(Dispatchers.IO) {
+                    candidates.map { ip ->
+                        async {
+                            sem.withPermit {
+                                val ms = if (cleanIpCancel) -1L
+                                    else Pool.tcpPing(ip, 443, 2_500)
+                                val d = doneCount.incrementAndGet()
+                                _cleanIpState.update {
+                                    it.copy(progress = tr(
+                                        "در حال اسکن IPهای کلادفلر…",
+                                        "Scanning Cloudflare IPs…",
+                                        "سکانکردنی IPەکانی کلادفلەر…") +
+                                        " $d/${candidates.size}")
+                                }
+                                ip to ms
+                            }
+                        }
+                    }.awaitAll()
+                }
+                val alive = found.filter { it.second > 0 }
+                    .sortedBy { it.second }
+                Prefs.setStr("clean_ip_results",
+                    alive.take(40).joinToString(";") { "${it.first}=${it.second}" })
+                alive.firstOrNull()?.let { saveCleanIp(it.first, it.second) }
+                _cleanIpState.value = CleanIpState(
+                    progress = when {
+                        cleanIpCancel -> tr("اسکن متوقف شد.",
+                            "Scan stopped.", "سکان وەستا.")
+                        alive.isEmpty() -> tr(
+                            "هیچ IP سالمی پیدا نشد؛ دوباره اسکن کن.",
+                            "No working IP found; scan again.",
+                            "هیچ IPیەکی ساغ نەدۆزرایەوە؛ دیسان سکان بکە.")
+                        else -> tr("بهترین IP:", "Best IP:",
+                            "باشترین IP:") +
+                            " ${alive.first().first} · ${alive.first().second} ms"
+                    },
+                    results = alive)
+            } catch (t: Throwable) {
+                _cleanIpState.update {
+                    it.copy(progress = "❌ " + tr("اسکن خطا داد: ",
+                        "Scan error: ", "سکان هەڵەی دا: ") +
+                        (t.message ?: t.javaClass.simpleName))
+                }
+            } finally {
+                _cleanIpState.update { it.copy(running = false) }
+                cleanIpGuard.set(false)
+            }
+        }
+        return true
+    }
+
+    /** Cloudflare IPv4 ranges (public) sampled across each range, plus
+     *  well-known WARP-edge addresses. Real ping decides; nothing here
+     *  is promised to answer. */
+    private fun cleanIpCandidates(): List<String> {
+        val ranges = listOf(
+            "173.245.48.0" to 20, "103.21.244.0" to 22,
+            "103.22.200.0" to 22, "103.31.4.0" to 22,
+            "141.101.64.0" to 18, "108.162.192.0" to 18,
+            "190.93.240.0" to 20, "188.114.96.0" to 20,
+            "197.234.240.0" to 22, "198.41.128.0" to 17,
+            "162.158.0.0" to 15, "104.16.0.0" to 13,
+            "104.24.0.0" to 14, "172.64.0.0" to 13,
+            "131.0.72.0" to 22,
+        )
+        fun toLong(ip: String): Long =
+            ip.split(".").fold(0L) { acc, part ->
+                (acc shl 8) or (part.toLongOrNull() ?: 0L)
+            }
+        fun toIp(v: Long): String =
+            listOf(24, 16, 8, 0).joinToString(".") {
+                ((v shr it) and 0xFF).toString()
+            }
+        val rnd = kotlin.random.Random(
+            System.currentTimeMillis() / 60_000L)
+        val out = LinkedHashSet<String>()
+        out += listOf(
+            "162.159.192.1", "162.159.193.1", "162.159.195.1",
+            "188.114.96.1", "188.114.97.1", "188.114.98.1",
+            "188.114.99.1", "141.101.64.1", "172.64.0.1", "104.16.0.1")
+        for ((base, prefix) in ranges) {
+            val size = 1L shl (32 - prefix)
+            val count = if (prefix <= 15) 14 else 9
+            repeat(count) {
+                val offset = 1L + rnd.nextLong(size - 2)
+                out += toIp(toLong(base) + offset)
+            }
+        }
+        return out.toList()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Protocols tab (Aimobix-style, v6.2): big full-width cards stacked
+// vertically — rounded-square logo at the start, big name, ping +
+// test/guide chips on the second row, orange check circle at the end of
+// the selected card. ONLY the Aether methods collect inside the Aether
+// group card; every other method is its own card (no group headers, no
+// 3-per-row tiles). aethon_config has no card here: its ready-config
+// section lives inside the Aether page. The clean-IP scan is its own
+// protocol card at the end. Tapping a card selects it and goes Home,
+// where the big K connects it and «پروتکل» opens its page.
 // ---------------------------------------------------------------------------
 
 /** Group label: known keys get three languages, anything else is shown raw. */
@@ -2913,234 +3766,136 @@ fun groupLabel(group: String, members: List<MethodDef>): String {
     }
 }
 
+/** Ready-config (Aethon) def: aethon_config has no catalog entry/card
+ *  any more; this synthetic def drives its section inside the Aether
+ *  page (test/guide/settings/connect all use the real service id). */
+val AethonReadyDef = MethodDef(
+    "aethon_config", "پیکربندی‌های آماده", "Ready Configs", "Æ☰",
+    0xFF00ACC1, Kind.AETHER,
+    "پیکربندی‌های آماده و ذخیره‌شده به سبک Aethon: ماسک، وایرگارد و وایرگارد روی ماسک با امتیازدهی واقعی (پینگ، DNS، خروجی) و بهترینِ ثابت‌شده وصل می‌شود.",
+    "aether", "aethon",
+    guideFa = "اگر نمی‌دانی کدام پیکربندی روی شبکه‌ات جواب می‌دهد همین را بزن؛ خودش تست می‌کند و بهترینِ ثابت‌شده را وصل می‌کند.",
+    group = "aether", hasConfig = false, hasSettings = true,
+    countries = true,
+)
+
+/** Synthetic def for the Aether group card logo. */
+private val AetherGroupDef = MethodDef(
+    "aether_group", "Aether", "Aether", "Æ", 0xFFFF6D00, Kind.AETHER,
+    "همهٔ روش‌های Aether", "aether", group = "aether",
+    hasSettings = true,
+)
+
 @Composable
 fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit) {
     val ctx = LocalContext.current
-    val start = useVpnStarter()
-    val startEx = useVpnStarterEx()
-    val scope = rememberCoroutineScope()
     val selectedPref = prefStr("selected_method", "")
     val methodPref = prefStr("method", "masque")
     val selectedId = selectedPref.ifBlank { methodPref }
+        .let { if (it == "aethon_config") "aether" else it }
     val autoConnect = prefBool("auto_connect", false)
-    var testing by remember { mutableStateOf(false) }
-    var testingId by remember { mutableStateOf("") }
-    var testProgress by remember { mutableStateOf("") }
-    var testDone by remember { mutableStateOf(0) }
-    var testTotal by remember { mutableStateOf(0) }
-    var cancelTest by remember { mutableStateOf(false) }
+    val selectedCfgName = prefStr("aether_selected_config", "")
+    val cleanBestIp = prefStr("clean_ip_best", "")
+    val testState by UiTaskController.testState.collectAsState()
+    val testing = testState.running
     var guideFor by remember { mutableStateOf<MethodDef?>(null) }
-    var openGroup by remember { mutableStateOf("") }
+    var openGroup by remember { mutableStateOf(false) }
     var detailId by remember { mutableStateOf("") }
-    val results = remember { mutableStateMapOf<String, String>() }
+    var showCleanIp by remember { mutableStateOf(false) }
     guideFor?.let { GuideDialog(it) { guideFor = null } }
 
     val methods = remember { connectableMethods() }
-    // Ordered groups exactly as the model declares them.
-    val groups = remember(methods) {
-        val byGroup = LinkedHashMap<String, MutableList<MethodDef>>()
-        methods.forEach { m ->
-            byGroup.getOrPut(m.group.ifBlank { m.id }) { mutableListOf() }
-                .add(m)
+    val aetherMembers = remember(methods) {
+        methods.filter { it.group == "aether" }
+    }
+    // Flat card list: Aether members collapse into one group card at the
+    // first Aether position; every other protocol (incl. clean_ip and
+    // telegram) is its own card. aethon_config has no card (inside
+    // the Aether page as the ready-config section).
+    val rows = remember(methods) {
+        val out = mutableListOf<Pair<String, MethodDef?>>()
+        var groupPlaced = false
+        for (m in methods) {
+            when {
+                m.id == "aethon_config" -> Unit
+                m.group == "aether" -> if (!groupPlaced) {
+                    out += "aether_group" to null
+                    groupPlaced = true
+                }
+                else -> out += m.id to m
+            }
         }
-        // Model-declared display order first, unknown groups after.
-        val ordered = Methods.groups.map { it.first }
-            .filter { byGroup.containsKey(it) }
-            .map { it to byGroup.getValue(it).toList() }
-        val rest = byGroup.entries
-            .filter { e -> Methods.groups.none { it.first == e.key } }
-            .map { it.key to it.value.toList() }
-        ordered + rest
+        out.toList()
     }
 
-    // Settings of one protocol, opened from its tile (✕ returns here).
     if (detailId.isNotEmpty()) {
         MethodDetailScreen(
-            Methods.byId(detailId), accent,
+            if (detailId == "aethon_config") AethonReadyDef
+            else Methods.byId(detailId), accent,
             back = { detailId = "" },
             openSub = openSub,
+            goHome = goHome,
         )
         return
     }
-
-    fun launchTestAll(deep: Boolean, connectBestAfter: Boolean) {
-        if (testing) return
-        testing = true; cancelTest = false
-        scope.launch {
-            val prevSelected = Prefs.selectedMethod
-            val prevProxy = Prefs.proxyOnly
-            if (prevProxy) Prefs.setBool("proxy_only", false)
-            val queue: List<MethodDef> = if (deep) {
-                // Every connectable protocol, priority order first.
-                val ordered = TestOrder.mapNotNull { id ->
-                    methods.firstOrNull { it.id == id }
-                }
-                ordered + methods.filter { it !in ordered }
-            } else {
-                TestOrder.mapNotNull { id ->
-                    methods.firstOrNull { it.id == id }
-                }
-            }
-            testTotal = queue.size; testDone = 0
-            val budgetEnd = System.currentTimeMillis() +
-                if (deep) 20 * 60_000L else 110_000L
-            for (m in queue) {
-                if (cancelTest) break
-                testDone++
-                testingId = m.id
-                val remaining = budgetEnd - System.currentTimeMillis()
-                if (remaining < 4_000L) {
-                    val r = "⏭ " + tr("به سقف زمانی تست رسید",
-                        "Test time budget reached",
-                        "گەیشتە سنووری کاتی تاقیکردنەوە")
-                    results[m.id] = r
-                    Prefs.setStr("test_result_${m.id}", r)
-                    Prefs.setLong("test_ping_${m.id}", 0L)
-                    continue
-                }
-                testProgress = tr("تست", "Test", "تاقیکردنەوە") +
-                    " $testDone/${queue.size}: ${methodName(m)}…"
-                val cap = if (deep) deepTestTimeoutMs(m)
-                    else testTimeoutMs(m)
-                results[m.id] = runOneTest(
-                    ctx, startEx, m, minOf(cap, remaining),
-                    if (deep) "deep" else "fast") { cancelTest }
-            }
-            testingId = ""
-            if (!deep) {
-                // Same-mechanism duplicates copy the representative result.
-                TestDuplicates.forEach { (dup, rep) ->
-                    val r = results[rep] ?: Prefs.str("test_result_$rep", "")
-                    if (r.isNotBlank()) {
-                        val copied = r + " (" + tr("هم‌مکانیزم با",
-                            "same mechanism as", "هەمان میکانیزم لەگەڵ") +
-                            " ${methodName(Methods.byId(rep))})"
-                        results[dup] = copied
-                        Prefs.setStr("test_result_$dup", copied)
-                        Prefs.setLong("test_ping_$dup",
-                            savedPingMs(rep) ?: 0L)
-                    }
-                }
-                val best0 = bestTestedMethod()
-                TestSelectors.forEach { id ->
-                    val r = if (best0 != null)
-                        "⏭ " + tr("بهترین روش تست‌شده:",
-                            "Best tested method:",
-                            "باشترین شێوازی تاقیکراوە:") +
-                            " ${methodName(best0)}"
-                    else "⏭ " + tr("روش سالمی در تست پیدا نشد",
-                        "No working method found in the test",
-                        "هیچ شێوازێکی ساغ نەدۆزرایەوە")
-                    results[id] = r
-                    Prefs.setStr("test_result_$id", r)
-                }
-            }
-            val best = bestTestedMethod()
-            if (best != null && !cancelTest)
-                Prefs.setStr("last_method", best.id)
-            stopVpn(ctx)
-            Prefs.setSelectedMethod(prevSelected)
-            if (prevProxy) Prefs.setBool("proxy_only", true)
-            testProgress = when {
-                cancelTest -> tr("تست متوقف شد؛ اتصال قطع است.",
-                    "Test stopped; disconnected.",
-                    "تاقیکردنەوە وەستا؛ پەیوەندی بڕاوە.")
-                connectBestAfter && best != null ->
-                    tr("بهترین روش:", "Best method:", "باشترین شێواز:") +
-                        " ${methodName(best)}…"
-                connectBestAfter -> tr(
-                    "روش سالمی پیدا نشد؛ اتصال خودکار خاموش شد.",
-                    "No working method found; auto-connect turned off.",
-                    "شێوازی ساغ نەدۆزرایەوە؛ پەیوەندی خۆکار کوژایەوە.")
-                else -> tr("تست تمام شد؛ پینگ هر پروتکل روی خودش است.",
-                    "Test finished; each protocol shows its ping.",
-                    "تاقیکردنەوە تەواو بوو؛ پینگی هەر پرۆتۆکۆڵێک " +
-                        "لەسەر خۆیەتی.")
-            }
-            testing = false
-            if (connectBestAfter && !cancelTest) {
-                if (best != null) {
-                    Prefs.setSelectedMethod(best.id)
-                    Prefs.setStr("last_method", best.id)
-                    start(best.id, if (best.id == "aethon_config")
-                        Prefs.str("aethon_country", "") else Prefs.country)
-                    goHome()
-                } else {
-                    Prefs.setBool("auto_connect", false)
-                    toast(ctx, tr(
-                        "روش سالمی برای اتصال خودکار پیدا نشد",
-                        "No working method for auto-connect",
-                        "شێوازی ساغ بۆ پەیوەندی خۆکار نەدۆزرایەوە"))
-                }
-            }
-        }
-    }
-
-    fun launchSingleTest(m: MethodDef) {
-        if (testing) return
-        testing = true; cancelTest = false
-        testTotal = 1; testDone = 0; testingId = m.id
-        testProgress = tr("تست", "Test", "تاقیکردنەوە") +
-            " ${methodName(m)}…"
-        scope.launch {
-            val prevSelected = Prefs.selectedMethod
-            val prevProxy = Prefs.proxyOnly
-            if (prevProxy) Prefs.setBool("proxy_only", false)
-            results[m.id] = runOneTest(ctx, startEx, m,
-                testTimeoutMs(m)) { cancelTest }
-            testDone = 1; testingId = ""
-            stopVpn(ctx)
-            Prefs.setSelectedMethod(prevSelected)
-            if (prevProxy) Prefs.setBool("proxy_only", true)
-            testProgress = if (cancelTest)
-                tr("تست متوقف شد.", "Test stopped.",
-                    "تاقیکردنەوە وەستا.")
-            else tr("تست", "Test", "تاقیکردنەوە") +
-                " ${methodName(m)} " +
-                tr("تمام شد.", "finished.", "تەواو بوو.")
-            testing = false
-        }
-    }
-
-    fun launchGroupTest(members: List<MethodDef>) {
-        if (testing) return
-        testing = true; cancelTest = false
-        testTotal = members.size; testDone = 0
-        scope.launch {
-            val prevSelected = Prefs.selectedMethod
-            val prevProxy = Prefs.proxyOnly
-            if (prevProxy) Prefs.setBool("proxy_only", false)
-            for (m in members) {
-                if (cancelTest) break
-                testDone++; testingId = m.id
-                testProgress = tr("تست", "Test", "تاقیکردنەوە") +
-                    " $testDone/${members.size}: ${methodName(m)}…"
-                results[m.id] = runOneTest(ctx, startEx, m,
-                    testTimeoutMs(m)) { cancelTest }
-            }
-            testingId = ""
-            stopVpn(ctx)
-            Prefs.setSelectedMethod(prevSelected)
-            if (prevProxy) Prefs.setBool("proxy_only", true)
-            testProgress = if (cancelTest)
-                tr("تست متوقف شد.", "Test stopped.",
-                    "تاقیکردنەوە وەستا.")
-            else tr("تست گروه تمام شد.", "Group test finished.",
-                "تاقیکردنەوەی گروپەکە تەواو بوو.")
-            testing = false
-        }
+    if (showCleanIp) {
+        CleanIpScreen(back = { showCleanIp = false }, goHome = goHome)
+        return
     }
 
     fun selectAndGoHome(m: MethodDef) {
-        if (testing) return
+        if (testing) {
+            toast(ctx, tr("تست در حال اجراست؛ اول آن را متوقف کن.",
+                "A test is running; stop it first.",
+                "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە."))
+            return
+        }
         Prefs.setSelectedMethod(m.id)
         goHome()
     }
 
-    // Inside a group: its methods side by side.
-    val openMembers = groups.firstOrNull { it.first == openGroup }?.second
-    if (openGroup.isNotEmpty() && openMembers != null &&
-        openMembers.size > 1) {
+    @Composable
+    fun methodCard(m: MethodDef) {
+        ProtocolCard(
+            m, selected = m.id == selectedId,
+            pingMs = if (m.id == "clean_ip") {
+                if (cleanBestIp.isNotBlank())
+                    Prefs.long("clean_ip_best_ping", 0L) else null
+            } else savedPingMs(m.id),
+            testingThis = testing && testState.testingId == m.id,
+            testEnabled = !testing,
+            subtitle = when {
+                m.id == "aether_manual" && selectedCfgName.isNotBlank() ->
+                    selectedCfgName
+                m.id == "clean_ip" && cleanBestIp.isNotBlank() ->
+                    cleanBestIp
+                m.id == "clean_ip" -> L("clean_ip_sub")
+                else -> ""
+            },
+            onTest = {
+                when (m.id) {
+                    "clean_ip" -> showCleanIp = true
+                    "telegram" -> detailId = m.id
+                    else -> UiTaskController.startSingleTest(m)
+                }
+            },
+            onGuide = { guideFor = m },
+            onSettings = if (m.hasSettings || m.hasConfig) ({
+                if (m.id == "clean_ip") showCleanIp = true
+                else detailId = m.id
+            }) else null,
+            configOnly = !m.hasSettings && m.hasConfig,
+        ) {
+            if (m.id == "clean_ip") showCleanIp = true
+            else selectAndGoHome(m)
+        }
+    }
+
+    // Inside the Aether group: its methods as big cards, then the
+    // ready-configs (aethon) section — merged into Aether, no own card
+    // in the main list.
+    if (openGroup) {
+        val aethon = AethonReadyDef
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -3150,10 +3905,9 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                     Modifier.fillMaxWidth().padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CloseButton { openGroup = "" }
+                    CloseButton { openGroup = false }
                     Spacer(Modifier.width(12.dp))
-                    Text(groupLabel(openGroup, openMembers),
-                        Modifier.weight(1f), fontSize = 21.sp,
+                    Text("Aether", Modifier.weight(1f), fontSize = 21.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                     SmallChip(
@@ -3161,48 +3915,65 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                         else tr("تست گروه", "Test group",
                             "تاقیکردنەوەی گروپ"),
                     ) {
-                        if (testing) cancelTest = true
-                        else launchGroupTest(openMembers)
+                        if (testing) UiTaskController.cancelTest()
+                        else UiTaskController.startGroupTest(aetherMembers)
                     }
                 }
-                if (testProgress.isNotBlank()) {
+                if (testState.progress.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
-                    Text(testProgress, fontSize = 13.sp,
+                    Text(testState.progress, fontSize = 13.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onBackground
                             .copy(alpha = 0.8f))
                 }
-                if (testing && testTotal > 0) {
+                if (testing && testState.total > 0) {
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = {
-                            testDone.toFloat() / testTotal.toFloat()
+                            testState.done.toFloat() /
+                                testState.total.toFloat()
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
-            items(openMembers.chunked(3), key = { row ->
-                row.joinToString("-") { it.id }
-            }) { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { m ->
-                        ProtocolTile(
-                            m, selected = m.id == selectedId,
-                            pingMs = savedPingMs(m.id),
-                            testingThis = testing && testingId == m.id,
-                            modifier = Modifier.weight(1f),
-                            onTest = { launchSingleTest(m) },
-                            onGuide = { guideFor = m },
-                            onSettings = if (m.hasSettings || m.hasConfig)
-                                ({ detailId = m.id }) else null,
-                            configOnly = !m.hasSettings && m.hasConfig,
-                        ) { selectAndGoHome(m) }
-                    }
-                    repeat(3 - row.size) {
-                        Spacer(Modifier.weight(1f))
+            items(aetherMembers, key = { it.id }) { m -> methodCard(m) }
+            item(key = "ready_head") {
+                Spacer(Modifier.height(6.dp))
+                Text(L("ready_configs"), fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            item(key = "ready_card") {
+                ProtocolCard(
+                    aethon,
+                    selected = VpnState.activeMethod.collectAsState()
+                        .value == "aethon_config",
+                    pingMs = savedPingMs(aethon.id),
+                    testingThis = testing &&
+                        testState.testingId == aethon.id,
+                    testEnabled = !testing,
+                    subtitle = tr("برای اتصال با همین پیکربندی بزن",
+                        "Tap to connect with this config",
+                        "بۆ پەیوەندی بەم پێکهاتەیە دەست لێبدە"),
+                    onTest = { UiTaskController.startSingleTest(aethon) },
+                    onGuide = { guideFor = aethon },
+                    onSettings = { detailId = aethon.id },
+                ) {
+                    if (testing) {
+                        toast(ctx, tr(
+                            "تست در حال اجراست؛ اول آن را متوقف کن.",
+                            "A test is running; stop it first.",
+                            "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە."))
+                    } else {
+                        ConnectionController.start(
+                            "aethon_config",
+                            Prefs.str("aethon_country", ""))
+                        goHome()
                     }
                 }
             }
+            item(key = "ready_body") { AethonBody() }
             item(key = "gfoot") { Spacer(Modifier.height(24.dp)) }
         }
         return
@@ -3214,13 +3985,13 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     ) {
         item(key = "head") {
             ScreenHeader(L("protocols"))
-            // Auto-connect + fast/deep test buttons above the menu.
             GlassPanel(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(tr("اتصال خودکار", "Auto-connect",
                             "پەیوەندی خۆکار"),
-                            fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(tr("بهترین روش برای اینترنت تو را پیدا و وصل می‌کند.",
                             "Finds and connects the best method for your " +
                                 "network.",
@@ -3233,8 +4004,8 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                     Switch(autoConnect, { on ->
                         Prefs.setBool("auto_connect", on)
                         if (!on) {
-                            cancelTest = true
-                            stopVpn(ctx)
+                            UiTaskController.cancelTest()
+                            ConnectionController.stop()
                         } else if (!testing) {
                             val best = bestTestedMethod()
                             val memory = methods.firstOrNull {
@@ -3253,7 +4024,7 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                                 toast(ctx, tr("اتصال خودکار: ",
                                     "Auto-connect: ", "پەیوەندی خۆکار: ") +
                                     methodName(pick))
-                                start(pick.id,
+                                ConnectionController.start(pick.id,
                                     if (pick.id == "aethon_config")
                                         Prefs.str("aethon_country", "")
                                     else Prefs.country)
@@ -3263,8 +4034,9 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                                     "اول روش‌ها را سریع تست می‌کنم…",
                                     "Quick-testing methods first…",
                                     "سەرەتا شێوازەکان خێرا تاقی دەکەمەوە…"))
-                                launchTestAll(deep = false,
-                                    connectBestAfter = true)
+                                UiTaskController.startAllTests(
+                                    deep = false, connectBestAfter = true,
+                                    onConnectBest = goHome)
                             }
                         }
                     })
@@ -3277,8 +4049,8 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
-                            launchTestAll(deep = false,
-                                connectBestAfter = false)
+                            UiTaskController.startAllTests(
+                                deep = false, connectBestAfter = false)
                         },
                         modifier = Modifier.weight(1f).height(50.dp)
                             .shadow(6.dp, RoundedCornerShape(16.dp),
@@ -3291,8 +4063,8 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                     }
                     OutlinedButton(
                         onClick = {
-                            launchTestAll(deep = true,
-                                connectBestAfter = false)
+                            UiTaskController.startAllTests(
+                                deep = true, connectBestAfter = false)
                         },
                         modifier = Modifier.weight(1f).height(50.dp),
                         shape = RoundedCornerShape(16.dp),
@@ -3303,171 +4075,191 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                     }
                 }
             } else {
-                OutlinedButton(onClick = { cancelTest = true },
+                OutlinedButton(
+                    onClick = { UiTaskController.cancelTest() },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(16.dp)) {
                     Text(tr("⏹ توقف تست", "⏹ Stop test",
                         "⏹ وەستاندنی تاقیکردنەوە"), fontSize = 15.sp)
                 }
-                if (testTotal > 0) {
+                if (testState.total > 0) {
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = {
-                            testDone.toFloat() / testTotal.toFloat()
+                            testState.done.toFloat() /
+                                testState.total.toFloat()
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
-            if (testProgress.isNotBlank()) {
+            if (testState.progress.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Text(testProgress, fontSize = 13.5.sp,
+                Text(testState.progress, fontSize = 13.5.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onBackground
                         .copy(alpha = 0.8f))
             }
         }
-        // Small group buttons, three side by side (Aimobix menu).
-        items(groups.chunked(3), key = { row ->
-            row.joinToString("-") { it.first }
-        }) { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { (group, members) ->
-                    if (members.size == 1) {
-                        val m = members[0]
-                        ProtocolTile(
-                            m, selected = m.id == selectedId,
-                            pingMs = savedPingMs(m.id),
-                            testingThis = testing && testingId == m.id,
-                            modifier = Modifier.weight(1f),
-                            onTest = { launchSingleTest(m) },
-                            onGuide = { guideFor = m },
-                            onSettings = if (m.hasSettings || m.hasConfig)
-                                ({ detailId = m.id }) else null,
-                            configOnly = !m.hasSettings && m.hasConfig,
-                        ) { selectAndGoHome(m) }
-                    } else {
-                        GroupTile(
-                            label = groupLabel(group, members),
-                            members = members,
-                            selected = members.any { it.id == selectedId },
-                            testing = testing &&
-                                members.any { it.id == testingId },
-                            modifier = Modifier.weight(1f),
-                            onTest = { launchGroupTest(members) },
-                        ) { if (!testing) openGroup = group }
-                    }
+        items(rows, key = { it.first }) { (key, m) ->
+            if (m == null) {
+                val selectedMember = aetherMembers.firstOrNull {
+                    it.id == selectedId
                 }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                GroupCard(
+                    label = "Aether",
+                    members = aetherMembers,
+                    selected = selectedMember != null ||
+                        selectedId == "aether",
+                    subtitle = selectedMember?.let { methodName(it) }
+                        ?: if (selectedId == "aether")
+                            L("ready_configs") else "",
+                    testing = testing && aetherMembers.any {
+                        it.id == testState.testingId
+                    },
+                    testEnabled = !testing,
+                    onTest = {
+                        UiTaskController.startGroupTest(aetherMembers)
+                    },
+                ) { openGroup = true }
+            } else {
+                methodCard(m)
             }
         }
         item(key = "foot") { Spacer(Modifier.height(24.dp)) }
     }
 }
 
-/** Small protocol button: glyph, small name, ping, test/guide/settings. */
+/** Orange check circle at the end of the selected card (Aimobix). */
 @Composable
-fun ProtocolTile(
+fun SelectedCheck() {
+    Box(
+        Modifier.size(32.dp).clip(CircleShape)
+            .background(Color(0xFFFF7A1A))
+            .border(1.dp, Color(0xFFFFB74D), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("✓", color = Color.Black, fontSize = 17.sp,
+            fontWeight = FontWeight.Bold)
+    }
+}
+
+/**
+ * Big full-width protocol card (Aimobix): rounded-square logo at the
+ * start, big name, orange check at the end when selected; second row =
+ * ping badge + test/guide/settings chips.
+ */
+@Composable
+fun ProtocolCard(
     m: MethodDef,
     selected: Boolean,
     pingMs: Long?,
     testingThis: Boolean,
     modifier: Modifier = Modifier,
+    testEnabled: Boolean = true,
+    subtitle: String = "",
     onTest: () -> Unit,
     onGuide: () -> Unit,
     onSettings: (() -> Unit)?,
     configOnly: Boolean = false,
     onClick: () -> Unit,
 ) {
-    GlassPanel(modifier, selected = selected, onClick = onClick) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(contentAlignment = Alignment.TopEnd) {
-                MethodGlyph(m, 44)
-                if (selected) {
-                    Box(
-                        Modifier.size(20.dp).clip(CircleShape)
-                            .background(Color(0xFFFFB300))
-                            .border(1.dp, Gold, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("✓", color = Color.Black, fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold)
+    GlassPanel(modifier.fillMaxWidth(), selected = selected,
+        onClick = onClick) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MethodGlyph(m, 54)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(methodName(m), fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) {
+                        Text(subtitle, fontSize = 12.5.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = if (subtitle.firstOrNull()
+                                    ?.isDigit() == true) LtrTextStyle
+                                else TextStyle.Default,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.65f))
                     }
                 }
+                if (selected) {
+                    Spacer(Modifier.width(10.dp))
+                    SelectedCheck()
+                }
             }
-            Text(methodName(m), fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 2,
-                textAlign = TextAlign.Center,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.heightIn(min = 32.dp))
-            PingBadge(pingMs, testingThis)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PingBadge(pingMs, testingThis)
                 SmallChip(
                     if (testingThis) "…" else L("test"),
-                    enabled = !testingThis,
+                    enabled = testEnabled && !testingThis,
                 ) { onTest() }
-                SmallChip("؟") { onGuide() }
+                SmallChip("؟ " + L("guide")) { onGuide() }
                 if (onSettings != null) SmallChip(
-                    if (configOnly) tr("کانفیگ", "Cfg", "کانفیگ") else "⚙",
+                    if (configOnly) tr("کانفیگ", "Config", "کانفیگ")
+                    else "⚙ " + L("settings"),
                 ) { onSettings() }
             }
         }
     }
 }
 
-/** Small group button (e.g. Aether): best member ping + group test. */
+/** Big Aether group card: same shape, opens the group page. */
 @Composable
-fun GroupTile(
+fun GroupCard(
     label: String,
     members: List<MethodDef>,
     selected: Boolean,
+    subtitle: String = "",
     testing: Boolean,
-    modifier: Modifier = Modifier,
+    testEnabled: Boolean = true,
     onTest: () -> Unit,
     onClick: () -> Unit,
 ) {
     val pings = members.mapNotNull { savedPingMs(it.id) }
     val bestPing = pings.filter { it > 0 }.minOrNull()
         ?: if (pings.isNotEmpty()) 0L else null
-    val rep = members.firstOrNull { it.id == Prefs.selectedMethod }
-        ?: members[0]
-    GlassPanel(modifier, selected = selected, onClick = onClick) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(contentAlignment = Alignment.TopEnd) {
-                MethodGlyph(rep, 44)
+    GlassPanel(Modifier.fillMaxWidth(), selected = selected,
+        onClick = onClick) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MethodGlyph(AetherGroupDef, 54)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(label, fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(
+                        subtitle.ifBlank {
+                            tr("${members.size} روش", "${members.size} methods",
+                                "${members.size} شێواز")
+                        },
+                        fontSize = 12.5.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                }
                 if (selected) {
-                    Box(
-                        Modifier.size(20.dp).clip(CircleShape)
-                            .background(Color(0xFFFFB300))
-                            .border(1.dp, Gold, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("✓", color = Color.Black, fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold)
-                    }
+                    Spacer(Modifier.width(10.dp))
+                    SelectedCheck()
                 }
             }
-            Text(label, fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 2,
-                textAlign = TextAlign.Center,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.heightIn(min = 32.dp))
-            PingBadge(bestPing, testing)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PingBadge(bestPing, testing)
                 SmallChip(if (testing) "…" else L("test"),
-                    enabled = !testing) { onTest() }
-                SmallChip("›") { onClick() }
+                    enabled = testEnabled && !testing) { onTest() }
+                SmallChip(tr("باز کردن ›", "Open ›", "کردنەوە ›")) {
+                    onClick()
+                }
             }
         }
     }
 }
 
-/** Back-compat row: same small tile, no installed/size/description text. */
+/** Back-compat row: same big card, no installed/size/description text. */
 @Composable
 fun StoreRow(
     m: MethodDef,
@@ -3478,7 +4270,7 @@ fun StoreRow(
     onGuide: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    ProtocolTile(
+    ProtocolCard(
         m, selected = selected, pingMs = savedPingMs(m.id),
         testingThis = testingThis,
         onTest = onTest ?: {},
@@ -3486,6 +4278,165 @@ fun StoreRow(
         onSettings = null,
         onClick = onClick,
     )
+}
+
+/**
+ * Clean-IP scan protocol page: real TCP ping (443) to sampled
+ * Cloudflare ranges, results sorted by ping, best auto-selected and
+ * saved, tap any row to select+save it, connect with the best IP via
+ * Aether MASQUE. The scan runs in [UiTaskController].
+ */
+@Composable
+fun CleanIpScreen(back: () -> Unit, goHome: () -> Unit) {
+    val ctx = LocalContext.current
+    val clean by UiTaskController.cleanIpState.collectAsState()
+    val testState by UiTaskController.testState.collectAsState()
+    val bestIp = prefStr("clean_ip_best", "")
+    val bestPing = if (bestIp.isNotBlank())
+        Prefs.long("clean_ip_best_ping", 0L) else null
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "head") {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CloseButton(back)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(L("clean_ip"), fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(L("clean_ip_sub"), fontSize = 13.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onBackground
+                            .copy(alpha = 0.65f))
+                }
+                MethodGlyph(Methods.byId("clean_ip"), 46)
+            }
+            Spacer(Modifier.height(12.dp))
+            GlassPanel(Modifier.fillMaxWidth(),
+                selected = bestIp.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("بهترین IP ذخیره‌شده", "Saved best IP",
+                            "باشترین IPی پاشەکەوتکراو"),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.65f))
+                        Ltr {
+                            Text(bestIp.ifBlank { "—" }, fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    PingBadge(bestPing)
+                    if (bestIp.isNotBlank()) {
+                        Spacer(Modifier.width(10.dp))
+                        SelectedCheck()
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    enabled = !clean.running,
+                    onClick = { UiTaskController.startCleanIpScan() },
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) {
+                    Text(
+                        if (clean.running) tr("در حال اسکن…",
+                            "Scanning…", "سکانکردن…")
+                        else tr("اسکن IP تمیز", "Scan clean IPs",
+                            "سکانی IPی پاک"),
+                        fontSize = 15.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                if (clean.running) {
+                    OutlinedButton(
+                        onClick = { UiTaskController.cancelCleanIpScan() },
+                        modifier = Modifier.height(52.dp)) {
+                        Text(tr("⏹ توقف", "⏹ Stop", "⏹ وەستان"),
+                            maxLines = 1)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    enabled = bestIp.isNotBlank() && !testState.running,
+                    onClick = {
+                        if (UiTaskController.connectBestCleanIp()) goHome()
+                        else toast(ctx, tr("اول اسکن کن تا IP پیدا شود.",
+                            "Scan first to find an IP.",
+                            "سەرەتا سکان بکە بۆ دۆزینەوەی IP."))
+                    },
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) {
+                    Text(tr("اتصال با بهترین IP", "Connect with best IP",
+                        "پەیوەندی بە باشترین IP"),
+                        fontSize = 15.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    enabled = clean.results.isNotEmpty(),
+                    onClick = {
+                        val best = clean.results.first()
+                        UiTaskController.saveCleanIp(best.first, best.second)
+                        toast(ctx, tr("بهترین IP ذخیره شد: ",
+                            "Best IP saved: ",
+                            "باشترین IP پاشەکەوت کرا: ") + best.first)
+                    },
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) {
+                    Text(tr("انتخاب بهترین و ذخیره",
+                        "Pick best & save",
+                        "هەڵبژاردنی باشترین و پاشەکەوت"),
+                        fontSize = 14.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (clean.progress.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(clean.progress, fontSize = 13.5.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onBackground
+                        .copy(alpha = 0.8f))
+            }
+            if (clean.results.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(tr("IPهای سالم، مرتب‌شده با پینگ واقعی",
+                    "Working IPs, sorted by real ping",
+                    "IPە ساغەکان، ڕیزکراو بە پینگی ڕاستەقینە"),
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        items(clean.results, key = { it.first }) { (ip, ping) ->
+            val sel = ip == bestIp
+            GlassPanel(Modifier.fillMaxWidth(), selected = sel, onClick = {
+                UiTaskController.saveCleanIp(ip, ping)
+                toast(ctx, tr("انتخاب و ذخیره شد: ", "Selected & saved: ",
+                    "هەڵبژێردرا و پاشەکەوت کرا: ") + ip)
+            }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Ltr {
+                        Text(ip, Modifier.weight(1f), fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                    PingBadge(ping)
+                    if (sel) {
+                        Spacer(Modifier.width(10.dp))
+                        SelectedCheck()
+                    }
+                }
+            }
+        }
+        item(key = "foot") { Spacer(Modifier.height(24.dp)) }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3500,17 +4451,17 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
     val prefKey = if (methodId == "aethon_config") "aethon_country"
         else "country"
     val selected = prefStr(prefKey, "")
-    val scope = rememberCoroutineScope()
-    var testing by remember { mutableStateOf(false) }
-    val pings = remember {
-        mutableStateMapOf<String, Long>().apply {
-            Catalog.countries.forEach { (code, _) ->
-                if (code.isNotBlank() &&
-                    Prefs.all().containsKey("country_ping_$code")) {
-                    put(code, Prefs.long("country_ping_$code", 0L))
-                }
-            }
-        }
+    // Country ping runs in the app-level controller; saved pings show
+    // immediately, live results replace them when the run finishes.
+    val countryState by UiTaskController.countryState.collectAsState()
+    val testing = countryState.running
+    val pings = remember(countryState.pings) {
+        if (countryState.pings.isNotEmpty()) countryState.pings
+        else Catalog.countries.mapNotNull { (code, _) ->
+            if (code.isNotBlank() &&
+                Prefs.all().containsKey("country_ping_$code"))
+                code to Prefs.long("country_ping_$code", 0L) else null
+        }.toMap()
     }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -3519,25 +4470,7 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
         item(key = "head") {
             ScreenHeader(L("country"), back)
             Button(enabled = !testing, onClick = {
-                testing = true
-                scope.launch {
-                    val codes = Catalog.countries.map { it.first }
-                        .filter { it.isNotBlank() }
-                    val found = withContext(Dispatchers.IO) {
-                        codes.map { code ->
-                            async {
-                                code to Pool.tcpPing(
-                                    countryTestHost(code), 443, 3_000)
-                            }
-                        }.awaitAll()
-                    }
-                    found.forEach { (code, ms) ->
-                        val v = if (ms >= 0) ms else 0L
-                        pings[code] = v
-                        Prefs.setLong("country_ping_$code", v)
-                    }
-                    testing = false
-                }
+                UiTaskController.startCountryPing()
             }, modifier = Modifier.fillMaxWidth().height(52.dp)
                 .shadow(6.dp, RoundedCornerShape(16.dp), clip = false),
                 shape = RoundedCornerShape(16.dp)) {
@@ -3581,7 +4514,7 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
                         PingBadge(pings[code],
                             testing && pings[code] == null)
                     }
-                    if (sel) Text("  ✅")
+                    if (sel) SelectedCheck()
                 }
             }
         }

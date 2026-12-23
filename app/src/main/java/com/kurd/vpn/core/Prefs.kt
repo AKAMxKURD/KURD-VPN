@@ -82,19 +82,18 @@ object Prefs {
                 // removed from Methods. A saved selection pointing at a
                 // gone id must land on its representative (or quick),
                 // never crash or silently connect something else.
+                // v6.2 note: lantern/geph/urnetwork/openvpn/softether/
+                // amneziawg/zerotrust/mozilla/fenix/npv/gscript/fronting/
+                // whitedns/cottendns/slipnet/telegram are real separate
+                // protocols again, so they are NOT remapped here any
+                // more (a device jumping straight from v6.0 to v6.2
+                // keeps its saved selection). Only exact duplicates and
+                // truly gone tiles land on their representative.
                 val remap = mapOf(
                     "warp" to "wg", "flux" to "quick",
                     "argo" to "free", "mami" to "free",
                     "store" to "quick", "tools" to "quick",
-                    "telegram" to "quick", "widget" to "quick",
-                    "npv" to "studio", "github_tunnel" to "quick",
-                    "gscript" to "quick", "fronting" to "quick",
-                    "fenix" to "proton", "mozilla" to "proton",
-                    "softether" to "quick", "openvpn" to "quick",
-                    "amneziawg" to "studio", "zerotrust" to "aether_manual",
-                    "geph" to "quick", "lantern" to "quick",
-                    "urnetwork" to "quick", "whitedns" to "dns_sanction",
-                    "cottendns" to "dns_sanction", "slipnet" to "dns_sanction",
+                    "widget" to "quick", "github_tunnel" to "quick",
                 )
                 for (key in listOf("selected_method", "method", "last_method")) {
                     val cur = sp.getString(key, "") ?: ""
@@ -121,6 +120,20 @@ object Prefs {
                 val accent = sp.getString("accent", "") ?: ""
                 accentMap[accent]?.let { e.putString("accent", it) }
                 e.putBoolean("v61_migrated", true)
+                e.apply()
+            }
+            if (!sp.getBoolean("v62_migrated", false)) {
+                val e = sp.edit()
+                // v6.2: aethon_config is no longer a separate entry;
+                // a saved selection pointing at it lands on "aether"
+                // (the Aether group; Methods.byId resolves it to the
+                // group's representative, smart). aethon_* settings
+                // keys are kept untouched for the Aether settings UI.
+                for (key in listOf("selected_method", "method", "last_method")) {
+                    if (sp.getString(key, "") == "aethon_config")
+                        e.putString(key, "aether")
+                }
+                e.putBoolean("v62_migrated", true)
                 e.apply()
             }
         }
@@ -188,10 +201,17 @@ object Prefs {
     /** Theme accent: only red/white/green/yellow/custom (Catalog.accents);
      *  "custom" reads its ARGB color from accent_custom. */
     val accent: String get() = str("accent", "red")
-    val method: String get() = str("method", "masque")
+    /** v6.2: aethon_config is gone as a separate entry; any saved or
+     *  imported selection naming it means the Aether group ("aether"). */
+    fun normalizeMethodId(id: String): String =
+        if (id == "aethon_config") "aether" else id
+    val method: String get() = normalizeMethodId(str("method", "masque"))
     /** Method chosen on the Protocols tab; the big K button connects this one. */
-    val selectedMethod: String get() = str("selected_method", "").ifBlank { method }
-    fun setSelectedMethod(id: String) { setStr("selected_method", id); setStr("method", id) }
+    val selectedMethod: String
+        get() = normalizeMethodId(str("selected_method", "").ifBlank { method })
+    fun setSelectedMethod(id: String) {
+        val v = normalizeMethodId(id); setStr("selected_method", v); setStr("method", v)
+    }
     val country: String get() = str("country", "")
     val localPort: Int get() = int("local_port", 10808).coerceIn(1024, 65532) // +1/+2 chain, +3 secondary-socks
     // Engine-internal only in v6.1: DNS/MTU are no longer general
@@ -219,7 +239,7 @@ object Prefs {
     // v6.1: auto_connect / boot_connect settings removed (keys cleared
     // by the v61 migration); there is deliberately no accessor.
     val lastMethod: String get() = str("last_method", "")
-    fun setLastMethod(id: String) = setStr("last_method", id)
+    fun setLastMethod(id: String) = setStr("last_method", normalizeMethodId(id))
     /** JSON string of saved manual Aether configs (UI owns the schema). */
     val aetherSavedConfigs: String get() = str("aether_saved_configs", "")
     val dnsChangerPrimary: String get() = str("dns_changer_primary", "")

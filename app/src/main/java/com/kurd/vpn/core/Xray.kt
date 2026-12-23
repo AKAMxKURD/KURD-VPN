@@ -427,11 +427,14 @@ object Xray {
                     return@withContext Result.failure(IllegalStateException(
                         "هستهٔ Xray متوقف شد (کد ${p.exitValue()}). کانفیگ را بررسی کن و لاگ را ببین."))
                 }
-                if (Aether.socksReady(port)) {
+                val remainMs = deadline - System.currentTimeMillis()
+                if (Aether.socksReady(port,
+                        remainMs.coerceIn(50, 800).toInt())) {
                     LogStore.net("SOCKS آماده شد روی پورت $port (Xray)")
                     return@withContext Result.success(Unit)
                 }
-                delay(500)
+                delay(minOf(400L,
+                    (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
             }
             stop()
             Result.failure(IllegalStateException(
@@ -455,7 +458,10 @@ object Xray {
     suspend fun startExitHop(
         ctx: Context, port: Int, exitNode: String,
         finalMask: String, dialMode: String,
+        deadlineMs: Long = 15_000,
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (deadlineMs <= 0) return@withContext Result.failure(
+            IllegalStateException("برای هاپ خروجی در سقف زمانی تست وقتی نماند."))
         if (!isInstalled(ctx)) return@withContext Result.failure(
             IllegalStateException("هستهٔ Xray داخل برنامه نیست؛ هاپ خروجی ساخته نشد."))
         stopExitHop()
@@ -525,19 +531,26 @@ object Xray {
                     }
                 } catch (_: Exception) {}
             }.apply { isDaemon = true }.start()
-            val deadline = System.currentTimeMillis() + 15_000
+            val deadline = System.currentTimeMillis() + deadlineMs
             while (System.currentTimeMillis() < deadline) {
-                if (!p.isAlive) return@withContext Result.failure(
-                    IllegalStateException(
-                        "هاپ خروجی Xray متوقف شد (کد ${p.exitValue()}). finalMask/dialMode را بررسی کن."))
-                if (Aether.socksReady(port)) {
+                if (!p.isAlive) {
+                    if (hopProcess === p) hopProcess = null
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "هاپ خروجی Xray متوقف شد (کد ${p.exitValue()}). finalMask/dialMode را بررسی کن."))
+                }
+                val remainMs = deadline - System.currentTimeMillis()
+                if (Aether.socksReady(port,
+                        remainMs.coerceIn(50, 800).toInt())) {
                     LogStore.net("هاپ خروجی آماده شد روی پورت $port")
                     return@withContext Result.success(Unit)
                 }
-                delay(400)
+                delay(minOf(400L,
+                    (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
             }
             stopExitHop()
-            Result.failure(IllegalStateException("هاپ خروجی در ۱۵ ثانیه آماده نشد."))
+            Result.failure(IllegalStateException(
+                "هاپ خروجی در ${deadlineMs / 1000} ثانیه آماده نشد."))
         } catch (e: CancellationException) { stopExitHop(); throw e
         } catch (t: Throwable) {
             stopExitHop()
@@ -548,29 +561,18 @@ object Xray {
 
     fun stopExitHop() {
         val p = hopProcess ?: return
-        hopProcess = null
-        try { p.destroy() } catch (_: Throwable) {}
-        try {
-            if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                p.destroyForcibly()
-                p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
-            }
-        } catch (_: Throwable) {}
+        // Descendants first; keep the reference until really dead.
+        if (CoreProcesses.killTree(p) && hopProcess === p) hopProcess = null
     }
 
     fun isHopRunning(): Boolean = hopProcess?.isAlive == true
 
-    /** Synchronous stop: destroy, wait, force-kill, wait. Call off the UI thread. */
+    /** Synchronous stop: descendants first, then destroy/escalate.
+     *  The reference is kept until the core is really dead. Call off
+     *  the UI thread. */
     fun stop() {
         val p = process ?: return
-        process = null
-        try { p.destroy() } catch (_: Throwable) {}
-        try {
-            if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                p.destroyForcibly()
-                p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
-            }
-        } catch (_: Throwable) {}
+        if (CoreProcesses.killTree(p) && process === p) process = null
     }
 
     fun isRunning(): Boolean = process?.isAlive == true
@@ -605,9 +607,14 @@ object Pool {
     suspend fun fetch(timeoutMs: Int = 20_000): Result<Int> = withContext(Dispatchers.IO) {
         val links = LinkedHashSet<String>()
         var ok = 0
+        // timeoutMs is the whole fetch budget (test cap): four URLs at
+        // timeoutMs each used to blow a 15s protocol cap on its own.
+        val fetchDeadline = System.currentTimeMillis() + timeoutMs
         for (url in subscriptionUrls()) {
+            val remainMs = (fetchDeadline - System.currentTimeMillis()).toInt()
+            if (remainMs <= 0) break
             try {
-                val body = httpGet(url, timeoutMs) ?: continue
+                val body = httpGet(url, remainMs) ?: continue
                 ok++
                 val text = if (body.contains("://")) body else try {
                     String(Base64.decode(body.replace("\\s".toRegex(), ""), Base64.DEFAULT))
@@ -637,13 +644,19 @@ object Pool {
      */
     suspend fun test(
         limit: Int = 60, timeoutMs: Int = 4_000,
-    ): List<Entry> = coroutineScope {
+        overallMs: Long = Long.MAX_VALUE,
+    ): List<Entry> {
         val sample = entries.shuffled().take(limit)
         // Bounded: 60-120 simultaneous sockets+TLS handshakes was an
         // OOM/FD-exhaustion crash path during test-all on weak phones.
         val sem = Semaphore(12)
-        sample.map { e ->
-            async(Dispatchers.IO) {
+        // Detached scope: coroutineScope would wait for every blocking
+        // socket probe even after the overall cap, blowing the test
+        // budget. Probes are socket-timeout bounded and end on their own.
+        val scope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+        val jobs = sample.map { e ->
+            scope.async {
                 sem.withPermit {
                     try {
                         e.pingMs = tcpPing(e.parsed.address, e.parsed.port,
@@ -656,7 +669,16 @@ object Pool {
                     e
                 }
             }
-        }.awaitAll().filter { it.pingMs >= 0 }.sortedBy { it.pingMs }
+        }
+        // Overall cap (test budget): entries not finished in time are
+        // dropped, never waited on past the cap.
+        val done = if (overallMs == Long.MAX_VALUE) jobs.awaitAll()
+            else kotlinx.coroutines.withTimeoutOrNull(overallMs) {
+                jobs.awaitAll()
+            } ?: jobs.filter { it.isCompleted }
+                .mapNotNull { try { it.await() } catch (_: Throwable) { null } }
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        return done.filter { it.pingMs >= 0 }.sortedBy { it.pingMs }
     }
 
     private fun needsTls(parsed: Xray.Parsed): Boolean {
@@ -693,8 +715,10 @@ object Pool {
     } catch (_: Exception) { -1L }
 
     private fun httpGet(url: String, timeoutMs: Int = 20_000): String? {
+        if (timeoutMs <= 0) return null
         val conn = URL(url).openConnection() as HttpsURLConnection
         conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
+        val deadline = System.currentTimeMillis() + timeoutMs
         conn.setRequestProperty("User-Agent", "KURD-VPN")
         if (conn.responseCode != 200) { conn.disconnect(); return null }
         // Capped read: a huge/hostile subscription body must not OOM
@@ -703,7 +727,8 @@ object Pool {
         val out = StringBuilder()
         conn.inputStream.bufferedReader().use { r ->
             val buf = CharArray(8192)
-            while (out.length < cap) {
+            while (out.length < cap &&
+                System.currentTimeMillis() < deadline) {
                 val n = r.read(buf)
                 if (n < 0) break
                 out.append(buf, 0, minOf(n, cap - out.length))

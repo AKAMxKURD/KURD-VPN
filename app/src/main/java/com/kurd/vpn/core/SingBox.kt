@@ -433,18 +433,22 @@ object SingBox {
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
         // Validate before connecting so config errors are honest and early.
+        // Output goes to a file and the wait is sliced from the start
+        // deadline: readText() before waitFor could block past a test cap.
         try {
+            val checkOut = File(dir, "check.log")
             val check = ProcessBuilder(binary(ctx).absolutePath, "check", "-c",
                 cfg.absolutePath).directory(dir).redirectErrorStream(true)
+                .redirectOutput(checkOut)
                 .redirectInput(File("/dev/null")).start()
-            val out = check.inputStream.bufferedReader().readText()
-            val finished = check.waitFor(minOf(deadlineMs, 10_000L),
+            val finished = check.waitFor(
+                (deadlineMs / 3).coerceIn(1L, 10_000L),
                 java.util.concurrent.TimeUnit.MILLISECONDS)
-            if (!finished) {
-                try { check.destroyForcibly() } catch (_: Throwable) {}
-            }
+            if (!finished) CoreProcesses.killTree(check)
+            val out = try { checkOut.readText().take(400) }
+                catch (_: Throwable) { "" }
             if (!finished || check.exitValue() != 0) {
-                LogStore.error("NET", "sing-box check: ${out.take(400)}")
+                LogStore.error("NET", "sing-box check: $out")
                 return@withContext Result.failure(IllegalStateException(
                     "کانفیگ sing-box درست نیست؛ متنش را بررسی کن. جزئیات در لاگ است."))
             }
@@ -481,11 +485,14 @@ object SingBox {
                     return@withContext Result.failure(IllegalStateException(
                         "هستهٔ sing-box متوقف شد (کد ${p.exitValue()}). کانفیگ را بررسی کن و لاگ را ببین."))
                 }
-                if (Aether.socksReady(port)) {
+                val remainMs = deadline - System.currentTimeMillis()
+                if (Aether.socksReady(port,
+                        remainMs.coerceIn(50, 800).toInt())) {
                     LogStore.net("SOCKS آماده شد روی پورت $port (sing-box)")
                     return@withContext Result.success(Unit)
                 }
-                delay(500)
+                delay(minOf(400L,
+                    (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
             }
             stop()
             Result.failure(IllegalStateException(
@@ -506,17 +513,12 @@ object SingBox {
         }
     }
 
-    /** Synchronous stop: destroy, wait, force-kill, wait. Call off the UI thread. */
+    /** Synchronous stop: descendants first, then destroy/escalate.
+     *  The reference is kept until the core is really dead. Call off
+     *  the UI thread. */
     fun stop() {
         val p = process ?: return
-        process = null
-        try { p.destroy() } catch (_: Throwable) {}
-        try {
-            if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                p.destroyForcibly()
-                p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
-            }
-        } catch (_: Throwable) {}
+        if (CoreProcesses.killTree(p) && process === p) process = null
     }
 
     fun isRunning(): Boolean = process?.isAlive == true

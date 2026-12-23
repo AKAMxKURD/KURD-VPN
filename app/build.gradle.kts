@@ -3,6 +3,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.gradle.api.file.RelativePath
 
 plugins {
@@ -17,8 +19,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 11
-        versionName = "6.1.0"
+        versionCode = 12
+        versionName = "6.2.0"
         // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -82,6 +84,10 @@ dependencies {
 //       for in nativeLibraryDir: libpsiphon-tunnel-core.so and liblyrebird.so
 //  * hev-socks5-tunnel (heiher, MIT): hev-socks5-tunnel.aar
 //    -> libhev-socks5-tunnel.so per ABI
+//  * brook / cottendns / dnstt (v6.2): built from pinned Go source with
+//    the official Go toolchain -> libbrook.so / libcottendns.so /
+//    libdnstt.so per ABI. OPTIONAL: a failure is logged loudly and
+//    skipped (no empty file), it does not fail the build.
 //
 // Pinned official releases (v5): aether v2.5.0, hev-socks5-tunnel 2.21.0,
 // Xray-core v26.11.9, sing-box v1.14.10 (SHA-256 verified below). Direct versioned download URLs are used on purpose:
@@ -91,8 +97,10 @@ dependencies {
 // first asset's URL, silently swallowing aether-android-arm64.tar.gz. The
 // arm64 core therefore never reached the APK while the build stayed green.
 //
-// This task FAILS THE BUILD if any core cannot be downloaded, extracted or
-// verified, so a green build always means the cores are really in the APK.
+// This task FAILS THE BUILD if any MANDATORY core cannot be downloaded,
+// extracted or verified, so a green build always means those cores are
+// really in the APK. The optional Go cores (brook/cottendns/dnstt) are
+// the one exception: failure is logged and skipped, never silent.
 // ---------------------------------------------------------------------------
 val fetchCores by tasks.registering {
     val outDir = layout.buildDirectory.dir("generated/jniLibs").get().asFile
@@ -268,6 +276,251 @@ val fetchCores by tasks.registering {
             }
             requireCore(File(destDir, "libsingbox.so"), 5_000_000,
                 "sing-box $abi libsingbox.so")
+        }
+
+
+        // --- Go cores built from pinned source (v6.2, OPTIONAL) ---
+        // brook (txthinking/brook, cli/brook), cottendns
+        // (WhiteDNS/CottenDNS, cmd/client; also runs WhiteDNS profiles)
+        // and dnstt (bamsoftware dnstt-client; SlipNet) have no usable
+        // official Android CLI binaries, so they are built here from
+        // pinned source with the official Go toolchain for arm64+armv7
+        // and packaged as libbrook.so / libcottendns.so / libdnstt.so.
+        // Unlike the mandatory cores above, a failure here must NOT
+        // fail the whole build: it is logged loudly, no empty/partial
+        // file is left behind, and the app must error honestly for
+        // that one method while everything else keeps working.
+        // Builds run in parallel (4 workers) with a shared module/build
+        // cache under build/go-cache so repeat builds stay fast.
+        try {
+            val goVersion = "1.27.5"
+            val goTar = File(tmpDir, "go$goVersion.linux-amd64.tar.gz")
+            download("https://go.dev/dl/go$goVersion.linux-amd64.tar.gz", goTar)
+            // SHA-256 published by go.dev for this exact archive.
+            val goDigest = MessageDigest.getInstance("SHA-256")
+            goTar.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    goDigest.update(buf, 0, n)
+                }
+            }
+            val goSha = goDigest.digest().joinToString("") { "%02x".format(it) }
+            val goShaExpected =
+                "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+            if (goSha != goShaExpected) {
+                throw IllegalStateException(
+                    "Go toolchain SHA-256 mismatch: $goSha != $goShaExpected")
+            }
+            println("fetchCores: Go $goVersion toolchain SHA-256 OK")
+            val goRoot = File(tmpDir, "goroot").apply { mkdirs() }
+            project.copy {
+                from(project.tarTree(project.resources.gzip(goTar)))
+                into(goRoot)
+                includeEmptyDirs = false
+            }
+            val goBin = File(goRoot, "go/bin/go")
+            if (!goBin.isFile) throw IllegalStateException("go binary missing after extract")
+            goBin.setExecutable(true)
+
+            val cacheRoot = File(layout.buildDirectory.get().asFile, "go-cache")
+            val goEnv = mapOf(
+                "CGO_ENABLED" to "0",
+                "GO111MODULE" to "on",
+                "GOTOOLCHAIN" to "local",
+                "GOPATH" to File(cacheRoot, "gopath").absolutePath,
+                "GOMODCACHE" to File(cacheRoot, "gomodcache").absolutePath,
+                "GOCACHE" to File(cacheRoot, "gocache").absolutePath,
+                "HOME" to cacheRoot.absolutePath,
+            )
+            cacheRoot.mkdirs()
+
+            // Run a command, capture output, hard timeout. Returns
+            // exit code to output; -1 on timeout/start failure.
+            fun runCmd(
+                cmd: List<String>, dir: File,
+                env: Map<String, String>, timeoutMin: Long,
+            ): Pair<Int, String> {
+                return try {
+                    val pb = ProcessBuilder(cmd).directory(dir)
+                        .redirectErrorStream(true)
+                    pb.environment().putAll(env)
+                    val proc = pb.start()
+                    val out = StringBuilder()
+                    val reader = Thread {
+                        try {
+                            proc.inputStream.bufferedReader().forEachLine {
+                                synchronized(out) {
+                                    if (out.length < 200_000) out.appendLine(it)
+                                }
+                            }
+                        } catch (_: Exception) { }
+                    }
+                    reader.isDaemon = true; reader.start()
+                    val done = proc.waitFor(timeoutMin, TimeUnit.MINUTES)
+                    if (!done) {
+                        proc.destroyForcibly()
+                        -1 to "TIMEOUT after ${timeoutMin}min: ${cmd.joinToString(" ")}\n$out"
+                    } else {
+                        reader.join(5_000)
+                        proc.exitValue() to out.toString()
+                    }
+                } catch (e: Exception) {
+                    -1 to "failed to start ${cmd.firstOrNull()}: ${e.message}"
+                }
+            }
+
+            // Pinned sources: name, archive URL (or git clone), package
+            // path inside the source tree, output library name.
+            data class GoCore(
+                val name: String, val lib: String, val pkg: String,
+                val archiveUrl: String?, val gitUrl: String?, val gitRef: String?,
+            )
+            val goCores = listOf(
+                GoCore(
+                    "brook", "libbrook.so", "./cli/brook",
+                    "https://github.com/txthinking/brook/archive/refs/tags/v20270101.tar.gz",
+                    null, null,
+                ),
+                GoCore(
+                    "cottendns", "libcottendns.so", "./cmd/client",
+                    "https://github.com/WhiteDNS/CottenDNS/archive/" +
+                        "e50a43ef75ad10ae2ffbfa106d13c50de3e77624.tar.gz",
+                    null, null,
+                ),
+                GoCore(
+                    "dnstt", "libdnstt.so", "./dnstt-client",
+                    null,
+                    "https://www.bamsoftware.com/git/dnstt.git", "v0.20200506.0",
+                ),
+            )
+            val goAbis = listOf(
+                Triple("arm64-v8a", "arm64", null as String?),
+                Triple("armeabi-v7a", "arm", "7"),
+            )
+
+            // Fetch each source tree once; a fetch failure skips only
+            // that core (logged), never the whole build.
+            val srcDirs = mutableMapOf<String, File>()
+            for (core in goCores) {
+                try {
+                    val dest = File(tmpDir, "src-${core.name}").apply { mkdirs() }
+                    if (core.archiveUrl != null) {
+                        val tar = File(tmpDir, "${core.name}-src.tar.gz")
+                        download(core.archiveUrl, tar)
+                        project.copy {
+                            from(project.tarTree(project.resources.gzip(tar)))
+                            into(dest)
+                            includeEmptyDirs = false
+                        }
+                        // Archive wraps everything in one top folder.
+                        val top = dest.listFiles()
+                            ?.firstOrNull { it.isDirectory && File(it, "go.mod").isFile }
+                            ?: dest
+                        srcDirs[core.name] = top
+                    } else {
+                        val cloneDir = File(dest, core.name)
+                        val (code, out) = runCmd(
+                            listOf(
+                                "git", "clone", "--depth", "1", "--branch",
+                                core.gitRef!!, core.gitUrl!!, cloneDir.absolutePath,
+                            ),
+                            dest, goEnv, 5,
+                        )
+                        if (code != 0) throw IllegalStateException(
+                            "git clone failed (exit $code): ${out.takeLast(2000)}")
+                        srcDirs[core.name] = cloneDir
+                    }
+                    println("fetchCores: ${core.name} source ready at ${srcDirs[core.name]}")
+                } catch (e: Exception) {
+                    println(
+                        "fetchCores: WARNING optional core ${core.name} source " +
+                        "fetch FAILED, skipping it (build continues): ${e.message}")
+                }
+            }
+
+            // Build every (core, ABI) in parallel; GOOS=android first,
+            // GOOS=linux as fallback (pure-Go static binaries run on
+            // Android either way, same as the armv7 Xray core above).
+            val pool = Executors.newFixedThreadPool(4)
+            try {
+                val futures = mutableListOf<java.util.concurrent.Future<String>>()
+                for (core in goCores) {
+                    val src = srcDirs[core.name] ?: continue
+                    for ((abi, goarch, goarm) in goAbis) {
+                        futures += pool.submit(java.util.concurrent.Callable<String> {
+                            val destFile = File(outDir, "$abi/${core.lib}")
+                            try {
+                                destFile.parentFile.mkdirs()
+                                var lastOut = ""
+                                var built = false
+                                for (goos in listOf("android", "linux")) {
+                                    val env = goEnv + mapOf(
+                                        "GOOS" to goos, "GOARCH" to goarch,
+                                    ) + (if (goarm != null)
+                                        mapOf("GOARM" to goarm) else emptyMap())
+                                    val (code, out) = runCmd(
+                                        listOf(
+                                            goBin.absolutePath, "build",
+                                            "-trimpath", "-ldflags", "-s -w",
+                                            "-o", destFile.absolutePath, core.pkg,
+                                        ),
+                                        src, env, 12,
+                                    )
+                                    lastOut = out
+                                    if (code == 0 && destFile.isFile &&
+                                        destFile.length() >= 500_000
+                                    ) {
+                                        built = true
+                                        println(
+                                            "fetchCores: ${core.name} $abi built " +
+                                            "with GOOS=$goos GOARCH=$goarch")
+                                        break
+                                    }
+                                    println(
+                                        "fetchCores: ${core.name} $abi GOOS=$goos " +
+                                        "failed (exit $code), " +
+                                        (if (goos == "android") "retrying GOOS=linux"
+                                        else "giving up on this ABI"))
+                                    destFile.delete()
+                                }
+                                if (!built) throw IllegalStateException(
+                                    "go build failed for both GOOS values: " +
+                                    lastOut.takeLast(3000))
+                                requireCore(destFile, 500_000,
+                                    "${core.name} $abi ${core.lib}")
+                                "${core.name} $abi OK"
+                            } catch (e: Exception) {
+                                // Never leave an empty/partial core behind.
+                                destFile.delete()
+                                println(
+                                    "fetchCores: WARNING optional core " +
+                                    "${core.name} $abi FAILED, ${core.lib} " +
+                                    "will be absent from the APK and that " +
+                                    "method must error honestly (build " +
+                                    "continues): ${e.message}")
+                                "${core.name} $abi FAILED"
+                            }
+                        })
+                    }
+                }
+                futures.forEach { println("fetchCores: go-core result: ${it.get()}") }
+            } finally {
+                pool.shutdown()
+            }
+        } catch (e: Exception) {
+            println(
+                "fetchCores: WARNING optional Go cores (brook/cottendns/" +
+                "dnstt) FAILED as a whole, continuing without them; those " +
+                "methods must error honestly: ${e.message}")
+            // Remove any partial optional core so nothing empty ships.
+            for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so")) {
+                    val f = File(outDir, "$abi/$lib")
+                    if (f.isFile && f.length() < 500_000) f.delete()
+                }
+            }
         }
 
         tmpDir.deleteRecursively()

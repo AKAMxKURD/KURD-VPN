@@ -1,7 +1,14 @@
 package com.kurd.vpn.core
 
 import android.content.Context
+import android.os.Process
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * Unified engine layer (v4), our own design inspired by the multi-engine
@@ -11,21 +18,29 @@ import java.io.File
  * traffic proof, ping and exit-IP probes stay engine-agnostic on that port.
  *
  * Engines: aether (WARP family), Xray (configs), sing-box (TUIC/AnyTLS/
- * full Hysteria2 + rule-set routing). No engine code is copied from any
- * other app; each core is the official upstream binary run as a process.
+ * full Hysteria2 + rule-set routing), plus the v6.2 generic binary
+ * engines brook / cottendns / dnstt (official upstream binary run as a
+ * process from nativeLibraryDir with the user's saved config_<id> args,
+ * exposing a local SOCKS5; see GenericBinaryEngine for the config
+ * contract). No engine code is copied from any other app.
  */
 /** Test-all depth (v6.1): hard per-protocol cap, same connect+proof path
  *  as a manual connect, only deadlines/attempts scaled to the cap.
  *  FAST = 15s/protocol, DEEP = 30s/protocol (manual scan + one recovery
  *  attempt inside the budget). UI sends it as the "test_depth" extra
  *  ("fast"/"deep") on KurdVpnService.ACTION_START; the legacy boolean
- *  "test_mode" extra still works and means FAST. */
+ *  "test_mode" extra still works and means FAST. The whole test doStart
+ *  runs under withTimeout(capMs) in the service (v6.2) — the cap is a
+ *  hard ceiling, not a target with floors above it. */
 enum class TestDepth(val capMs: Long) { FAST(15_000L), DEEP(30_000L) }
 
 enum class EngineId(val fa: String, val libName: String) {
     AETHER("aether", "libaether.so"),
     XRAY("Xray", "libxray.so"),
     SINGBOX("sing-box", "libsingbox.so"),
+    BROOK("Brook", "libbrook.so"),
+    COTTENDNS("CottenDNS", "libcottendns.so"),
+    DNSTT("dnstt", "libdnstt.so"),
 }
 
 interface Engine {
@@ -60,9 +75,512 @@ object SingBoxEngine : Engine {
     override fun stop() = SingBox.stop()
 }
 
+/**
+ * v6.2 orphan-core reaping. A core process from a previous connect/test
+ * (or a previous app process) can outlive its Process reference and keep
+ * the SOCKS port bound, which made the next protocol fail with "port
+ * busy" or, worse, proof traffic go through a stale core. Before every
+ * port check the service sweeps /proc for OUR core binaries (argv[0]
+ * basename in [coreLibs]) running under OUR uid and kills them; other
+ * apps' processes are never touched (uid check + exact lib names).
+ * stop() paths use [killTree]: descendants (Psiphon/Tor helpers the
+ * aether core spawned) are killed first, then the parent, and the
+ * caller keeps its Process reference until the process is really dead.
+ */
+object CoreProcesses {
+    val coreLibs = setOf(
+        "libaether.so", "libxray.so", "libsingbox.so",
+        "libpsiphon-tunnel-core.so", "liblyrebird.so",
+        "libbrook.so", "libcottendns.so", "libdnstt.so",
+    )
+
+    private fun procPids(): List<Int> = try {
+        File("/proc").listFiles()
+            ?.mapNotNull { it.name.toIntOrNull() } ?: emptyList()
+    } catch (_: Throwable) { emptyList() }
+
+    /** argv[0] basename from /proc/<pid>/cmdline, "" when unreadable. */
+    private fun argv0Base(pid: Int): String = try {
+        val bytes = File("/proc/$pid/cmdline").readBytes()
+        val end = bytes.indexOf(0).let { if (it < 0) bytes.size else it }
+        if (end <= 0) "" else String(bytes, 0, end, Charsets.UTF_8)
+            .substringAfterLast('/')
+    } catch (_: Throwable) { "" }
+
+    /** Real uid of pid from /proc/<pid>/status, -1 when unreadable. */
+    private fun uidOf(pid: Int): Int = try {
+        File("/proc/$pid/status").useLines { lines ->
+            lines.firstOrNull { it.startsWith("Uid:") }
+                ?.split(Regex("\\s+"))?.getOrNull(1)?.toIntOrNull() ?: -1
+        }
+    } catch (_: Throwable) { -1 }
+
+    private fun ppidOf(pid: Int): Int = try {
+        // stat: pid (comm) state ppid ... — comm may contain spaces or
+        // parens, so parse after the LAST ") ".
+        val stat = File("/proc/$pid/stat").readText()
+        stat.substringAfterLast(") ").split(" ").getOrNull(1)
+            ?.toIntOrNull() ?: -1
+    } catch (_: Throwable) { -1 }
+
+    /** pid of a child Process (UNIXProcess.pid field; Process.pid()
+     *  does not exist on Android). -1 when unknown. */
+    fun pidOf(p: Process): Int = try {
+        val f = p.javaClass.getDeclaredField("pid")
+        f.isAccessible = true
+        f.getInt(p)
+    } catch (_: Throwable) { -1 }
+
+    /** All descendant pids of [rootPid], deepest first. */
+    private fun descendants(rootPid: Int): List<Int> {
+        if (rootPid <= 0) return emptyList()
+        val children = HashMap<Int, MutableList<Int>>()
+        for (pid in procPids()) {
+            if (pid == rootPid) continue
+            val ppid = ppidOf(pid)
+            if (ppid > 0) children.getOrPut(ppid) { mutableListOf() } += pid
+        }
+        val out = mutableListOf<Pair<Int, Int>>() // pid to depth
+        fun walk(pid: Int, depth: Int) {
+            for (c in children[pid].orEmpty()) {
+                out += c to depth
+                walk(c, depth + 1)
+            }
+        }
+        walk(rootPid, 1)
+        return out.sortedByDescending { it.second }.map { it.first }
+    }
+
+    private fun killPid(pid: Int) {
+        if (pid <= 0 || pid == Process.myPid()) return
+        try { Process.killProcess(pid) } catch (_: Throwable) {}
+    }
+
+    /**
+     * Kill [p] and its whole tree: descendants first (SIGKILL — helpers
+     * like Psiphon/Tor have no graceful shutdown we depend on), then
+     * destroy() the parent, escalate to destroyForcibly(), and re-kill
+     * any captured descendant that survived reparenting. Bounded
+     * (~1.5s worst case) so a test cap is not eaten by stop waits.
+     * Returns true when the parent is really dead.
+     */
+    fun killTree(p: Process): Boolean {
+        val pid = pidOf(p)
+        val kids = descendants(pid)
+        kids.forEach { killPid(it) }
+        try { p.destroy() } catch (_: Throwable) {}
+        var dead = try { p.waitFor(700, TimeUnit.MILLISECONDS) }
+            catch (_: Throwable) { !p.isAlive }
+        if (!dead) {
+            try { p.destroyForcibly() } catch (_: Throwable) {}
+            dead = try { p.waitFor(800, TimeUnit.MILLISECONDS) }
+                catch (_: Throwable) { !p.isAlive }
+        }
+        // Descendants captured before the parent died may have been
+        // reparented and survived; they are ours (same uid), kill again.
+        val myUid = Process.myUid()
+        for (kid in kids) {
+            if (File("/proc/$kid").exists() && uidOf(kid) == myUid) {
+                killPid(kid)
+            }
+        }
+        if (!dead) {
+            LogStore.error("NET",
+                "هسته (pid=$pid) هنوز نمرده است؛ رفرنسش نگه داشته می‌شود تا توقف بعدی دوباره بکشدش.")
+        }
+        return dead || !p.isAlive
+    }
+
+    /**
+     * Kill every orphan core of this app (same uid, argv[0] is one of
+     * [coreLibs], not our own process). Called by the service before
+     * each port check, after the tracked engines were stopped — so
+     * anything still matching is by definition an orphan. Returns how
+     * many were killed. Bounded wait (~600ms) for them to disappear.
+     */
+    fun killOrphans(): Int {
+        val myUid = Process.myUid()
+        val myPid = Process.myPid()
+        val victims = procPids().filter { pid ->
+            pid != myPid && argv0Base(pid) in coreLibs && uidOf(pid) == myUid
+        }
+        if (victims.isEmpty()) return 0
+        LogStore.error("NET",
+            "هستهٔ یتیم اجرای قبلی پیدا و کشته شد: pid=${victims.joinToString(",")}")
+        victims.forEach { killPid(it) }
+        val deadline = System.currentTimeMillis() + 600
+        while (System.currentTimeMillis() < deadline &&
+            victims.any { File("/proc/$it").exists() }) {
+            try { Thread.sleep(50) } catch (_: InterruptedException) { break }
+        }
+        return victims.size
+    }
+}
+
+/**
+ * v6.2 generic binary engines: brook / cottendns / dnstt.
+ *
+ * The official upstream binary ships in nativeLibraryDir as
+ * libbrook.so / libcottendns.so / libdnstt.so (build-time download, like
+ * the other cores) and is run as a child process that must expose a
+ * local SOCKS5 on the service port; hev + traffic proof then work
+ * exactly like every other engine. If the binary is absent the connect
+ * fails with an honest Persian error — never a fake connection.
+ *
+ * Saved config contract (config_<methodId>, written by the UI):
+ *  1. Free-form args, e.g. brook:
+ *       client --server 1.2.3.4:9999 --password secret
+ *     dnstt:
+ *       -udp 8.8.8.8:53 -pubkey HEX t.example.com {socks}
+ *     Placeholders {port} / {socks} (= 127.0.0.1:<port>) / {listen}
+ *     are substituted. A leading binary name token is stripped. When
+ *     no placeholder/listen is present the engine appends the listen
+ *     argument in that core's own syntax (brook: --socks5 127.0.0.1:P;
+ *     dnstt: positional 127.0.0.1:P; cottendns: -listen 127.0.0.1:P).
+ *  2. key=value lines (one per line), built into real args:
+ *       brook:     server= / wsserver= / wssserver= / quicserver=,
+ *                  password=, type=client|wsclient|wssclient|quicclient
+ *       dnstt:     domain=, pubkey=, udp=|doh=|dot= (resolver)
+ *       cottendns: domain=, pubkey= (or key=), dns=/resolver=,
+ *                  transport=udp|doh|dot
+ *  3. JSON object with an "args" array, or the same fields as (2).
+ */
+class GenericBinaryEngine(override val id: EngineId) : Engine {
+    @Volatile private var process: Process? = null
+
+    fun binary(ctx: Context): File =
+        File(ctx.applicationInfo.nativeLibraryDir, id.libName)
+
+    override fun isInstalled(ctx: Context): Boolean =
+        binary(ctx).exists() && binary(ctx).length() > 100_000
+
+    override fun isRunning(): Boolean = process?.isAlive == true
+
+    override fun stop() {
+        val p = process ?: return
+        // Keep the reference until the process is really dead, so a
+        // later stop retries instead of losing track of a live core.
+        if (CoreProcesses.killTree(p)) process = null
+    }
+
+    private fun label(): String = when (id) {
+        EngineId.BROOK -> "Brook"
+        EngineId.COTTENDNS -> "CottenDNS"
+        else -> "dnstt"
+    }
+
+    /** Build argv (without argv[0]) from the saved config text. */
+    fun buildArgs(configText: String, port: Int): List<String>? {
+        val socks = "127.0.0.1:$port"
+        fun subst(tokens: List<String>): List<String> = tokens.map {
+            it.replace("{socks}", socks).replace("{listen}", socks)
+                .replace("{port}", port.toString())
+        }
+        val text = configText.trim()
+        if (text.isBlank()) return null
+        // Brook share link: brook://host:port?password=x (or a
+        // ws:// / wss:// server inside), as the UI guide promises.
+        if (id == EngineId.BROOK && text.startsWith("brook://")) {
+            val rest = text.removePrefix("brook://").trim()
+            val serverPart = rest.substringBefore('?').trim()
+            val query = rest.substringAfter('?', "")
+            val password = query.split('&').firstNotNullOfOrNull { kv ->
+                val k = kv.substringBefore('=')
+                if (k == "password") try {
+                    java.net.URLDecoder.decode(
+                        kv.substringAfter('=', ""), "UTF-8")
+                } catch (_: Throwable) { kv.substringAfter('=', "") }
+                else null
+            }.orEmpty()
+            if (serverPart.isBlank()) return null
+            val fields = mutableMapOf("password" to password)
+            when {
+                serverPart.startsWith("wss://") ->
+                    fields["wssserver"] = serverPart
+                serverPart.startsWith("ws://") ->
+                    fields["wsserver"] = serverPart
+                else -> fields["server"] = serverPart
+            }
+            return argsFromFields(fields, port)
+        }
+        // JSON form.
+        if (text.startsWith("{")) {
+            val json = try { JSONObject(text) } catch (_: Throwable) { null }
+            if (json != null) {
+                val arr = json.optJSONArray("args")
+                if (arr != null && arr.length() > 0) {
+                    return finishArgs(subst((0 until arr.length())
+                        .map { arr.optString(it) }.filter { it.isNotBlank() }), port)
+                }
+                val fields = json.keys().asSequence()
+                    .associateWith { json.optString(it) }
+                    .filterValues { it.isNotBlank() }
+                if (fields.isNotEmpty()) return argsFromFields(fields, port)
+                return null
+            }
+        }
+        // key=value lines form (every non-blank line has key=value with
+        // a known key; free-form args never look like that).
+        // key=value or TOML-ish lines (section headers/comments are
+        // skipped, values may be quoted, common key aliases mapped).
+        val aliases = mapOf(
+            "tunnel_domain" to "domain", "public_key" to "pubkey",
+            "pub_key" to "pubkey", "dns_server" to "dns",
+            "resolvers" to "resolver", "server_address" to "server",
+            "address" to "server", "passwd" to "password",
+        )
+        val knownKeys = setOf("server", "wsserver", "wssserver", "quicserver",
+            "password", "type", "domain", "pubkey", "key", "udp", "doh",
+            "dot", "dns", "resolver", "transport") + aliases.keys
+        val lines = text.lines().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("[") &&
+                !it.startsWith("#") }
+        if (lines.isNotEmpty() && lines.all { line ->
+                val k = line.substringBefore('=').trim().lowercase()
+                '=' in line && k in knownKeys
+            }) {
+            val fields = lines.associate {
+                val k = it.substringBefore('=').trim().lowercase()
+                (aliases[k] ?: k) to it.substringAfter('=').trim()
+                    .trim('"', '\'').substringBefore(',').trim()
+            }.filterValues { it.isNotBlank() }
+            // A resolver list (TOML array / comma list): first wins.
+            return argsFromFields(fields, port)
+        }
+        // Free-form args.
+        var tokens = Aether.tokenize(text.replace('\n', ' '))
+        if (tokens.isNotEmpty() && tokens.first().substringAfterLast('/')
+                .lowercase() in listOf("brook", "cottendns", "dnstt",
+                    "dnstt-client", id.libName)) {
+            tokens = tokens.drop(1)
+        }
+        if (tokens.isEmpty()) return null
+        // Brook shorthand "host:port password".
+        if (id == EngineId.BROOK && tokens.size == 2 &&
+            !tokens[0].startsWith("-") && ':' in tokens[0] &&
+            !tokens[1].startsWith("-")) {
+            return argsFromFields(mapOf(
+                "server" to tokens[0], "password" to tokens[1]), port)
+        }
+        return finishArgs(subst(tokens), port)
+    }
+
+    /** Append the SOCKS listen argument when the user args do not
+     *  already carry one (placeholder or explicit listen). */
+    private fun finishArgs(tokens: List<String>, port: Int): List<String> {
+        val socks = "127.0.0.1:$port"
+        val hasListen = tokens.any {
+            it.contains("127.0.0.1:") || it.contains("0.0.0.0:") ||
+                it == "--socks5" || it == "-listen" || it == "--listen" ||
+                it.startsWith("--socks5=") || it.startsWith("-listen=") ||
+                it.startsWith("--listen=")
+        }
+        if (hasListen) return tokens
+        return when (id) {
+            EngineId.BROOK -> tokens + listOf("--socks5", socks)
+            EngineId.DNSTT -> tokens + socks // positional listen addr
+            else -> tokens + listOf("-listen", socks)
+        }
+    }
+
+    private fun argsFromFields(f: Map<String, String>, port: Int): List<String>? {
+        val socks = "127.0.0.1:$port"
+        return when (id) {
+            EngineId.BROOK -> {
+                val password = f["password"].orEmpty()
+                val (type, serverFlag, server) = when {
+                    !f["wsserver"].isNullOrBlank() ->
+                        Triple("wsclient", "--wsserver", f["wsserver"]!!)
+                    !f["wssserver"].isNullOrBlank() ->
+                        Triple("wssclient", "--wssserver", f["wssserver"]!!)
+                    !f["quicserver"].isNullOrBlank() ->
+                        Triple("quicclient", "--quicserver", f["quicserver"]!!)
+                    !f["server"].isNullOrBlank() ->
+                        Triple(f["type"]?.lowercase()
+                            ?.takeIf { it in listOf("client", "wsclient",
+                                "wssclient", "quicclient") } ?: "client",
+                            "--server", f["server"]!!)
+                    else -> return null
+                }
+                val args = mutableListOf(type, serverFlag, server)
+                if (password.isNotBlank()) args += listOf("--password", password)
+                args += listOf("--socks5", socks)
+                args
+            }
+            EngineId.DNSTT -> {
+                val domain = f["domain"].orEmpty()
+                val pubkey = f["pubkey"] ?: f["key"].orEmpty()
+                if (domain.isBlank() || pubkey.isBlank()) return null
+                val args = mutableListOf<String>()
+                when {
+                    !f["doh"].isNullOrBlank() -> args += listOf("-doh", f["doh"]!!)
+                    !f["dot"].isNullOrBlank() -> args += listOf("-dot", f["dot"]!!)
+                    else -> args += listOf("-udp",
+                        f["udp"]?.ifBlank { null } ?: f["dns"]?.ifBlank { null }
+                            ?: f["resolver"]?.ifBlank { null } ?: "8.8.8.8:53")
+                }
+                args += listOf("-pubkey", pubkey, domain, socks)
+                args
+            }
+            else -> { // COTTENDNS
+                val domain = f["domain"].orEmpty()
+                val pubkey = f["pubkey"] ?: f["key"].orEmpty()
+                if (domain.isBlank()) return null
+                val resolver = f["dns"]?.ifBlank { null }
+                    ?: f["resolver"]?.ifBlank { null }
+                    ?: f["udp"]?.ifBlank { null }
+                    ?: f["doh"]?.ifBlank { null }
+                    ?: f["dot"]?.ifBlank { null } ?: "8.8.8.8:53"
+                val transport = f["transport"]?.lowercase()
+                    ?.takeIf { it in listOf("udp", "doh", "dot") }
+                    ?: when {
+                        !f["doh"].isNullOrBlank() -> "doh"
+                        !f["dot"].isNullOrBlank() -> "dot"
+                        else -> "udp"
+                    }
+                val args = mutableListOf("-domain", domain,
+                    "-$transport", resolver, "-listen", socks)
+                if (pubkey.isNotBlank()) args += listOf("-pubkey", pubkey)
+                args
+            }
+        }
+    }
+
+    suspend fun start(
+        ctx: Context, methodId: String, port: Int,
+        cancelled: () -> Boolean = { false },
+        deadlineMs: Long = 30_000,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isInstalled(ctx)) {
+            return@withContext Result.failure(IllegalStateException(
+                "هستهٔ ${label()} داخل برنامه نیست (${id.libName} در این نسخه " +
+                    "نیست)؛ اتصال برقرار نشد و اتصال جعلی ساخته نمی‌شود."))
+        }
+        val configText = Prefs.str("config_$methodId", "")
+        if (configText.isBlank()) {
+            return@withContext Result.failure(IllegalStateException(
+                "اول کانفیگ ${label()} را در همین صفحه وارد کن، بعد اتصال را بزن."))
+        }
+        val userArgs = buildArgs(configText, port)
+            ?: return@withContext Result.failure(IllegalStateException(
+                "کانفیگ ${label()} خوانده نشد؛ آرگومان‌های هسته یا فیلدهای " +
+                    "سرور/دامنه و کلید را درست وارد کن."))
+        stop()
+        val dir = File(ctx.filesDir, id.name.lowercase()).apply { mkdirs() }
+        val args = listOf(binary(ctx).absolutePath) + userArgs
+        // Never log the raw config (it can hold a password/key).
+        LogStore.net("شروع هستهٔ ${label()}: ${id.libName} " +
+            userArgs.mapIndexed { i, a ->
+                val prev = userArgs.getOrNull(i - 1)
+                when {
+                    prev in listOf("--password", "-pubkey", "--pubkey") -> "•••"
+                    a.length > 24 -> a.take(8) + "…"
+                    else -> a
+                }
+            }.joinToString(" "))
+        try {
+            val pb = ProcessBuilder(args)
+                .directory(dir).redirectErrorStream(true)
+                .redirectInput(File("/dev/null"))
+            pb.environment()["HOME"] = dir.absolutePath
+            pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
+            pb.environment()["SSL_CERT_DIR"] = "/system/etc/security/cacerts"
+            val p = pb.start()
+            process = p
+            Thread {
+                try {
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        val lvl = if (line.contains("error", true) ||
+                            line.contains("fail", true) ||
+                            line.contains("fatal", true)) "error" else "info"
+                        LogStore.add("NET", "${label()}: ${line.take(300)}", lvl)
+                    }
+                } catch (_: Throwable) {}
+            }.apply { isDaemon = true }.start()
+            val deadline = System.currentTimeMillis() + deadlineMs
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelled()) {
+                    stop()
+                    return@withContext Result.failure(
+                        IllegalStateException("اتصال لغو شد"))
+                }
+                if (!p.isAlive) {
+                    if (process === p) process = null
+                    return@withContext Result.failure(IllegalStateException(
+                        "هستهٔ ${label()} متوقف شد (کد ${p.exitValue()}). " +
+                            "کانفیگ را بررسی کن و لاگ را ببین."))
+                }
+                val remainMs = deadline - System.currentTimeMillis()
+                if (Aether.socksReady(port,
+                        remainMs.coerceIn(50, 800).toInt())) {
+                    LogStore.net("SOCKS آماده شد روی پورت $port (${label()})")
+                    return@withContext Result.success(Unit)
+                }
+                delay(minOf(400L,
+                    (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
+            }
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ ${label()} در ${deadlineMs / 1000} ثانیه آماده نشد؛ " +
+                    "سرور/دامنهٔ کانفیگ را بررسی کن و لاگ را ببین."))
+        } catch (e: CancellationException) {
+            stop(); throw e
+        } catch (t: Throwable) {
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ ${label()} خطای داخلی داد (${t.javaClass.simpleName}: ${t.message})"))
+        }
+    }
+}
+
+object BrookEngine : Engine {
+    val impl = GenericBinaryEngine(EngineId.BROOK)
+    override val id = EngineId.BROOK
+    override fun isInstalled(ctx: Context) = impl.isInstalled(ctx)
+    override fun isRunning() = impl.isRunning()
+    override fun stop() = impl.stop()
+    suspend fun start(ctx: Context, methodId: String, port: Int,
+        cancelled: () -> Boolean = { false }, deadlineMs: Long = 30_000) =
+        impl.start(ctx, methodId, port, cancelled, deadlineMs)
+}
+
+object CottenDnsEngine : Engine {
+    val impl = GenericBinaryEngine(EngineId.COTTENDNS)
+    override val id = EngineId.COTTENDNS
+    override fun isInstalled(ctx: Context) = impl.isInstalled(ctx)
+    override fun isRunning() = impl.isRunning()
+    override fun stop() = impl.stop()
+    suspend fun start(ctx: Context, methodId: String, port: Int,
+        cancelled: () -> Boolean = { false }, deadlineMs: Long = 30_000) =
+        impl.start(ctx, methodId, port, cancelled, deadlineMs)
+}
+
+object DnsttEngine : Engine {
+    val impl = GenericBinaryEngine(EngineId.DNSTT)
+    override val id = EngineId.DNSTT
+    override fun isInstalled(ctx: Context) = impl.isInstalled(ctx)
+    override fun isRunning() = impl.isRunning()
+    override fun stop() = impl.stop()
+    suspend fun start(ctx: Context, methodId: String, port: Int,
+        cancelled: () -> Boolean = { false }, deadlineMs: Long = 30_000) =
+        impl.start(ctx, methodId, port, cancelled, deadlineMs)
+}
+
 object Engines {
-    val all: List<Engine> = listOf(AetherEngine, XrayEngine, SingBoxEngine)
+    val all: List<Engine> = listOf(
+        AetherEngine, XrayEngine, SingBoxEngine,
+        BrookEngine, CottenDnsEngine, DnsttEngine,
+    )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
+
+    /** Generic binary engine for an engine string / method id, if any
+     *  (v6.2 brook/cottendns/dnstt methods, whatever kind they carry). */
+    fun genericFor(def: MethodDef): GenericBinaryEngine? = when {
+        def.engine == "brook" || def.id == "brook" -> BrookEngine.impl
+        def.engine == "cottendns" || def.id == "cottendns" -> CottenDnsEngine.impl
+        def.engine == "dnstt" || def.id == "dnstt" -> DnsttEngine.impl
+        else -> null
+    }
 
     /** Which engine a method runs on (explicit field wins, else by kind). */
     fun forMethod(def: MethodDef): EngineId = when {
@@ -70,6 +588,9 @@ object Engines {
         def.id in listOf("hysteria2", "tuic", "shadowtls", "naiveproxy") -> EngineId.SINGBOX
         def.id == "aethon_config" -> EngineId.AETHER
         def.id == "dns_changer" -> EngineId.XRAY
+        def.engine == "brook" || def.id == "brook" -> EngineId.BROOK
+        def.engine == "cottendns" || def.id == "cottendns" -> EngineId.COTTENDNS
+        def.engine == "dnstt" || def.id == "dnstt" -> EngineId.DNSTT
         def.engine == "singbox" -> EngineId.SINGBOX
         def.engine == "xray" -> EngineId.XRAY
         def.engine == "aether" -> EngineId.AETHER

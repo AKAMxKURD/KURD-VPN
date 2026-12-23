@@ -9,7 +9,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import java.net.DatagramPacket
@@ -179,6 +182,7 @@ object Aether {
         scanOverride: String? = null,
         psiphonTransportOverride: String? = null,
         psiphonModeOverride: String? = null,
+        peerOverride: String? = null,
     ): List<String> {
         val args = mutableListOf(binary(ctx).absolutePath)
         val bindHost = if (Prefs.lanShare && !scanVariant) "0.0.0.0" else "127.0.0.1"
@@ -265,7 +269,14 @@ object Aether {
         }
         // v5.1: scanned peer belongs to the manual config only; applying a
         // stale WireGuard endpoint to MASQUE/other methods broke them.
-        if (manual && !scanVariant && method.protocol !in listOf("wiw", "mim")) {
+        if (!peerOverride.isNullOrBlank() && !scanVariant &&
+            method.protocol !in listOf("wiw", "mim")) {
+            // Explicit peer for this connection only (clean_ip scan):
+            // never written over the user's manual peer fields here.
+            if (ipPort(peerOverride)) args += listOf("--peer", peerOverride)
+            else LogStore.error("NET",
+                "نشانی سرور (peer) درست نیست و فرستاده نشد: $peerOverride")
+        } else if (manual && !scanVariant && method.protocol !in listOf("wiw", "mim")) {
             val peer = peerFromPrefs()
             if (peer.isNotEmpty()) {
                 if (ipPort(peer)) args += listOf("--peer", peer)
@@ -488,6 +499,7 @@ object Aether {
         scanOverride: String? = null,
         psiphonTransportOverride: String? = null,
         psiphonModeOverride: String? = null,
+        peerOverride: String? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
@@ -499,12 +511,16 @@ object Aether {
             buildArgs(ctx, method, country, port, aiMode, gameMode,
                 forceH2 = forceH2, scanOverride = scanOverride,
                 psiphonTransportOverride = psiphonTransportOverride,
-                psiphonModeOverride = psiphonModeOverride)
+                psiphonModeOverride = psiphonModeOverride,
+                peerOverride = peerOverride)
         if (manual && "--upstream" !in args) {
+            // Hop wait is sliced from this start's deadline (test cap):
+            // never a fixed 15s on top of a 15s protocol budget.
             val hop = Xray.startExitHop(ctx, port + 3,
                 Prefs.str("aether_exit_node", ""),
                 Prefs.str("aether_final_mask", ""),
-                Prefs.str("aether_dial_mode", ""))
+                Prefs.str("aether_dial_mode", ""),
+                deadlineMs = (deadlineMs / 3).coerceAtMost(15_000L))
             if (hop.isFailure) return@withContext hop
             args = args + listOf("--upstream", "socks5://127.0.0.1:${port + 3}")
         }
@@ -529,17 +545,20 @@ object Aether {
                     return@withContext Result.failure(IllegalStateException(
                         "هستهٔ aether متوقف شد (کد ${p.exitValue()}). لاگ را ببین."))
                 }
-                if (socksReady(port) && (!needPsiphon || psiphonReady)) {
+                val remainMs = deadline - System.currentTimeMillis()
+                if (socksReady(port, remainMs.coerceIn(50, 800).toInt()) &&
+                    (!needPsiphon || psiphonReady)) {
                     LogStore.net("SOCKS آماده شد روی پورت $port" +
                         if (needPsiphon) " و سایفون آماده است" else "")
                     return@withContext Result.success(Unit)
                 }
-                if (needPsiphon && socksReady(port) &&
+                if (needPsiphon &&
                     System.currentTimeMillis() - lastLog > 15_000) {
                     lastLog = System.currentTimeMillis()
                     LogStore.net("منتظر آماده‌شدن سایفون…")
                 }
-                delay(1000)
+                delay(minOf(500L,
+                    (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
             }
             stop()
             Result.failure(IllegalStateException(
@@ -557,23 +576,19 @@ object Aether {
 
     fun stop() {
         val p = process
-        process = null
         if (p != null) {
-            try { p.destroy() } catch (_: Throwable) {}
-            try {
-                if (!p.waitFor(3, TimeUnit.SECONDS)) {
-                    p.destroyForcibly()
-                    p.waitFor(2, TimeUnit.SECONDS)
-                }
-            } catch (_: Throwable) {}
+            // Descendants (Psiphon/Tor helpers) first; the reference is
+            // kept until the core is really dead so a later stop (or the
+            // orphan sweep) can still kill it — never lose a live core.
+            if (CoreProcesses.killTree(p) && process === p) process = null
         }
         try { Xray.stopExitHop() } catch (_: Throwable) {}
     }
 
-    fun socksReady(port: Int): Boolean = try {
+    fun socksReady(port: Int, timeoutMs: Int = 800): Boolean = try {
         Socket().use { s ->
-            s.connect(InetSocketAddress("127.0.0.1", port), 800)
-            s.soTimeout = 800
+            s.connect(InetSocketAddress("127.0.0.1", port), timeoutMs)
+            s.soTimeout = timeoutMs
             s.getOutputStream().write(byteArrayOf(5, 1, 0)); s.getOutputStream().flush()
             val r = ByteArray(2)
             var n = 0
@@ -618,12 +633,13 @@ object Aether {
                 registerProcess = p
                 pumpLog(p, lines)
                 val finished = p.waitFor(240, TimeUnit.SECONDS)
-                registerProcess = null
                 if (!finished) {
-                    p.destroyForcibly()
+                    CoreProcesses.killTree(p)
+                    registerProcess = null
                     return@withContext Result.failure(IllegalStateException(
                         "گرفتن کلید در ۴ دقیقه تمام نشد؛ کلید قبلی سالم ماند."))
                 }
+                registerProcess = null
                 val ready = synchronized(lines) {
                     lines.any { it.contains("identities ready", true) }
                 }
@@ -672,7 +688,10 @@ object Aether {
 
     fun cancelScan() {
         scanCancelled = true
-        try { scanProcess?.destroy() } catch (_: Exception) {}
+        // Tree-kill off the caller's thread (UI): descendants first.
+        val p = scanProcess
+        if (p != null) Thread { CoreProcesses.killTree(p) }
+            .apply { isDaemon = true }.start()
     }
 
     suspend fun scanOnce(ctx: Context, timeoutMs: Long = 480_000): Result<String> =
@@ -728,10 +747,7 @@ object Aether {
                     if (!p.isAlive) break
                     delay(700)
                 }
-                try { p.destroy() } catch (_: Exception) {}
-                try {
-                    if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly()
-                } catch (_: Exception) {}
+                CoreProcesses.killTree(p)
                 scanProcess = null
                 val ep = found
                 when {
@@ -796,7 +812,7 @@ object Aether {
             val lines = mutableListOf<String>()
             pumpLog(p, lines)
             if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-                p.destroyForcibly()
+                CoreProcesses.killTree(p)
                 return@withContext Result.failure(IllegalStateException("زمان تمام شد"))
             }
             if (p.exitValue() == 0) {
@@ -1278,69 +1294,140 @@ object NetTools {
      * capped upload POST to the same CDN. Returns (downloadBps,
      * uploadBps) in bits per second; a leg that fails or moves too
      * little data to measure honestly returns 0 for that leg.
-     * Caps: 8 MB / 10 s download, 2 MB upload.
+     * Hard bounds (v6.2): whole test under withTimeout (25s), each leg
+     * time-capped, reads/writes byte-capped, any Throwable (not just
+     * Exception) becomes 0 for that leg, and cancelling the caller
+     * disconnects the live connection instead of leaving a socket
+     * trickling in the background. Caps: 8 MB / 10 s download,
+     * 2 MB / 10 s upload (write side included).
      */
-    suspend fun speedTest(port: Int): Pair<Long, Long> = withContext(Dispatchers.IO) {
-        val down = speedDownload(port)
-        val up = speedUpload(port)
-        LogStore.net("تست سرعت: دانلود ${down / 1000} kbps · آپلود ${up / 1000} kbps" +
-            if (port > 0) " (از داخل اتصال)" else " (مستقیم)")
-        down to up
-    }
-
-    private fun speedDownload(port: Int): Long = try {
-        val capBytes = 8_000_000L
-        val conn = URL("https://speed.cloudflare.com/__down?bytes=$capBytes")
-            .openConnection(proxyFor(port)) as HttpsURLConnection
-        conn.connectTimeout = 10_000; conn.readTimeout = 10_000
-        conn.setRequestProperty("User-Agent", "KURD-VPN")
-        conn.setRequestProperty("Accept-Encoding", "identity")
-        val t0 = System.currentTimeMillis()
-        if (conn.responseCode != 200) { conn.disconnect(); 0L }
-        else {
-            var total = 0L
-            val buf = ByteArray(32_768)
-            conn.inputStream.use { inp ->
-                while (total < capBytes &&
-                    System.currentTimeMillis() - t0 < 10_000) {
-                    val r = inp.read(buf)
-                    if (r < 0) break
-                    total += r
+    suspend fun speedTest(port: Int): Pair<Long, Long> {
+        val result = try {
+            withTimeoutOrNull(25_000L) {
+                withContext(Dispatchers.IO) {
+                    val down = speedDownload(port)
+                    val up = speedUpload(port)
+                    down to up
                 }
             }
-            conn.disconnect()
-            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1)
-            if (total < 65_536) 0L else total * 8 * 1000 / elapsed
-        }
-    } catch (_: Exception) { 0L }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: (0L to 0L)
+        try {
+            LogStore.net("تست سرعت: دانلود ${result.first / 1000} kbps · " +
+                "آپلود ${result.second / 1000} kbps" +
+                if (port > 0) " (از داخل اتصال)" else " (مستقیم)")
+        } catch (_: Throwable) {}
+        return result
+    }
 
-    private fun speedUpload(port: Int): Long = try {
-        val size = 2_000_000
-        val conn = URL("https://speed.cloudflare.com/__up")
-            .openConnection(proxyFor(port)) as HttpsURLConnection
-        conn.connectTimeout = 10_000; conn.readTimeout = 15_000
-        conn.requestMethod = "POST"
-        conn.doOutput = true
-        conn.setRequestProperty("User-Agent", "KURD-VPN")
-        conn.setRequestProperty("Content-Type", "application/octet-stream")
-        conn.setFixedLengthStreamingMode(size)
-        val chunk = ByteArray(32_768)
-        val t0 = System.currentTimeMillis()
-        conn.outputStream.use { out ->
-            var sent = 0
-            while (sent < size) {
-                val n = minOf(chunk.size, size - sent)
-                out.write(chunk, 0, n)
-                sent += n
-            }
-            out.flush()
+    private suspend fun speedDownload(port: Int): Long {
+        var conn: HttpsURLConnection? = null
+        // Disconnect on cancellation so a blocked read/write unblocks
+        // and no socket outlives the test.
+        val cancelHook = currentCoroutineContext()[
+            kotlinx.coroutines.Job]?.invokeOnCancellation {
+            try { conn?.disconnect() } catch (_: Throwable) {}
         }
-        val code = conn.responseCode
-        try { conn.inputStream.bufferedReader().readText() } catch (_: Exception) {}
-        conn.disconnect()
-        val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1)
-        if (code !in 200..399) 0L else size.toLong() * 8 * 1000 / elapsed
-    } catch (_: Exception) { 0L }
+        return try {
+            val capBytes = 8_000_000L
+            val c = URL("https://speed.cloudflare.com/__down?bytes=$capBytes")
+                .openConnection(proxyFor(port)) as HttpsURLConnection
+            conn = c
+            c.connectTimeout = 8_000; c.readTimeout = 5_000
+            c.setRequestProperty("User-Agent", "KURD-VPN")
+            c.setRequestProperty("Accept-Encoding", "identity")
+            val t0 = System.currentTimeMillis()
+            if (c.responseCode != 200) 0L
+            else {
+                var total = 0L
+                val buf = ByteArray(32_768)
+                c.inputStream.use { inp ->
+                    while (total < capBytes &&
+                        System.currentTimeMillis() - t0 < 10_000) {
+                        currentCoroutineContext().ensureActive()
+                        val want = minOf(buf.size.toLong(), capBytes - total)
+                            .toInt()
+                        val r = inp.read(buf, 0, want)
+                        if (r < 0) break
+                        total += r
+                    }
+                }
+                val elapsed = (System.currentTimeMillis() - t0)
+                    .coerceAtLeast(1)
+                if (total < 65_536) 0L else total * 8 * 1000 / elapsed
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            0L
+        } finally {
+            cancelHook?.dispose()
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    private suspend fun speedUpload(port: Int): Long {
+        var conn: HttpsURLConnection? = null
+        val cancelHook = currentCoroutineContext()[
+            kotlinx.coroutines.Job]?.invokeOnCancellation {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+        return try {
+            val size = 2_000_000
+            val c = URL("https://speed.cloudflare.com/__up")
+                .openConnection(proxyFor(port)) as HttpsURLConnection
+            conn = c
+            c.connectTimeout = 8_000; c.readTimeout = 5_000
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setRequestProperty("User-Agent", "KURD-VPN")
+            c.setRequestProperty("Content-Type", "application/octet-stream")
+            c.setFixedLengthStreamingMode(size)
+            val chunk = ByteArray(32_768)
+            val t0 = System.currentTimeMillis()
+            // Write side is time-capped too: a stalled uplink must not
+            // hang the test (readTimeout does not cover writes).
+            c.outputStream.use { out ->
+                var sent = 0
+                while (sent < size) {
+                    currentCoroutineContext().ensureActive()
+                    if (System.currentTimeMillis() - t0 >= 10_000) {
+                        throw java.io.IOException("upload timeout")
+                    }
+                    val n = minOf(chunk.size, size - sent)
+                    out.write(chunk, 0, n)
+                    sent += n
+                }
+                out.flush()
+            }
+            val code = c.responseCode
+            // Bounded response read (never readText() unbounded).
+            try {
+                c.inputStream.use { inp ->
+                    val buf = ByteArray(8_192)
+                    var readTotal = 0
+                    while (readTotal < 65_536) {
+                        val r = inp.read(buf, 0,
+                            minOf(buf.size, 65_536 - readTotal))
+                        if (r < 0) break
+                        readTotal += r
+                    }
+                }
+            } catch (_: Throwable) {}
+            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1)
+            if (code !in 200..399) 0L else size.toLong() * 8 * 1000 / elapsed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            0L
+        } finally {
+            cancelHook?.dispose()
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
 
     suspend fun dnsTest(server: String): Long = withContext(Dispatchers.IO) {
         try {
