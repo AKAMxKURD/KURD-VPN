@@ -369,39 +369,62 @@ object SingBox {
     private fun buildConfig(
         parsed: Parsed, port: Int, dnsOverride: String = "",
     ): JSONObject {
+        val scope = V2Settings.activeScope
         val dns = if (dnsOverride.isNotBlank()) Xray.validDns(dnsOverride)
             else Xray.generalDns()
+        val sniffing = scope.isBlank() ||
+            V2Settings.bool(scope, "sniffing", true)
         val rules = JSONArray()
             .put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
-            .put(JSONObject().put("action", "sniff"))
+        if (sniffing) rules.put(JSONObject().put("action", "sniff"))
+        val extra = V2Settings.singRules()
+        for (i in 0 until extra.length()) rules.put(extra.getJSONObject(i))
+        if (scope.isBlank() && Prefs.bool("smart_iran", false)) {
+            rules.put(JSONObject().put("domain_suffix",
+                JSONArray().put(".ir")).put("outbound", "direct"))
+        }
         val route = JSONObject().put("rules", rules).put("final", "proxy")
             .put("auto_detect_interface", true)
             .put("default_domain_resolver", "dns-direct")
+        val lan = if (scope.isBlank()) Prefs.lanShare
+            else V2Settings.bool(scope, "lan_share", false)
+        val logLevel = if (scope.isBlank())
+            Prefs.str("log_level", "warning")
+            else V2Settings.str(scope, "log_level", "warning")
         val cfg = JSONObject()
-            .put("log", JSONObject().put("level", Prefs.str("log_level", "warning")))
+            .put("log", JSONObject().put("level", logLevel))
             .put("dns", JSONObject()
                 .put("servers", JSONArray()
-                    // App DNS resolves through the proxy (no leak) over
-                    // TCP, so it works even when the proxy's UDP relay is
-                    // dead; hijack-dns above feeds app queries here. Only
-                    // resolving the proxy server's own name goes direct
-                    // (UDP, before the proxy exists).
                     .put(JSONObject().put("type", "tcp").put("tag", "dns")
                         .put("server", dns).put("server_port", 53)
                         .put("detour", "proxy"))
                     .put(JSONObject().put("type", "udp").put("tag", "dns-direct")
                         .put("server", dns).put("detour", "direct")))
                 .put("final", "dns")
-                .put("strategy", "prefer_ipv4"))
+                .put("strategy",
+                    if (scope.isNotBlank() &&
+                        V2Settings.bool(scope, "prefer_ipv6", false))
+                        "prefer_ipv6" else "prefer_ipv4"))
             .put("inbounds", JSONArray().put(JSONObject()
                 .put("type", "mixed").put("tag", "mixed-in")
-                .put("listen", if (Prefs.lanShare) "0.0.0.0" else "127.0.0.1")
+                .put("listen", if (lan) "0.0.0.0" else "127.0.0.1")
                 .put("listen_port", port)))
             .put("outbounds", JSONArray()
-                .put(JSONObject().put("type", "direct").put("tag", "direct")))
+                .put(JSONObject().put("type", "direct").put("tag", "direct"))
+                .put(JSONObject().put("type", "block").put("tag", "block")))
             .put("route", route)
         if (parsed.outbound != null) {
-            cfg.getJSONArray("outbounds").put(parsed.outbound)
+            val ob = JSONObject(parsed.outbound.toString())
+            if (scope.isNotBlank() &&
+                V2Settings.bool(scope, "mux_enabled", false) &&
+                ob.optString("type") in listOf("vless", "vmess", "trojan",
+                    "shadowsocks")) {
+                ob.put("multiplex", JSONObject().put("enabled", true)
+                    .put("protocol", "smux")
+                    .put("max_connections",
+                        V2Settings.int(scope, "mux_tcp", 8).coerceIn(1, 1024)))
+            }
+            cfg.getJSONArray("outbounds").put(ob)
         }
         if (parsed.extra != null) {
             for (i in 0 until parsed.extra.length()) {
@@ -425,7 +448,7 @@ object SingBox {
                 "هستهٔ sing-box داخل برنامه نیست (دانلود هنگام ساخت ناموفق بوده). اتصال برقرار نشد."))
         }
         stop()
-        delay(300)
+        delay(60)
         lastConfigName = parsed.name
         val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }
         val cfg = File(dir, "config.json")
@@ -491,7 +514,7 @@ object SingBox {
                     LogStore.net("SOCKS آماده شد روی پورت $port (sing-box)")
                     return@withContext Result.success(Unit)
                 }
-                delay(minOf(400L,
+                delay(minOf(120L,
                     (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
             }
             stop()

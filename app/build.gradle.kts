@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 16
-        versionName = "6.3.0"
+        versionCode = 17
+        versionName = "6.4.0"
         // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -41,6 +41,7 @@ android {
         getByName("main") {
             res.srcDir(layout.buildDirectory.dir("generated/res/icon").get().asFile)
             jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs").get().asFile)
+            assets.srcDir(layout.buildDirectory.dir("generated/assets").get().asFile)
         }
     }
 }
@@ -225,6 +226,27 @@ val fetchCores by tasks.registering {
                 includeEmptyDirs = false
             }
             requireCore(File(destDir, "libxray.so"), 5_000_000, "xray $abi libxray.so")
+        }
+
+        // Geo data (geoip.dat/geosite.dat) ships inside the Xray zip;
+        // keep it as app assets so routing rules (geoip:ir,
+        // geosite:category-ads-all, ...) really work at runtime.
+        run {
+            val assetDir = layout.buildDirectory.dir("generated/assets").get().asFile
+                .apply { mkdirs() }
+            val tmp = File(tmpDir, xrayAssets.getValue("arm64-v8a"))
+            project.copy {
+                from(project.zipTree(tmp))
+                into(assetDir)
+                include("geoip.dat", "geosite.dat")
+                eachFile {
+                    setRelativePath(RelativePath(true,
+                        relativePath.pathString.substringAfterLast("/")))
+                }
+                includeEmptyDirs = false
+            }
+            println("fetchCores: geo assets = " +
+                assetDir.listFiles()?.joinToString { it.name + " " + it.length() })
         }
 
         // --- sing-box (official SagerNet release, GPL-3.0-or-later) ---

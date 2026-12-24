@@ -61,7 +61,9 @@ import androidx.compose.ui.unit.sp
 import com.kurd.vpn.core.ConnState
 import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.Prefs
+import com.kurd.vpn.core.RealDelay
 import com.kurd.vpn.core.SingBox
+import com.kurd.vpn.core.V2Settings
 import com.kurd.vpn.core.VpnState
 import com.kurd.vpn.core.Xray
 import com.kurd.vpn.ui.L
@@ -250,19 +252,12 @@ object V2Store {
             } catch (_: Throwable) { 0L }
         }
 
-    suspend fun pingAll(list: List<V2Entry>) {
-        val sem = Semaphore(12)
-        coroutineScope {
-            list.map { e ->
-                async(Dispatchers.IO) {
-                    sem.withPermit {
-                        val ap = addressPort(e)
-                        e.pingMs = if (ap == null) 0L
-                            else tcpPing(ap.first, ap.second)
-                    }
-                }
-            }.awaitAll()
-        }
+    /** REAL delay through each config itself (v6.4.0), never a bare
+     *  TCP connect to its server. 0 = the config did not carry
+     *  traffic, however open its port was. */
+    suspend fun pingAll(ctx: Context, list: List<V2Entry>) {
+        val results = RealDelay.testAll(ctx, list.map { it.text })
+        list.forEach { it.pingMs = results[it.text] ?: 0L }
     }
 }
 
@@ -348,10 +343,9 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var entries by remember { mutableStateOf<List<V2Entry>>(V2Store.load()) }
-    var query by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf("") }
     var editEntry by remember { mutableStateOf<V2Entry?>(null) }
     var deleteEntry by remember { mutableStateOf<V2Entry?>(null) }
     val selectedId = prefStr("v2kurd_selected_id", "")
@@ -387,11 +381,11 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             val list = entries.toMutableList()
             list.forEach { it.pingMs = -1 }
             persist(list)
-            V2Store.pingAll(list)
+            V2Store.pingAll(ctx, list)
             var out = list.toList()
-            if (Prefs.bool("v2kurd_delete_invalid_after_ping", false))
+            if (V2Settings.bool("v2kurd", "delete_invalid_after_ping", false))
                 out = out.filter { it.pingMs > 0 || it.saved }
-            if (Prefs.bool("v2kurd_sort_after_ping", true))
+            if (V2Settings.bool("v2kurd", "sort_after_ping", true))
                 out = out.sortedBy {
                     if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
                 }
@@ -401,26 +395,35 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     }
     fun updateSubs() {
         if (busy.isNotEmpty()) return
-        val subs = Prefs.str("v2kurd_subs", "").lines()
-            .map { it.trim() }.filter { it.isNotEmpty() }
+        val subs = V2Settings.subs("v2kurd").filter { it.enabled }
         if (subs.isEmpty()) {
-            toast(ctx, tr("اول با «افزودن» یک اشتراک اضافه کن",
-                "Add a subscription first with Add",
+            toast(ctx, tr("اول از «اشتراک‌ها» یک اشتراک اضافه کن",
+                "Add a subscription first in Subscriptions",
                 "سەرەتا بەشدارییەک زیاد بکە"))
             return
         }
         busy = "subs"
         scope.launch {
             var added = 0
-            for (url in subs) {
-                val body = V2Store.fetchText(url) ?: continue
+            var current = entries
+            for (sub in subs) {
+                val body = V2Store.fetchText(sub.url) ?: continue
                 val texts = V2Store.extract(body)
                 if (texts.isEmpty()) continue
-                // Replace this subscription's unsaved entries.
-                val kept = entries.filter { it.sub != url || it.saved }
-                persist(kept)
-                added += addTexts(texts, sub = url)
+                val kept = current.filter { it.sub != sub.url || it.saved }
+                val fresh = texts.filter { t -> kept.none { it.text == t } }
+                    .map { t ->
+                        V2Entry(UUID.randomUUID().toString(), "", t,
+                            sub = sub.url).also {
+                            it.name = V2Store.info(it).first }
+                    }
+                current = fresh + kept
+                added += fresh.size
+                sub.updatedAt = System.currentTimeMillis()
+                V2Settings.saveSubs("v2kurd", V2Settings.subs("v2kurd")
+                    .map { if (it.id == sub.id) sub else it })
             }
+            persist(current)
             busy = ""
             toast(ctx, tr("اشتراک‌ها به‌روز شد: $added کانفیگ تازه",
                 "Subscriptions updated: $added new configs",
@@ -452,9 +455,12 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         },
         onAddSub = { url ->
             showAdd = false
-            val subs = (Prefs.str("v2kurd_subs", "").lines() + url)
-                .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-            Prefs.setStr("v2kurd_subs", subs.joinToString("\n"))
+            val subs = V2Settings.subs("v2kurd")
+            if (subs.none { it.url == url.trim() }) {
+                subs.add(V2Settings.Sub(UUID.randomUUID().toString(),
+                    "self", url.trim()))
+                V2Settings.saveSubs("v2kurd", subs)
+            }
             busy = "subs"
             scope.launch {
                 val body = V2Store.fetchText(url)
@@ -471,7 +477,23 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         },
         onPickFile = { fileLauncher.launch(arrayOf("*/*")) },
     )
-    if (showSettings) V2SettingsDialog { showSettings = false }
+    when (page) {
+        "menu" -> { V2MenuScreen("v2kurd", "v2kurd",
+            back = { page = "" }, open = { page = it }); return }
+        "subs" -> { SubsScreen("v2kurd", back = { page = "menu" }) { sub ->
+            val body = V2Store.fetchText(sub.url) ?: return@SubsScreen -1
+            val texts = V2Store.extract(body)
+            val kept = entries.filter { it.sub != sub.url || it.saved }
+            val fresh = texts.filter { t -> kept.none { it.text == t } }
+                .map { t -> V2Entry(UUID.randomUUID().toString(), "", t,
+                    sub = sub.url).also { it.name = V2Store.info(it).first } }
+            persist(fresh + kept); fresh.size
+        }; return }
+        "routing" -> { RoutingScreen("v2kurd",
+            back = { page = "menu" }); return }
+        "settings" -> { V2SettingsScreen("v2kurd",
+            back = { page = "menu" }); return }
+    }
     editEntry?.let { e ->
         EditConfigDialog(e, onClose = { editEntry = null }) { name, text ->
             val list = entries.map {
@@ -504,13 +526,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         )
     }
 
-    val shown = entries.filter {
-        query.isBlank() || V2Store.info(it).let { info ->
-            info.first.contains(query, true) ||
-                info.second.contains(query, true) ||
-                info.third.contains(query, true)
-        }
-    }
+    val shown = entries
     val selected = entries.firstOrNull { it.id == selectedId }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -540,8 +556,8 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    TopAction("⚙", tr("تنظیمات", "Settings", "ڕێکخستن")) {
-                        showSettings = true
+                    TopAction("☰", tr("منو", "Menu", "مینو")) {
+                        page = "menu"
                     }
                     TopAction("＋", tr("افزودن", "Add", "زیادکردن")) {
                         showAdd = true
@@ -569,13 +585,6 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = query, onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(tr("جستجو…", "Search…", "گەڕان…")) },
-            singleLine = true,
-        )
         if (busy.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text(tr("در حال انجام…", "Working…", "لە کاردایە…"),
@@ -644,35 +653,32 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                                 Spacer(Modifier.width(8.dp)); SelectedCheck()
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SmallChip(if (e.saved) "★" else "☆") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            IconBtn(if (e.saved) "★" else "☆", "saved") {
                                 persist(entries.map {
                                     if (it.id == e.id)
                                         it.copy(saved = !it.saved) else it
                                 })
                             }
-                            SmallChip(tr("تست", "Test", "تاقیکردنەوە")) {
+                            IconBtn("⚡", "test") {
                                 scope.launch {
-                                    val ap = V2Store.addressPort(e)
-                                    val ms = if (ap == null) 0L else
-                                        V2Store.tcpPing(ap.first, ap.second)
+                                    val ms = RealDelay.testOne(ctx, e.text)
                                     persist(entries.map {
                                         if (it.id == e.id)
                                             it.copy(pingMs = ms) else it
                                     })
                                 }
                             }
-                            SmallChip(tr("ویرایش", "Edit", "دەستکاری")) {
-                                editEntry = e
-                            }
-                            SmallChip(tr("اشتراک‌گذاری", "Share", "هاوبەشکردن")) {
-                                shareText(ctx, e.text)
-                            }
-                            SmallChip(tr("کپی", "Copy", "کۆپی")) {
+                            IconBtn("↗", "share") { shareText(ctx, e.text) }
+                            IconBtn("✎", "edit") { editEntry = e }
+                            IconBtn("⧉", "copy") {
                                 copyText(ctx, "config", e.text)
                             }
-                            SmallChip(tr("حذف", "Delete", "سڕینەوە")) {
-                                deleteEntry = e
+                            IconBtn("🗑", "delete") {
+                                if (V2Settings.bool("v2kurd",
+                                        "confirm_delete", true))
+                                    deleteEntry = e
+                                else persist(entries.filter { it.id != e.id })
                             }
                         }
                     }
@@ -990,7 +996,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
         mutableStateOf<List<V2Entry>>(FeedStore.load("free_configs_list"))
     }
     var busy by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
+    var page by remember { mutableStateOf("") }
     val selectedId = prefStr("free_selected_id", "")
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
@@ -1040,24 +1046,41 @@ fun FreeConfigsScreen(back: () -> Unit) {
         scope.launch {
             val list = entries.map { it.copy(pingMs = -1) }
             persist(list)
-            V2Store.pingAll(list)
-            persist(list.sortedBy {
-                if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
-            })
+            V2Store.pingAll(ctx, list)
+            var out = list.toList()
+            if (V2Settings.bool("free", "delete_invalid_after_ping", false))
+                out = out.filter { it.pingMs > 0 || it.saved }
+            if (V2Settings.bool("free", "sort_after_ping", true))
+                out = out.sortedBy {
+                    if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
+                }
+            persist(out)
             busy = false
         }
     }
 
     LaunchedEffect(Unit) { if (entries.isEmpty()) update() }
 
-    val shown = entries.filter {
-        query.isBlank() || V2Store.info(it).let { info ->
-            info.first.contains(query, true) ||
-                info.second.contains(query, true) ||
-                info.third.contains(query, true)
-        }
-    }
+    val shown = entries
     val selected = entries.firstOrNull { it.id == selectedId }
+    when (page) {
+        "menu" -> { V2MenuScreen("free",
+            tr("کانفیگ رایگان", "Free configs", "کانفیگی خۆڕایی"),
+            back = { page = "" }, open = { page = it }); return }
+        "subs" -> { SubsScreen("free", back = { page = "menu" }) { sub ->
+            val body = V2Store.fetchText(sub.url) ?: return@SubsScreen -1
+            val texts = V2Store.extract(body)
+            val kept = entries.filter { it.saved }
+            val fresh = texts.filter { t -> kept.none { it.text == t } }
+                .map { t -> V2Entry(UUID.randomUUID().toString(), "", t,
+                    sub = sub.url).also { it.name = V2Store.info(it).first } }
+            persist(fresh + kept); fresh.size
+        }; return }
+        "routing" -> { RoutingScreen("free",
+            back = { page = "menu" }); return }
+        "settings" -> { V2SettingsScreen("free",
+            back = { page = "menu" }); return }
+    }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
@@ -1097,6 +1120,9 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    TopAction("☰", tr("منو", "Menu", "مینو")) {
+                        page = "menu"
+                    }
                     TopAction("⟳", tr("آپدیت ۳۰ تا", "Update 30",
                         "نوێکردنەوە"), enabled = !busy) { update() }
                     TopAction("⚡", tr("پینگ همه", "Ping all", "پینگ"),
@@ -1122,13 +1148,6 @@ fun FreeConfigsScreen(back: () -> Unit) {
             "⚠ Unknown owners; not for sensitive use. ★ = saved, survives updates.",
             "⚠ خاوەنەکانیان نەناسراون."),
             fontSize = 12.sp, color = Color(0xFFFFB74D))
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = query, onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(tr("جستجو…", "Search…", "گەڕان…")) },
-            singleLine = true,
-        )
         if (busy) {
             Spacer(Modifier.height(8.dp))
             Text(tr("در حال انجام…", "Working…", "لە کاردایە…"),
@@ -1198,9 +1217,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
                             }
                             SmallChip(tr("تست", "Test", "تاقیکردنەوە")) {
                                 scope.launch {
-                                    val ap = V2Store.addressPort(e)
-                                    val ms = if (ap == null) 0L else
-                                        V2Store.tcpPing(ap.first, ap.second)
+                                    val ms = RealDelay.testOne(ctx, e.text)
                                     persist(entries.map {
                                         if (it.id == e.id)
                                             it.copy(pingMs = ms) else it
@@ -1453,6 +1470,11 @@ fun TelegramProxyScreen(back: () -> Unit) {
                                 busy = false
                             }
                         }
+                    }
+                    TopAction("⇅", tr("مرتب", "Sort", "ڕیزکردن")) {
+                        persist(entries.sortedBy {
+                            if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
+                        })
                     }
                     TopAction("＋", tr("افزودن دستی", "Add manual",
                         "زیادکردن")) { showAdd = true }

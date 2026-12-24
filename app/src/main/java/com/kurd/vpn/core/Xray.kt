@@ -38,6 +38,22 @@ object Xray {
     fun binary(ctx: Context): File = File(ctx.applicationInfo.nativeLibraryDir, "libxray.so")
     fun isInstalled(ctx: Context): Boolean = binary(ctx).exists() && binary(ctx).length() > 1_000_000
 
+    /** Copy geoip.dat/geosite.dat from assets next to the config so
+     *  geoip:/geosite: routing rules really resolve (v6.4.0). */
+    fun ensureGeoAssets(ctx: Context, dir: File) {
+        for (name in listOf("geoip.dat", "geosite.dat")) {
+            val dest = File(dir, name)
+            if (dest.exists() && dest.length() > 10_000) continue
+            try {
+                ctx.assets.open(name).use { input ->
+                    dest.outputStream().use { input.copyTo(it) }
+                }
+            } catch (t: Throwable) {
+                LogStore.error("NET", "فایل $name داخل برنامه نیست: ${t.message}")
+            }
+        }
+    }
+
     data class Parsed(
         val name: String,
         val protocol: String,
@@ -309,56 +325,82 @@ object Xray {
     private fun buildConfig(
         outbound: JSONObject, port: Int, dnsOverride: String = "",
     ): JSONObject {
-        val sniffing = Prefs.bool("sniffing", true)
+        val scope = V2Settings.activeScope
+        val sniffing = if (scope.isBlank()) Prefs.bool("sniffing", true)
+            else V2Settings.bool(scope, "sniffing", true)
+        val routeOnly = scope.isNotBlank() &&
+            V2Settings.bool(scope, "route_only", false)
         val dnsOnly = dnsOverride.isNotBlank()
         val dns = if (dnsOnly) validDns(dnsOverride) else generalDns()
         val rules = JSONArray()
-            // Internal DNS resolution goes through the proxy, never direct
-            // (except freedom methods, where proxy IS direct, honestly).
             .put(JSONObject().put("type", "field")
                 .put("inboundTag", JSONArray().put("dns-in"))
                 .put("outboundTag", "proxy"))
-            // v5.1: app DNS (port 53) goes through the proxy outbound like
-            // any other traffic. Hijacking it into dns-out broke name
-            // resolution inside the TUN (direct/SNI/Iran "connected" but
-            // nothing opened) while the SOCKS-side proof still passed.
-        if (Prefs.bool("smart_iran", false)) {
-            // Iranian destinations direct, everything else via proxy.
-            rules.put(JSONObject().put("type", "field")
-                .put("domain", JSONArray().put("domain:ir"))
-                .put("outboundTag", "direct"))
-            rules.put(JSONObject().put("type", "field")
-                .put("ip", JSONArray().put("10.0.0.0/8").put("172.16.0.0/12")
-                    .put("192.168.0.0/16").put("127.0.0.0/8"))
-                .put("outboundTag", "direct"))
+        val extra = V2Settings.xrayRules()
+        for (i in 0 until extra.length()) rules.put(extra.getJSONObject(i))
+        // Mux (v6.4.0 settings): real mux block on the proxy outbound.
+        val ob = JSONObject(outbound.toString())
+        if (scope.isNotBlank() && V2Settings.bool(scope, "mux_enabled", false)) {
+            ob.put("mux", JSONObject().put("enabled", true)
+                .put("concurrency",
+                    V2Settings.int(scope, "mux_tcp", 8).coerceIn(-1, 1024))
+                .put("xudpConcurrency",
+                    V2Settings.int(scope, "mux_xudp", 8).coerceIn(-1, 1024))
+                .put("xudpProxyUDP443",
+                    V2Settings.str(scope, "mux_quic", "reject")))
         }
+        val socksSettings = JSONObject().put("udp",
+            scope.isBlank() || V2Settings.bool(scope, "socks_udp", true))
+        if (scope.isNotBlank()) {
+            val user = V2Settings.str(scope, "proxy_user", "")
+            val pass = V2Settings.str(scope, "proxy_pass", "")
+            if (user.isNotBlank()) {
+                socksSettings.put("auth", "password").put("accounts",
+                    JSONArray().put(JSONObject().put("user", user)
+                        .put("pass", pass)))
+            }
+        }
+        val lan = if (scope.isBlank()) Prefs.lanShare
+            else V2Settings.bool(scope, "lan_share", false)
+        val logLevel = if (scope.isBlank())
+            Prefs.str("log_level", "warning")
+            else V2Settings.str(scope, "log_level", "warning")
+        val strategy = if (scope.isBlank()) "IPIfNonMatch"
+            else V2Settings.domainStrategy(scope)
+        // Remote DNS from settings (DoH URL or plain IP) when set.
+        val remoteDns = if (scope.isBlank()) ""
+            else V2Settings.str(scope, "remote_dns", "")
+        val dnsServers = JSONArray()
+        if (!dnsOnly && remoteDns.isNotBlank()) {
+            dnsServers.put(JSONObject().put("address", remoteDns)
+                .put("domains", JSONArray().put("geosite:geolocation-!cn")))
+        }
+        dnsServers.put(JSONObject().put("address", dns).put("port", 53))
+        if (!dnsOnly && dns != "1.1.1.1") dnsServers.put("1.1.1.1")
         return JSONObject()
-            .put("log", JSONObject().put("loglevel", Prefs.str("log_level", "warning")))
+            .put("log", JSONObject().put("loglevel", logLevel))
             .put("inbounds", JSONArray().put(JSONObject()
                 .put("tag", "socks-in")
-                .put("listen", if (Prefs.lanShare) "0.0.0.0" else "127.0.0.1")
+                .put("listen", if (lan) "0.0.0.0" else "127.0.0.1")
                 .put("port", port)
                 .put("protocol", "socks")
-                .put("settings", JSONObject().put("udp", true))
+                .put("settings", socksSettings)
                 .put("sniffing", JSONObject().put("enabled", sniffing)
                     .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
-                    .put("routeOnly", true))))
-            .put("outbounds", JSONArray().put(outbound)
+                    .put("routeOnly", routeOnly))))
+            .put("outbounds", JSONArray().put(ob)
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")
                     .put("settings", JSONObject().put("domainStrategy", "UseIP")))
                 .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
                 .put(JSONObject().put("tag", "block").put("protocol", "blackhole")))
-            .put("routing", JSONObject().put("domainStrategy", "IPIfNonMatch")
+            .put("routing", JSONObject().put("domainStrategy", strategy)
                 .put("rules", rules))
             .put("dns", JSONObject().put("tag", "dns-in")
-                .put("servers", JSONArray().put(JSONObject()
-                    .put("address", dns).put("port", 53)).apply {
-                    // Sanction/changer/AI DNS: ONLY the chosen server, no
-                    // silent 1.1.1.1 fallback behind the user's back.
-                    // General methods keep the fallback for reliability
-                    // (it still resolves inside the tunnel via dns-in).
-                    if (!dnsOnly && dns != "1.1.1.1") put("1.1.1.1")
-                }))
+                .put("servers", dnsServers)
+                .put("queryStrategy",
+                    if (scope.isNotBlank() &&
+                        V2Settings.bool(scope, "prefer_ipv6", false))
+                        "UseIPv6" else "UseIPv4"))
     }
 
     /** Real ClientHello fragmentation on a freedom outbound (finalmask). */
@@ -424,10 +466,11 @@ object Xray {
                 "هستهٔ Xray داخل برنامه نیست (دانلود هنگام ساخت ناموفق بوده). اتصال برقرار نشد."))
         }
         stop()
-        delay(300)
+        delay(60)
         lastConfigName = name
         val dir = File(ctx.filesDir, "xray").apply { mkdirs() }
         val cfg = File(dir, "config.json")
+        ensureGeoAssets(ctx, dir)
         cfg.writeText(buildConfig(outbound, port, dnsOverride).toString())
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
@@ -464,7 +507,7 @@ object Xray {
                     LogStore.net("SOCKS آماده شد روی پورت $port (Xray)")
                     return@withContext Result.success(Unit)
                 }
-                delay(minOf(400L,
+                delay(minOf(120L,
                     (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
             }
             stop()
@@ -576,7 +619,7 @@ object Xray {
                     LogStore.net("هاپ خروجی آماده شد روی پورت $port")
                     return@withContext Result.success(Unit)
                 }
-                delay(minOf(400L,
+                delay(minOf(120L,
                     (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
             }
             stopExitHop()

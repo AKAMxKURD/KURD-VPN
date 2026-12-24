@@ -35,6 +35,7 @@ import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.SingBox
 import com.kurd.vpn.core.TestDepth
 import com.kurd.vpn.core.VpnState
+import com.kurd.vpn.core.V2Settings
 import com.kurd.vpn.core.Xray
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.CancellationException
@@ -91,6 +92,7 @@ class KurdVpnService : VpnService() {
     private var pingJob: Job? = null
     private var watchJob: Job? = null
     private val generation = AtomicInteger(0)
+    @Volatile private var connectJob: Job? = null
     @Volatile private var failClosedHold = false
     /** Serializes every native hev call (start/stop/isRunning/stats).
      *  v6.1 crash fix: the stats/watch loops were only cancelled, not
@@ -200,7 +202,7 @@ class KurdVpnService : VpnService() {
                 VpnState.setActiveMethod(methodId)
             }
         } catch (_: Throwable) {}
-        scope.launch {
+        connectJob = scope.launch {
             lock.withLock {
                 if (gen != generation.get()) return@withLock
                 // A test (or any connect) must NEVER crash the app: any
@@ -231,6 +233,8 @@ class KurdVpnService : VpnService() {
                         cleanupLocked()
                     }
                 } catch (e: CancellationException) {
+                    try { cleanupLocked(joinTimeoutMs = 700L) }
+                    catch (_: Throwable) {}
                     throw e
                 } catch (t: Throwable) {
                     LogStore.error("VPN", "اتصال خطای داخلی داد: " +
@@ -245,11 +249,25 @@ class KurdVpnService : VpnService() {
 
     private fun requestStop() {
         val gen = generation.incrementAndGet()
+        // v6.4.0: disconnect must be immediate, never queued behind
+        // the connect lock (akma: stop while connecting did nothing
+        // or came very late). Cancel connect, kill cores, reset UI
+        // now; locked cleanup only finishes the job.
+        val wasLive = VpnState.state.value in
+            listOf(ConnState.CONNECTED, ConnState.PROXY,
+                ConnState.CONNECTING)
+        connectJob?.cancel()
+        VpnState.set(ConnState.IDLE, "")
+        scope.launch(Dispatchers.IO) {
+            try { Engines.stopAll() } catch (_: Throwable) {}
+            try { stopHev() } catch (_: Throwable) {}
+            try { closeTun() } catch (_: Throwable) {}
+        }
         scope.launch {
             lock.withLock {
                 if (gen != generation.get()) return@withLock
                 try {
-                    doStop(gen)
+                    doStop(gen, wasLive)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -593,7 +611,12 @@ class KurdVpnService : VpnService() {
         VpnState.set(ConnState.CONNECTING, "در حال اتصال…")
         VpnState.setActiveMethod(methodId)
         if (!testMode) Prefs.setSelectedMethod(methodId)
-        val port = Prefs.localPort
+        V2Settings.activeScope =
+            if (def.id in listOf("v2kurd", "free")) def.id else ""
+        val port = if (V2Settings.activeScope.isNotBlank())
+            V2Settings.int(def.id, "local_port", Prefs.localPort)
+                .coerceIn(1024, 65532)
+            else Prefs.localPort
         val proxyOnly = Prefs.proxyOnly || opts.proxyOnlyTemp
         val dnsServers = dnsServersFor(def)
         val privateDnsWarn = privateDnsWarning()
@@ -820,10 +843,11 @@ class KurdVpnService : VpnService() {
             slow -> 6
             else -> 3
         }
+        val configLike = def.kind == Kind.XRAY || def.kind == Kind.POOL
         val timeoutMs = when (opts.depth) {
             TestDepth.FAST -> 2_500
             TestDepth.DEEP -> 4_000
-            null -> 10_000
+            null -> if (configLike) 6_000 else 10_000
         }
         // Direct/DNS methods: proof must not force Cloudflare trace or
         // gstatic (both can be filtered while the direct path works);
@@ -866,7 +890,7 @@ class KurdVpnService : VpnService() {
                 val pause = when (opts.depth) {
                     TestDepth.FAST -> 700L
                     TestDepth.DEEP -> 1_200L
-                    null -> if (slow) 4_000L else 2_000L
+                    null -> if (slow) 4_000L else 800L
                 }
                 delay(if (opts.testMode)
                     minOf(pause, (opts.remainingMs() - 700L).coerceAtLeast(0L))
@@ -1055,7 +1079,8 @@ class KurdVpnService : VpnService() {
         }
         // Final fresh ping for the card (real measured, green) — the
         // first proof ping can be seconds old by now.
-        if (!opts.testMode || opts.remainingMs() > 1_500L) {
+        if ((!opts.testMode && !configLike) ||
+            (opts.testMode && opts.remainingMs() > 1_500L)) {
             val fpTimeout = if (opts.testMode) minOf(timeoutMs.toLong(),
                 opts.remainingMs() - 500L).toInt() else timeoutMs
             if (fpTimeout > 0) {
@@ -2273,11 +2298,10 @@ class KurdVpnService : VpnService() {
         stopForegroundBounded(gen)
     }
 
-    private suspend fun doStop(gen: Int) {
+    private suspend fun doStop(gen: Int, wasLiveIn: Boolean = false) {
         val wasHold = failClosedHold
-        val wasLive = VpnState.state.value in
-            listOf(ConnState.CONNECTED, ConnState.PROXY) || wasHold
-        cleanupLocked()
+        val wasLive = wasLiveIn || wasHold
+        cleanupLocked(joinTimeoutMs = 700L)
         // Vibration only when the VPN really turns off (manual), never
         // for the stop between two test protocols.
         if (wasLive && activeDepth == null) vibrateOnce()

@@ -413,6 +413,7 @@ fun MainScaffold(accent: Color) {
                     accent,
                     openDetail = { detailId = it },
                     openSub = { subPage = it },
+                    goProtocols = { tab = "protocols" },
                 )
                 tab == "protocols" -> ProtocolsScreen(accent,
                     goHome = { tab = "home" }, openSub = { subPage = it })
@@ -498,6 +499,7 @@ fun HomeScreen(
     accent: Color,
     openDetail: (String) -> Unit,
     openSub: (String) -> Unit,
+    goProtocols: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val start = useVpnStarter()
@@ -523,6 +525,15 @@ fun HomeScreen(
             openOnly -> openDetail(def.id)
             else -> start(def.id, country)
         }
+    }
+    // v6.4.0 (akma): for ONLY free / v2kurd / telegram proxy, Home is
+    // that protocol's own panel (the section behind «تنظیمات»), not
+    // the generic K home. Every other protocol keeps the K home.
+    when (def.id) {
+        "free" -> { FreeConfigsScreen(back = goProtocols); return }
+        "v2kurd" -> { V2KurdScreen(back = goProtocols,
+            goHome = {}); return }
+        "telegram" -> { TelegramProxyScreen(back = goProtocols); return }
     }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 18.dp),
