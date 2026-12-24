@@ -654,7 +654,7 @@ private fun ChoiceRow(scope: String, name: String, label: String,
 @Composable
 fun V2SettingsScreen(scope: String, back: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
-    val bump = { tick++ }
+    val bump: () -> Unit = { tick++ }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         MenuHeader(tr("تنظیمات", "Settings", "ڕێکخستن"), back)
         LazyColumn(Modifier.weight(1f)) {
