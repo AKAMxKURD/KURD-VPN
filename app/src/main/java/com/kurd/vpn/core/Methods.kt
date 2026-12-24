@@ -332,7 +332,8 @@ object Methods {
         // self-connecting with bundled cores, nothing to paste.
         "quick", "scout", "mae", "free", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
-        "tor_wg", "tor_masque", "aether_manual", "ai", "game",
+        "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
+        "aether_manual", "ai", "game",
         "clean_ip" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).

@@ -319,8 +319,10 @@ private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
     "mim" to ("M²" to 0xFF5C6BC0), "psiphon" to ("P" to 0xFF42A5F5),
     "psiphon_wg" to ("P·W" to 0xFF1E88E5),
     "psiphon_masque" to ("P·M" to 0xFF0288D1),
+    "psiphon_gool" to ("P·G" to 0xFF00838F),
     "tor" to ("To" to 0xFF8E24AA), "tor_wg" to ("T·W" to 0xFF6A1B9A),
     "tor_masque" to ("T·M" to 0xFF7B1FA2),
+    "tor_gool" to ("T·G" to 0xFFAD1457),
     "aether_manual" to ("Æ✎" to 0xFFFFA000),
     "aethon_config" to ("Æ☰" to 0xFF00ACC1),
     "aether_group" to ("Æ" to 0xFFFF6D00),
@@ -387,6 +389,7 @@ fun MainScaffold(accent: Color) {
                     back = { detailId = "" },
                     openSub = { subPage = it; detailId = "" },
                     goHome = { detailId = ""; tab = "home" },
+                    onOpenMethod = { detailId = it },
                 )
                 subPage == "log" -> LogScreen { subPage = "" }
                 subPage == "split" -> SplitScreen { subPage = "" }

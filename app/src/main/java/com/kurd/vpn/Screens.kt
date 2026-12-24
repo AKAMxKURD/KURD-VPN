@@ -185,18 +185,32 @@ private val Gold = Color(0xFFFFB74D)
 fun GlassPanel(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
+    selectedRed: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val surface = MaterialTheme.colorScheme.surface
+    val red = selected && selectedRed
     val top by animateColorAsState(
-        if (selected) Color(0xFF3D2712) else surface.copy(alpha = 0.96f),
+        when {
+            red -> Color(0xFFB71C1C)
+            selected -> Color(0xFF3D2712)
+            else -> surface.copy(alpha = 0.96f)
+        },
         tween(220), label = "glassTop")
     val bottom by animateColorAsState(
-        if (selected) Color(0xFF241407) else surface.copy(alpha = 0.72f),
+        when {
+            red -> Color(0xFF7F1010)
+            selected -> Color(0xFF241407)
+            else -> surface.copy(alpha = 0.72f)
+        },
         tween(220), label = "glassBottom")
     val edge by animateColorAsState(
-        if (selected) Color(0xFFFF7A1A) else Gold.copy(alpha = 0.16f),
+        when {
+            red -> Color(0xFFFF5252)
+            selected -> Color(0xFFFF7A1A)
+            else -> Gold.copy(alpha = 0.16f)
+        },
         tween(220), label = "glassEdge")
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -432,6 +446,7 @@ fun ChoiceChips(
 fun MethodDetailScreen(
     def: MethodDef, accent: Color, back: () -> Unit,
     openSub: (String) -> Unit, goHome: () -> Unit = back,
+    onOpenMethod: ((String) -> Unit)? = null,
 ) {
     if (def.id == "clean_ip") {
         CleanIpScreen(back = back, goHome = goHome)
@@ -588,7 +603,7 @@ fun MethodDetailScreen(
                     tab == "config" && def.hasConfig && def.hasSettings ->
                         ProtocolConfigBody(def, openSub)
                     def.hasSettings ->
-                        ProtocolSettingsBody(def, accent, openSub)
+                        ProtocolSettingsBody(def, accent, openSub, onOpenMethod)
                     def.hasConfig -> ProtocolConfigBody(def, openSub)
                     else -> GlassPanel(Modifier.fillMaxWidth()) {
                         Text(def.guideFa.ifBlank { def.descFa },
@@ -624,7 +639,10 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
 
 /** Settings side: only this protocol's own relevant settings. */
 @Composable
-fun ProtocolSettingsBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
+fun ProtocolSettingsBody(
+    def: MethodDef, accent: Color, openSub: (String) -> Unit,
+    onOpenMethod: ((String) -> Unit)? = null,
+) {
     val country = prefStr(
         if (def.id == "aethon_config") "aethon_country" else "country", "")
     val splitOn = prefBool("split_enabled", false)
@@ -663,7 +681,7 @@ fun ProtocolSettingsBody(def: MethodDef, accent: Color, openSub: (String) -> Uni
     }
     when {
         def.id == "aether_manual" -> AetherManualBody(openSub)
-        def.id == "aethon_config" -> AethonBody()
+        def.id == "aethon_config" -> AethonBody(onOpenMethod)
         def.id == "dns_changer" -> DnsChangerBody()
         def.id == "dns_sanction" -> DnsBox(openSub)
         def.kind == Kind.AETHER -> AetherSettings(def, openSub)
@@ -795,71 +813,160 @@ fun AutoBody(def: MethodDef) {
  * protocols), scan mode. Saved in the aethon_* pref keys.
  */
 @Composable
-fun AethonBody() {
+fun AethonBody(onOpenMethod: ((String) -> Unit)? = null) {
     val mode = prefStr("aethon_mode", "vpn")
     val proto = prefStr("aethon_protocol", "masque")
     val transport = prefStr("aethon_psiphon_transport", "auto")
     val country = prefStr("aethon_country", "")
     val scan = prefStr("aethon_scan", "balanced")
     val isPsiphon = proto.startsWith("psiphon")
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("حالت اتصال", "Connection mode", "دۆخی پەیوەندی"),
-                fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            ChoiceChips(
-                listOf("vpn" to tr("دستگاه VPN (تونل کامل)",
-                        "Device VPN (full tunnel)", "VPNی ئامێر (تونێلی تەواو)"),
-                    "proxy" to tr("پروکسی (بدون کلید VPN)",
-                        "Proxy (no VPN key)", "پرۆکسی (بەبێ کلیلی VPN)")),
-                mode,
-            ) { Prefs.setStr("aethon_mode", it) }
-            if (mode == "proxy") Text(
-                tr("در حالت پروکسی فقط برنامه‌هایی که پروکسی محلی را بگیرند " +
-                    "از تونل رد می‌شوند؛ کلید VPN نمی‌آید.",
-                    "In proxy mode only apps using the local proxy go " +
-                    "through; no VPN key appears.",
-                    "لە دۆخی پرۆکسیدا تەنیا بەرنامەکانی پرۆکسی ناوخۆیی " +
-                    "دەڕۆن؛ کلیلی VPN نایەت."),
-                fontSize = 12.5.sp, color = Color(0xFFFFC107))
-            Text(tr("پروتکل", "Protocol", "پرۆتۆکۆڵ"),
-                fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            ChoiceChips(
-                listOf(
-                    "masque" to "MASQUE",
-                    "wg" to "WireGuard",
-                    "gool" to "gool / وارپ در وارپ (WIW)",
-                    "mim" to "MIM (ماسک در ماسک)",
-                    "psiphon_wg" to "سایفون + WireGuard",
-                    "psiphon_gool" to "سایفون + gool",
-                    "psiphon_masque" to "سایفون + MASQUE",
-                    "tor_wg" to "تور + WireGuard",
-                    "tor_gool" to "تور + gool",
-                    "tor_masque" to "تور + MASQUE",
-                ),
-                proto,
-            ) { Prefs.setStr("aethon_protocol", it) }
-            if (isPsiphon) {
-                Text(tr("حمل‌ونقل سایفون", "Psiphon transport",
-                    "گواستنەوەی سایفۆن"),
-                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                ChoiceChips(
-                    listOf("auto" to L("auto"), "cdn" to "CDN",
-                        "direct" to tr("مستقیم", "Direct", "ڕاستەوخۆ")),
-                    transport,
-                ) { Prefs.setStr("aethon_psiphon_transport", it) }
-                Text(L("country"), fontWeight = FontWeight.SemiBold,
+    val testState by UiTaskController.testState.collectAsState()
+    var guideFor by remember { mutableStateOf<MethodDef?>(null) }
+    guideFor?.let { GuideDialog(it) { guideFor = null } }
+    // Aethon protocol id -> the real catalog card for it (logo, name,
+    // readiness, saved ping, guide, test, settings). The two gool
+    // chains have no catalog card, so they get a synthetic def with
+    // their own glyph/colour and test through the aethon config itself.
+    val protoCards: List<Pair<String, MethodDef>> = listOf(
+        "masque" to Methods.byId("masque").copy(fa = "MASQUE", en = "MASQUE"),
+        "wg" to Methods.byId("wg").copy(fa = "WireGuard", en = "WireGuard"),
+        "gool" to Methods.byId("gool").copy(
+            fa = "gool / وارپ در وارپ (WIW)",
+            en = "gool / WARP in WARP (WIW)"),
+        "mim" to Methods.byId("mim").copy(
+            fa = "MIM (ماسک در ماسک)", en = "MIM (MASQUE in MASQUE)"),
+        "psiphon_wg" to Methods.byId("psiphon_wg").copy(
+            fa = "سایفون + WireGuard", en = "Psiphon + WireGuard"),
+        "psiphon_gool" to Methods.byId("psiphon_wg").copy(
+            id = "psiphon_gool", fa = "سایفون + gool",
+            en = "Psiphon + gool", glyph = "P·G", color = 0xFF00838F,
+            aetherId = "psiphon_gool"),
+        "psiphon_masque" to Methods.byId("psiphon_masque").copy(
+            fa = "سایفون + MASQUE", en = "Psiphon + MASQUE"),
+        "tor_wg" to Methods.byId("tor_wg").copy(
+            fa = "تور + WireGuard", en = "Tor + WireGuard"),
+        "tor_gool" to Methods.byId("tor_wg").copy(
+            id = "tor_gool", fa = "تور + gool", en = "Tor + gool",
+            glyph = "T·G", color = 0xFFAD1457, aetherId = "tor_gool"),
+        "tor_masque" to Methods.byId("tor_masque").copy(
+            fa = "تور + MASQUE", en = "Tor + MASQUE"),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(tr("حالت اتصال", "Connection mode", "دۆخی پەیوەندی"),
+            fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        AethonModeCard(
+            title = tr("دستگاه VPN (تونل کامل)",
+                "Device VPN (full tunnel)", "VPNی ئامێر (تونێلی تەواو)"),
+            subtitle = tr("کلید VPN می‌آید؛ همهٔ برنامه‌ها از تونل رد می‌شوند",
+                "VPN key appears; all apps go through the tunnel",
+                "کلیلی VPN دێت؛ هەموو بەرنامەکان لە تونێلەوە دەڕۆن"),
+            glyph = "VPN", color = 0xFFE53935,
+            selected = mode == "vpn",
+        ) { Prefs.setStr("aethon_mode", "vpn") }
+        AethonModeCard(
+            title = tr("پروکسی (بدون کلید VPN)",
+                "Proxy (no VPN key)", "پرۆکسی (بەبێ کلیلی VPN)"),
+            subtitle = tr("فقط برنامه‌هایی که پروکسی محلی را بگیرند",
+                "Only apps that use the local proxy",
+                "تەنیا بەرنامەکانی پرۆکسی ناوخۆیی"),
+            glyph = "Px", color = 0xFF546E7A,
+            selected = mode == "proxy",
+        ) { Prefs.setStr("aethon_mode", "proxy") }
+        if (mode == "proxy") Text(
+            tr("در حالت پروکسی فقط برنامه‌هایی که پروکسی محلی را بگیرند " +
+                "از تونل رد می‌شوند؛ کلید VPN نمی‌آید.",
+                "In proxy mode only apps using the local proxy go " +
+                "through; no VPN key appears.",
+                "لە دۆخی پرۆکسیدا تەنیا بەرنامەکانی پرۆکسی ناوخۆیی " +
+                "دەڕۆن؛ کلیلی VPN نایەت."),
+            fontSize = 12.5.sp, color = Color(0xFFFFC107))
+        Text(tr("پروتکل", "Protocol", "پرۆتۆکۆڵ"),
+            fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        protoCards.forEach { (protoId, def) ->
+            val catalog = def.id in Methods.all.map { it.id }
+            ProtocolCard(
+                def,
+                selected = proto == protoId,
+                selectedRed = true,
+                pingMs = if (catalog) savedPingMs(def.id) else null,
+                testingThis = testState.running &&
+                    if (catalog) testState.testingId == def.id
+                    else testState.testingId == "aethon_config" &&
+                        proto == protoId,
+                testEnabled = !testState.running,
+                onTest = {
+                    if (catalog) UiTaskController.startSingleTest(def)
+                    else {
+                        Prefs.setStr("aethon_protocol", protoId)
+                        UiTaskController.startSingleTest(AethonReadyDef)
+                    }
+                },
+                onGuide = { guideFor = def },
+                onSettings = if (catalog)
+                    onOpenMethod?.let { open -> ({ open(def.id) }) }
+                    else null,
+            ) { Prefs.setStr("aethon_protocol", protoId) }
+        }
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isPsiphon) {
+                    Text(tr("حمل‌ونقل سایفون", "Psiphon transport",
+                        "گواستنەوەی سایفۆن"),
+                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    ChoiceChips(
+                        listOf("auto" to L("auto"), "cdn" to "CDN",
+                            "direct" to tr("مستقیم", "Direct", "ڕاستەوخۆ")),
+                        transport,
+                    ) { Prefs.setStr("aethon_psiphon_transport", it) }
+                    Text(L("country"), fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp)
+                    ChoiceChips(
+                        listOf("" to L("auto")) + Catalog.countries
+                            .filter { it.first.isNotBlank() }
+                            .map { it.first to
+                                "${flagEmoji(it.first)} ${countryFaName(it.first)}" },
+                        country,
+                    ) { Prefs.setStr("aethon_country", it) }
+                }
+                Text(L("scan"), fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp)
-                ChoiceChips(
-                    listOf("" to L("auto")) + Catalog.countries
-                        .filter { it.first.isNotBlank() }
-                        .map { it.first to
-                            "${flagEmoji(it.first)} ${countryFaName(it.first)}" },
-                    country,
-                ) { Prefs.setStr("aethon_country", it) }
+                ChoiceChips(scanOptions(), scan) {
+                    Prefs.setStr("aethon_scan", it)
+                }
             }
-            Text(L("scan"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            ChoiceChips(scanOptions(), scan) {
-                Prefs.setStr("aethon_scan", it)
+        }
+    }
+}
+
+/** Big selectable connection-mode card (same shape as protocol cards). */
+@Composable
+fun AethonModeCard(
+    title: String,
+    subtitle: String,
+    glyph: String,
+    color: Long,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    GlassPanel(Modifier.fillMaxWidth(), selected = selected,
+        selectedRed = true, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MethodGlyph(
+                MethodDef("aethon_mode_$glyph", title, title, glyph, color,
+                    Kind.AETHER, "", "aether"),
+                54)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = 12.5.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.7f))
+            }
+            if (selected) {
+                Spacer(Modifier.width(10.dp))
+                SelectedCheck()
             }
         }
     }
@@ -3886,6 +3993,7 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
             back = { detailId = "" },
             openSub = openSub,
             goHome = goHome,
+            onOpenMethod = { detailId = it },
         )
         return
     }
@@ -4024,7 +4132,7 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                     }
                 }
             }
-            item(key = "ready_body") { AethonBody() }
+            item(key = "ready_body") { AethonBody { detailId = it } }
             item(key = "gfoot") { Spacer(Modifier.height(24.dp)) }
         }
         return
@@ -4237,10 +4345,11 @@ fun ProtocolCard(
     onGuide: () -> Unit,
     onSettings: (() -> Unit)?,
     configOnly: Boolean = false,
+    selectedRed: Boolean = false,
     onClick: () -> Unit,
 ) {
     GlassPanel(modifier.fillMaxWidth(), selected = selected,
-        onClick = onClick) {
+        selectedRed = selectedRed, onClick = onClick) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MethodGlyph(m, 54)
