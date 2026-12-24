@@ -105,6 +105,15 @@ class KurdVpnService : VpnService() {
      *  that outlives its cancel can never touch native hev after stop
      *  (the native use-after-free crash), and double-stop is impossible. */
     private var hevRunning = false
+    /** Set when TProxyStopService returns false/throws: the native hev
+     *  instance may still be alive, so hev is never started again in
+     *  this process (a native double-start is a SIGSEGV no try/catch
+     *  can intercept — prime suspect for the test-all crash). The TUN
+     *  fd is also kept open (leaked on purpose) so native threads can
+     *  never touch a closed/reused fd. Closing and reopening the app
+     *  clears it. Guarded by [hevLock]. */
+    private var hevBroken = false
+    private var leakedTun: ParcelFileDescriptor? = null
     /** Latest onStartCommand startId: stopSelf(startId) then cannot
      *  kill a newer start that arrived after a stop/failure (v6.2 —
      *  the next test protocol's start was being killed by the previous
@@ -144,8 +153,17 @@ class KurdVpnService : VpnService() {
                     // system killed the process
                     // (ForegroundServiceDidNotStartInTimeException).
                     // Go foreground immediately, before queueing.
-                    startForegroundCompat(buildNotification(
-                        "در حال اتصال · ${defFor(methodId).fa}"))
+                    // If going foreground fails, do NOT queue work:
+                    // Android kills a startForegroundService that never
+                    // went foreground ~5s later, mid-test, which looks
+                    // exactly like "the app crashes out".
+                    if (!startForegroundCompat(buildNotification(
+                            "در حال اتصال · ${defFor(methodId).fa}"))) {
+                        VpnState.set(ConnState.ERROR,
+                            "اعلان اتصال شروع نشد؛ اتصال انجام نشد. لاگ را ببین.")
+                        stopSelf(startId)
+                        return START_NOT_STICKY
+                    }
                     requestStart(methodId, country, depth)
                 }
                 else -> { /* system restart: stay down, user decides */ }
@@ -406,7 +424,10 @@ class KurdVpnService : VpnService() {
                 // the global proxy_only setting is never touched.
                 proxyOnlyTemp = modeRaw in listOf("proxy", "proxy_only", "socks"),
                 aetherMethod = method,
-                scanOverride = scan ?: if (depth == TestDepth.FAST) "turbo" else null,
+                // v6.2.1: test uses the SAME scan as manual connect.
+                // Forcing turbo in FAST tested a weaker scan than the
+                // one that connects by hand (v5.1 behaviour restored).
+                scanOverride = scan,
                 psiphonTransport = transport,
                 psiphonMode = psiMode,
                 isPsiphon = method.psiphon || psiMode != null,
@@ -435,11 +456,10 @@ class KurdVpnService : VpnService() {
             def.id == "aether_manual") country.uppercase() else ""
         return Opts(
             depth = depth,
-            // FAST forces turbo scan to fit 15s; DEEP keeps the user's
-            // manual scan mode, so a protocol that connects manually is
-            // not failed by a different (weaker) scan in the test.
-            scanOverride = if (depth == TestDepth.FAST && isAetherFamily(def))
-                "turbo" else null,
+            // v6.2.1: no scan override in test — the test must measure
+            // the same connection the user makes by hand (balanced),
+            // not a forced weaker turbo scan.
+            scanOverride = null,
             isPsiphon = isPsiphon,
             isTor = base?.tor == true,
         ) to countryEff
@@ -505,7 +525,8 @@ class KurdVpnService : VpnService() {
     ) {
         val testMode = depth != null
         val def = defFor(methodId)
-        val (opts, countryEff) = resolveOpts(def, country, depth)
+        val (opts, resolvedCountry) = resolveOpts(def, country, depth)
+        var countryEff = resolvedCountry
         // Hard per-protocol test cap: FAST 15s, DEEP 30s, counted from
         // here (cleanup + core + proof + TUN all inside the budget).
         if (depth != null) {
@@ -524,10 +545,13 @@ class KurdVpnService : VpnService() {
         }
         if (opts.isPsiphon && opts.psiphonMode != "reverse" &&
             countryEff.isNotBlank() && countryEff !in Catalog.psiphonRegions) {
-            failEarlyLocked(gen,
-                "کشور $countryEff در سایفون نیست؛ کشور دیگری انتخاب کن. " +
-                    "کشور فقط برای سایفون قابل انتخاب است.")
-            return
+            // v6.2.1: never refuse the whole connection over a saved
+            // country Psiphon does not offer — connect with auto exit
+            // and say so in the log (v5.1 let the connection proceed).
+            LogStore.error("VPN",
+                "کشور $countryEff در سایفون نیست؛ با خروجی خودکار وصل می‌شود. " +
+                    "کشور دیگری از لیست انتخاب کن.")
+            countryEff = ""
         }
         if (def.id == "dns_changer") {
             val primary = Prefs.dnsChangerPrimary.trim()
@@ -638,6 +662,12 @@ class KurdVpnService : VpnService() {
             if (!TProxyService.loaded) {
                 LogStore.error("VPN", "پل تونل (hev) لود نشد: ${TProxyService.loadError}")
                 failLocked(gen, "پل تونل (hev) داخل برنامه لود نشد. علت در لاگ است.")
+                return
+            }
+            if (synchronized(hevLock) { hevBroken }) {
+                failLocked(gen,
+                    "پل تونل در اجرای قبلی درست بسته نشد؛ برای امنیت برنامه را " +
+                        "کامل ببند و دوباره باز کن، بعد وصل شو.")
                 return
             }
             LogStore.vpn("مرحله ۳: ساخت تونل…")
@@ -755,7 +785,7 @@ class KurdVpnService : VpnService() {
         // DEEP gets more attempts than FAST so a slow-but-working manual
         // protocol (Psiphon/Tor) is not falsely marked "does not connect".
         val attempts = when {
-            opts.depth == TestDepth.FAST -> 3
+            opts.depth == TestDepth.FAST -> 4
             opts.depth == TestDepth.DEEP -> if (slow) 5 else 4
             opts.isTor -> 10
             slow -> 6
@@ -861,8 +891,10 @@ class KurdVpnService : VpnService() {
                 second.ifBlank { "نامشخص (رد نمی‌شود)" })
             val firstOk = exit.loc == expected
             val secondOk = second == expected
-            val secondVeto = second.isNotBlank() && second != expected
-            if ((!firstOk && !secondOk) || (def.kind == Kind.AI && secondVeto)) {
+            // v6.2.1 (v5.1 logic): a positive second source only
+            // matters when the first source did not prove the country;
+            // it no longer vetoes a proven US exit for AI.
+            if (!firstOk && !secondOk) {
                 LogStore.error("NET",
                     "کشور خروجی اثبات نشد (منبع اول ${exit.loc}، منبع دوم " +
                         "${second.ifBlank { "نامشخص" }}، لازم $expected)؛ " +
@@ -884,9 +916,15 @@ class KurdVpnService : VpnService() {
             exit.loc.isNotBlank() && exit.loc != "IR") {
             LogStore.net("توجه: خروجی این روش مستقیم است ولی کشور ${exit.loc} دیده شد")
         }
-        // DNS proof: exact server apps will get, real domain, real UDP.
-        val dnsServer = dnsServers.first()
-        val domain = proofDomainFor(def)
+        // DNS proof (v5.1 behaviour restored): general methods prove
+        // example.com via 1.1.1.1 through the tunnel; DNS-only/direct
+        // methods prove their exact chosen server, AI proves Gemini.
+        // Proving the TUN DNS server for every method rejected working
+        // tunnels whenever that resolver did not answer in-chain.
+        val dnsServer = if (directLike || def.kind == Kind.AI)
+            dnsServers.first() else "1.1.1.1"
+        val domain = if (directLike || def.kind == Kind.AI)
+            proofDomainFor(def) else "example.com"
         var dnsTimeout = when (opts.depth) {
             TestDepth.FAST -> 1_800
             TestDepth.DEEP -> 2_800
@@ -940,10 +978,12 @@ class KurdVpnService : VpnService() {
             if (resolved.isBlank() || resolved.startsWith("10.") ||
                 resolved.startsWith("0.") || resolved.startsWith("127.") ||
                 resolved.startsWith("192.168.")) {
+                // Advisory only (v6.2.1): a proven US tunnel is not
+                // rejected over this; the log warns Gemini may not open.
                 LogStore.error("NET",
-                    "DNS داخل تونل برای $domain جواب سالم نداد ($resolved)؛ " +
-                        "AI «متصل» گفته نمی‌شود")
-                return null
+                    "هشدار: DNS داخل تونل برای $domain جواب سالم نداد " +
+                        "($resolved)؛ خروجی آمریکا اثبات شده ولی Gemini " +
+                        "ممکن است باز نشود.")
             }
             // Real reachability of the AI service itself from inside the
             // tunnel (not just gstatic): Gemini + generativelanguage,
@@ -957,17 +997,16 @@ class KurdVpnService : VpnService() {
                 aiTimeout = minOf(aiTimeout.toLong(),
                     (opts.remainingMs() / 2).coerceAtLeast(0L)).toInt()
             }
-            if (aiTimeout <= 0) {
-                LogStore.error("NET", "برای اثبات Gemini در سقف تست وقتی نماند")
-                return null
-            }
-            val ai = NetTools.aiReachability(port, aiTimeout)
-            LogStore.net("رسیدن واقعی به Gemini از داخل تونل: ${ai.second}")
-            if (!ai.first) {
-                LogStore.error("NET",
-                    "Gemini از داخل تونل باز نشد (${ai.second})؛ " +
-                        "«متصل» الکی نمی‌گوییم")
-                return null
+            if (aiTimeout > 0) {
+                val ai = NetTools.aiReachability(port, aiTimeout)
+                LogStore.net("رسیدن واقعی به Gemini از داخل تونل: ${ai.second}")
+                if (!ai.first) {
+                    // Advisory only (v6.2.1): US exit is proven; whether
+                    // Gemini opens also depends on IP reputation/account.
+                    LogStore.error("NET",
+                        "هشدار: Gemini از داخل تونل جواب نداد (${ai.second})؛ " +
+                            "خروجی آمریکا اثبات شده است.")
+                }
             }
         }
         // Final fresh ping for the card (real measured, green) — the
@@ -1083,14 +1122,14 @@ class KurdVpnService : VpnService() {
         // proof/TUN reserve; DEEP attempt 1 is sliced so the recovery
         // attempt still fits inside 30s.
         val reserveMs = when (opts.depth) {
-            TestDepth.FAST -> 4_500L
-            TestDepth.DEEP -> 7_000L
+            TestDepth.FAST -> 2_500L
+            TestDepth.DEEP -> 4_000L
             null -> 0L
         }
         val sliceMs = if (!opts.testMode) Long.MAX_VALUE else {
+            // No attempt slicing: Psiphon/Tor need the whole remaining
+            // budget to come up, exactly like a manual connect.
             var slice = opts.remainingMs() - reserveMs
-            if (opts.depth == TestDepth.DEEP && opts.attempt == 1 &&
-                opts.maxAttempts > 1) slice = minOf(slice, 13_000L)
             // No floor: a slice at/below zero fails honestly below
             // instead of running past the hard cap.
             slice
@@ -1101,7 +1140,11 @@ class KurdVpnService : VpnService() {
         }
         val aetherDeadline = if (opts.testMode) sliceMs else 180_000L
         val coreDeadline = if (opts.testMode) sliceMs else 30_000L
-        val dnsOverride = dnsServers.first()
+        // Only DNS/direct methods pin the exact chosen DNS in the core;
+        // general config/pool methods keep the [dns, 1.1.1.1] fallback
+        // (v5.1), instead of dnsOnly with no fallback.
+        val dnsOverride = if (isDnsOnlyMethod(def) ||
+            def.kind == Kind.DIRECT) dnsServers.first() else ""
         // v6.2 generic binary engines (brook/cottendns/dnstt) route by
         // engine string / id, whatever kind the catalog assigns: run
         // the binary from nativeLibraryDir with config_<id> args, get a
@@ -1637,13 +1680,19 @@ class KurdVpnService : VpnService() {
                     LogStore.error("NET", "تست زنده جواب نداد ($failures از ۳)")
                     if (failures >= 3) {
                         scope.launch {
-                            lock.withLock {
-                                if (gen == generation.get() &&
-                                    VpnState.state.value in
-                                    listOf(ConnState.CONNECTED, ConnState.PROXY)) {
-                                    deadTrafficLocked(gen,
-                                        "ترافیک اتصال قطع شد؛ «متصل» کهنه نگه داشته نمی‌شود. دوباره اتصال را بزن.")
+                            try {
+                                lock.withLock {
+                                    if (gen == generation.get() &&
+                                        VpnState.state.value in
+                                        listOf(ConnState.CONNECTED, ConnState.PROXY)) {
+                                        deadTrafficLocked(gen,
+                                            "ترافیک اتصال قطع شد؛ «متصل» کهنه نگه داشته نمی‌شود. دوباره اتصال را بزن.")
+                                    }
                                 }
+                            } catch (e: CancellationException) { throw e }
+                            catch (t: Throwable) {
+                                LogStore.error("NET",
+                                    "قطع اتصال مرده خطا داد: ${t.message}")
                             }
                         }
                         return@launch
@@ -1685,12 +1734,18 @@ class KurdVpnService : VpnService() {
                     val msg = if (!coreAlive) "هستهٔ اتصال قطع شد. دوباره اتصال را بزن."
                         else "پل تونل (hev) قطع شد. دوباره اتصال را بزن."
                     scope.launch {
-                        lock.withLock {
-                            if (gen == generation.get() &&
-                                VpnState.state.value in
-                                listOf(ConnState.CONNECTED, ConnState.PROXY)) {
-                                deadTrafficLocked(gen, msg)
+                        try {
+                            lock.withLock {
+                                if (gen == generation.get() &&
+                                    VpnState.state.value in
+                                    listOf(ConnState.CONNECTED, ConnState.PROXY)) {
+                                    deadTrafficLocked(gen, msg)
+                                }
                             }
+                        } catch (e: CancellationException) { throw e }
+                        catch (t: Throwable) {
+                            LogStore.error("VPN",
+                                "قطع اتصال مرده خطا داد: ${t.message}")
                         }
                     }
                     return@launch
@@ -2037,9 +2092,16 @@ class KurdVpnService : VpnService() {
             if (TProxyService.loaded) {
                 try {
                     val ok = TProxyService.TProxyStopService()
-                    if (!ok) LogStore.error("VPN",
-                        "پل تونل (hev) هنگام توقف false برگرداند.")
+                    if (!ok) {
+                        // Old native instance may still be alive:
+                        // never start hev again in this process.
+                        hevBroken = true
+                        LogStore.error("VPN",
+                            "پل تونل (hev) هنگام توقف false برگرداند؛ " +
+                                "تا بستن کامل برنامه دوباره شروع نمی‌شود.")
+                    }
                 } catch (t: Throwable) {
+                    hevBroken = true
                     LogStore.error("VPN", "توقف پل تونل خطا داد: ${t.message}")
                 }
             }
@@ -2131,6 +2193,7 @@ class KurdVpnService : VpnService() {
 
     private fun scheduleIdleStop(gen: Int) {
         scope.launch {
+          try {
             delay(20_000)
             lock.withLock {
                 if (gen == generation.get() && activeDepth != null &&
@@ -2142,10 +2205,29 @@ class KurdVpnService : VpnService() {
                     stopSelf(lastStartId)
                 }
             }
+          } catch (e: CancellationException) { throw e }
+          catch (t: Throwable) {
+              LogStore.error("VPN", "توقف خودکار سرویس خطا داد: ${t.message}")
+          }
         }
     }
 
-    private fun closeTun() { try { tun?.close() } catch (_: Exception) {}; tun = null }
+    private fun closeTun() {
+        val fd = tun
+        tun = null
+        if (fd == null) return
+        if (synchronized(hevLock) { hevBroken }) {
+            // Native hev may still hold this fd; closing it could let
+            // the fd number be reused under native threads. Leak it
+            // until the process dies instead.
+            leakedTun = fd
+            LogStore.error("VPN",
+                "تونل برای امنیت بسته نشد (پل تونل درست نایستاد)؛ " +
+                    "برنامه را کامل ببند و دوباره باز کن.")
+            return
+        }
+        try { fd.close() } catch (_: Exception) {}
+    }
     override fun onRevoke() {
         // The system took the TUN away; a kill-switch hold is impossible
         // after revoke and we say so instead of pretending.

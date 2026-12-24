@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,8 +36,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,8 +61,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.kurd.vpn.core.ConnState
+import com.kurd.vpn.core.CrashStore
 import com.kurd.vpn.core.Kind
 import com.kurd.vpn.core.MethodDef
 import com.kurd.vpn.core.Methods
@@ -93,7 +101,11 @@ class MainActivity : ComponentActivity() {
         setContent { KurdApp() }
         if (Prefs.bool("auto_update_check", true)) {
             CoroutineScope(Dispatchers.IO).launch {
-                Updater.check().getOrNull()?.let { Updater.notifyUpdate(this@MainActivity, it) }
+                try {
+                    Updater.check().getOrNull()?.let {
+                        Updater.notifyUpdate(this@MainActivity, it)
+                    }
+                } catch (_: Throwable) { /* update check never crashes */ }
             }
         }
     }
@@ -180,9 +192,58 @@ fun KurdApp() {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (!prefBool("welcomed", false)) WelcomeScreen()
                 else MainScaffold(accent)
+                CrashDialog()
             }
         }
     }
+}
+
+/**
+ * Last-crash dialog (v6.2.1): if the previous run died with a
+ * Java/Kotlin error, CrashStore saved its exact text; show it once
+ * with copy + clear so it can be sent for a real fix instead of
+ * guessing. Dismissing keeps the record; clear deletes it.
+ */
+@Composable
+fun CrashDialog() {
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var crash by remember { mutableStateOf(CrashStore.read(ctx)) }
+    if (crash.isBlank()) return
+    AlertDialog(
+        onDismissRequest = { crash = "" },
+        title = {
+            Text(tr("برنامه دفعهٔ قبل پرید بیرون",
+                "The app crashed last time",
+                "بەرنامەکە جاری پێشوو کەوت"))
+        },
+        text = {
+            Column {
+                Text(tr("متن دقیق خطا اینجاست. «کپی» را بزن و برای میوز بفرست تا علت واقعی درست شود.",
+                    "The exact error is below. Tap Copy and send it so the real cause can be fixed.",
+                    "هەڵە ڕاستەکە لێرەیە. کۆپی دابگرە و بینێرە."))
+                Spacer(Modifier.height(8.dp))
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(crash, fontSize = 11.sp,
+                        modifier = Modifier.heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString(crash))
+                toast(ctx, tr("کپی شد ✅", "Copied ✅", "کۆپی کرا ✅"))
+            }) { Text(L("copy")) }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                CrashStore.clear(ctx)
+                crash = ""
+            }) { Text(L("clear")) }
+        },
+    )
 }
 
 private val CardShape = RoundedCornerShape(26.dp)
@@ -555,12 +616,12 @@ fun HomeScreen(
                             Text("  ‹", fontSize = 18.sp)
                         }
                     }
-                    // One button only: «پروتکل» opens this protocol's own
+                    // One button only: «تنظیمات» opens this protocol's own
                     // page (settings/configs) — for EVERY protocol. The
                     // big K above is the connect button.
                     OutlinedButton(onClick = { openDetail(def.id) },
                         modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                        Text(L("protocol"),
+                        Text(L("settings"),
                             fontSize = 15.sp, maxLines = 1, softWrap = false)
                     }
                 }
@@ -868,7 +929,11 @@ object ConnectionController {
         pending = null
         val ctx = appCtx ?: return
         if (granted && intent != null) {
-            ContextCompat.startForegroundService(ctx, intent)
+            try {
+                ContextCompat.startForegroundService(ctx, intent)
+            } catch (t: Throwable) {
+                toast(ctx, "شروع اتصال نشد: ${t.message}")
+            }
         } else if (!granted) {
             toast(ctx, "اجازهٔ VPN داده نشد")
         }
@@ -901,13 +966,23 @@ object ConnectionController {
             }
         }
         // A test must prove the full device tunnel, never proxy-only.
+        // startForegroundService can throw when the app is backgrounded
+        // (Android 12+); that must be an honest error, never a crash.
+        fun startService() {
+            try {
+                ContextCompat.startForegroundService(ctx, intent)
+            } catch (t: Throwable) {
+                if (testMode) throw t
+                toast(ctx, "شروع اتصال نشد؛ برنامه را باز نگه دار و دوباره بزن.")
+            }
+        }
         if (Prefs.proxyOnly && !testMode) {
-            ContextCompat.startForegroundService(ctx, intent)
+            startService()
             return
         }
         val prepare = VpnService.prepare(ctx)
         if (prepare == null) {
-            ContextCompat.startForegroundService(ctx, intent)
+            startService()
         } else {
             pending = intent
             val request = permissionRequest

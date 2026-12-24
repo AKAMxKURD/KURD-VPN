@@ -348,8 +348,9 @@ object Aether {
                 }
                 val cdnSets = Prefs.str("aether_psiphon_cdn_sets", "").trim()
                 if (cdnSets.isNotEmpty()) args += listOf("--psiphon-cdn-sets", cdnSets)
-                val tactics = Prefs.str("aether_psiphon_tactics", "").trim()
-                if (tactics in listOf("0", "1")) args += listOf("--psiphon-tactics", tactics)
+                // v6.2.1: --psiphon-tactics is NOT sent. It is not a
+                // verified flag of aether v2.5.0; an unknown option
+                // kills the core at startup, so the field was a trap.
             }
         }
         if (torMode != "off") {

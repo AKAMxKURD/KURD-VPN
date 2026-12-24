@@ -39,6 +39,20 @@ package com.kurd.vpn.core
  */
 enum class Kind { AETHER, XRAY, POOL, AUTO, DNS, DIRECT, AI, GAME, TOOL, INFO }
 
+/**
+ * Honest readiness of a method (v6.2.1), from the actual dispatch in
+ * KurdVpnService.startCore + the Xray/SingBox parsers, not from the
+ * description text. Shown as a small label on every protocol card so
+ * a config/account/engine-less card is never presented as ready:
+ *  READY     self-connecting, no config/account needed (20)
+ *  CONFIG    needs the user's own config/link/server (17)
+ *  ACCOUNT   needs an account-issued WireGuard file (7)
+ *  NO_ENGINE the named protocol's engine/parser is not in the app;
+ *            pasting its described config format cannot connect (7)
+ *  IP_SAME   direct/DNS/SNI: works, but the IP does not change (5)
+ */
+enum class Readiness { READY, CONFIG, ACCOUNT, NO_ENGINE, IP_SAME }
+
 data class MethodDef(
     val id: String,
     val fa: String,
@@ -311,4 +325,30 @@ object Methods {
 
     /** Older name for [groups]; same list. */
     val categories = groups
+
+    /** Honest readiness label category for [id] (see [Readiness]). */
+    fun readiness(id: String): Readiness = when (id) {
+        // Aether family + pool/auto + presets + clean-IP scan:
+        // self-connecting with bundled cores, nothing to paste.
+        "quick", "scout", "mae", "free", "smart", "masque", "wg", "wiw",
+        "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
+        "tor_wg", "tor_masque", "aether_manual", "ai", "game",
+        "clean_ip" -> Readiness.READY
+        // Own config/link/server required (lantern/geph have no brand
+        // engine here; only an own-server config runs, on Xray).
+        "studio", "outline", "private", "singbox", "hysteria2", "tuic",
+        "shadowtls", "naiveproxy", "lantern", "geph", "npv", "fronting",
+        "whitedns", "cottendns", "slipnet", "brook",
+        "telegram" -> Readiness.CONFIG
+        // Account-issued WireGuard file required; no in-app login.
+        "proton", "windscribe", "mullvad", "urnetwork", "zerotrust",
+        "mozilla", "fenix" -> Readiness.ACCOUNT
+        // No engine/parser for the named protocol in the app.
+        "openvpn", "softether", "ikev2", "trusttunnel", "gscript",
+        "lokinet", "amneziawg" -> Readiness.NO_ENGINE
+        // Direct/DNS/SNI: real, but the exit IP stays Iranian.
+        "direct", "sni", "iran_config", "dns_sanction",
+        "dns_changer" -> Readiness.IP_SAME
+        else -> Readiness.CONFIG
+    }
 }

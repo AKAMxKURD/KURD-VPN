@@ -84,6 +84,7 @@ import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.NetTools
 import com.kurd.vpn.core.Pool
 import com.kurd.vpn.core.Prefs
+import com.kurd.vpn.core.Readiness
 import com.kurd.vpn.core.SingBox
 import com.kurd.vpn.core.VpnState
 import com.kurd.vpn.core.Xray
@@ -473,14 +474,15 @@ fun MethodDetailScreen(
                     Text(methodName(def),
                         fontSize = 20.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        if (def.id == "aether_manual" &&
-                            selectedCfgName.isNotBlank()) selectedCfgName
-                        else L("protocol"),
-                        fontSize = 13.5.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onBackground
-                            .copy(alpha = 0.65f))
+                    ReadinessLabel(def.id)
+                    if (def.id == "aether_manual" &&
+                        selectedCfgName.isNotBlank()) {
+                        Text(selectedCfgName,
+                            fontSize = 13.5.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onBackground
+                                .copy(alpha = 0.65f))
+                    }
                 }
                 PingBadge(savedPingMs(def.id), testing)
                 Spacer(Modifier.width(8.dp))
@@ -1448,7 +1450,7 @@ private val AetherCfgFieldKeys = listOf(
     "aether_dial_mode", "aether_tcp_user_timeout", "aether_target_strategy",
     "aether_manual_psiphon_mode", "psiphon_transport", "country",
     "aether_psiphon_cdn_ips", "aether_psiphon_cdn_sni",
-    "aether_psiphon_cdn_sets", "aether_psiphon_tactics",
+    "aether_psiphon_cdn_sets",
     "aether_psiphon_server_entries", "aether_manual_tor_mode",
     "aether_tor_bridges_mode", "aether_tor_bridge_lines", "aether_tor_relays",
     "aether_peer_addr", "aether_peer_port", "aether_outer", "aether_inner",
@@ -1471,6 +1473,9 @@ private val AetherCfgDefaults: Map<String, Any> = mapOf(
 
 data class SavedAetherCfg(
     val name: String, val savedAt: Long, val fields: JSONObject,
+    // Stable identity (v6.2.1): delete/edit target this id, not the
+    // name string. Old saved configs have no id and fall back to name.
+    val id: String = "",
 )
 
 fun loadSavedAetherCfgs(): List<SavedAetherCfg> {
@@ -1483,7 +1488,8 @@ fun loadSavedAetherCfgs(): List<SavedAetherCfg> {
             val name = o.optString("name").trim()
             if (name.isEmpty()) null
             else SavedAetherCfg(name, o.optLong("savedAt", 0L),
-                o.optJSONObject("fields") ?: JSONObject())
+                o.optJSONObject("fields") ?: JSONObject(),
+                o.optString("id").trim())
         }
     } catch (_: Exception) { emptyList() }
 }
@@ -1494,7 +1500,8 @@ private fun writeSavedAetherCfgs(list: List<SavedAetherCfg>) {
         arr.put(JSONObject()
             .put("name", cfg.name)
             .put("savedAt", cfg.savedAt)
-            .put("fields", cfg.fields))
+            .put("fields", cfg.fields)
+            .put("id", cfg.id))
     }
     Prefs.setStr("aether_saved_configs", arr.toString())
 }
@@ -1600,8 +1607,13 @@ fun saveCurrentAetherCfg(explicit: Boolean = true): String {
         }
     }
     fields.put("aether_remarks", name)
+    // Keep the stable id when re-saving the same name; new configs
+    // (and old id-less ones) get a fresh UUID.
+    val keepId = existing.firstOrNull { it.name == name }?.id
+        ?.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString()
     writeSavedAetherCfgs(
-        listOf(SavedAetherCfg(name, System.currentTimeMillis(), fields)) +
+        listOf(SavedAetherCfg(name, System.currentTimeMillis(), fields,
+            keepId)) +
             existing.filter { it.name != name })
     writeDeletedAetherCfgNames(deletedAetherCfgNames() - name)
     Prefs.setStr("aether_remarks", name)
@@ -1624,8 +1636,14 @@ fun applySavedAetherCfg(cfg: SavedAetherCfg) {
  * cleared, and the name is marked deleted so no auto-save (connected /
  * scan / register) can bring it back.
  */
-fun deleteSavedAetherCfg(name: String) {
-    writeSavedAetherCfgs(loadSavedAetherCfgs().filter { it.name != name })
+fun deleteSavedAetherCfg(cfg: SavedAetherCfg) {
+    val name = cfg.name
+    // Delete by stable id when the config has one, so a same-name or
+    // renamed entry can never be removed by mistake; old id-less
+    // configs fall back to the exact name.
+    writeSavedAetherCfgs(loadSavedAetherCfgs().filter {
+        if (cfg.id.isNotBlank()) it.id != cfg.id else it.name != name
+    })
     writeDeletedAetherCfgNames(deletedAetherCfgNames() + name)
     Prefs.setStr("aether_cfg_result_${name.hashCode()}", "")
     Prefs.setLong("aether_cfg_ping_${name.hashCode()}", 0L)
@@ -2116,7 +2134,6 @@ fun AetherBuilderFields(
         prefStr("aether_psiphon_cdn_ips", ""),
         prefStr("aether_psiphon_cdn_sni", ""),
         prefStr("aether_psiphon_cdn_sets", ""),
-        prefStr("aether_psiphon_tactics", ""),
         prefStr("aether_tor_bridges_mode", "auto"),
         prefStr("aether_tor_bridge_lines", ""),
         prefStr("aether_api_address", ""), prefStr("aether_api_sni", ""),
@@ -2251,7 +2268,8 @@ fun AetherBuilderFields(
             PattTextField("CDN IPs", "aether_psiphon_cdn_ips")
             PattTextField("CDN SNI", "aether_psiphon_cdn_sni")
             PattTextField("CDN sets", "aether_psiphon_cdn_sets")
-            PattTextField("tactics (0/1)", "aether_psiphon_tactics")
+            // No tactics field: --psiphon-tactics is unverified in
+            // aether v2.5.0 and an unknown flag kills the core.
             PattSwitchRow(
                 tr("فهرست سرور داخلی سایفون",
                     "Built-in Psiphon server list",
@@ -2728,32 +2746,32 @@ fun SavedAetherConfigsSection(
     val raw = prefStr("aether_saved_configs", "")
     val configs = remember(raw) { loadSavedAetherCfgs() }
     val selected = prefStr("aether_selected_config", "")
-    var deleteName by remember { mutableStateOf("") }
+    var deleteCfg by remember { mutableStateOf<SavedAetherCfg?>(null) }
     val testState by UiTaskController.testState.collectAsState()
     val testingAll = testState.running && testState.kind == "configs"
     val testingName = if (testState.running &&
         testState.kind in listOf("config", "configs"))
         testState.testingId else ""
 
-    if (deleteName.isNotBlank()) {
+    deleteCfg?.let { cfgToDelete ->
         AlertDialog(
-            onDismissRequest = { deleteName = "" },
+            onDismissRequest = { deleteCfg = null },
             title = { Text(tr("حذف کانفیگ؟", "Delete config?",
                 "سڕینەوەی کانفیگ؟")) },
             text = {
-                Text(tr("«$deleteName» برای همیشه حذف شود؟",
-                    "Delete “$deleteName” for good?",
-                    "«$deleteName» بۆ هەمیشە بسڕدرێتەوە؟"))
+                Text(tr("«${cfgToDelete.name}» برای همیشه حذف شود؟",
+                    "Delete “${cfgToDelete.name}” for good?",
+                    "«${cfgToDelete.name}» بۆ هەمیشە بسڕدرێتەوە؟"))
             },
             confirmButton = {
                 Button(onClick = {
-                    deleteSavedAetherCfg(deleteName)
+                    deleteSavedAetherCfg(cfgToDelete)
                     toast(ctx, tr("حذف شد", "Deleted", "سڕدرایەوە"))
-                    deleteName = ""
+                    deleteCfg = null
                 }) { Text(tr("حذف", "Delete", "سڕینەوە")) }
             },
             dismissButton = {
-                OutlinedButton(onClick = { deleteName = "" }) {
+                OutlinedButton(onClick = { deleteCfg = null }) {
                     Text(tr("نه", "No", "نا"))
                 }
             },
@@ -2849,7 +2867,7 @@ fun SavedAetherConfigsSection(
                             UiTaskController.startSavedConfigTest(cfg)
                         }
                         SmallChip(tr("حذف", "Delete", "سڕینەوە")) {
-                            deleteName = cfg.name
+                            deleteCfg = cfg
                         }
                     }
                 }
@@ -2936,8 +2954,11 @@ suspend fun runOneTest(
     if (def.id in ConfigMethodIds && !hasStoredConfig(def))
         return save("⏭ " + tr("کانفیگ ندارد", "No config", "کانفیگی نییە"))
     ConnectionController.stop()
+    // Wait for the previous cleanup to really finish (core tree-kill
+    // can take >3s); starting into a half-closed tunnel/core churns
+    // hev and ports and eats this protocol's budget.
     var idleWait = 0L
-    while (VpnState.state.value != ConnState.IDLE && idleWait < 3_000L &&
+    while (VpnState.state.value != ConnState.IDLE && idleWait < 10_000L &&
         !cancelled()) {
         delay(200); idleWait += 200
     }
@@ -2945,7 +2966,15 @@ suspend fun runOneTest(
         "تاقیکردنەوە وەستا"))
     val country = if (def.id == "aethon_config")
         Prefs.str("aethon_country", "") else Prefs.country
-    startEx(def.id, country, true, depth)
+    try {
+        startEx(def.id, country, true, depth)
+    } catch (t: Throwable) {
+        // One failed start (e.g. app backgrounded mid-test) records a
+        // failure for THIS protocol; the queue continues.
+        return save("❌ " + tr("شروع تست نشد: ", "Test start failed: ",
+            "دەستپێکردنی تاقیکردنەوە نەبوو: ") +
+            (t.message ?: t.javaClass.simpleName))
+    }
     val deadline = System.currentTimeMillis() + timeoutMs
     var result = ""
     var resultPing = 0L
@@ -2989,6 +3018,10 @@ suspend fun runOneTest(
     else "❌ " + tr("در ${timeoutMs / 1000} ثانیه وصل نشد",
         "Did not connect in ${timeoutMs / 1000}s",
         "لە ${timeoutMs / 1000} چرکەدا پەیوەست نەبوو")
+    // Settle after a proven connect before tearing hev/TUN down:
+    // rapid native start/stop cycling is the prime crash suspect,
+    // and 1.5s of live tunnel also proves stability.
+    if (result.startsWith("✅") && !cancelled()) delay(1_500L)
     ConnectionController.stop()
     return save(result, resultPing)
 }
@@ -3337,6 +3370,7 @@ object UiTaskController {
 
     /** Speed test (through the tunnel when live, direct otherwise). */
     fun startSpeedTest(): Boolean {
+        if (_testState.value.running) return false
         if (!speedGuard.compareAndSet(false, true)) return false
         val live = VpnState.state.value == ConnState.CONNECTED ||
             VpnState.state.value == ConnState.PROXY
@@ -3372,6 +3406,9 @@ object UiTaskController {
     /** Aether server scan. Success does NOT auto-save; it arms the
      *  save button (readyEndpoint, persisted across pages/restarts). */
     fun startAetherScan(ctx: Context): Boolean {
+        // Scan/register/pool spawn their own cores on the same ports;
+        // running them during test-all makes both kill each other.
+        if (_testState.value.running) return false
         if (!scanGuard.compareAndSet(false, true)) return false
         val appCtx = ctx.applicationContext
         _aetherScanState.value = SimpleState(running = true, result = tr(
@@ -3415,6 +3452,7 @@ object UiTaskController {
     /** WARP keys registration. No auto-save (a deleted config must stay
      *  deleted); the user saves explicitly from the builder. */
     fun startRegisterKeys(ctx: Context, choice: String): Boolean {
+        if (_testState.value.running) return false
         if (!registerGuard.compareAndSet(false, true)) return false
         val appCtx = ctx.applicationContext
         _registerState.value = SimpleState(running = true, result = tr(
@@ -3439,6 +3477,7 @@ object UiTaskController {
     }
 
     fun startPoolFetch(): Boolean {
+        if (_testState.value.running) return false
         if (!poolGuard.compareAndSet(false, true)) return false
         _poolState.value = PoolState(running = true, status = tr(
             "در حال گرفتن کانفیگ‌ها…", "Fetching configs…",
@@ -4145,6 +4184,30 @@ fun SelectedCheck() {
 }
 
 /**
+ * Honest readiness label (v6.2.1) under every protocol name: ready/free,
+ * needs config, needs account, engine not included, or IP unchanged.
+ * A card that cannot connect by itself must say so before it is tapped.
+ */
+@Composable
+fun ReadinessLabel(methodId: String) {
+    val (text, color) = when (Methods.readiness(methodId)) {
+        Readiness.READY -> tr("آماده · رایگان", "Ready · free",
+            "ئامادە · خۆڕایی") to Color(0xFF2ECC71)
+        Readiness.CONFIG -> tr("نیاز به کانفیگ", "Needs config",
+            "پێویستی بە کانفیگ هەیە") to Color(0xFFFFC107)
+        Readiness.ACCOUNT -> tr("نیاز به حساب", "Needs account",
+            "پێویستی بە هەژمار هەیە") to Color(0xFFFFC107)
+        Readiness.NO_ENGINE -> tr("موتور داخل برنامه نیست",
+            "Engine not included", "مۆتۆرەکە لە بەرنامەکەدا نییە") to
+            Color(0xFFE53935)
+        Readiness.IP_SAME -> tr("آی‌پی عوض نمی‌شود", "IP does not change",
+            "IP ناگۆڕێت") to Color(0xFF90CAF9)
+    }
+    Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+        maxLines = 1, overflow = TextOverflow.Ellipsis, color = color)
+}
+
+/**
  * Big full-width protocol card (Aimobix): rounded-square logo at the
  * start, big name, orange check at the end when selected; second row =
  * ping badge + test/guide/settings chips.
@@ -4174,6 +4237,7 @@ fun ProtocolCard(
                     Text(methodName(m), fontSize = 19.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
+                    ReadinessLabel(m.id)
                     if (subtitle.isNotBlank()) {
                         Text(subtitle, fontSize = 12.5.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

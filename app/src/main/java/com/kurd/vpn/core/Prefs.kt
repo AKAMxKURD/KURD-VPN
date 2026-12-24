@@ -136,6 +136,18 @@ object Prefs {
                 e.putBoolean("v62_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v621_migrated", false)) {
+                val e = sp.edit()
+                // v6.2.1: fold legacy fail_closed into kill_switch once
+                // and delete it, so the Settings toggle really controls
+                // the kill switch again.
+                if (sp.contains("fail_closed") && !sp.contains("kill_switch"))
+                    e.putBoolean("kill_switch",
+                        sp.getBoolean("fail_closed", false))
+                e.remove("fail_closed")
+                e.putBoolean("v621_migrated", true)
+                e.apply()
+            }
         }
     }
 
@@ -235,7 +247,11 @@ object Prefs {
     // v6 shared-contract keys (exact names; UI/other workers use these).
     /** Kill switch: unexpected drop keeps the TUN blackholed. Legacy
      *  fail_closed is honored as an alias so old settings keep working. */
-    val killSwitch: Boolean get() = bool("kill_switch", false) || bool("fail_closed", false)
+    // v6.2.1: kill_switch is the ONLY key. The old
+    // `bool("kill_switch") || bool("fail_closed")` alias meant a legacy
+    // fail_closed=true could never be turned off in Settings.
+    val killSwitch: Boolean get() =
+        bool("kill_switch", bool("fail_closed", false))
     // v6.1: auto_connect / boot_connect settings removed (keys cleared
     // by the v61 migration); there is deliberately no accessor.
     val lastMethod: String get() = str("last_method", "")
