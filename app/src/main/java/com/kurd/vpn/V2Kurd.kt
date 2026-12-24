@@ -347,7 +347,7 @@ fun ConnectPill(status: String, sub: String, connected: Boolean,
 fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var entries by remember { mutableStateOf(V2Store.load()) }
+    var entries by remember { mutableStateOf<List<V2Entry>>(V2Store.load()) }
     var query by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
@@ -986,7 +986,9 @@ fun feedTimeText(prefKey: String): String {
 fun FreeConfigsScreen(back: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var entries by remember { mutableStateOf(FeedStore.load("free_configs_list")) }
+    var entries by remember {
+        mutableStateOf<List<V2Entry>>(FeedStore.load("free_configs_list"))
+    }
     var busy by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val selectedId = prefStr("free_selected_id", "")
