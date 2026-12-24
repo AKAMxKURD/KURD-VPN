@@ -326,7 +326,7 @@ private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
     "aether_manual" to ("Æ✎" to 0xFFFFA000),
     "aethon_config" to ("Æ☰" to 0xFF00ACC1),
     "aether_group" to ("Æ" to 0xFFFF6D00),
-    "free" to ("☁" to 0xFF26C6DA), "studio" to ("✎" to 0xFFFFCA28),
+    "free" to ("☁" to 0xFF26C6DA), "v2kurd" to ("V2" to 0xFF7C4DFF), "studio" to ("✎" to 0xFFFFCA28),
     "outline" to ("◍" to 0xFF4DB6AC), "private" to ("⛨" to 0xFF607D8B),
     "iran_config" to ("IR" to 0xFF43A047), "sni" to ("SNI" to 0xFF9CCC65),
     "direct" to ("➔" to 0xFF90A4AE), "singbox" to ("SB" to 0xFF00838F),
@@ -597,28 +597,6 @@ fun HomeScreen(
                         if (busy) Text("●", color = Color(0xFF2ECC71),
                             fontSize = 16.sp)
                     }
-                    if (def.countries && def.id.startsWith("psiphon")) {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.onSurface
-                                    .copy(alpha = 0.07f))
-                                .clickable { openSub("countries") }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("${flagEmoji(country)}  ${L("country")}",
-                                Modifier.weight(1f), fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (country.isBlank()) L("auto")
-                                else countryFaName(country),
-                                fontSize = 13.5.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                                    .copy(alpha = 0.7f))
-                            Text("  ‹", fontSize = 18.sp)
-                        }
-                    }
                     // One button only: «تنظیمات» opens this protocol's own
                     // page (settings/configs) — for EVERY protocol. The
                     // big K above is the connect button.
@@ -627,6 +605,33 @@ fun HomeScreen(
                         Text(L("settings"),
                             fontSize = 15.sp, maxLines = 1, softWrap = false)
                     }
+                }
+            }
+        }
+        // v6.3.0: Psiphon transport + exit country live on Home when a
+        // Psiphon protocol is selected, as big full-width stacked cards
+        // (not the small chips). Both write the prefs the engine reads
+        // on connect (--psiphon-mode / --psiphon-region).
+        if (def.id.startsWith("psiphon")) {
+            item(key = "psiphon_home") {
+                var showCountries by remember(def.id) {
+                    mutableStateOf(false)
+                }
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PsiphonTransportCards("psiphon_transport")
+                    BigChoiceCard(
+                        title = "${flagEmoji(country)}  " +
+                            tr("کشور خروجی", "Exit country",
+                                "وڵاتی دەرچوون"),
+                        subtitle = if (country.isBlank()) L("auto")
+                            else countryFaName(country),
+                        glyph = if (country.isBlank()) "🌐" else country,
+                        color = 0xFF3949AB, selected = showCountries,
+                    ) { showCountries = !showCountries }
+                    if (showCountries) CountryChoiceCards("country")
                 }
             }
         }

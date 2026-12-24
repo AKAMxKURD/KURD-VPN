@@ -288,10 +288,11 @@ fun savedPingMs(methodId: String): Long? {
     if (stored != null && stored > 0) return stored
     // Connected in the test but no ping was measured: unknown (grey
     // dash), NEVER red 0 — red 0 is only for a failed test (v6.2.2).
-    if (raw.startsWith("✅")) {
-        return Regex("پینگ (\\d+)ms").find(raw)?.groupValues?.get(1)
-            ?.toLongOrNull()?.takeIf { it > 0 }
-    }
+    // v6.3.0: never parse a ping out of the result TEXT. Copied
+    // same-mechanism results carried the representative's ping in
+    // their text, so ai/game/iran_config showed another protocol's
+    // number. Only this method's own measured test_ping_<id> counts.
+    if (raw.startsWith("✅")) return null
     if (raw.startsWith("⏭") || raw.startsWith("⏹")) return null
     return 0L
 }
@@ -452,6 +453,10 @@ fun MethodDetailScreen(
         CleanIpScreen(back = back, goHome = goHome)
         return
     }
+    // v6.3.0: dedicated full screens with their own designs.
+    if (def.id == "v2kurd") { V2KurdScreen(back, goHome); return }
+    if (def.id == "free") { FreeConfigsScreen(back); return }
+    if (def.id == "telegram") { TelegramProxyScreen(back); return }
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
     val detail by VpnState.detail.collectAsState()
@@ -807,17 +812,101 @@ fun AutoBody(def: MethodDef) {
     }
 }
 
+/** Big full-width selectable card (same shape as protocol cards);
+ *  used for Psiphon transport / exit-country choices instead of the
+ *  small chips akma rejected (v6.3.0). */
+@Composable
+fun BigChoiceCard(
+    title: String, subtitle: String = "", glyph: String, color: Long,
+    selected: Boolean, pingMs: Long? = null, onClick: () -> Unit,
+) {
+    GlassPanel(Modifier.fillMaxWidth(), selected = selected,
+        selectedRed = true, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MethodGlyph(
+                MethodDef("choice_$glyph", title, title, glyph, color,
+                    Kind.AETHER, "", "aether"),
+                54)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) Text(subtitle, fontSize = 12.5.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.7f))
+            }
+            if (pingMs != null) PingBadge(pingMs)
+            if (selected) {
+                Spacer(Modifier.width(10.dp))
+                SelectedCheck()
+            }
+        }
+    }
+}
+
+/** Psiphon transport as three big stacked cards (auto/CDN/direct).
+ *  Writes the given pref key; the engine reads it on connect
+ *  (--psiphon-mode), so the choice is real, not just visual. */
+@Composable
+fun PsiphonTransportCards(prefKey: String) {
+    val transport = prefStr(prefKey, "auto")
+    Text(tr("حمل‌ونقل سایفون", "Psiphon transport", "گواستنەوەی سایفۆن"),
+        fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+    BigChoiceCard(
+        title = tr("خودکار", "Auto", "خۆکار"),
+        subtitle = tr("خودش بهترین راه را پیدا می‌کند",
+            "Finds the best route itself", "خۆی باشترین ڕێگا دەدۆزێتەوە"),
+        glyph = "P", color = 0xFF42A5F5, selected = transport == "auto",
+    ) { Prefs.setStr(prefKey, "auto") }
+    BigChoiceCard(
+        title = "CDN",
+        subtitle = tr("از راه شبکهٔ تحویل محتوا",
+            "Through a content-delivery network", "لە ڕێگای CDN"),
+        glyph = "CDN", color = 0xFF1E88E5, selected = transport == "cdn",
+    ) { Prefs.setStr(prefKey, "cdn") }
+    BigChoiceCard(
+        title = tr("مستقیم", "Direct", "ڕاستەوخۆ"),
+        subtitle = tr("بدون واسطه به سرور سایفون",
+            "Straight to a Psiphon server", "ڕاستەوخۆ بۆ ڕاژەی سایفۆن"),
+        glyph = "➔", color = 0xFF0288D1, selected = transport == "direct",
+    ) { Prefs.setStr(prefKey, "direct") }
+}
+
+/** Exit-country choices as big stacked cards with flag + saved real
+ *  country ping. Writes the given pref key (engine: --psiphon-region,
+ *  exit country proven before CONNECTED). */
+@Composable
+fun CountryChoiceCards(prefKey: String) {
+    val selected = prefStr(prefKey, "")
+    Text(tr("کشور خروجی", "Exit country", "وڵاتی دەرچوون"),
+        fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+    Catalog.countries.forEach { (code, name) ->
+        val ping = if (code.isNotBlank() &&
+            Prefs.all().containsKey("country_ping_$code"))
+            Prefs.long("country_ping_$code", 0L) else null
+        BigChoiceCard(
+            title = "${flagEmoji(code)}  " + when {
+                code.isBlank() -> L("auto")
+                L.lang == "en" -> name
+                else -> countryFaName(code)
+            },
+            glyph = if (code.isBlank()) "🌐" else code,
+            color = 0xFF3949AB, selected = selected == code,
+            pingMs = ping,
+        ) { Prefs.setStr(prefKey, code) }
+    }
+}
+
 /**
- * Aethon-style configuration section: connection mode, protocol (incl.
- * Psiphon/Tor chains), Psiphon transport + exit country (only for Psiphon
+ * Aethon-style configuration section: protocol (incl. Psiphon/Tor
+ * chains), Psiphon transport + exit country (only for Psiphon
  * protocols), scan mode. Saved in the aethon_* pref keys.
+ * v6.3.0: the two connection-mode buttons are gone (full tunnel only).
  */
 @Composable
 fun AethonBody(onOpenMethod: ((String) -> Unit)? = null) {
-    val mode = prefStr("aethon_mode", "vpn")
     val proto = prefStr("aethon_protocol", "masque")
-    val transport = prefStr("aethon_psiphon_transport", "auto")
-    val country = prefStr("aethon_country", "")
     val scan = prefStr("aethon_scan", "balanced")
     val isPsiphon = proto.startsWith("psiphon")
     val testState by UiTaskController.testState.collectAsState()
@@ -827,59 +916,29 @@ fun AethonBody(onOpenMethod: ((String) -> Unit)? = null) {
     // readiness, saved ping, guide, test, settings). The two gool
     // chains have no catalog card, so they get a synthetic def with
     // their own glyph/colour and test through the aethon config itself.
+    // v6.3.0: Persian names, no duplicate/mislabelled entry (the old
+    // "gool / WARP in WARP" card was really WireGuard-over-MASQUE, so
+    // WireGuard seemed to appear twice and WIW was missing).
     val protoCards: List<Pair<String, MethodDef>> = listOf(
-        "masque" to Methods.byId("masque").copy(fa = "MASQUE", en = "MASQUE"),
-        "wg" to Methods.byId("wg").copy(fa = "WireGuard", en = "WireGuard"),
-        "gool" to Methods.byId("gool").copy(
-            fa = "gool / وارپ در وارپ (WIW)",
-            en = "gool / WARP in WARP (WIW)"),
-        "mim" to Methods.byId("mim").copy(
-            fa = "MIM (ماسک در ماسک)", en = "MIM (MASQUE in MASQUE)"),
-        "psiphon_wg" to Methods.byId("psiphon_wg").copy(
-            fa = "سایفون + WireGuard", en = "Psiphon + WireGuard"),
+        "masque" to Methods.byId("masque"),
+        "wg" to Methods.byId("wg"),
+        "wiw" to Methods.byId("wiw"),
+        "gool" to Methods.byId("gool"),
+        "mim" to Methods.byId("mim"),
+        "psiphon_wg" to Methods.byId("psiphon_wg"),
         "psiphon_gool" to Methods.byId("psiphon_wg").copy(
-            id = "psiphon_gool", fa = "سایفون + gool",
-            en = "Psiphon + gool", glyph = "P·G", color = 0xFF00838F,
-            aetherId = "psiphon_gool"),
-        "psiphon_masque" to Methods.byId("psiphon_masque").copy(
-            fa = "سایفون + MASQUE", en = "Psiphon + MASQUE"),
-        "tor_wg" to Methods.byId("tor_wg").copy(
-            fa = "تور + WireGuard", en = "Tor + WireGuard"),
+            id = "psiphon_gool", fa = "سایفون + وایرگارد روی ماسک",
+            en = "Psiphon + WireGuard over MASQUE", glyph = "P·G",
+            color = 0xFF00838F, aetherId = "psiphon_gool"),
+        "psiphon_masque" to Methods.byId("psiphon_masque"),
+        "tor_wg" to Methods.byId("tor_wg"),
         "tor_gool" to Methods.byId("tor_wg").copy(
-            id = "tor_gool", fa = "تور + gool", en = "Tor + gool",
-            glyph = "T·G", color = 0xFFAD1457, aetherId = "tor_gool"),
-        "tor_masque" to Methods.byId("tor_masque").copy(
-            fa = "تور + MASQUE", en = "Tor + MASQUE"),
+            id = "tor_gool", fa = "تور + وایرگارد روی ماسک",
+            en = "Tor + WireGuard over MASQUE", glyph = "T·G",
+            color = 0xFFAD1457, aetherId = "tor_gool"),
+        "tor_masque" to Methods.byId("tor_masque"),
     )
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(tr("حالت اتصال", "Connection mode", "دۆخی پەیوەندی"),
-            fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-        AethonModeCard(
-            title = tr("دستگاه VPN (تونل کامل)",
-                "Device VPN (full tunnel)", "VPNی ئامێر (تونێلی تەواو)"),
-            subtitle = tr("کلید VPN می‌آید؛ همهٔ برنامه‌ها از تونل رد می‌شوند",
-                "VPN key appears; all apps go through the tunnel",
-                "کلیلی VPN دێت؛ هەموو بەرنامەکان لە تونێلەوە دەڕۆن"),
-            glyph = "VPN", color = 0xFFE53935,
-            selected = mode == "vpn",
-        ) { Prefs.setStr("aethon_mode", "vpn") }
-        AethonModeCard(
-            title = tr("پروکسی (بدون کلید VPN)",
-                "Proxy (no VPN key)", "پرۆکسی (بەبێ کلیلی VPN)"),
-            subtitle = tr("فقط برنامه‌هایی که پروکسی محلی را بگیرند",
-                "Only apps that use the local proxy",
-                "تەنیا بەرنامەکانی پرۆکسی ناوخۆیی"),
-            glyph = "Px", color = 0xFF546E7A,
-            selected = mode == "proxy",
-        ) { Prefs.setStr("aethon_mode", "proxy") }
-        if (mode == "proxy") Text(
-            tr("در حالت پروکسی فقط برنامه‌هایی که پروکسی محلی را بگیرند " +
-                "از تونل رد می‌شوند؛ کلید VPN نمی‌آید.",
-                "In proxy mode only apps using the local proxy go " +
-                "through; no VPN key appears.",
-                "لە دۆخی پرۆکسیدا تەنیا بەرنامەکانی پرۆکسی ناوخۆیی " +
-                "دەڕۆن؛ کلیلی VPN نایەت."),
-            fontSize = 12.5.sp, color = Color(0xFFFFC107))
         Text(tr("پروتکل", "Protocol", "پرۆتۆکۆڵ"),
             fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
         protoCards.forEach { (protoId, def) ->
@@ -907,27 +966,12 @@ fun AethonBody(onOpenMethod: ((String) -> Unit)? = null) {
                     else null,
             ) { Prefs.setStr("aethon_protocol", protoId) }
         }
+        if (isPsiphon) {
+            PsiphonTransportCards("aethon_psiphon_transport")
+            CountryChoiceCards("aethon_country")
+        }
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (isPsiphon) {
-                    Text(tr("حمل‌ونقل سایفون", "Psiphon transport",
-                        "گواستنەوەی سایفۆن"),
-                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    ChoiceChips(
-                        listOf("auto" to L("auto"), "cdn" to "CDN",
-                            "direct" to tr("مستقیم", "Direct", "ڕاستەوخۆ")),
-                        transport,
-                    ) { Prefs.setStr("aethon_psiphon_transport", it) }
-                    Text(L("country"), fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp)
-                    ChoiceChips(
-                        listOf("" to L("auto")) + Catalog.countries
-                            .filter { it.first.isNotBlank() }
-                            .map { it.first to
-                                "${flagEmoji(it.first)} ${countryFaName(it.first)}" },
-                        country,
-                    ) { Prefs.setStr("aethon_country", it) }
-                }
                 Text(L("scan"), fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp)
                 ChoiceChips(scanOptions(), scan) {
@@ -3005,14 +3049,13 @@ fun FlowRowChips(content: @Composable () -> Unit) {
 // per method: test_ping_<id> (>0 ok, 0 failed) + test_result_<id> text.
 // ---------------------------------------------------------------------------
 
-private val TestDuplicates = mapOf(
-    "ai" to "psiphon_wg",
-    "game" to "wg",
-    "iran_config" to "sni",
-)
+// v6.3.0: no same-mechanism result copying at all. ai/game/iran_config
+// are really tested like every other protocol, so each card's ping is
+// its own measured number (copied text carried another ping — the
+// "half the pings are wrong" bug).
 private val TestSelectors = listOf("quick", "scout", "mae", "smart")
 private val ConfigMethodIds = listOf(
-    "studio", "singbox", "outline", "private", "proton", "windscribe",
+    "v2kurd", "studio", "singbox", "outline", "private", "proton", "windscribe",
     "mullvad", "hysteria2", "tuic", "shadowtls", "naiveproxy",
     "lantern", "geph", "urnetwork", "openvpn", "softether", "amneziawg",
     "zerotrust", "mozilla", "fenix", "npv", "fronting", "gscript",
@@ -3023,13 +3066,14 @@ private val ConfigMethodIds = listOf(
 private val TestOrder = listOf(
     "wg", "masque", "psiphon_wg", "gool", "free", "dns_sanction",
     "dns_changer", "sni", "direct", "wiw", "mim", "psiphon",
-    "psiphon_masque", "tor_wg", "tor", "tor_masque", "aether_manual",
-    "aethon_config") + ConfigMethodIds
+    "psiphon_masque", "tor_wg", "tor", "tor_masque", "ai", "game",
+    "iran_config", "aether_manual", "v2kurd")
 
 /** Catalog entries shown as cards (INFO/store/tools never appear;
  *  TOOL entries telegram/clean_ip are real protocols with own cards). */
 fun connectableMethods(): List<MethodDef> = Methods.all.filter {
-    it.kind != Kind.INFO && it.id != "store" && it.id != "tools"
+    it.kind != Kind.INFO && it.id != "store" && it.id != "tools" &&
+        it.id !in Methods.v2kurdHiddenIds
 }
 
 fun testTimeoutMs(def: MethodDef): Long = 18_000L // service hard cap 15s + stop grace
@@ -3100,12 +3144,13 @@ suspend fun runOneTest(
         if (VpnState.activeMethod.value != def.id) continue
         when (st) {
             ConnState.CONNECTED -> {
-                var ping = VpnState.ping.value
-                if (ping < 0) {
-                    ping = withTimeoutOrNull(3_000L) {
-                        NetTools.pingThroughSocks(Prefs.localPort)
-                    } ?: -1L
-                }
+                // v6.3.0: always measure THIS method's ping fresh, right
+                // now, through its own tunnel. VpnState.ping is a global
+                // live value (proof/loop of whatever ran last) and
+                // trusting it put other numbers on this card.
+                val ping = withTimeoutOrNull(6_000L) {
+                    NetTools.pingThroughSocks(Prefs.localPort)
+                } ?: -1L
                 // -1 = connected, ping unknown (dash, not red 0).
                 resultPing = if (ping > 0) ping else -1L
                 val ip = VpnState.exitIp.value
@@ -3149,7 +3194,7 @@ suspend fun runOneTest(
  */
 fun bestTestedMethod(): MethodDef? {
     return connectableMethods()
-        .filter { it.id !in TestSelectors && it.id !in TestDuplicates.keys }
+        .filter { it.id !in TestSelectors }
         .filter {
             it.kind == Kind.AETHER || it.kind == Kind.XRAY ||
                 it.kind == Kind.POOL || it.id == "aethon_config" ||
@@ -3406,8 +3451,14 @@ object UiTaskController {
                     methods.firstOrNull { it.id == id }
                 }
             }
+            // Clear every stale result/ping up front (queue + selectors)
+            // so no card keeps showing an old number during/after a run.
+            (queue.map { it.id } + TestSelectors).forEach { id ->
+                Prefs.setStr("test_result_$id", "…")
+                Prefs.setLong("test_ping_$id", -1L)
+            }
             val budgetEnd = System.currentTimeMillis() +
-                if (deep) 20 * 60_000L else 110_000L
+                if (deep) 20 * 60_000L else 150_000L
             var done = 0
             for (m in queue) {
                 if (cancelRequested) break
@@ -3433,21 +3484,8 @@ object UiTaskController {
                     if (deep) "deep" else "fast") { cancelRequested })
             }
             if (!deep) {
-                TestDuplicates.forEach { (dup, rep) ->
-                    val r = _testState.value.results[rep]
-                        ?: Prefs.str("test_result_$rep", "")
-                    if (r.isNotBlank()) {
-                        val copied = r + " (" + tr("هم‌مکانیزم با",
-                            "same mechanism as", "هەمان میکانیزم لەگەڵ") +
-                            " ${methodName(Methods.byId(rep))})"
-                        putResult(dup, copied)
-                        Prefs.setStr("test_result_$dup", copied)
-                        // No copied ping: ai/game run a different real
-                        // route than the representative, so its number
-                        // would lie on their card (v6.2.2).
-                        Prefs.setLong("test_ping_$dup", -1L)
-                    }
-                }
+                // v6.3.0: ai/game/iran_config were really tested above;
+                // nothing is copied from another protocol any more.
                 val best0 = bestTestedMethod()
                 TestSelectors.forEach { id ->
                     val r = if (best0 != null)

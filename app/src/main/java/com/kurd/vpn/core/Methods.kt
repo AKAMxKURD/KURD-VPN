@@ -145,6 +145,15 @@ object Methods {
             "کانفیگ‌های رایگان عمومی را می‌گیرد، واقعی تست می‌کند و سریع‌ترین سالم را وصل می‌کند. صاحب سرور ناشناس است؛ برای کار حساس استفاده نکن.", "free",
             guideFa = "برای کار عادی خوب است؛ صاحب سرور ناشناس است، برای بانک و حساب حساس استفاده نکن. اسم کشور داخل کانفیگ همیشه راست نیست.",
             group = "free", hasConfig = false, hasSettings = true, countries = true),
+        // v6.3.0: every config-needing protocol lives inside v2kurd
+        // (see V2KurdHiddenIds); their defs stay for engine routing and
+        // migration of already-saved config_<id> values, but they have
+        // no separate card any more.
+        MethodDef("v2kurd", "v2kurd", "v2kurd", "V2", 0xFF7C4DFF, Kind.XRAY,
+            "کلاینت کانفیگ مثل V2Ray و V2Box: همهٔ کانفیگ‌هایت اینجاست؛ لینک، اشتراک، فایل یا متن را وارد کن، پینگ بگیر، مرتب کن و با بهترین وصل شو. همهٔ پروتکل‌های کانفیگی برنامه داخل همین بخش‌اند.",
+            "v2kurd",
+            guideFa = "با دکمهٔ افزودن کانفیگ یا اشتراک را وارد کن، پینگ را بزن تا سالم‌ها معلوم شوند، روی یک کانفیگ بزن تا انتخاب شود و بعد دکمهٔ پایین را بزن.",
+            group = "v2kurd", hasConfig = true, hasSettings = true, countries = true),
         MethodDef("studio", "کانفیگ استدیو", "Config Studio", "✎", 0xFF3BC8CE, Kind.XRAY,
             "کانفیگ خودت را بساز یا لینک vless/vmess/trojan/ss را وارد کن؛ با هستهٔ Xray وصل می‌شود.", "studio",
             guideFa = "لینک را کامل بچسبان و وصل شو؛ اگر خطا داد، لینک را از منبع دوباره کپی کن. کشور همان کشور سرور کانفیگ است.",
@@ -308,6 +317,18 @@ object Methods {
             group = "clean_ip", hasConfig = false, hasSettings = true, countries = false),
     )
 
+    /** v6.3.0: config-needing protocols whose separate card was removed;
+     *  they live inside v2kurd now. Defs remain for engine routing and
+     *  for migrating saved config_<id> values into the v2kurd list. */
+    val v2kurdHiddenIds: Set<String> = setOf(
+        "studio", "outline", "private", "singbox", "hysteria2", "tuic",
+        "shadowtls", "naiveproxy", "proton", "windscribe", "mullvad",
+        "lantern", "geph", "urnetwork", "openvpn", "softether",
+        "amneziawg", "zerotrust", "mozilla", "fenix", "npv", "fronting",
+        "gscript", "whitedns", "cottendns", "slipnet", "brook",
+        "trusttunnel", "ikev2", "lokinet",
+    )
+
     /** Parent protocols in display order: the Aether group plus every
      *  other protocol standing alone under its own id. */
     val groups: List<Pair<String, String>> =
@@ -337,7 +358,7 @@ object Methods {
         "clean_ip" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).
-        "studio", "outline", "private", "singbox", "hysteria2", "tuic",
+        "v2kurd", "studio", "outline", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
         "whitedns", "cottendns", "slipnet", "brook",
         "telegram" -> Readiness.CONFIG

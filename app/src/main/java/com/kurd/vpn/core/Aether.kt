@@ -857,31 +857,44 @@ object NetTools {
     } catch (_: Exception) { -1L }
 
     /**
-     * Real ping through the tunnel (v6.2.2): the default probe races
-     * THREE endpoints in parallel (gstatic 204, Cloudflare 204, Google)
-     * and returns the median of the ones that answered — one blocked or
-     * slow endpoint no longer makes a connected method show red 0
-     * (akma: "some connect but show no ping"). -1 only when NONE answer.
-     * An explicit [url] still probes exactly that URL.
+     * Real ping through the tunnel (v6.3.0 fix): the old probe raced
+     * THREE different endpoints in parallel and took the median, so the
+     * number mixed three different servers/distances and the parallel
+     * TLS handshakes slowed each other on a weak phone — half the card
+     * pings looked wrong to akma. Now ONE endpoint is probed three
+     * times in a row; the first sample (DNS + SOCKS + TLS warm-up) is
+     * discarded when later samples answer, and the median of the warm
+     * samples is the ping. If that endpoint never answers, the other
+     * endpoints are tried once each. -1 only when NONE answer.
+     * An explicit [url] still probes exactly that URL (warm-up + median).
      */
     suspend fun pingThroughSocks(
         port: Int, url: String = "https://www.gstatic.com/generate_204",
         timeoutMs: Int = 10_000,
     ): Long = withContext(Dispatchers.IO) {
-        if (url != "https://www.gstatic.com/generate_204") {
-            return@withContext pingOne(port, url, timeoutMs)
+        val perSample = timeoutMs.coerceIn(800, 4_000)
+        fun warmMedian(ep: String): Long {
+            val samples = mutableListOf<Long>()
+            repeat(3) {
+                val ms = pingOne(port, ep, perSample)
+                if (ms >= 0) samples += ms
+            }
+            if (samples.isEmpty()) return -1L
+            val warm = if (samples.size >= 2) samples.drop(1) else samples
+            return warm.sorted()[warm.size / 2]
         }
-        val endpoints = listOf(
-            "https://www.gstatic.com/generate_204",
+        val primary = warmMedian(url)
+        if (primary >= 0) return@withContext primary
+        if (url != "https://www.gstatic.com/generate_204")
+            return@withContext -1L
+        for (ep in listOf(
             "https://cp.cloudflare.com/generate_204",
             "https://www.google.com/generate_204",
-        )
-        val results = coroutineScope {
-            endpoints.map { ep ->
-                async(Dispatchers.IO) { pingOne(port, ep, timeoutMs) }
-            }.awaitAll()
-        }.filter { it >= 0 }.sorted()
-        if (results.isEmpty()) -1L else results[results.size / 2]
+        )) {
+            val ms = pingOne(port, ep, perSample)
+            if (ms >= 0) return@withContext ms
+        }
+        -1L
     }
 
     suspend fun exitInfoFull(

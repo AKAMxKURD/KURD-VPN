@@ -168,6 +168,34 @@ object Prefs {
                 e.putBoolean("v621_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v63_migrated", false)) {
+                val e = sp.edit()
+                // v6.3.0: config-needing protocols moved inside v2kurd;
+                // a saved selection on one of them lands on v2kurd.
+                val hidden = setOf(
+                    "studio", "outline", "private", "singbox", "hysteria2",
+                    "tuic", "shadowtls", "naiveproxy", "proton",
+                    "windscribe", "mullvad", "lantern", "geph",
+                    "urnetwork", "openvpn", "softether", "amneziawg",
+                    "zerotrust", "mozilla", "fenix", "npv", "fronting",
+                    "gscript", "whitedns", "cottendns", "slipnet", "brook",
+                    "trusttunnel", "ikev2", "lokinet")
+                for (key in listOf("selected_method", "method", "last_method")) {
+                    if (sp.getString(key, "") in hidden)
+                        e.putString(key, "v2kurd")
+                }
+                // The two Aethon mode buttons are gone; full tunnel only.
+                e.putString("aethon_mode", "vpn")
+                // Copied same-mechanism test results (ai/game/iran_config)
+                // carried another protocol's ping in their text; clear
+                // them so no card shows a ping that is not its own.
+                for (id in listOf("ai", "game", "iran_config",
+                    "quick", "scout", "mae", "smart")) {
+                    e.remove("test_result_$id"); e.remove("test_ping_$id")
+                }
+                e.putBoolean("v63_migrated", true)
+                e.apply()
+            }
         }
     }
 

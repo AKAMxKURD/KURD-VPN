@@ -59,6 +59,10 @@ object Xray {
                 link.startsWith("vmess://") -> parseVmess(link)
                 link.startsWith("trojan://") -> parseTrojan(link)
                 link.startsWith("ss://") -> parseShadowsocks(link)
+                link.startsWith("socks://") || link.startsWith("socks5://") ->
+                    parseProxyLink(link, "socks")
+                link.startsWith("http://") || link.startsWith("https://") ->
+                    parseProxyLink(link, "http")
                 else -> null
             }
         } catch (e: Exception) {
@@ -135,6 +139,33 @@ object Xray {
             }
         }
         return ss
+    }
+
+    /** socks://[user:pass@]host:port#name and http(s):// proxy links
+     *  (v2rayNG supports SOCKS/HTTP configs; Xray runs both). */
+    private fun parseProxyLink(link: String, protocol: String): Parsed {
+        val body = link.substringAfter("://")
+        val name = URLDecoder.decode(body.substringAfter("#", protocol), "UTF-8")
+        val main = body.substringBefore("#").substringBefore("?")
+        val userInfo = main.substringBeforeLast("@", "")
+        val hostPort = main.substringAfterLast("@")
+        val host = hostPort.substringBeforeLast(":").trim('[', ']')
+        val port = hostPort.substringAfterLast(":").toInt()
+        val server = JSONObject().put("address", host).put("port", port)
+        if (userInfo.isNotBlank()) {
+            val cred = try {
+                String(Base64.decode(userInfo, Base64.DEFAULT))
+            } catch (_: Exception) { URLDecoder.decode(userInfo, "UTF-8") }
+            if (":" in cred) server.put("users", JSONArray().put(
+                JSONObject().put("user", cred.substringBefore(":"))
+                    .put("pass", cred.substringAfter(":"))))
+        }
+        val outbound = JSONObject().put("tag", "proxy")
+            .put("protocol", protocol)
+            .put("settings", JSONObject()
+                .put("servers", JSONArray().put(server)))
+        return Parsed(name.ifBlank { protocol }, protocol, host, port,
+            outbound, link)
     }
 
     private fun parseVless(link: String): Parsed {

@@ -405,7 +405,8 @@ class KurdVpnService : VpnService() {
             val modeRaw = Prefs.aethonMode.lowercase().trim()
             val transport = Prefs.aethonPsiphonTransport.lowercase().trim()
                 .takeIf { it in listOf("auto", "cdn", "direct") }
-            val psiMode = modeRaw.takeIf { it in listOf("chain", "only", "reverse") }
+            // v6.3.0: mode buttons removed; full tunnel only.
+            val psiMode: String? = null
             var method = when {
                 Catalog.methods.any { it.id == protoRaw } -> Catalog.method(protoRaw)
                 protoRaw == "psiphon" -> Catalog.method("psiphon_wg")
@@ -433,7 +434,7 @@ class KurdVpnService : VpnService() {
                 depth = depth,
                 // Proxy mode here is temporary for this connection only;
                 // the global proxy_only setting is never touched.
-                proxyOnlyTemp = modeRaw in listOf("proxy", "proxy_only", "socks"),
+                proxyOnlyTemp = false,
                 aetherMethod = method,
                 // v6.2.1: test uses the SAME scan as manual connect.
                 // Forcing turbo in FAST tested a weaker scan than the
@@ -1218,6 +1219,57 @@ class KurdVpnService : VpnService() {
             }
             "hysteria2", "tuic", "shadowtls", "naiveproxy" -> return startSingBoxConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)
+            "v2kurd" -> {
+                // Configs that need a dedicated Go core (Brook /
+                // CottenDNS / WhiteDNS / SlipNet-dnstt) live inside
+                // v2kurd now; route by the selected config's source.
+                val source = Prefs.str("v2kurd_source", "")
+                val text = Prefs.str("config_v2kurd", "")
+                val genericId = when {
+                    source == "brook" || text.trim()
+                        .startsWith("brook://") -> "brook"
+                    source == "cottendns" -> "cottendns"
+                    source == "whitedns" -> "whitedns"
+                    source == "slipnet" -> "slipnet"
+                    else -> ""
+                }
+                if (genericId.isNotEmpty()) {
+                    if (text.isNotBlank())
+                        Prefs.setStr("config_$genericId", text)
+                    val engine = when (genericId) {
+                        "brook" -> com.kurd.vpn.core.BrookEngine.impl
+                        "slipnet" -> com.kurd.vpn.core.DnsttEngine.impl
+                        else -> com.kurd.vpn.core.CottenDnsEngine.impl
+                    }
+                    VpnState.setActiveEngine(engine.id.name)
+                    return engine.start(this, genericId, port,
+                        cancelled, coreDeadline)
+                }
+            }
+            "free" -> {
+                // A free config the user picked in the list connects
+                // directly (real Xray/sing-box path), no pool lottery.
+                val picked = Prefs.str("config_free_selected", "")
+                if (picked.isNotBlank()) {
+                    if (Engines.forConfig("free", picked) ==
+                        EngineId.SINGBOX) {
+                        val parsed = SingBox.parseAny(picked)
+                            ?: return Result.failure(IllegalStateException(
+                                "کانفیگ رایگان انتخاب‌شده خوانده نشد؛ یکی دیگر را انتخاب کن."))
+                        VpnState.setActiveEngine(EngineId.SINGBOX.name)
+                        return SingBox.start(this, parsed, port,
+                            cancelled, dnsOverride = dnsOverride,
+                            deadlineMs = coreDeadline)
+                    }
+                    val parsed = Xray.parseAny(picked)
+                        ?: return Result.failure(IllegalStateException(
+                            "کانفیگ رایگان انتخاب‌شده خوانده نشد؛ یکی دیگر را انتخاب کن."))
+                    VpnState.setActiveEngine(EngineId.XRAY.name)
+                    return Xray.start(this, parsed, port, cancelled,
+                        dnsOverride = dnsOverride,
+                        deadlineMs = coreDeadline)
+                }
+            }
         }
         return when (def.kind) {
             Kind.AETHER -> {
