@@ -112,7 +112,7 @@ object Methods {
             guideFa = "آخرین تیر خانوادهٔ وارپ وقتی ماسک و وایرگارد روی ماسک هم جواب نمی‌دهند؛ کندتر است و کشور دقیقش قطعی نیست.",
             group = "aether", hasConfig = false, hasSettings = true, countries = false),
         MethodDef("psiphon", "سایفون", "Psiphon", "P", 0xFF3B97CE, Kind.AETHER,
-            "سایفون داخل تونل وارپ؛ کشور خروجی قابل انتخاب است و بعد از اتصال با خروجی واقعی چک می‌شود.", "aether", "psiphon_wgmasque",
+            "سایفون تنها: اول مستقیم وصل می‌شود، اگر نشد خودکار از داخل وایرگارد وارپ می‌رود. کشور خروجی قابل انتخاب است و بعد از اتصال با خروجی واقعی چک می‌شود.", "aether", "psiphon_wg",
             guideFa = "برای کشور مشخص (مثلاً آمریکا برای AI) کشور را انتخاب کن و وصل شو؛ کمی صبر می‌خواهد. فقط TCP رد می‌کند، UDP بازی نه.",
             group = "aether", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("psiphon_wg", "سایفون + وایرگارد", "Psiphon + WireGuard", "PW", 0xFFC2CE3B, Kind.AETHER,
@@ -124,7 +124,7 @@ object Methods {
             guideFa = "وقتی وایرگارد وصل نمی‌شود ولی کشور مشخص می‌خواهی؛ کشور را انتخاب کن و صبر کن.",
             group = "aether", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("tor", "تور", "Tor", "🧅", 0xFF3BCE84, Kind.AETHER,
-            "تور داخل تونل وارپ؛ کندتر ولی ناشناس‌تر. UDP بازی از تور رد نمی‌شود.", "aether", "tor_wgmasque",
+            "تور تنها: اول مستقیم وصل می‌شود، اگر نشد خودکار از داخل وایرگارد وارپ می‌رود. کندتر ولی ناشناس‌تر؛ UDP بازی از تور رد نمی‌شود.", "aether", "tor_wg",
             guideFa = "برای ناشناسی بیشتر و کارهای سبک؛ برای دانلود و بازی نیست و کشور خروجی دست شبکهٔ تور است.",
             group = "aether", hasConfig = false, hasSettings = true, countries = false),
         MethodDef("tor_wg", "تور + وایرگارد", "Tor + WireGuard", "TW", 0xFFCE5A3B, Kind.AETHER,
@@ -334,18 +334,23 @@ object Methods {
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
         "tor_wg", "tor_masque", "aether_manual", "ai", "game",
         "clean_ip" -> Readiness.READY
-        // Own config/link/server required (lantern/geph have no brand
-        // engine here; only an own-server config runs, on Xray).
+        // Own config/link/server required, with a real engine in the
+        // app that runs that config (Xray/sing-box/bundled Go cores).
         "studio", "outline", "private", "singbox", "hysteria2", "tuic",
-        "shadowtls", "naiveproxy", "lantern", "geph", "npv", "fronting",
+        "shadowtls", "naiveproxy", "npv", "fronting",
         "whitedns", "cottendns", "slipnet", "brook",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
         "proton", "windscribe", "mullvad", "urnetwork", "zerotrust",
         "mozilla", "fenix" -> Readiness.ACCOUNT
-        // No engine/parser for the named protocol in the app.
-        "openvpn", "softether", "ikev2", "trusttunnel", "gscript",
-        "lokinet", "amneziawg" -> Readiness.NO_ENGINE
+        // No engine for the named brand/protocol in the app (v6.2.2):
+        // Lantern/Geph must NOT say "needs config" as if pasting a
+        // config made Lantern/Geph itself work — their own engine and
+        // servers are not in this app yet (see
+        // LANTERN_GEPH_ENGINE_FA.md). Same for the rest here.
+        "lantern", "geph", "openvpn", "softether", "ikev2",
+        "trusttunnel", "gscript", "lokinet", "amneziawg" ->
+            Readiness.NO_ENGINE
         // Direct/DNS/SNI: real, but the exit IP stays Iranian.
         "direct", "sni", "iran_config", "dns_sanction",
         "dns_changer" -> Readiness.IP_SAME

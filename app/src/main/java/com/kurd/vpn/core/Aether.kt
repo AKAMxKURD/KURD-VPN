@@ -182,6 +182,7 @@ object Aether {
         scanOverride: String? = null,
         psiphonTransportOverride: String? = null,
         psiphonModeOverride: String? = null,
+        torModeOverride: String? = null,
         peerOverride: String? = null,
     ): List<String> {
         val args = mutableListOf(binary(ctx).absolutePath)
@@ -203,8 +204,8 @@ object Aether {
         args += if (scanVariant) "--no-quick-reconnect" else "--quick-reconnect"
         val h2 = forceH2 ?: if (manual) {
             Prefs.str("aether_manual_transport",
-                if (Prefs.bool("masque_h2", false)) "h2" else "h3") == "h2"
-        } else Prefs.bool("masque_h2", false)
+                if (Prefs.bool("masque_h2", true)) "h2" else "h3") == "h2"
+        } else Prefs.bool("masque_h2", true)
         val noize = Prefs.str("aether_noize", "auto")
         // v5.1: normal methods stay minimal like the proven wg+psiphon path;
         // extra TLS/noize/SNI flags only in manual mode (they broke MASQUE).
@@ -293,6 +294,9 @@ object Aether {
         // Aethon-style explicit Psiphon mode (chain/only/reverse/off).
         if (psiphonModeOverride in listOf("off", "chain", "only", "reverse")) {
             psiMode = psiphonModeOverride!!
+        }
+        if (torModeOverride in listOf("off", "chain", "only", "reverse")) {
+            torMode = torModeOverride!!
         }
         if (scanVariant) {
             if (psiMode in listOf("chain", "only")) psiMode = "off"
@@ -500,6 +504,7 @@ object Aether {
         scanOverride: String? = null,
         psiphonTransportOverride: String? = null,
         psiphonModeOverride: String? = null,
+        torModeOverride: String? = null,
         peerOverride: String? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
@@ -513,6 +518,7 @@ object Aether {
                 forceH2 = forceH2, scanOverride = scanOverride,
                 psiphonTransportOverride = psiphonTransportOverride,
                 psiphonModeOverride = psiphonModeOverride,
+                torModeOverride = torModeOverride,
                 peerOverride = peerOverride)
         if (manual && "--upstream" !in args) {
             // Hop wait is sliced from this start's deadline (test cap):
@@ -528,7 +534,7 @@ object Aether {
         lastCommand = displayCommand(ctx, args)
         LogStore.net("شروع هستهٔ aether: $lastCommand")
         val needPsiphon = method.psiphon ||
-            psiphonModeOverride in listOf("chain", "only") ||
+            psiphonModeOverride in listOf("chain", "only", "reverse") ||
             (manual && manualMode("aether_manual_psiphon") in listOf("chain", "only"))
         psiphonReady = false
         try {
@@ -836,22 +842,46 @@ object NetTools {
         if (port > 0) Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
         else Proxy.NO_PROXY
 
+    /** One HTTPS probe; -1 when it does not answer in time. */
+    private fun pingOne(port: Int, url: String, timeoutMs: Int): Long = try {
+        val t0 = System.currentTimeMillis()
+        val conn = URL(url).openConnection(proxyFor(port)) as HttpsURLConnection
+        conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
+        conn.requestMethod = "HEAD"; conn.instanceFollowRedirects = false
+        conn.connect()
+        val code = conn.responseCode
+        conn.disconnect()
+        val ok = if (url.contains("generate_204")) code == 204 || code == 200
+            else code in 200..399
+        if (ok) System.currentTimeMillis() - t0 else -1L
+    } catch (_: Exception) { -1L }
+
+    /**
+     * Real ping through the tunnel (v6.2.2): the default probe races
+     * THREE endpoints in parallel (gstatic 204, Cloudflare 204, Google)
+     * and returns the median of the ones that answered — one blocked or
+     * slow endpoint no longer makes a connected method show red 0
+     * (akma: "some connect but show no ping"). -1 only when NONE answer.
+     * An explicit [url] still probes exactly that URL.
+     */
     suspend fun pingThroughSocks(
         port: Int, url: String = "https://www.gstatic.com/generate_204",
         timeoutMs: Int = 10_000,
     ): Long = withContext(Dispatchers.IO) {
-        try {
-            val t0 = System.currentTimeMillis()
-            val conn = URL(url).openConnection(proxyFor(port)) as HttpsURLConnection
-            conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
-            conn.requestMethod = "HEAD"; conn.instanceFollowRedirects = false
-            conn.connect()
-            val code = conn.responseCode
-            conn.disconnect()
-            val ok = if (url.contains("generate_204")) code == 204 || code == 200
-                else code in 200..399
-            if (ok) System.currentTimeMillis() - t0 else -1L
-        } catch (_: Exception) { -1L }
+        if (url != "https://www.gstatic.com/generate_204") {
+            return@withContext pingOne(port, url, timeoutMs)
+        }
+        val endpoints = listOf(
+            "https://www.gstatic.com/generate_204",
+            "https://cp.cloudflare.com/generate_204",
+            "https://www.google.com/generate_204",
+        )
+        val results = coroutineScope {
+            endpoints.map { ep ->
+                async(Dispatchers.IO) { pingOne(port, ep, timeoutMs) }
+            }.awaitAll()
+        }.filter { it >= 0 }.sorted()
+        if (results.isEmpty()) -1L else results[results.size / 2]
     }
 
     suspend fun exitInfoFull(

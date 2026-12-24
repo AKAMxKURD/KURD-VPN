@@ -136,6 +136,26 @@ object Prefs {
                 e.putBoolean("v62_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v622_migrated", false)) {
+                val e = sp.edit()
+                // v6.2.2 (akma's phone, 2026-12-24): every MASQUE/H3 path
+                // failed while WireGuard paths worked. MASQUE defaults
+                // to HTTP/2 (TCP 443) now; the settings switch can still
+                // turn H3 back on. AI defaults to the one proven route
+                // (Psiphon+WireGuard); Game defaults to WARP-in-WARP
+                // (UDP, usually non-Iran exit) instead of plain WG whose
+                // Iran exit does not enter games.
+                if (!sp.contains("masque_h2")) e.putBoolean("masque_h2", true)
+                if ((sp.getString("ai_method", "") ?: "") in
+                    listOf("", "psiphon_wgmasque", "psiphon_masque",
+                        "psiphon_gool", "gool", "masque"))
+                    e.putString("ai_method", "psiphon_wg")
+                if ((sp.getString("game_method", "") ?: "") in
+                    listOf("", "wg", "masque", "wgmasque", "gool"))
+                    e.putString("game_method", "wiw")
+                e.putBoolean("v622_migrated", true)
+                e.apply()
+            }
             if (!sp.getBoolean("v621_migrated", false)) {
                 val e = sp.edit()
                 // v6.2.1: fold legacy fail_closed into kill_switch once

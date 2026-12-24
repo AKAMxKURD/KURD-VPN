@@ -126,6 +126,15 @@ class KurdVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
+        // v6.2.2 FGS crash (akma's crash log, twice 2026-12-24):
+        // ForegroundServiceDidNotStartInTimeException. Every
+        // startForegroundService MUST call startForeground within ~5s,
+        // whatever the action; the old code only did it on ACTION_START
+        // after Prefs.init/defFor/buildNotification, and when that
+        // failed it stopSelf()ed without ever going foreground —
+        // Android then killed the whole process mid ping-test.
+        // Now: foreground FIRST, unconditionally, before anything else.
+        ensureForeground("KURD VPN")
         // Never throw out of onStartCommand: during test-all a crash here
         // killed the whole app (and Android showed the clear-cache dialog).
         try {
@@ -157,16 +166,17 @@ class KurdVpnService : VpnService() {
                     // Android kills a startForegroundService that never
                     // went foreground ~5s later, mid-test, which looks
                     // exactly like "the app crashes out".
-                    if (!startForegroundCompat(buildNotification(
-                            "در حال اتصال · ${defFor(methodId).fa}"))) {
-                        VpnState.set(ConnState.ERROR,
-                            "اعلان اتصال شروع نشد؛ اتصال انجام نشد. لاگ را ببین.")
-                        stopSelf(startId)
-                        return START_NOT_STICKY
-                    }
+                    ensureForeground("در حال اتصال · " +
+                        try { defFor(methodId).fa } catch (_: Throwable) { methodId })
                     requestStart(methodId, country, depth)
                 }
-                else -> { /* system restart: stay down, user decides */ }
+                else -> {
+                    // System restart / unknown action: the FGS obligation
+                    // is already satisfied above; stay down honestly.
+                    try { stopForeground(STOP_FOREGROUND_REMOVE) }
+                    catch (_: Throwable) {}
+                    stopSelf(startId)
+                }
             }
         } catch (t: Throwable) {
             try {
@@ -342,7 +352,8 @@ class KurdVpnService : VpnService() {
         val aetherMethod: Method? = null,
         val scanOverride: String? = null,
         val psiphonTransport: String? = null,
-        val psiphonMode: String? = null,
+        var psiphonMode: String? = null,
+        var torMode: String? = null,
         val isPsiphon: Boolean = false,
         val isTor: Boolean = false,
         // Test budget (epoch ms end of the per-protocol cap; MAX = manual)
@@ -436,7 +447,7 @@ class KurdVpnService : VpnService() {
         }
         val base: Method? = when (def.kind) {
             Kind.AI -> catalogMethodOr(Prefs.str("ai_method", "psiphon_wg"), "psiphon_wg")
-            Kind.GAME -> catalogMethodOr(Prefs.str("game_method", "wg"), "wg")
+            Kind.GAME -> catalogMethodOr(Prefs.str("game_method", "wiw"), "wiw")
             Kind.AETHER -> when {
                 def.id == "aether_manual" ||
                     Prefs.bool("aether_manual_once", false) -> Aether.manualMethod()
@@ -446,6 +457,16 @@ class KurdVpnService : VpnService() {
             else -> null
         }
         val isPsiphon = base?.psiphon == true
+        // v6.2.2: "Psiphon alone" / "Tor alone" really are alone first
+        // (--psiphon-only / --tor-only, no WARP carrier); they used to
+        // secretly ride MASQUE, which fails on akma's network, while
+        // Psiphon+WG / Tor+WG connect. Attempt 2 falls back to the
+        // proven WireGuard carrier (see doStart recovery).
+        val aloneMode = when (def.id) {
+            "psiphon" -> "only"
+            else -> null
+        }
+        val aloneTorMode = if (def.id == "tor") "only" else null
         // Country (v6.2): Prefs.country is the Psiphon country. It is
         // imposed ONLY where a country is really selectable/provable —
         // Psiphon chains, AI (US), manual Aether (its Psiphon/exit-loc)
@@ -460,6 +481,8 @@ class KurdVpnService : VpnService() {
             // the same connection the user makes by hand (balanced),
             // not a forced weaker turbo scan.
             scanOverride = null,
+            psiphonMode = aloneMode,
+            torMode = aloneTorMode,
             isPsiphon = isPsiphon,
             isTor = base?.tor == true,
         ) to countryEff
@@ -589,10 +612,10 @@ class KurdVpnService : VpnService() {
         }
         cleanupLocked(joinTimeoutMs = if (testMode)
             (opts.remainingMs() / 5).coerceIn(0L, 2_000L) else 2_000L)
-        if (!startForegroundCompat(buildNotification("در حال اتصال · ${def.fa}"))) {
-            failLocked(gen, "اعلان اتصال شروع نشد؛ اتصال انجام نشد. لاگ را ببین.")
-            return
-        }
+        // Already foreground since onStartCommand; a notification
+        // refresh failure is logged inside ensureForeground and must
+        // never kill a working connection attempt.
+        ensureForeground("در حال اتصال · ${def.fa}")
         val neededPorts = neededPorts(def, opts, port)
         if (!waitPortsFree(neededPorts,
                 if (testMode) minOf(2_500L, opts.remainingMs() / 4)
@@ -749,7 +772,7 @@ class KurdVpnService : VpnService() {
         val proto = opts.aetherMethod?.protocol ?: when (def.kind) {
             Kind.AI -> catalogMethodOr(Prefs.str("ai_method", "psiphon_wg"),
                 "psiphon_wg").protocol
-            Kind.GAME -> catalogMethodOr(Prefs.str("game_method", "wg"), "wg").protocol
+            Kind.GAME -> catalogMethodOr(Prefs.str("game_method", "wiw"), "wiw").protocol
             else -> catalogMethodOr(def.aetherId, "masque").protocol
         }
         return proto in listOf("masque", "mim", "wgmasque")
@@ -759,13 +782,18 @@ class KurdVpnService : VpnService() {
         opts.depth != TestDepth.FAST && isAetherFamily(def) && def.id != "smart" &&
             (!opts.testMode || opts.remainingMs() > 8_000L)
 
-    private fun recoveryH2(def: MethodDef, opts: Opts, forceH2: Boolean?): Boolean? =
-        if (isMasqueFamily(def, opts) && forceH2 != true &&
-            !Prefs.bool("masque_h2", false)) true else forceH2
+    private fun recoveryH2(def: MethodDef, opts: Opts, forceH2: Boolean?): Boolean? {
+        // Psiphon/Tor alone failed direct: attempt 2 rides the proven
+        // WireGuard carrier instead of repeating the same failure.
+        if (opts.psiphonMode == "only") opts.psiphonMode = "chain"
+        if (opts.torMode == "only") opts.torMode = "chain"
+        return if (isMasqueFamily(def, opts) && forceH2 != true &&
+            !Prefs.bool("masque_h2", true)) true else forceH2
+    }
 
     private fun recoveryNote(forceH2: Boolean?): String =
         if (forceH2 == true) "افت خودکار ماسک از HTTP/3 به HTTP/2"
-        else "اسکن دوباره و انتخاب سرور تازه (re-roll)"
+        else "راه جایگزین اثبات‌شده (وایرگارد/وارپ در وارپ) و اسکن تازه"
 
     /**
      * Proof before CONNECTED/PROXY: HTTPS with checked status, exit
@@ -907,6 +935,15 @@ class KurdVpnService : VpnService() {
             LogStore.net("توجه: warp=${exit.warp} ولی ترافیک از تونل رد می‌شود و " +
                 "کشور خروجی ${exit.loc} است؛ اتصال واقعی است")
         }
+        if (def.kind == Kind.GAME && exit != null &&
+            (exit.loc == "IR" || exit.loc.isBlank())) {
+            // Game with an Iran (or unproven) exit does not enter
+            // games; never present it as game-ready (v6.2.2). The
+            // recovery attempt tries WARP-in-WARP for a foreign exit.
+            LogStore.error("NET",
+                "گیم: خروجی ${exit.loc.ifBlank { "نامشخص" }} است و وارد بازی نمی‌شود؛ این اتصال قبول نیست")
+            return null
+        }
         if (exit?.loc == "IR" && isWarpMethod(def)) {
             LogStore.net("توجه: خروجی وارپ ایران است (در ایران معمول است). " +
                 "تونل کار می‌کند ولی بعضی سایت‌ها آی‌پی ایران می‌بینند؛ " +
@@ -1004,8 +1041,14 @@ class KurdVpnService : VpnService() {
                     // Advisory only (v6.2.1): US exit is proven; whether
                     // Gemini opens also depends on IP reputation/account.
                     LogStore.error("NET",
-                        "هشدار: Gemini از داخل تونل جواب نداد (${ai.second})؛ " +
-                            "خروجی آمریکا اثبات شده است.")
+                        "هشدار: خروجی آمریکا اثبات شده (${exit?.ip} · US) " +
+                            "ولی Gemini از داخل تونل جواب نداد (${ai.second}). " +
+                            "یعنی تونل و کشور درست است؛ مشکل از تمیزی آی‌پی یا " +
+                            "حساب/کش برنامهٔ Gemini است، نه از اتصال. " +
+                            "کش برنامهٔ Gemini را پاک کن و دوباره بازش کن.")
+                } else {
+                    LogStore.net("Gemini از داخل تونل جواب داد ✅ " +
+                        "خروجی ${exit?.ip} · US")
                 }
             }
         }
@@ -1074,8 +1117,8 @@ class KurdVpnService : VpnService() {
         }
         // Vibration only on real VPN on/off — never during test-all.
         if (!testMode) vibrateOnce()
-        startForegroundCompat(buildNotification(
-            if (proxy) notif else "$notif · ↓ 0 B/s ↑ 0 B/s"))
+        ensureForeground(
+            if (proxy) notif else "$notif · ↓ 0 B/s ↑ 0 B/s")
         LogStore.vpn(if (proxy)
             "نتیجه: پروکسی محلی فعال شد (بدون کلید VPN؛ برنامه‌ها از آن رد نمی‌شوند)"
         else "نتیجه: وصل شد ✅ پینگ ${proof.ping} ms")
@@ -1193,13 +1236,22 @@ class KurdVpnService : VpnService() {
                     Aether.start(this, catalogMethodOr(def.aetherId, "masque"),
                         country, port, forceH2 = forceH2,
                         deadlineMs = aetherDeadline, cancelled = cancelled,
-                        scanOverride = opts.scanOverride)
+                        scanOverride = opts.scanOverride,
+                        psiphonModeOverride = opts.psiphonMode,
+                        torModeOverride = opts.torMode)
                 }
             }
             Kind.AI -> {
                 VpnState.setActiveEngine(EngineId.AETHER.name)
-                val aiMethod = catalogMethodOr(
+                // v6.2.2: attempt 2 always uses the one route proven on
+                // akma's phone (Psiphon+WireGuard, US region enforced
+                // below) when the chosen AI route failed.
+                val aiMethod = if (opts.attempt >= 2)
+                    Catalog.method("psiphon_wg")
+                else catalogMethodOr(
                     Prefs.str("ai_method", "psiphon_wg"), "psiphon_wg")
+                if (opts.attempt >= 2) LogStore.net(
+                    "AI: تلاش دوم با سایفون + وایرگارد و کشور آمریکا (US)")
                 if (!aiMethod.psiphon) {
                     LogStore.error("VPN",
                         "راه AI روی ${aiMethod.id} است و کشورش دست ما نیست؛ " +
@@ -1211,8 +1263,16 @@ class KurdVpnService : VpnService() {
             }
             Kind.GAME -> {
                 VpnState.setActiveEngine(EngineId.AETHER.name)
-                Aether.start(this,
-                    catalogMethodOr(Prefs.str("game_method", "wg"), "wg"),
+                // v6.2.2: attempt 2 = WARP-in-WARP (UDP carrier, usually
+                // non-Iran exit). Plain WireGuard with an Iran exit is
+                // rejected in proof for Game — it does not enter games.
+                val gameMethod = if (opts.attempt >= 2)
+                    Catalog.method("wiw")
+                else catalogMethodOr(
+                    Prefs.str("game_method", "wiw"), "wiw")
+                if (opts.attempt >= 2) LogStore.net(
+                    "گیم: تلاش دوم با وارپ در وارپ برای خروجی غیرایران")
+                Aether.start(this, gameMethod,
                     "", port, gameMode = true, forceH2 = forceH2,
                     deadlineMs = aetherDeadline, cancelled = cancelled)
             }
@@ -1320,11 +1380,14 @@ class KurdVpnService : VpnService() {
     ): Result<Unit> {
         val cancelled = { gen != generation.get() }
         data class Cand(val label: String, val methodId: String, val h2: Boolean?)
+        // v6.2.2 order from akma's phone: WireGuard paths connect,
+        // MASQUE/H3 paths fail. Proven carriers first; MASQUE only
+        // over HTTP/2 as a later candidate, never first.
         val allCandidates = listOf(
-            Cand("ماسک HTTP/3", "masque", false),
             Cand("وایرگارد", "wg", null),
-            Cand("وایرگارد روی ماسک", "wgmasque", false),
+            Cand("وارپ در وارپ", "wiw", null),
             Cand("ماسک HTTP/2", "masque", true),
+            Cand("وایرگارد روی ماسک HTTP/2", "wgmasque", true),
         )
         val candidates = when (opts.depth) {
             TestDepth.FAST -> allCandidates.take(2)
@@ -1333,8 +1396,8 @@ class KurdVpnService : VpnService() {
         }
         // Each candidate gets an equal slice of what is left of the cap
         // (minus proof reserve), so smart can never blow the test budget.
-        fun candDeadline(): Long = if (!opts.testMode) 75_000L else
-            ((opts.remainingMs() - 5_000L) / candidates.size)
+        fun candDeadline(): Long = if (!opts.testMode) 60_000L else
+            (opts.remainingMs() - 5_000L)
                 .coerceAtMost(12_000L) // no floor above the budget
         var bestLabel = ""
         var bestScore = Long.MAX_VALUE
@@ -1376,7 +1439,9 @@ class KurdVpnService : VpnService() {
             if (score < bestScore) {
                 bestScore = score; bestLabel = cand.label; bestMethod = cand
             }
-            if (score < 350) {
+            if (score < 900) {
+                // Keep THIS proven core up; restarting the "best" one
+                // could fail and lose a working connection.
                 LogStore.net("هوشمند: ${cand.label} انتخاب شد ✅")
                 return Result.success(Unit)
             }
@@ -1778,7 +1843,7 @@ class KurdVpnService : VpnService() {
             VpnState.set(ConnState.ERROR,
                 "$message Kill switch: تونل مسدود است و اینترنت رد نمی‌شود؛ " +
                     "برای اینترنت مستقیم «قطع» را بزن یا دوباره وصل شو.")
-            startForegroundCompat(buildNotification("Kill switch · تونل مسدود است"))
+            ensureForeground("Kill switch · تونل مسدود است")
             return
         }
         if (Prefs.killSwitch) {
@@ -2136,7 +2201,7 @@ class KurdVpnService : VpnService() {
             LogStore.error("VPN", message)
             VpnState.set(ConnState.ERROR,
                 "$message تونل kill switch همچنان مسدود است؛ برای اینترنت مستقیم «قطع» را بزن.")
-            startForegroundCompat(buildNotification("Kill switch · تونل مسدود است"))
+            ensureForeground("Kill switch · تونل مسدود است")
             return
         }
         failLocked(gen, message)
@@ -2183,7 +2248,7 @@ class KurdVpnService : VpnService() {
     private fun stopForegroundBounded(gen: Int) {
         if (gen != generation.get()) return
         if (activeDepth != null) {
-            startForegroundCompat(buildNotification("KURD VPN · آمادهٔ تست بعدی"))
+            ensureForeground("KURD VPN · آمادهٔ تست بعدی")
             scheduleIdleStop(gen)
             return
         }
@@ -2250,18 +2315,56 @@ class KurdVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun startForegroundCompat(notification: Notification): Boolean {
-        return try {
-            if (Build.VERSION.SDK_INT >= 34)
-                startForeground(NOTIF_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            else startForeground(NOTIF_ID, notification)
-            true
-        } catch (e: Throwable) {
-            LogStore.error("VPN",
-                "startForeground خطا داد: ${e.javaClass.simpleName}: ${e.message}")
-            false
+    /**
+     * Go foreground, with fallbacks (v6.2.2): rich notification typed,
+     * rich untyped, minimal typed, minimal untyped. Every failure is
+     * logged with its exact exception so the next crash log names it.
+     * Returns true when startForeground actually succeeded.
+     */
+    private fun ensureForeground(text: String): Boolean {
+        val candidates = mutableListOf<Pair<String, () -> Notification>>()
+        candidates += "rich" to { buildNotification(text) }
+        candidates += "minimal" to { minimalNotification(text) }
+        for ((name, build) in candidates) {
+            val notif = try { build() } catch (e: Throwable) {
+                LogStore.error("VPN", "ساخت اعلان $name خطا داد: " +
+                    "${e.javaClass.simpleName}: ${e.message}")
+                continue
+            }
+            if (Build.VERSION.SDK_INT >= 34) {
+                try {
+                    startForeground(NOTIF_ID, notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                    return true
+                } catch (e: Throwable) {
+                    LogStore.error("VPN", "startForeground($name,typed) " +
+                        "خطا داد: ${e.javaClass.simpleName}: ${e.message}")
+                }
+            }
+            try {
+                startForeground(NOTIF_ID, notif)
+                return true
+            } catch (e: Throwable) {
+                LogStore.error("VPN", "startForeground($name) خطا داد: " +
+                    "${e.javaClass.simpleName}: ${e.message}")
+            }
         }
+        try { LogStore.flush() } catch (_: Throwable) {}
+        return false
+    }
+
+    /** Smallest possible notification: channel + title + icon only. */
+    private fun minimalNotification(text: String): Notification {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.createNotificationChannel(NotificationChannel(
+                CHANNEL, "KURD VPN", NotificationManager.IMPORTANCE_LOW))
+        } catch (_: Throwable) {}
+        val icon = try { R.drawable.ic_stat_k }
+            catch (_: Throwable) { android.R.drawable.ic_dialog_info }
+        return Notification.Builder(this, CHANNEL)
+            .setContentTitle("KURD VPN").setContentText(text)
+            .setSmallIcon(icon).setOngoing(true).build()
     }
 
     private fun buildNotification(text: String): Notification {

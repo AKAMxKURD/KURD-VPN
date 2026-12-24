@@ -268,13 +268,18 @@ fun PingBadge(pingMs: Long?, testing: Boolean = false) {
 /** Saved real ping of a method: >0 ok, 0 failed/skipped, null untested. */
 fun savedPingMs(methodId: String): Long? {
     val raw = Prefs.str("test_result_$methodId", "")
-    if (raw.isBlank()) return null
-    if (Prefs.all().containsKey("test_ping_$methodId")) {
-        return Prefs.long("test_ping_$methodId", 0L)
+    if (raw.isBlank() || raw.startsWith("…")) return null
+    val stored = if (Prefs.all().containsKey("test_ping_$methodId"))
+        Prefs.long("test_ping_$methodId", 0L) else null
+    if (stored != null && stored > 0) return stored
+    // Connected in the test but no ping was measured: unknown (grey
+    // dash), NEVER red 0 — red 0 is only for a failed test (v6.2.2).
+    if (raw.startsWith("✅")) {
+        return Regex("پینگ (\\d+)ms").find(raw)?.groupValues?.get(1)
+            ?.toLongOrNull()?.takeIf { it > 0 }
     }
-    if (!raw.startsWith("✅")) return 0L
-    return Regex("پینگ (\\d+)ms").find(raw)?.groupValues?.get(1)
-        ?.toLongOrNull() ?: 0L
+    if (raw.startsWith("⏭") || raw.startsWith("⏹")) return null
+    return 0L
 }
 
 /** Text guide dialog for one protocol (guideFa, falling back to descFa). */
@@ -713,7 +718,7 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
     val scan = prefStr("scan_mode", "balanced")
     val transport = prefStr("psiphon_transport", "auto")
     val fragment = prefBool("fragment_hello", false)
-    val h2 = prefBool("masque_h2", false)
+    val h2 = prefBool("masque_h2", true)
     val isPsiphon = def.id.startsWith("psiphon")
     val masqueCarrier = def.id in listOf(
         "masque", "gool", "mim", "smart", "psiphon", "psiphon_masque",
@@ -1410,7 +1415,7 @@ fun AiBody(accent: Color) {
 
 @Composable
 fun GameBody() {
-    val method = prefStr("game_method", "wg")
+    val method = prefStr("game_method", "wiw")
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("روش گیم", "Game route", "ڕێگای یاری"),
@@ -2947,6 +2952,10 @@ suspend fun runOneTest(
         Prefs.setLong("test_ping_${def.id}", ping)
         return r
     }
+    // Clear the stale result the moment a new test starts, so an old
+    // ping is never shown as the current one (v6.2.2).
+    Prefs.setStr("test_result_${def.id}", "…")
+    Prefs.setLong("test_ping_${def.id}", -1L)
     if (def.kind == Kind.INFO ||
         (def.kind == Kind.TOOL && def.id != "clean_ip"))
         return save("⏭ " + tr("تست اتصال ندارد", "No connection test",
@@ -2990,7 +2999,8 @@ suspend fun runOneTest(
                         NetTools.pingThroughSocks(Prefs.localPort)
                     } ?: -1L
                 }
-                resultPing = if (ping > 0) ping else 0L
+                // -1 = connected, ping unknown (dash, not red 0).
+                resultPing = if (ping > 0) ping else -1L
                 val ip = VpnState.exitIp.value
                 result = "✅ " + tr("وصل شد", "Connected", "پەیوەست بوو") +
                     (if (ping > 0) " · پینگ ${ping}ms" else "") +
@@ -3325,8 +3335,10 @@ object UiTaskController {
                             " ${methodName(Methods.byId(rep))})"
                         putResult(dup, copied)
                         Prefs.setStr("test_result_$dup", copied)
-                        Prefs.setLong("test_ping_$dup",
-                            savedPingMs(rep) ?: 0L)
+                        // No copied ping: ai/game run a different real
+                        // route than the representative, so its number
+                        // would lie on their card (v6.2.2).
+                        Prefs.setLong("test_ping_$dup", -1L)
                     }
                 }
                 val best0 = bestTestedMethod()
