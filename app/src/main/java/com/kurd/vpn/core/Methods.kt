@@ -317,16 +317,18 @@ object Methods {
             group = "clean_ip", hasConfig = false, hasSettings = true, countries = false),
     )
 
-    /** v6.3.0: config-needing protocols whose separate card was removed;
-     *  they live inside v2kurd now. Defs remain for engine routing and
-     *  for migrating saved config_<id> values into the v2kurd list. */
+    /** Pure config/server-config protocols: no separate card, they live
+     *  inside v2kurd (user instruction). Defs remain for engine routing
+     *  and for migrating saved config_<id> values into the v2kurd list.
+     *  Engine-needing (lantern, geph, openvpn, softether, amneziawg,
+     *  trusttunnel, ikev2, lokinet, gscript) and account/email/Cloudflare
+     *  (proton, windscribe, mullvad, urnetwork, zerotrust, mozilla,
+     *  fenix) protocols are NOT here: restored as separate cards in
+     *  v6.4.2 per user correction — he only moved config ones. */
     val v2kurdHiddenIds: Set<String> = setOf(
         "studio", "outline", "private", "singbox", "hysteria2", "tuic",
-        "shadowtls", "naiveproxy", "proton", "windscribe", "mullvad",
-        "lantern", "geph", "urnetwork", "openvpn", "softether",
-        "amneziawg", "zerotrust", "mozilla", "fenix", "npv", "fronting",
-        "gscript", "whitedns", "cottendns", "slipnet", "brook",
-        "trusttunnel", "ikev2", "lokinet",
+        "shadowtls", "naiveproxy", "npv", "fronting",
+        "whitedns", "cottendns", "slipnet", "brook",
     )
 
     /** Parent protocols in display order: the Aether group plus every

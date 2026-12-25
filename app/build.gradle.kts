@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 18
-        versionName = "6.4.1"
+        versionCode = 19
+        versionName = "6.4.2"
         // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

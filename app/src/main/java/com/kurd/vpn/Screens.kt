@@ -4355,8 +4355,8 @@ fun ReadinessLabel(methodId: String) {
             "پێویستی بە کانفیگ هەیە") to Color(0xFFFFC107)
         Readiness.ACCOUNT -> tr("نیاز به حساب", "Needs account",
             "پێویستی بە هەژمار هەیە") to Color(0xFFFFC107)
-        Readiness.NO_ENGINE -> tr("موتور داخل برنامه نیست",
-            "Engine not included", "مۆتۆرەکە لە بەرنامەکەدا نییە") to
+        Readiness.NO_ENGINE -> tr("موتورش هنوز داخل برنامه نیست",
+            "Engine not in the app yet", "مۆتۆرەکەی هێشتا لە بەرنامەکەدا نییە") to
             Color(0xFFE53935)
         Readiness.IP_SAME -> tr("آی‌پی عوض نمی‌شود", "IP does not change",
             "IP ناگۆڕێت") to Color(0xFF90CAF9)
