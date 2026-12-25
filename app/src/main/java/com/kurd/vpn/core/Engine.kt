@@ -46,6 +46,9 @@ enum class EngineId(val fa: String, val libName: String) {
     // v6.6.0: geph5-client (MPL-2.0) + Lantern Radiance (GPL-3.0).
     GEPH("Geph", "libgeph.so"),
     LANTERN("Lantern", "liblanternd.so"),
+    // v6.7.0: native SoftEther (govpn) + TrustTunnel (sing-trusttunnel).
+    SOFTETHER("SoftEther", "libsoftether.so"),
+    TRUSTTUNNEL("TrustTunnel", "libtrusttunnel.so"),
 }
 
 interface Engine {
@@ -97,7 +100,8 @@ object CoreProcesses {
         "libaether.so", "libxray.so", "libsingbox.so",
         "libpsiphon-tunnel-core.so", "liblyrebird.so",
         "libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so",
-        "libgeph.so", "liblanternd.so",
+        "libgeph.so", "liblanternd.so", "libsoftether.so",
+        "libtrusttunnel.so",
     )
 
     private fun procPids(): List<Int> = try {
@@ -773,6 +777,12 @@ task_limit: null
                     "اتصال جعلی ساخته نمی‌شود."))
         }
         val secret = Prefs.str("config_geph", "").trim()
+        if (secret.isNotBlank() &&
+            !secret.matches(Regex("^[A-Za-z0-9+/=_-]{20,}$"))) {
+            return@withContext Result.failure(IllegalStateException(
+                "کلید حساب گف درست نیست؛ کلید را کامل و بدون فاصله " +
+                    "از برنامهٔ رسمی گف کپی کن."))
+        }
         if (secret.isBlank()) {
             return@withContext Result.failure(IllegalStateException(
                 "اول کلید حساب گف خودت را در همین صفحه بچسبان، بعد " +
@@ -785,7 +795,8 @@ task_limit: null
         cfg.writeText(buildConfig(secret, port, cache.absolutePath, country))
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
-        LogStore.net("شروع هستهٔ گف: libgeph.so روی پورت $port")
+        LogStore.net("شروع هستهٔ گف: libgeph.so روی پورت $port" +
+            if (country.isNotBlank()) " کشور خروجی=$country" else " خروجی خودکار")
         try {
             val pb = ProcessBuilder(binary(ctx).absolutePath,
                 "--config", cfg.absolutePath)
@@ -866,9 +877,11 @@ object LanternEngine : Engine {
         if (CoreProcesses.killTree(p) && process === p) process = null
     }
 
-    /** One raw HTTP/1.1 request over the daemon IPC unix socket. */
+    /** One raw HTTP/1.1 request over the daemon IPC unix socket.
+     *  Returns (HTTP status, body); only 200 is success (v6.7.0: a
+     *  non-200 reply used to count as "connect sent"). */
     private fun ipc(dataDir: File, method: String, path: String,
-                    body: String?): String? = try {
+                    body: String?): Pair<Int, String>? = try {
         val sock = android.net.LocalSocket()
         sock.connect(android.net.LocalSocketAddress(
             File(dataDir, "lantern.sock").absolutePath,
@@ -883,7 +896,9 @@ object LanternEngine : Engine {
         sock.outputStream.flush()
         val resp = sock.inputStream.readBytes().toString(Charsets.UTF_8)
         sock.close()
-        resp.substringAfter("\r\n\r\n", resp)
+        val code = resp.lineSequence().firstOrNull()
+            ?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: -1
+        code to resp.substringAfter("\r\n\r\n", "")
     } catch (_: Throwable) { null }
 
     suspend fun start(
@@ -915,6 +930,12 @@ object LanternEngine : Engine {
             pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
             pb.environment()["RADIANCE_SOCKS_ADDRESS"] = "127.0.0.1:$port"
             pb.environment()["RADIANCE_LOG_LEVEL"] = "info"
+            // Bypass the babysit supervisor (it restarted a dying
+            // child forever and hid the real error); log to stdout
+            // so LogStore sees it. The socket fix itself is in
+            // build-lantern.sh (IPC order + data path).
+            pb.environment()["_LANTERND_CHILD"] = "1"
+            pb.environment()["RADIANCE_LOG_TO_STDOUT"] = "true"
             pb.environment()["KURD_DEVICE_ID"] = deviceId
             val p = pb.start()
             process = p
@@ -926,6 +947,34 @@ object LanternEngine : Engine {
                         LogStore.add("NET", "Lantern: ${line.take(300)}", lvl)
                     }
                 } catch (_: Throwable) {}
+            }.apply { isDaemon = true }.start()
+            // Tail lantern-logs/lantern.log into LogStore too: the
+            // daemon's real error often lands only in that file.
+            Thread {
+                var offset = 0L
+                while (p.isAlive) {
+                    try {
+                        val f = File(logs, "lantern.log")
+                        if (f.exists() && f.length() > offset) {
+                            val raf = java.io.RandomAccessFile(f, "r")
+                            raf.seek(offset)
+                            var line = raf.readLine()
+                            while (line != null) {
+                                val lvl = if (line.contains("error", true) ||
+                                    line.contains("fail", true))
+                                    "error" else "info"
+                                LogStore.add("NET",
+                                    "Lantern(file): ${line.take(300)}", lvl)
+                                line = raf.readLine()
+                            }
+                            offset = raf.filePointer
+                            raf.close()
+                        }
+                        Thread.sleep(2_000)
+                    } catch (_: Throwable) {
+                        try { Thread.sleep(2_000) } catch (_: Throwable) {}
+                    }
+                }
             }.apply { isDaemon = true }.start()
             val deadline = System.currentTimeMillis() +
                 maxOf(deadlineMs, 120_000L)
@@ -944,13 +993,23 @@ object LanternEngine : Engine {
                 if (!connectSent) {
                     val r = ipc(dir, "POST", "/vpn/connect",
                         "{\"tag\":\"auto\"}")
-                    if (r != null) {
+                    if (r != null && r.first == 200) {
                         connectSent = true
-                        LogStore.net("لنترن: دستور اتصال فرستاده شد: ${r.take(200)}")
+                        LogStore.net("لنترن: دستور اتصال قبول شد (HTTP 200)")
+                    } else if (r != null) {
+                        // Retry the POST: backend may not be ready yet.
+                        LogStore.error("NET",
+                            "لنترن: دستور اتصال HTTP ${r.first} داد " +
+                                "(${r.second.take(160)})؛ دوباره تلاش می‌شود")
                     }
                 } else {
                     val status = ipc(dir, "GET", "/vpn/status", null)
-                    if (status != null && status.contains("connected", true) &&
+                    // Exact status only: "disconnected" contains
+                    // "connected" and must never count (v6.7.0).
+                    val exact = status?.second?.trim()?.trim('"')
+                        ?.lowercase()
+                    if (status != null && status.first == 200 &&
+                        exact == "connected" &&
                         Aether.socksReady(port, 800)) {
                         LogStore.net("SOCKS آماده شد روی پورت $port (Lantern)")
                         return@withContext Result.success(Unit)
@@ -977,6 +1036,7 @@ object Engines {
         AetherEngine, XrayEngine, SingBoxEngine,
         BrookEngine, CottenDnsEngine, DnsttEngine, AwgEngine,
         GephEngine, LanternEngine,
+        SoftEtherEngine, TrustTunnelEngine,
     )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
 
@@ -1001,6 +1061,9 @@ object Engines {
         def.engine == "awg" || def.id == "amneziawg" -> EngineId.AWG
         def.engine == "geph" || def.id == "geph" -> EngineId.GEPH
         def.engine == "lantern" || def.id == "lantern" -> EngineId.LANTERN
+        def.engine == "softether" || def.id == "softether" -> EngineId.SOFTETHER
+        def.engine == "trusttunnel" || def.id == "trusttunnel" ->
+            EngineId.TRUSTTUNNEL
         def.engine == "singbox" -> EngineId.SINGBOX
         def.engine == "xray" -> EngineId.XRAY
         def.engine == "aether" -> EngineId.AETHER

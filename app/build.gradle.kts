@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 21
-        versionName = "6.6.0"
+        versionCode = 22
+        versionName = "6.7.0"
         // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -424,6 +424,15 @@ val fetchCores by tasks.registering {
                     null, null,
                 ),
                 GoCore(
+                    // sing-trusttunnel v0.3.3 (GPL-3.0), CLI client
+                    // with SOCKS5 + url-to-config for tt:// links.
+                    "trusttunnel", "libtrusttunnel.so",
+                    "./cmd/sing-trusttunnel",
+                    "https://github.com/xchacha20-poly1305/" +
+                        "sing-trusttunnel/archive/refs/tags/v0.3.3.tar.gz",
+                    null, null,
+                ),
+                GoCore(
                     "dnstt", "libdnstt.so", "./dnstt-client",
                     null,
                     "https://www.bamsoftware.com/git/dnstt.git", "v0.20200506.0",
@@ -540,6 +549,57 @@ val fetchCores by tasks.registering {
                     }
                 }
                 futures.forEach { println("fetchCores: go-core result: ${it.get()}") }
+                // Native SoftEther wrapper (app/softether, govpn
+                // v0.4.3 MIT): built from the repo source, both ABIs.
+                // Optional like the other Go cores: failure is logged
+                // and the app falls back to labelled SSTP.
+                try {
+                    val seSrc = File(tmpDir, "src-softether")
+                    seSrc.mkdirs()
+                    layout.projectDirectory.dir("softether").asFile
+                        .listFiles()?.forEach { f ->
+                            if (f.isFile) f.copyTo(
+                                File(seSrc, f.name), overwrite = true)
+                        }
+                    val (tidyCode, tidyOut) = runCmd(
+                        listOf(goBin.absolutePath, "mod", "tidy"),
+                        seSrc, goEnv, 8)
+                    if (tidyCode != 0) throw IllegalStateException(
+                        "softether go mod tidy failed: " +
+                            tidyOut.takeLast(1500))
+                    for ((abi, goarch, goarm) in goAbis) {
+                        val destFile = File(outDir, "$abi/libsoftether.so")
+                        var built = false
+                        var lastOut = ""
+                        for (goos in listOf("android", "linux")) {
+                            val env = goEnv + mapOf(
+                                "GOOS" to goos, "GOARCH" to goarch,
+                            ) + (if (goarm != null)
+                                mapOf("GOARM" to goarm) else emptyMap())
+                            val (code, out) = runCmd(
+                                listOf(goBin.absolutePath, "build",
+                                    "-trimpath", "-ldflags", "-s -w",
+                                    "-o", destFile.absolutePath, "."),
+                                seSrc, env, 12)
+                            lastOut = out
+                            if (code == 0 && destFile.isFile &&
+                                destFile.length() >= 500_000) {
+                                built = true
+                                println("fetchCores: softether $abi " +
+                                    "built GOOS=$goos")
+                                break
+                            }
+                            destFile.delete()
+                        }
+                        if (!built) println(
+                            "fetchCores: WARNING softether $abi FAILED, " +
+                                "SSTP fallback only: " +
+                                lastOut.takeLast(1500))
+                    }
+                } catch (e: Exception) {
+                    println("fetchCores: WARNING softether wrapper " +
+                        "FAILED, SSTP fallback only: ${e.message}")
+                }
             } finally {
                 pool.shutdown()
             }
@@ -550,7 +610,7 @@ val fetchCores by tasks.registering {
                 "methods must error honestly: ${e.message}")
             // Remove any partial optional core so nothing empty ships.
             for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
-                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so")) {
+                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so", "libtrusttunnel.so", "libsoftether.so")) {
                     val f = File(outDir, "$abi/$lib")
                     if (f.isFile && f.length() < 500_000) f.delete()
                 }

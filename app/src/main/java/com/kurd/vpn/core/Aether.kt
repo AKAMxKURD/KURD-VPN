@@ -50,6 +50,19 @@ import javax.net.ssl.HttpsURLConnection
  *    separate folder and only replaces keys atomically on success.
  */
 object Aether {
+    /** Current official Snowflake builtin bridge line (Tor Browser
+     *  pt_config, 2025-10 update). Editable per-protocol in settings. */
+    const val SNOWFLAKE_BRIDGE =
+        "snowflake 192.0.2.3:80 " +
+        "2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
+        "fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
+        "url=https://voluble-torrone-fc39bf.netlify.app/ " +
+        "fronts=vuejs.org " +
+        "ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478," +
+        "stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478," +
+        "stun:stun.nextcloud.com:3478,stun:stun.bethesda.net:3478," +
+        "stun:stun.nextcloud.com:443 utls-imitate=hellorandomizedalpn"
+
     @Volatile private var process: Process? = null
     @Volatile private var scanProcess: Process? = null
     @Volatile private var registerProcess: Process? = null
@@ -184,6 +197,7 @@ object Aether {
         psiphonModeOverride: String? = null,
         torModeOverride: String? = null,
         peerOverride: String? = null,
+        torBridgeLines: List<String> = emptyList(),
     ): List<String> {
         val args = mutableListOf(binary(ctx).absolutePath)
         val bindHost = if (Prefs.lanShare && !scanVariant) "0.0.0.0" else "127.0.0.1"
@@ -364,7 +378,12 @@ object Aether {
                 else -> "--tor"
             }
             args += listOf("--tor-bind", "127.0.0.1:$torPort")
-            if (manual) {
+            if (torBridgeLines.isNotEmpty()) {
+                // Tor+Snowflake / Tor+WebTunnel cards (v6.7.0): the
+                // exact bridge line(s) for that transport.
+                args += "--tor-bridges"
+                torBridgeLines.forEach { args += listOf("--tor-bridge", it) }
+            } else if (manual) {
                 when (Prefs.str("aether_tor_bridges_mode", "auto")) {
                     "on" -> args += "--tor-bridges"
                     "off" -> args += "--no-tor-bridges"
@@ -506,6 +525,7 @@ object Aether {
         psiphonModeOverride: String? = null,
         torModeOverride: String? = null,
         peerOverride: String? = null,
+        torBridgeLines: List<String> = emptyList(),
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
@@ -519,7 +539,8 @@ object Aether {
                 psiphonTransportOverride = psiphonTransportOverride,
                 psiphonModeOverride = psiphonModeOverride,
                 torModeOverride = torModeOverride,
-                peerOverride = peerOverride)
+                peerOverride = peerOverride,
+                torBridgeLines = torBridgeLines)
         if (manual && "--upstream" !in args) {
             // Hop wait is sliced from this start's deadline (test cap):
             // never a fixed 15s on top of a 15s protocol budget.

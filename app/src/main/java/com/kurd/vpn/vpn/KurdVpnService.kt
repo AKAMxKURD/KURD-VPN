@@ -191,6 +191,13 @@ class KurdVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
+    /** Per-protocol test cap; slow engines get a longer proof budget. */
+    private fun testCapMs(methodId: String, depth: TestDepth): Long =
+        if (methodId in listOf("lantern", "geph", "tor_snowflake",
+                "tor_webtunnel", "tor", "tor_wg", "tor_masque"))
+            if (depth == TestDepth.FAST) 60_000L else 90_000L
+        else depth.capMs
+
     private fun requestStart(methodId: String, country: String, depth: TestDepth?) {
         val gen = generation.incrementAndGet()
         activeDepth = depth
@@ -215,7 +222,7 @@ class KurdVpnService : VpnService() {
                         // cleanup, core, proof, TUN — runs under
                         // withTimeout(capMs). No deadline inside may
                         // floor above the remaining budget.
-                        withTimeout(depth.capMs) {
+                        withTimeout(testCapMs(methodId, depth)) {
                             doStart(gen, methodId, country, depth)
                         }
                     } else {
@@ -227,7 +234,7 @@ class KurdVpnService : VpnService() {
                     // the next test protocol (no stopSelf in test).
                     if (gen == generation.get()) {
                         failLocked(gen,
-                            "در سقف زمانی تست (${depth!!.capMs / 1000} ثانیه) وصل نشد.",
+                            "در سقف زمانی تست (${testCapMs(methodId, depth!!) / 1000} ثانیه) وصل نشد.",
                             joinTimeoutMs = 700L)
                     } else {
                         cleanupLocked()
@@ -326,10 +333,8 @@ class KurdVpnService : VpnService() {
                 countries = true)
             // v6.1 removed tiles: honest error, never silently connect
             // something else (Methods.byId would fall back to quick).
-            "openvpn", "geph", "urnetwork", "lantern", "softether",
-            "zerotrust", "npv", "fenix", "mozilla", "whitedns",
-            "slipnet", "github_tunnel", "gscript", "lokinet",
-            "fronting", "store", "tools", "telegram", "widget" ->
+            "github_tunnel", "gscript", "lokinet",
+            "store", "tools", "widget" ->
                 MethodDef(methodId, methodId, methodId, "!", 0xFF9E9E9E,
                     Kind.INFO,
                     "این روش در نسخهٔ ۶.۱ حذف شده چون موتور واقعی قابل اتصال " +
@@ -372,6 +377,7 @@ class KurdVpnService : VpnService() {
         val psiphonTransport: String? = null,
         var psiphonMode: String? = null,
         var torMode: String? = null,
+        val torBridgeLines: List<String> = emptyList(),
         val isPsiphon: Boolean = false,
         val isTor: Boolean = false,
         // Test budget (epoch ms end of the per-protocol cap; MAX = manual)
@@ -466,7 +472,9 @@ class KurdVpnService : VpnService() {
         }
         val base: Method? = when (def.kind) {
             Kind.AI -> catalogMethodOr(Prefs.str("ai_method", "psiphon_wg"), "psiphon_wg")
-            Kind.GAME -> catalogMethodOr(Prefs.str("game_method", "wiw"), "wiw")
+            Kind.GAME -> if (Prefs.str("game_method", "wiw") == "psiphon_game")
+                Catalog.method("psiphon_wg")
+            else catalogMethodOr(Prefs.str("game_method", "wiw"), "wiw")
             Kind.AETHER -> when {
                 def.id == "aether_manual" ||
                     Prefs.bool("aether_manual_once", false) -> Aether.manualMethod()
@@ -485,15 +493,39 @@ class KurdVpnService : VpnService() {
             "psiphon" -> "only"
             else -> null
         }
-        val aloneTorMode = if (def.id == "tor") "only" else null
+        val aloneTorMode = if (def.id in
+            listOf("tor", "tor_snowflake", "tor_webtunnel")) "only" else null
+        // Tor PT bridge lines (v6.7.0): snowflake default/custom,
+        // webtunnel user line, general tor family custom lines.
+        val torLines = when (def.id) {
+            "tor_snowflake" -> listOf(
+                Prefs.str("tor_snowflake_bridge", "").trim()
+                    .ifBlank { Aether.SNOWFLAKE_BRIDGE })
+            "tor_webtunnel" -> Prefs.str("tor_webtunnel_bridge", "")
+                .lines().map { it.trim() }.filter { it.isNotEmpty() }
+            "tor", "tor_wg", "tor_masque" ->
+                Prefs.str("tor_bridge_lines", "").lines()
+                    .map { it.trim() }.filter { it.isNotEmpty() }
+            else -> emptyList()
+        }
         // Country (v6.2): Prefs.country is the Psiphon country. It is
         // imposed ONLY where a country is really selectable/provable —
         // Psiphon chains, AI (US), manual Aether (its Psiphon/exit-loc)
         // and Aethon (handled above). Config/pool/account/DNS/direct/
         // generic methods get "" so a saved Psiphon country can never
         // fail or reroute them.
-        val countryEff = if (isPsiphon || def.kind == Kind.AI ||
-            def.id == "aether_manual") country.uppercase() else ""
+        val countryEff = when {
+            def.id == "geph" ->
+                Prefs.str("geph_country", "").trim().uppercase()
+            def.kind == Kind.GAME && isPsiphon ->
+                Prefs.str("game_country", "DE").trim().uppercase()
+                    .ifBlank { "DE" }
+            def.kind == Kind.AUTO ->
+                Prefs.str("${def.id}_country", "").trim().uppercase()
+            isPsiphon || def.kind == Kind.AI ||
+                def.id == "aether_manual" -> country.uppercase()
+            else -> ""
+        }
         return Opts(
             depth = depth,
             // v6.2.1: no scan override in test — the test must measure
@@ -504,6 +536,7 @@ class KurdVpnService : VpnService() {
             torMode = aloneTorMode,
             isPsiphon = isPsiphon,
             isTor = base?.tor == true,
+            torBridgeLines = torLines,
         ) to countryEff
     }
 
@@ -572,13 +605,31 @@ class KurdVpnService : VpnService() {
         // Hard per-protocol test cap: FAST 15s, DEEP 30s, counted from
         // here (cleanup + core + proof + TUN all inside the budget).
         if (depth != null) {
-            opts.budgetEndMs = System.currentTimeMillis() + depth.capMs
+            // Slow engines (Lantern/Geph/Tor PT) get a longer proof
+            // budget in tests; a 15s cap marked them dead while the
+            // manual connect works (v6.7.0).
+            opts.budgetEndMs = System.currentTimeMillis() +
+                testCapMs(def.id, depth)
         }
         // Honest early failures (before touching any live tunnel/hold).
         // v6.5.0: AmneziaWG has a real engine now (libawg.so); no
         // early failure — startCore routes it to AwgEngine.
         if (def.kind == Kind.INFO || def.kind == Kind.TOOL) {
             failEarlyLocked(gen, def.descFa)
+            return
+        }
+        if (def.id == "tor_conjure") {
+            failEarlyLocked(gen,
+                "Conjure آزمایشی است و موتورش هنوز داخل برنامه نیست " +
+                    "(در lyrebird نیست و libConjure جدا + ثبت‌نام پل " +
+                    "می‌خواهد)؛ اتصال جعلی ساخته نمی‌شود. " +
+                    "Snowflake یا WebTunnel را بزن.")
+            return
+        }
+        if (def.id == "tor_webtunnel" && opts.torBridgeLines.isEmpty()) {
+            failEarlyLocked(gen,
+                "اول خط پل WebTunnel را در تنظیمات همین پروتکل " +
+                    "بچسبان (از bridges.torproject.org)، بعد وصل شو.")
             return
         }
         if (opts.isPsiphon && opts.psiphonMode != "reverse" &&
@@ -716,14 +767,16 @@ class KurdVpnService : VpnService() {
             LogStore.vpn("مرحله ۳: ساخت تونل…")
             val game = def.kind == Kind.GAME
             val allowIpv6Dns = !isDnsOnlyMethod(def) && def.kind != Kind.AI
-            val fd = establishTun(game, dnsServers, allowIpv6Dns)
+            val fd = establishTun(game, dnsServers, allowIpv6Dns,
+                ipv6Tun = def.kind != Kind.AI)
             if (gen != generation.get()) { fd?.close(); cleanupLocked(); return }
             if (fd == null) {
                 failLocked(gen, "ساخت تونل ناموفق بود (اجازهٔ VPN داده نشد؟)")
                 return
             }
             tun = fd
-            val conf = writeHevConfig(port, game, proof.hevUdpTcp)
+            val conf = writeHevConfig(port, game, proof.hevUdpTcp,
+                ipv6Tun = def.kind != Kind.AI)
             val started = try {
                 synchronized(hevLock) {
                     val ok = TProxyService.TProxyStartService(
@@ -773,7 +826,7 @@ class KurdVpnService : VpnService() {
             def.id == "dns_sanction" || def.kind == Kind.DNS ->
                 "DNS تحریم · ${dnsServers.first()} (فقط DNS عوض می‌شود، آی‌پی ایران می‌ماند)"
             def.kind == Kind.AI ->
-                "مخصوص AI · خروجی آمریکا و رسیدن به Gemini اثبات شد · DNS داخل تونل 1.1.1.1"
+                "مخصوص AI · خروجی آمریکا اثبات شد (${proof.exit?.ip ?: ""}) · DNS داخل تونل 1.1.1.1 · نتیجهٔ Gemini در لاگ"
             isWarpMethod(def) && proof.exit?.loc == "IR" ->
                 "${def.fa} · خروجی ایران (برای کشور دیگر: سایفون)"
             else -> def.fa
@@ -828,7 +881,8 @@ class KurdVpnService : VpnService() {
         dnsServers: List<String>,
     ): Proof? {
         LogStore.vpn("مرحله ۴: تست ترافیک و خروجی از داخل اتصال…")
-        val slow = opts.isPsiphon || opts.isTor || def.kind == Kind.AI
+        val slow = opts.isPsiphon || opts.isTor || def.kind == Kind.AI ||
+            def.id in listOf("lantern", "geph")
         // Same proof as manual; only attempts/timeouts scale to the cap.
         // DEEP gets more attempts than FAST so a slow-but-working manual
         // protocol (Psiphon/Tor) is not falsely marked "does not connect".
@@ -1097,6 +1151,11 @@ class KurdVpnService : VpnService() {
         def.kind == Kind.AI -> "US"
         // Reverse Psiphon exits via WARP; its country is not chosen.
         opts.psiphonMode == "reverse" -> null
+        def.id == "geph" && country.isNotBlank() -> country.uppercase()
+        def.kind == Kind.GAME && opts.isPsiphon &&
+            country.isNotBlank() -> country.uppercase()
+        def.kind == Kind.AUTO && country.isNotBlank() ->
+            country.uppercase()
         opts.isPsiphon && country.isNotBlank() -> country.uppercase()
         // Manual Aether with a single --exit-loc country: prove it.
         def.id == "aether_manual" &&
@@ -1259,8 +1318,33 @@ class KurdVpnService : VpnService() {
                 return com.kurd.vpn.core.LanternEngine.start(
                     this, port, cancelled, coreDeadline)
             }
-            "openvpn", "ikev2", "softether" -> return startEndpointConfig(
+            "openvpn", "ikev2" -> return startEndpointConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)
+            "softether" -> {
+                val mode = Prefs.str("softether_mode", "native")
+                if (mode == "sstp") {
+                    LogStore.net("SoftEther: راه SSTP انتخاب شده " +
+                        "(جایگزین برچسب‌دار، بدون انتخاب هاب)")
+                    return startEndpointConfig(
+                        def.id, port, cancelled, dnsOverride, coreDeadline)
+                }
+                VpnState.setActiveEngine(EngineId.SOFTETHER.name)
+                val native = com.kurd.vpn.core.SoftEtherEngine.start(
+                    this, port, cancelled, coreDeadline)
+                if (native.isSuccess) return native
+                val why = native.exceptionOrNull()?.message ?: ""
+                LogStore.error("NET",
+                    "SoftEther بومی نشد ($why)؛ راه SSTP امتحان می‌شود")
+                return startEndpointConfig(
+                    def.id, port, cancelled, dnsOverride, coreDeadline)
+            }
+            "trusttunnel" -> {
+                VpnState.setActiveEngine(EngineId.TRUSTTUNNEL.name)
+                return com.kurd.vpn.core.TrustTunnelEngine.start(
+                    this, port, cancelled, coreDeadline)
+            }
+            "tor_conjure" -> return Result.failure(IllegalStateException(
+                "موتور Conjure هنوز داخل برنامه نیست؛ اتصال جعلی ساخته نمی‌شود."))
             "v2kurd" -> {
                 // Configs that need a dedicated Go core (Brook /
                 // CottenDNS / WhiteDNS / SlipNet-dnstt) live inside
@@ -1332,7 +1416,8 @@ class KurdVpnService : VpnService() {
                         deadlineMs = aetherDeadline, cancelled = cancelled,
                         scanOverride = opts.scanOverride,
                         psiphonModeOverride = opts.psiphonMode,
-                        torModeOverride = opts.torMode)
+                        torModeOverride = opts.torMode,
+                        torBridgeLines = opts.torBridgeLines)
                 }
             }
             Kind.AI -> {
@@ -1357,18 +1442,37 @@ class KurdVpnService : VpnService() {
             }
             Kind.GAME -> {
                 VpnState.setActiveEngine(EngineId.AETHER.name)
-                // v6.2.2: attempt 2 = WARP-in-WARP (UDP carrier, usually
-                // non-Iran exit). Plain WireGuard with an Iran exit is
-                // rejected in proof for Game — it does not enter games.
-                val gameMethod = if (opts.attempt >= 2)
-                    Catalog.method("wiw")
-                else catalogMethodOr(
-                    Prefs.str("game_method", "wiw"), "wiw")
-                if (opts.attempt >= 2) LogStore.net(
-                    "گیم: تلاش دوم با وارپ در وارپ برای خروجی غیرایران")
-                Aether.start(this, gameMethod,
-                    "", port, gameMode = true, forceH2 = forceH2,
-                    deadlineMs = aetherDeadline, cancelled = cancelled)
+                // v6.7.0 game paths: UDP warp routes, or Psiphon
+                // gaming-country exit (DE/NL/FR/...; Psiphon has no
+                // TR exit and Turkey is never faked). Attempt 2 is
+                // the other family: warp failure (IR exit) recovers
+                // via Psiphon DE, Psiphon failure recovers via WIW.
+                val chosen = Prefs.str("game_method", "wiw")
+                val gameCountry = Prefs.str("game_country", "DE")
+                    .trim().uppercase().ifBlank { "DE" }
+                    .takeIf { it in Catalog.psiphonRegions } ?: "DE"
+                val usePsiphon = if (opts.attempt >= 2)
+                    chosen != "psiphon_game" else chosen == "psiphon_game"
+                if (usePsiphon) {
+                    LogStore.net("گیم: سایفون + وایرگارد با خروجی " +
+                        "$gameCountry (کشور با خروجی واقعی اثبات می‌شود؛ " +
+                        "UDP بازی از سایفون رد نمی‌شود)")
+                    Aether.start(this, Catalog.method("psiphon_wg"),
+                        gameCountry, port, gameMode = true,
+                        forceH2 = forceH2,
+                        deadlineMs = aetherDeadline,
+                        cancelled = cancelled)
+                } else {
+                    val gameMethod = if (opts.attempt >= 2)
+                        Catalog.method("wiw")
+                    else catalogMethodOr(chosen, "wiw")
+                    if (opts.attempt >= 2) LogStore.net(
+                        "گیم: تلاش دوم با وارپ در وارپ برای خروجی غیرایران")
+                    Aether.start(this, gameMethod,
+                        "", port, gameMode = true, forceH2 = forceH2,
+                        deadlineMs = aetherDeadline,
+                        cancelled = cancelled)
+                }
             }
             Kind.DNS -> {
                 VpnState.setActiveEngine(EngineId.XRAY.name)
@@ -1767,7 +1871,9 @@ class KurdVpnService : VpnService() {
             val limit = when (opts.depth) {
                 TestDepth.FAST -> 16
                 TestDepth.DEEP -> 32
-                null -> if (methodId == "scout") 120 else 60
+                null -> if (methodId == "scout")
+                    Prefs.str("scout_limit", "120").toIntOrNull()
+                        ?.coerceIn(20, 200) ?: 120 else 60
             }
             LogStore.net("تست واقعی ${minOf(Pool.entries.size, limit)} کانفیگ…")
             val tested = Pool.test(limit, timeoutMs = when (opts.depth) {
@@ -1999,8 +2105,14 @@ class KurdVpnService : VpnService() {
 
     private fun establishTun(
         game: Boolean, dnsServers: List<String>, allowIpv6Dns: Boolean,
+        ipv6Tun: Boolean = true,
     ): ParcelFileDescriptor? {
-        val ipv6 = Prefs.bool("ipv6", true)
+        // AI chain is TCP-only (Psiphon): no IPv6 TUN, so apps fall
+        // back to IPv4/TCP instead of QUIC-over-IPv6 blackholing.
+        val ipv6 = ipv6Tun && Prefs.bool("ipv6", true)
+        if (!ipv6Tun) LogStore.net(
+            "AI: IPv6 تونل خاموش است (زنجیره TCP است؛ QUIC/UDP 443 " +
+                "از hev udp:tcp می‌رود و مرورگر به TCP برمی‌گردد)")
         val builder = Builder()
             .setSession("KURD VPN")
             .setMtu(effectiveMtu(game))
@@ -2046,9 +2158,10 @@ class KurdVpnService : VpnService() {
         }
     }
 
-    private fun writeHevConfig(port: Int, game: Boolean, udpTcp: Boolean): File {
+    private fun writeHevConfig(port: Int, game: Boolean, udpTcp: Boolean,
+        ipv6Tun: Boolean = true): File {
         val tcpTimeout = if (game) 60 else 300
-        val ipv6 = Prefs.bool("ipv6", true)
+        val ipv6 = ipv6Tun && Prefs.bool("ipv6", true)
         // udp:tcp when the chain is TCP-only (Psiphon/Tor/AI) or when
         // real UDP DNS did not answer but DNS-over-TCP was proven: app
         // UDP (incl. DNS) is then carried inside TCP to the SOCKS.

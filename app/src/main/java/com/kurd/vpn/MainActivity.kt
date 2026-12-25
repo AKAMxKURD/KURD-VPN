@@ -350,6 +350,9 @@ private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
     "cottendns" to ("CD" to 0xFF455A64), "slipnet" to ("Sl" to 0xFF00BCD4),
     "telegram" to ("✈" to 0xFF229ED9), "brook" to ("Br" to 0xFF1DE9B6),
     "trusttunnel" to ("TT" to 0xFF673AB7), "ikev2" to ("IK" to 0xFF3F51B5),
+    "tor_snowflake" to ("❄" to 0xFF4FC3F7),
+    "tor_webtunnel" to ("WT" to 0xFF26A69A),
+    "tor_conjure" to ("CJ" to 0xFFAB47BC),
 )
 
 @Composable

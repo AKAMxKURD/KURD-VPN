@@ -69,6 +69,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -635,6 +637,19 @@ fun MethodDetailScreen(
 @Composable
 fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
     when {
+        def.id == "lantern" -> LanternBody(openSub)
+        def.id == "geph" -> GephBody()
+        def.id == "softether" -> SoftEtherBody()
+        def.id == "trusttunnel" -> TrustTunnelBody()
+        def.id in listOf("tor_snowflake", "tor_webtunnel",
+            "tor_conjure") -> TorPtBody(def)
+        def.id in listOf("proton", "windscribe", "mullvad",
+            "urnetwork", "zerotrust", "mozilla", "fenix") ->
+            AccountBody(def)
+        def.id in listOf("ikev2", "brook", "whitedns", "cottendns",
+            "slipnet", "hysteria2", "tuic", "shadowtls", "naiveproxy",
+            "studio", "singbox", "private", "outline", "npv",
+            "fronting") -> ServerSpecBody(def)
         def.id == "aether_manual" -> AetherManualBody(openSub)
         def.id == "telegram" -> TelegramBody()
         def.id in listOf("free") -> PoolBox(def)
@@ -685,6 +700,19 @@ fun ProtocolSettingsBody(
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
     }
     when {
+        def.id == "lantern" -> LanternBody(openSub)
+        def.id == "geph" -> GephBody()
+        def.id == "softether" -> SoftEtherBody()
+        def.id == "trusttunnel" -> TrustTunnelBody()
+        def.id in listOf("tor_snowflake", "tor_webtunnel",
+            "tor_conjure") -> TorPtBody(def)
+        def.id in listOf("proton", "windscribe", "mullvad",
+            "urnetwork", "zerotrust", "mozilla", "fenix") ->
+            AccountBody(def)
+        def.id in listOf("ikev2", "brook", "whitedns", "cottendns",
+            "slipnet", "hysteria2", "tuic", "shadowtls", "naiveproxy",
+            "studio", "singbox", "private", "outline", "npv",
+            "fronting") -> ServerSpecBody(def)
         def.id == "aether_manual" -> AetherManualBody(openSub)
         def.id == "aethon_config" -> AethonBody(onOpenMethod)
         def.id == "dns_changer" -> DnsChangerBody()
@@ -761,6 +789,32 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                     transport,
                 ) { Prefs.setStr("psiphon_transport", it) }
             }
+            if (def.id in listOf("tor", "tor_wg", "tor_masque")) {
+                var torLines by remember(def.id) {
+                    mutableStateOf(Prefs.str("tor_bridge_lines", ""))
+                }
+                val ctx = LocalContext.current
+                Text(tr("خط‌های پل تور (خالی = بدون پل)",
+                    "Tor bridge lines (empty = none)", "هێڵەکانی پردی تۆر"),
+                    fontSize = 14.sp)
+                Ltr {
+                    OutlinedTextField(torLines, { torLines = it },
+                        Modifier.fillMaxWidth().height(80.dp),
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            textDirection = TextDirection.Ltr),
+                        placeholder = { Text("snowflake … / webtunnel … / obfs4 …",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis) })
+                }
+                OutlinedButton(onClick = {
+                    Prefs.setStr("tor_bridge_lines", torLines.trim())
+                    toast(ctx, tr("خط پل ذخیره شد", "Bridge lines saved",
+                        "هێڵی پرد پاشەکەوت کرا"))
+                }) { Text(tr("ذخیرهٔ خط پل", "Save bridge lines",
+                    "پاشەکەوتکردنی هێڵی پرد")) }
+            }
             if (masqueCarrier) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -800,16 +854,67 @@ fun scanOptions(): List<Pair<String, String>> = listOf(
     "ironclad" to tr("آهنین", "Ironclad", "ئاسنین"),
 )
 
-/** AUTO selectors: short how-to only, no pool box, no description wall. */
+/** AUTO selectors (quick/scout/mae): real knobs only — pool
+ *  subscriptions + exit country (quick), test depth (scout),
+ *  learned method + clear (mae). */
 @Composable
 fun AutoBody(def: MethodDef) {
+    val ctx = LocalContext.current
     GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("چطور کار می‌کند", "How it works", "چۆن کار دەکات"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
+            if (def.id == "quick") {
+                val country = prefStr("quick_country", "")
+                Text(tr("کشور خروجی", "Exit country", "وڵاتی دەرچوون"),
+                    fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("" to L("auto"), "DE" to "آلمان", "NL" to "هلند",
+                        "FR" to "فرانسه", "GB" to "بریتانیا",
+                        "US" to "آمریکا", "TR" to "ترکیه"),
+                    country,
+                ) { Prefs.setStr("quick_country", it) }
+                Text(tr("کشور انتخابی با خروجی واقعی اثبات می‌شود؛ اگر کانفیگی با آن کشور پیدا نشود اتصال قبول نمی‌شود.",
+                    "The chosen country is proven from the real exit; no config in that country means no connect.",
+                    "وڵاتی هەڵبژێردراو دەسەلمێنرێت."),
+                    fontSize = 13.sp)
+            }
+            if (def.id == "scout") {
+                val limit = prefStr("scout_limit", "120")
+                Text(tr("عمق تست (تعداد کانفیگ)", "Test depth (configs)", "قووڵایی تاقیکردنەوە"),
+                    fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("40" to "۴۰", "80" to "۸۰", "120" to "۱۲۰",
+                        "200" to "۲۰۰"),
+                    limit,
+                ) { Prefs.setStr("scout_limit", it) }
+            }
+            if (def.id == "mae") {
+                val learned = listOf("wifi", "cell", "other")
+                    .mapNotNull { k ->
+                        Prefs.str("mae_best_$k", "").takeIf { it.isNotBlank() }
+                            ?.let { k to it }
+                    }
+                Text(if (learned.isEmpty())
+                    tr("هنوز چیزی یاد نگرفته؛ بعد از اولین اتصال موفق یاد می‌گیرد.",
+                        "Nothing learned yet; it learns after the first successful connect.",
+                        "هێشتا هیچی فێر نەبووە.")
+                else tr("یادگرفته: ", "Learned: ", "فێربووە: ") +
+                    learned.joinToString(" · ") { "${it.first}=${it.second}" },
+                    fontSize = 13.sp)
+                if (learned.isNotEmpty()) OutlinedButton(onClick = {
+                    listOf("wifi", "cell", "other").forEach {
+                        Prefs.setStr("mae_best_$it", "")
+                    }
+                    toast(ctx, tr("حافظهٔ MAE پاک شد", "MAE memory cleared",
+                        "بیرەوەریی MAE پاک کرایەوە"))
+                }) { Text(tr("پاک‌کردن روش یادگرفته", "Clear learned method",
+                    "پاککردنەوەی شێوازی فێربوو")) }
+            }
         }
     }
+    if (def.id in listOf("quick", "scout")) PoolBox(def)
 }
 
 /** Big full-width selectable card (same shape as protocol cards);
@@ -1167,30 +1272,74 @@ fun ConfigBox(def: MethodDef) {
     val parsedSb = remember(text) {
         if (text.isBlank()) null else SingBox.parseAny(text)
     }
+    val isGeph = def.id == "geph"
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 when (def.id) {
+                    "geph" -> tr("کلید حساب گف", "Geph account key",
+                        "کلیلی هەژماری گەف")
                     "proton" -> tr("فایل وایرگارد پروتون",
                         "Proton WireGuard file", "فایلی وایەرگاردی پرۆتۆن")
-                    "windscribe" -> tr("کانفیگ وینداسکرایب",
-                        "Windscribe config", "کانفیگی ویندسکرایب")
+                    "windscribe" -> tr("فایل وایرگارد وینداسکرایب",
+                        "Windscribe WireGuard file", "فایلی وایەرگاردی ویندسکرایب")
+                    "mullvad" -> tr("فایل وایرگارد مولواد",
+                        "Mullvad WireGuard file", "فایلی وایەرگاردی مولڤاد")
+                    "urnetwork" -> tr("پروفایل وایرگارد URnetwork",
+                        "URnetwork WireGuard profile", "پرۆفایلی وایەرگاردی URnetwork")
+                    "zerotrust" -> tr("کانفیگ وایرگارد Zero Trust",
+                        "Zero Trust WireGuard config", "کانفیگی وایەرگاردی Zero Trust")
+                    "mozilla" -> tr("فایل وایرگارد موزیلا VPN",
+                        "Mozilla VPN WireGuard file", "فایلی وایەرگاردی مۆزیلا")
+                    "fenix" -> tr("کانفیگ وایرگارد فنیکس",
+                        "Fenix WireGuard config", "کانفیگی وایەرگاردی فینیکس")
                     "outline" -> tr("کلید اوتلاین (ss://)",
                         "Outline key (ss://)", "کلیلی ئاوتڵاین (ss://)")
                     "private" -> tr("اشتراک / کانفیگ اختصاصی تو",
                         "Your private subscription / config",
                         "بەشداری / کانفیگی تایبەتی خۆت")
+                    "softether" -> tr("مشخصات سرور SoftEther",
+                        "SoftEther server fields", "زانیارییەکانی ڕاژەی SoftEther")
+                    "ikev2" -> tr("مشخصات سرور IKEv2",
+                        "IKEv2 server fields", "زانیارییەکانی ڕاژەی IKEv2")
+                    "trusttunnel" -> tr("لینک tt:// یا مشخصات سرور TrustTunnel",
+                        "tt:// link or TrustTunnel server fields",
+                        "بەستەری tt:// یان زانیارییەکانی ڕاژە")
+                    "brook" -> tr("لینک brook:// یا مشخصات سرور Brook",
+                        "brook:// link or Brook server fields",
+                        "بەستەری brook://")
+                    "whitedns" -> tr("پروفایل WhiteDNS (دامنه و کلید)",
+                        "WhiteDNS profile (domain & key)", "پرۆفایلی WhiteDNS")
+                    "cottendns" -> tr("کانفیگ CottenDNS (دامنه و کلید)",
+                        "CottenDNS config (domain & key)", "کانفیگی CottenDNS")
+                    "slipnet" -> tr("مشخصات سرور SlipNet (dnstt)",
+                        "SlipNet (dnstt) server fields", "زانیارییەکانی SlipNet")
+                    "amneziawg" -> tr("کانفیگ AmneziaWG (.conf)",
+                        "AmneziaWG config (.conf)", "کانفیگی AmneziaWG")
+                    "openvpn" -> tr("پروفایل OpenVPN (.ovpn)",
+                        "OpenVPN profile (.ovpn)", "پرۆفایلی OpenVPN")
                     "hysteria2" -> "کانفیگ Hysteria2"
                     "tuic" -> "کانفیگ TUIC"
                     "shadowtls" -> "کانفیگ ShadowTLS"
                     "naiveproxy" -> "کانفیگ NaiveProxy"
-                    "mullvad" -> tr("فایل وایرگارد مولواد",
-                        "Mullvad WireGuard file", "فایلی وایەرگاردی مولڤاد")
                     else -> tr("کانفیگ ", "Config: ", "کانفیگی ") +
                         methodName(def)
                 },
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
             )
+            if (isGeph) {
+                Text(tr("حساب رایگان را در برنامهٔ رسمی گف بساز، کلید حساب را از همان برنامه کپی کن و اینجا بچسبان. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
+                    "Create the free account in the official Geph app, copy the account key from there and paste it here. Keep the key safe.",
+                    "هەژماری خۆڕایی لە بەرنامەی فەرمیی گەف دروست بکە."),
+                    fontSize = 13.sp)
+                OutlinedButton(onClick = {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://geph.io/en/download")))
+                }) {
+                    Text(tr("گرفتن برنامهٔ رسمی گف", "Get the official Geph app",
+                        "وەرگرتنی بەرنامەی فەرمیی گەف"))
+                }
+            }
             if (def.id == "proton") {
                 OutlinedButton(onClick = {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW,
@@ -1204,35 +1353,72 @@ fun ConfigBox(def: MethodDef) {
             Ltr {
                 OutlinedTextField(
                     value = text, onValueChange = { text = it },
-                    modifier = Modifier.fillMaxWidth().height(130.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .height(if (isGeph) 64.dp else 130.dp),
+                    singleLine = isGeph,
+                    visualTransformation = if (isGeph)
+                        PasswordVisualTransformation()
+                    else VisualTransformation.None,
                     textStyle = TextStyle(
                         fontFamily = FontFamily.Monospace, fontSize = 12.5.sp,
                         textDirection = TextDirection.Ltr),
                     placeholder = {
                         Text(when (def.id) {
+                            "geph" -> "کلید حساب گف را اینجا بچسبان"
                             "hysteria2" -> "hysteria2://…"
                             "tuic" -> "tuic://…"
                             "shadowtls" -> "shadowtls://…"
                             "naiveproxy" -> "naive+https://…"
                             "outline" -> "ss://…"
+                            "softether" -> "server=…\nport=443\nhub=VPNGATE\nusername=vpn\npassword=vpn"
+                            "ikev2" -> "server=…\nusername=…\npassword=…"
+                            "trusttunnel" -> "tt://…  یا  server=…\nusername=…\npassword=…"
+                            "brook" -> "brook://…  یا  server=host:port\npassword=…"
+                            "whitedns", "cottendns" ->
+                                "domain=t.example.com\nkey=…\nresolver=8.8.8.8:53"
+                            "slipnet" ->
+                                "domain=t.example.com\npubkey=…\nresolver=8.8.8.8:53"
+                            "amneziawg" -> "[Interface]\nPrivateKey = …\nJc = …"
+                            "openvpn" -> "client\nremote server 1194\n<ca>…</ca>"
+                            "proton", "windscribe", "mullvad", "urnetwork",
+                            "zerotrust", "mozilla", "fenix" ->
+                                "[Interface]\nPrivateKey = …\n[Peer]\nEndpoint = …"
                             else -> "vless://… / vmess://… / trojan://… / ss://…"
-                        }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     },
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
-                    Prefs.setStr(key, text.trim())
-                    toast(ctx, when {
-                        parsed != null ->
-                            "✅ ${parsed.name} · ${parsed.address}:${parsed.port}"
-                        parsedSb != null ->
-                            "✅ ${parsedSb.name} · ${parsedSb.address}:" +
-                                "${parsedSb.port} (sing-box)"
-                        else -> tr("ذخیره شد، ولی کانفیگ خوانده نشد",
-                            "Saved, but the config did not parse",
-                            "پاشەکەوت کرا، بەڵام کانفیگەکە نەخوێنرایەوە")
-                    })
+                    val value = text.trim()
+                    if (isGeph) {
+                        // Account key, not a config: validate format,
+                        // never run it through a config parser.
+                        if (value.matches(Regex("^[A-Za-z0-9+/=_-]{20,}$"))) {
+                            Prefs.setStr(key, value)
+                            toast(ctx, tr("کلید ذخیره شد", "Key saved",
+                                "کلیلەکە پاشەکەوت کرا"))
+                        } else {
+                            toast(ctx, tr("کلید حساب گف درست نیست؛ کامل و بدون فاصله بچسبان",
+                                "That Geph account key is not valid; paste it whole, no spaces",
+                                "کلیلی هەژماری گەف دروست نییە"))
+                        }
+                    } else {
+                        Prefs.setStr(key, value)
+                        toast(ctx, when {
+                            parsed != null ->
+                                "✅ ${parsed.name} · ${parsed.address}:${parsed.port}"
+                            parsedSb != null ->
+                                "✅ ${parsedSb.name} · ${parsedSb.address}:" +
+                                    "${parsedSb.port} (sing-box)"
+                            value.contains('=') || value.startsWith("tt://") ||
+                                value.startsWith("brook://") ->
+                                tr("ذخیره شد", "Saved", "پاشەکەوت کرا")
+                            else -> tr("ذخیره شد، ولی کانفیگ خوانده نشد",
+                                "Saved, but the config did not parse",
+                                "پاشەکەوت کرا، بەڵام کانفیگەکە نەخوێنرایەوە")
+                        })
+                    }
                 }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
                 OutlinedButton(onClick = {
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
@@ -1240,11 +1426,11 @@ fun ConfigBox(def: MethodDef) {
                     text = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
                 }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
             }
-            if (parsed != null) Ltr {
+            if (!isGeph && parsed != null) Ltr {
                 Text("✅ ${parsed.protocol} · ${parsed.address}:${parsed.port}",
                     fontSize = 13.sp, color = Color(0xFF2ECC71),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } else if (parsedSb != null) Ltr {
+            } else if (!isGeph && parsedSb != null) Ltr {
                 Text("✅ ${parsedSb.protocol} · ${parsedSb.address}:" +
                     "${parsedSb.port} · sing-box",
                     fontSize = 13.sp, color = Color(0xFF2ECC71),
@@ -1392,6 +1578,36 @@ fun DirectBody(def: MethodDef) {
                     }
                     Switch(fragment, { Prefs.setBool("sni_fragment", it) })
                 }
+                var fragLen by remember {
+                    mutableStateOf(Prefs.str("sni_fragment_length", "100-200"))
+                }
+                var fragDelay by remember {
+                    mutableStateOf(Prefs.str("sni_fragment_delay", "10-20"))
+                }
+                val ctx = LocalContext.current
+                Text(tr("اندازهٔ تکه (بایت)", "Fragment size (bytes)", "قەبارەی پارچە"),
+                    fontSize = 14.sp)
+                Ltr {
+                    OutlinedTextField(fragLen, { fragLen = it },
+                        Modifier.fillMaxWidth(), singleLine = true,
+                        textStyle = LtrTextStyle,
+                        placeholder = { Text("100-200") })
+                }
+                Text(tr("تأخیر بین تکه‌ها (میلی‌ثانیه)", "Fragment delay (ms)", "دواکەوتنی پارچە"),
+                    fontSize = 14.sp)
+                Ltr {
+                    OutlinedTextField(fragDelay, { fragDelay = it },
+                        Modifier.fillMaxWidth(), singleLine = true,
+                        textStyle = LtrTextStyle,
+                        placeholder = { Text("10-20") })
+                }
+                Button(onClick = {
+                    if (fragLen.trim().matches(Regex("^\\d+(-\\d+)?$")))
+                        Prefs.setStr("sni_fragment_length", fragLen.trim())
+                    if (fragDelay.trim().matches(Regex("^\\d+(-\\d+)?$")))
+                        Prefs.setStr("sni_fragment_delay", fragDelay.trim())
+                    toast(ctx, L("save"))
+                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
             }
         }
     }
@@ -1547,19 +1763,10 @@ fun AiBody(accent: Color) {
                     "psiphon_masque" to "سایفون + ماسک (آمریکا)"),
                 route,
             ) { Prefs.setStr("ai_method", it) }
-        }
-    }
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(L("ai_services"), fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp)
-            Catalog.aiServices.forEach { svc ->
-                val key = "ai_svc_" + svc.replace(Regex("[^A-Za-z0-9]"), "_")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(svc, Modifier.weight(1f), fontSize = 14.5.sp)
-                    Switch(prefBool(key, true), { Prefs.setBool(key, it) })
-                }
-            }
+            Text(tr("فقط وقتی «متصل» می‌شود که خروجی آمریکا با آی‌پی واقعی اثبات شود. بازشدن Gemini جدا در لاگ گفته می‌شود؛ اگر خروجی آمریکا درست بود ولی Gemini باز نشد، مشکل از تمیزی آی‌پی یا کش برنامهٔ Gemini است، نه از تونل.",
+                "Connected only with a proven US exit. Gemini reachability is reported separately in the log; US exit + Gemini blocked means IP reputation or app cache, not the tunnel.",
+                "تەنیا بە دەرچوونی ئەمریکای سەلمێنراو پەیوەست دەبێت."),
+                fontSize = 13.sp)
         }
     }
 }
@@ -1567,6 +1774,7 @@ fun AiBody(accent: Color) {
 @Composable
 fun GameBody() {
     val method = prefStr("game_method", "wiw")
+    val country = prefStr("game_country", "DE")
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("روش گیم", "Game route", "ڕێگای یاری"),
@@ -1577,9 +1785,222 @@ fun GameBody() {
                     "wgmasque" to tr("وایرگارد روی ماسک",
                         "WireGuard over MASQUE", "وایەرگارد لەسەر ماسک"),
                     "wiw" to tr("وارپ در وارپ", "WARP in WARP",
-                        "وارپ لە وارپدا")),
+                        "وارپ لە وارپدا"),
+                    "psiphon_game" to tr("سایفون کشور گیمینگ",
+                        "Psiphon gaming country", "سایفۆنی وڵاتی یاری")),
                 method,
             ) { Prefs.setStr("game_method", it) }
+            Text(tr("کشور گیمینگ (سایفون)", "Gaming country (Psiphon)",
+                "وڵاتی یاری (سایفۆن)"), fontSize = 14.sp)
+            ChoiceChips(
+                listOf("DE" to "آلمان", "NL" to "هلند", "FR" to "فرانسه",
+                    "GB" to "بریتانیا", "AT" to "اتریش", "CH" to "سوئیس",
+                    "PL" to "لهستان", "CZ" to "چک", "SE" to "سوئد"),
+                country,
+            ) { Prefs.setStr("game_country", it) }
+            Text(tr("سایفون خروجی ترکیه ندارد و ترکیه جعل نمی‌شود؛ آلمان نزدیک‌ترین خروجی گیمینگ سایفون است. کشور انتخابی با خروجی واقعی اثبات می‌شود و خروجی ایران/نامشخص قبول نمی‌شود. UDP بازی از سایفون رد نمی‌شود؛ برای پابجی راه وارپ بهتر است و سایفون تلاش دوم است.",
+                "Psiphon has no Turkey exit and Turkey is never faked; Germany is its nearest gaming exit. The chosen country is proven from the real exit; IR/unknown is refused. Game UDP does not pass Psiphon; warp routes suit PUBG better.",
+                "سایفۆن دەرچوونی تورکیای نییە و جەعل ناکرێت."),
+                fontSize = 13.sp)
+        }
+    }
+}
+
+/** Lantern own settings: only real knobs. Free tier has no country
+ *  choice in Radiance for this app; say so instead of faking one. */
+@Composable
+fun LanternBody(openSub: (String) -> Unit) {
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("تنظیمات لنترن", "Lantern settings", "ڕێکخستنی لانتێرن"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("حساب و کانفیگ نمی‌خواهد؛ کشور خروجی را خودش انتخاب می‌کند و در نسخهٔ رایگان انتخاب کشور نیست. اولین اتصال ممکن است چند دقیقه طول بکشد.",
+                "No account or config; it picks the exit country itself and the free tier has no country choice. First connect can take minutes.",
+                "هەژمار و کانفیگ ناوێت؛ وڵاتی دەرچوون خۆی هەڵدەبژێرێت."),
+                fontSize = 14.sp)
+            OutlinedButton(onClick = { openSub("log") }) {
+                Text(tr("دیدن لاگ لنترن", "View Lantern log", "بینینی لۆگی لانتێرن"))
+            }
+        }
+    }
+}
+
+/** Geph own settings: exit country (free exits are limited; a chosen
+ *  country is proven from the real exit or the connect is refused). */
+@Composable
+fun GephBody() {
+    val country = prefStr("geph_country", "")
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("کشور خروجی گف", "Geph exit country", "وڵاتی دەرچوونی گەف"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            ChoiceChips(
+                listOf("" to L("auto"), "US" to "آمریکا", "NL" to "هلند",
+                    "DE" to "آلمان", "GB" to "بریتانیا", "FR" to "فرانسه",
+                    "CA" to "کانادا", "JP" to "ژاپن", "SG" to "سنگاپور"),
+                country,
+            ) { Prefs.setStr("geph_country", it) }
+            Text(tr("حساب رایگان همهٔ کشورها را نمی‌دهد؛ اگر کشور انتخابی داده نشود اتصال قبول نمی‌شود و کشور جعلی نشان داده نمی‌شود. «خودکار» مطمئن‌تر است.",
+                "Free accounts do not get every country; if the chosen one is not given, the connect is refused, never faked. Auto is safest.",
+                "هەژماری خۆڕایی هەموو وڵاتەکان نادات؛ خۆکار سەلامەتترە."),
+                fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+fun SoftEtherBody() {
+    val mode = prefStr("softether_mode", "native")
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("موتور SoftEther", "SoftEther engine", "مۆتۆری SoftEther"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            ChoiceChips(
+                listOf("native" to tr("بومی (SSL-VPN + هاب)", "Native (SSL-VPN + hub)", "ڕەسەن"),
+                    "sstp" to tr("SSTP (جایگزین)", "SSTP (fallback)", "SSTP")),
+                mode,
+            ) { Prefs.setStr("softether_mode", it) }
+            Text(tr("بومی: پروتکل واقعی SoftEther با انتخاب هاب. SSTP: راه جایگزین روی همان سرور، بدون هاب. مشخصات سرور در بخش «کانفیگ‌ها»ست.",
+                "Native: real SoftEther protocol with hub choice. SSTP: fallback path, no hub. Server fields are in Configs.",
+                "ڕەسەن: پرۆتۆکۆڵی ڕاستەقینەی SoftEther."),
+                fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+fun TrustTunnelBody() {
+    val quic = prefBool("tt_quic", false)
+    val insecure = prefBool("tt_insecure", false)
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("تنظیمات TrustTunnel", "TrustTunnel settings", "ڕێکخستنی TrustTunnel"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("سرور شخصی خودت لازم است؛ سرور رایگان آماده ندارد. این دو گزینه برای مشخصات دستی‌اند؛ لینک tt:// تنظیمات خودش را دارد.",
+                "Your own server is required; no free ready server. These toggles are for manual fields; a tt:// link carries its own.",
+                "ڕاژەی تایبەتی خۆت پێویستە."),
+                fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("QUIC (HTTP/3)", Modifier.weight(1f), fontSize = 14.sp)
+                Switch(quic, { Prefs.setBool("tt_quic", it) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("نادیده‌گرفتن گواهی (ناامن)", "Skip certificate check (unsafe)", "پشتگوێخستنی بڕوانامە"),
+                    Modifier.weight(1f), fontSize = 14.sp)
+                Switch(insecure, { Prefs.setBool("tt_insecure", it) })
+            }
+        }
+    }
+}
+
+/** Tor PT own settings: bridge line per transport. */
+@Composable
+fun TorPtBody(def: MethodDef) {
+    val ctx = LocalContext.current
+    val key = when (def.id) {
+        "tor_snowflake" -> "tor_snowflake_bridge"
+        "tor_webtunnel" -> "tor_webtunnel_bridge"
+        "tor_conjure" -> "tor_conjure_bridge"
+        else -> "tor_bridge_lines"
+    }
+    var text by remember(def.id) { mutableStateOf(Prefs.str(key, "")) }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("خط پل", "Bridge line", "هێڵی پرد"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(when (def.id) {
+                "tor_snowflake" -> tr("خالی بگذار تا خط پل پیش‌فرض رسمی تور استفاده شود؛ یا خط پل تازهٔ snowflake را بچسبان.",
+                    "Leave empty for Tor's official default Snowflake line, or paste a fresh snowflake line.",
+                    "بەتاڵ بهێڵە بۆ هێڵی بنەڕەتی.")
+                "tor_webtunnel" -> tr("خط پل webtunnel لازم است؛ از bridges.torproject.org بگیر و کامل بچسبان.",
+                    "A webtunnel bridge line is required; get one from bridges.torproject.org.",
+                    "هێڵی پردی webtunnel پێویستە.")
+                "tor_conjure" -> tr("آزمایشی: موتور Conjure هنوز داخل برنامه نیست (در lyrebird نیست). خط پلت اینجا ذخیره می‌ماند تا موتورش بیاید؛ اتصال جعلی ساخته نمی‌شود.",
+                    "Experimental: the Conjure engine is not in the app yet (not in lyrebird). Your line is kept here; no fake connect.",
+                    "تاقیکارییە؛ مۆتۆرەکەی هێشتا نییە.")
+                else -> tr("خط‌های پل تور (هر خط یکی)؛ خالی = بدون پل.",
+                    "Tor bridge lines (one per line); empty = no bridges.",
+                    "هێڵەکانی پردی تۆر.")
+            }, fontSize = 13.sp)
+            Ltr {
+                OutlinedTextField(text, { text = it },
+                    Modifier.fillMaxWidth().height(90.dp),
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp, textDirection = TextDirection.Ltr),
+                    placeholder = { Text(when (def.id) {
+                        "tor_snowflake" -> "snowflake 192.0.2.3:80 …"
+                        "tor_webtunnel" -> "webtunnel … url=https://… ver=0.0.1"
+                        "tor_conjure" -> "conjure …"
+                        else -> "obfs4 … / snowflake … / webtunnel …"
+                    }, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    Prefs.setStr(key, text.trim())
+                    toast(ctx, tr("خط پل ذخیره شد", "Bridge line saved", "هێڵی پرد پاشەکەوت کرا"))
+                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+                if (def.id == "tor_webtunnel") OutlinedButton(onClick = {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://bridges.torproject.org/options/")))
+                }) { Text(tr("گرفتن خط پل", "Get a bridge", "وەرگرتنی پرد")) }
+            }
+        }
+    }
+}
+
+/** Account WireGuard protocols: official page + honest guide. */
+@Composable
+fun AccountBody(def: MethodDef) {
+    val ctx = LocalContext.current
+    val url = when (def.id) {
+        "proton" -> "https://account.protonvpn.com/downloads"
+        "windscribe" -> "https://windscribe.com/getconfig/wireguard"
+        "mullvad" -> "https://mullvad.net/en/account/wireguard-config"
+        "urnetwork" -> "https://ur.io"
+        "zerotrust" -> "https://one.dash.cloudflare.com"
+        "mozilla" -> "https://vpn.mozilla.org"
+        else -> ""
+    }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("حساب و فایل رسمی", "Account & official file", "هەژمار و فایلی فەرمی"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
+            if (url.isNotBlank()) OutlinedButton(onClick = {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }) {
+                Text(tr("باز کردن صفحهٔ رسمی ", "Open official page: ", "کردنەوەی پەڕەی فەرمی ") +
+                    methodName(def))
+            }
+            Text(tr("ورود به حساب داخل برنامه انجام نمی‌شود تا رمزت دست هیچ برنامه‌ای نیفتد؛ فایل وایرگارد را در بخش «کانفیگ‌ها» بچسبان.",
+                "No in-app login, so your password never touches an app; paste the WireGuard file in Configs.",
+                "چوونەژوورەوە لەناو بەرنامەکەدا نییە."),
+                fontSize = 13.sp)
+        }
+    }
+}
+
+/** Server-spec protocols: their real engine + field guide. */
+@Composable
+fun ServerSpecBody(def: MethodDef) {
+    val engineName = when (def.engine) {
+        "singbox" -> "sing-box"
+        "brook" -> "Brook (libbrook.so)"
+        "cottendns" -> "CottenDNS (libcottendns.so)"
+        "dnstt" -> "dnstt (libdnstt.so)"
+        "softether" -> "SoftEther بومی (govpn)"
+        "trusttunnel" -> "sing-trusttunnel"
+        else -> "Xray"
+    }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("موتور: ", "Engine: ", "مۆتۆر: ") + engineName,
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
+            Text(tr("مشخصات سرور در بخش «کانفیگ‌ها» وارد می‌شود؛ کشور خروجی همان کشور سرور توست و بعد از اتصال با خروجی واقعی نشان داده می‌شود.",
+                "Server fields go in Configs; exit country is your server's, shown from the real exit after connecting.",
+                "زانیارییەکانی ڕاژە لە کانفیگەکاندایە."),
+                fontSize = 13.sp)
         }
     }
 }
@@ -3057,7 +3478,7 @@ private val TestSelectors = listOf("quick", "scout", "mae", "smart")
 private val ConfigMethodIds = listOf(
     "v2kurd", "studio", "singbox", "outline", "private", "proton", "windscribe",
     "mullvad", "hysteria2", "tuic", "shadowtls", "naiveproxy",
-    "lantern", "geph", "urnetwork", "openvpn", "softether", "amneziawg",
+    "geph", "urnetwork", "openvpn", "softether", "amneziawg",
     "zerotrust", "mozilla", "fenix", "npv", "fronting",
     "whitedns", "cottendns", "slipnet", "brook", "trusttunnel", "ikev2")
 
@@ -3075,10 +3496,17 @@ fun connectableMethods(): List<MethodDef> = Methods.all.filter {
         it.id !in Methods.v2kurdHiddenIds
 }
 
-fun testTimeoutMs(def: MethodDef): Long = 18_000L // service hard cap 15s + stop grace
+fun testTimeoutMs(def: MethodDef): Long =
+    // Slow engines (Lantern/Geph/Tor PT): 60s service cap + grace.
+    if (def.id in listOf("lantern", "geph", "tor_snowflake",
+            "tor_webtunnel", "tor", "tor_wg", "tor_masque")) 63_000L
+    else 18_000L // service hard cap 15s + stop grace
 
 /** Deep test caps: patient enough for Psiphon/Tor to really come up. */
-fun deepTestTimeoutMs(def: MethodDef): Long = 33_000L // service hard cap 30s + stop grace
+fun deepTestTimeoutMs(def: MethodDef): Long =
+    if (def.id in listOf("lantern", "geph", "tor_snowflake",
+            "tor_webtunnel", "tor", "tor_wg", "tor_masque")) 93_000L
+    else 33_000L // service hard cap 30s + stop grace
 
 private fun hasStoredConfig(def: MethodDef): Boolean =
     Prefs.str("config_${def.id}", "").isNotBlank() ||
@@ -3110,6 +3538,14 @@ suspend fun runOneTest(
         (def.kind == Kind.TOOL && def.id != "clean_ip"))
         return save("⏭ " + tr("تست اتصال ندارد", "No connection test",
             "تاقیکردنەوەی پەیوەندی نییە"))
+    if (def.id == "tor_conjure")
+        return save("⏭ " + tr("آزمایشی؛ موتورش هنوز نیست",
+            "Experimental; engine not in app yet",
+            "تاقیکارییە؛ مۆتۆرەکەی هێشتا نییە"))
+    if (def.id == "tor_webtunnel" &&
+        Prefs.str("tor_webtunnel_bridge", "").isBlank())
+        return save("⏭ " + tr("خط پل WebTunnel ندارد",
+            "No WebTunnel bridge line", "هێڵی پردی WebTunnel نییە"))
     if (def.id in ConfigMethodIds && !hasStoredConfig(def))
         return save("⏭ " + tr("کانفیگ ندارد", "No config", "کانفیگی نییە"))
     ConnectionController.stop()
@@ -4571,8 +5007,7 @@ fun CleanIpScreen(back: () -> Unit, goHome: () -> Unit) {
                     Text(
                         if (clean.running) tr("در حال اسکن…",
                             "Scanning…", "سکانکردن…")
-                        else tr("اسکن IP تمیز", "Scan clean IPs",
-                            "سکانی IPی پاک"),
+                        else tr("اسکن", "Scan", "سکان"),
                         fontSize = 15.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                 }

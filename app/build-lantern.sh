@@ -28,8 +28,43 @@ if "KURD_DEVICE_ID" not in s:
         '\t\tDeviceID:                 os.Getenv("KURD_DEVICE_ID"),\n'
         '\t\tLocale:                   "fa-IR",\n'
         '\t\tTimeZone:                 "Asia/Tehran",\n', 1)
+# v6.7.0 root-cause fix: the IPC unix socket path is derived from
+# settings.DataPathKey (ipc/socket_mobile.go). Starting IPC before the
+# backend/settings are initialized made it try "/lantern.sock"
+# (permission denied), the child died and the supervisor restarted it
+# forever while the app waited. Fix both ways: (1) set runtime paths
+# explicitly before IPC, (2) start IPC only AFTER NewLocalBackend +
+# be.Start() + server.SetBackend(be).
+if "KURD_IPC_ORDER" not in s:
+    imp = '\t"github.com/getlantern/radiance/ipc"\n'
+    assert imp in s, "lanternd import anchor missing"
+    s = s.replace(imp, imp +
+        '\t"github.com/getlantern/radiance/common/settings" // KURD_IPC_ORDER\n', 1)
+    early = """\tserver := ipc.NewServer(nil, !common.IsMobile())
+\tserver.SetOwnerSID(ownerSID)
+\tif err := server.Start(); err != nil {
+\t\treturn fmt.Errorf("failed to start IPC server: %w", err)
+\t}
+\tdefer server.Close()
+"""
+    assert early in s, "lanternd early IPC anchor missing"
+    s = s.replace(early, """\t// KURD_IPC_ORDER: data path into settings BEFORE any IPC socket
+\t// path is built, and IPC itself starts after the backend below.
+\tif err := settings.SetRuntimePaths(dataPath, logPath); err != nil {
+\t\treturn fmt.Errorf("set runtime paths: %w", err)
+\t}
+\tserver := ipc.NewServer(nil, !common.IsMobile())
+\tserver.SetOwnerSID(ownerSID)
+\tdefer server.Close()
+""", 1)
+    late = "\tbe.Start()\n\tserver.SetBackend(be)\n"
+    assert late in s, "lanternd backend start anchor missing"
+    s = s.replace(late, late + """\tif err := server.Start(); err != nil {
+\t\treturn fmt.Errorf("failed to start IPC server: %w", err)
+\t}
+""", 1)
     p.write_text(s)
-print("lantern: DeviceID patch ok")
+print("lantern: DeviceID + IPC order patch ok")
 PY
 cd "$SRC"
 export GOTOOLCHAIN=local GO111MODULE=on
@@ -44,7 +79,7 @@ build() { # $1=GOARCH $2=clang-prefix $3=abi-dir
   CGO_CXXFLAGS="-O2 -fstack-protector-strong" \
   CGO_LDFLAGS="-O2 -static-libstdc++ -Wl,--exclude-libs,libc++_static.a:libc++abi.a" \
   "$GO" build -trimpath -tags "$TAGS" \
-    -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384 -X github.com/getlantern/radiance/common.Version=9.0.29 -X github.com/getlantern/radiance/common.Commit=12674b8" \
+    -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384 -X github.com/getlantern/radiance/common.Version=kurd-12674b8 -X github.com/getlantern/radiance/common.Commit=12674b8" \
     -o "$OUT/$3/liblanternd.so" ./cmd/lanternd
   ls -lh "$OUT/$3/liblanternd.so"
 }

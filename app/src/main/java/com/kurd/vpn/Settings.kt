@@ -485,19 +485,25 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                 Text("هەر بژی کورد", fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     color = accent)
                 Text(tr("هسته‌های متن‌باز: aether و Xray و sing-box و " +
-                    "hev-socks5-tunnel و Geph و Lantern Radiance از سورس " +
+                    "hev-socks5-tunnel و Geph و Lantern Radiance و " +
+                    "SoftEther بومی (govpn) و TrustTunnel از سورس " +
                     "رسمی خودشان ساخته شده‌اند. مجوزها: sing-box و " +
-                    "Radiance ‏GPL-3.0، ‏Geph ‏MPL-2.0. سورس: " +
+                    "Radiance و TrustTunnel ‏GPL-3.0، ‏Geph ‏MPL-2.0، " +
+                    "govpn ‏MIT. سورس: " +
                     "github.com/SagerNet/sing-box و " +
                     "github.com/getlantern/radiance و " +
-                    "github.com/geph-official/geph5",
+                    "github.com/geph-official/geph5 و " +
+                    "github.com/bclswl0827/govpn و " +
+                    "github.com/xchacha20-poly1305/sing-trusttunnel",
                     "Open-source cores: aether, Xray, sing-box, " +
                         "hev-socks5-tunnel, Geph and Lantern Radiance " +
                         "built from their official source. Licenses: " +
                         "sing-box and Radiance GPL-3.0, Geph MPL-2.0. " +
                         "Source: github.com/SagerNet/sing-box, " +
                         "github.com/getlantern/radiance, " +
-                        "github.com/geph-official/geph5",
+                        "github.com/geph-official/geph5 و " +
+                    "github.com/bclswl0827/govpn و " +
+                    "github.com/xchacha20-poly1305/sing-trusttunnel",
                     "ناوکە کراوەکان: aether و Xray و sing-box لە بڵاوکراوەی " +
                         "فەرمی خۆیان وەرگیراون."),
                     fontSize = 12.sp,
