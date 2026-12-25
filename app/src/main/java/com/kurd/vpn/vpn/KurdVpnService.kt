@@ -328,7 +328,7 @@ class KurdVpnService : VpnService() {
             // something else (Methods.byId would fall back to quick).
             "openvpn", "geph", "urnetwork", "lantern", "softether",
             "zerotrust", "npv", "fenix", "mozilla", "whitedns",
-            "slipnet", "github_tunnel", "gscript",
+            "slipnet", "github_tunnel", "gscript", "lokinet",
             "fronting", "store", "tools", "telegram", "widget" ->
                 MethodDef(methodId, methodId, methodId, "!", 0xFF9E9E9E,
                     Kind.INFO,
@@ -1245,6 +1245,18 @@ class KurdVpnService : VpnService() {
             "amneziawg" -> {
                 VpnState.setActiveEngine(EngineId.AWG.name)
                 return com.kurd.vpn.core.AwgEngine.start(
+                    this, port, cancelled, coreDeadline)
+            }
+            // v6.6.0 real engines: Geph (own account secret) and
+            // Lantern Radiance (free, no account).
+            "geph" -> {
+                VpnState.setActiveEngine(EngineId.GEPH.name)
+                return com.kurd.vpn.core.GephEngine.start(
+                    this, port, country, cancelled, coreDeadline)
+            }
+            "lantern" -> {
+                VpnState.setActiveEngine(EngineId.LANTERN.name)
+                return com.kurd.vpn.core.LanternEngine.start(
                     this, port, cancelled, coreDeadline)
             }
             "openvpn", "ikev2", "softether" -> return startEndpointConfig(

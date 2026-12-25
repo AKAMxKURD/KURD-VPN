@@ -196,6 +196,22 @@ object Prefs {
                 e.putBoolean("v63_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v66_migrated", false)) {
+                val e = sp.edit()
+                // v6.6.0: Lokinet and Google Script deleted entirely
+                // (user order). A saved selection on them lands on
+                // quick; their saved configs/settings are removed.
+                for (key in listOf("selected_method", "method", "last_method")) {
+                    if (sp.getString(key, "") in listOf("lokinet", "gscript"))
+                        e.putString(key, "quick")
+                }
+                for (id in listOf("lokinet", "gscript")) {
+                    e.remove("config_$id"); e.remove("engine_$id")
+                    e.remove("test_result_$id"); e.remove("test_ping_$id")
+                }
+                e.putBoolean("v66_migrated", true)
+                e.apply()
+            }
         }
     }
 

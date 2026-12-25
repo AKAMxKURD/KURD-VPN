@@ -345,12 +345,11 @@ private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
     "amneziawg" to ("AW" to 0xFF3949AB),
     "zerotrust" to ("ZT" to 0xFFF4511E), "mozilla" to ("Mz" to 0xFFD81B60),
     "fenix" to ("Fx" to 0xFFFB8C00), "npv" to ("NPV" to 0xFF7CB342),
-    "fronting" to ("Fr" to 0xFF0097A7), "gscript" to ("GS" to 0xFF388E3C),
+    "fronting" to ("Fr" to 0xFF0097A7),
     "whitedns" to ("WD" to 0xFF78909C),
     "cottendns" to ("CD" to 0xFF455A64), "slipnet" to ("Sl" to 0xFF00BCD4),
     "telegram" to ("✈" to 0xFF229ED9), "brook" to ("Br" to 0xFF1DE9B6),
     "trusttunnel" to ("TT" to 0xFF673AB7), "ikev2" to ("IK" to 0xFF3F51B5),
-    "lokinet" to ("Lo" to 0xFF558B2F),
 )
 
 @Composable

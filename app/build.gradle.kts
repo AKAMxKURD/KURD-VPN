@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 20
-        versionName = "6.5.0"
+        versionCode = 21
+        versionName = "6.6.0"
         // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -554,6 +554,57 @@ val fetchCores by tasks.registering {
                     val f = File(outDir, "$abi/$lib")
                     if (f.isFile && f.length() < 500_000) f.delete()
                 }
+            }
+        }
+
+        // --- Geph + Lantern engines (v6.6.0, MANDATORY) ---
+        // geph5-client (MPL-2.0, Rust) and Lantern Radiance lanternd
+        // (GPL-3.0, Go, novpn SOCKS tag) built from pinned official
+        // source by the scripts in app/. Mandatory: their cards claim
+        // a real engine, so a failed build must fail loudly here
+        // instead of shipping a label without the binary.
+        run {
+            val goBin = File(tmpDir, "goroot/go/bin/go")
+            val scripts = listOf(
+                "geph" to listOf("bash",
+                    layout.projectDirectory.file("build-geph.sh").asFile.absolutePath,
+                    outDir.absolutePath, tmpDir.absolutePath),
+                "lantern" to listOf("bash",
+                    layout.projectDirectory.file("build-lantern.sh").asFile.absolutePath,
+                    outDir.absolutePath, tmpDir.absolutePath,
+                    goBin.absolutePath),
+            )
+            for ((name, cmd) in scripts) {
+                println("fetchCores: building $name engine (this takes a while)...")
+                val pb = ProcessBuilder(cmd).redirectErrorStream(true)
+                pb.environment()["ANDROID_HOME"] =
+                    System.getenv("ANDROID_HOME") ?: ""
+                val proc = pb.start()
+                val reader = Thread {
+                    try {
+                        proc.inputStream.bufferedReader().forEachLine {
+                            println("fetchCores[$name]: $it")
+                        }
+                    } catch (_: Exception) { }
+                }
+                reader.isDaemon = true; reader.start()
+                val done = proc.waitFor(50, TimeUnit.MINUTES)
+                if (!done) {
+                    proc.destroyForcibly()
+                    throw IllegalStateException("fetchCores: $name engine build TIMEOUT")
+                }
+                reader.join(5_000)
+                if (proc.exitValue() != 0) {
+                    throw IllegalStateException(
+                        "fetchCores: $name engine build FAILED exit=" +
+                        proc.exitValue() + " (see fetchCores[$name] lines above)")
+                }
+            }
+            for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+                requireCore(File(outDir, "$abi/libgeph.so"), 3_000_000,
+                    "geph $abi libgeph.so")
+                requireCore(File(outDir, "$abi/liblanternd.so"), 10_000_000,
+                    "lantern $abi liblanternd.so")
             }
         }
 

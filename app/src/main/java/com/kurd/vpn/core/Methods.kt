@@ -232,12 +232,14 @@ object Methods {
             group = "game", hasConfig = false, hasSettings = true, countries = false),
         // --- restored in v6.2.0: each its own separate protocol ---
         MethodDef("lantern", "لنترن", "Lantern", "La", 0xFF3B5ACE, Kind.XRAY,
-            "موتور داخلی لنترن و سرورهای آماده‌اش داخل برنامه نیست؛ کانفیگ سرور خصوصی خودت (lantern-box روی VPS خودت) را به شکل sing-box JSON یا لینک پشتیبانی‌شده وارد کن تا با هستهٔ sing-box وصل شود. حساب لنترن به‌تنهایی کافی نیست.", "lantern", engine = "singbox",
-            guideFa = "کانفیگ سرور خصوصی لنترن خودت را کامل بچسبان و وصل شو؛ کشور همان کشور سرور توست. اگر فقط حساب لنترن داری و سرور خصوصی نداری، این روش وصل نمی‌شود.",
-            group = "lantern", hasConfig = true, hasSettings = false, countries = true),
+            "موتور واقعی لنترن (Radiance) داخل برنامه است و بدون حساب با سرورهای رایگان خودش وصل می‌شود؛ کشور خروجی را خودش انتخاب می‌کند و در نسخهٔ رایگان انتخاب کشور نیست. اگر سرورش به این برنامه سرویس ندهد، صادقانه خطا می‌دهد.",
+            "lantern", engine = "lantern",
+            guideFa = "فقط روشنش کن و صبر کن وصل شود؛ حساب و کانفیگ نمی‌خواهد. اولین اتصال ممکن است طول بکشد. کشور را خودش انتخاب می‌کند.",
+            group = "lantern", hasConfig = false, hasSettings = false, countries = false),
         MethodDef("geph", "گف", "Geph", "Ge", 0xFF85CE3B, Kind.XRAY,
-            "موتور داخلی Geph داخل برنامه نیست و نام کاربری و رمز حساب Geph به‌تنهایی اینجا وصل نمی‌کند؛ کانفیگ خروجی/سرور خودت (مثلاً پروفایل WireGuard یا لینک پروکسی سرور/پل Geph خودت) را وارد کن تا با هستهٔ sing-box وصل شود.", "geph", engine = "singbox",
-            guideFa = "کانفیگ سرور یا خروجی Geph خودت را بچسبان و وصل شو؛ کشور همان کشور خروجی کانفیگ است. رمز حسابت را اینجا وارد نکن.",
+            "موتور واقعی گف (geph5-client) داخل برنامه است. حساب رایگان گف می‌خواهد: کلید حساب خودت را بچسبان تا با همان وصل شود. حساب مشترک و ساخت خودکار حساب نداریم، چون قوانین گف ممنوعش کرده.",
+            "geph", engine = "geph",
+            guideFa = "۱) برنامهٔ رسمی گف را نصب کن و حساب رایگان بساز (ایمیل نمی‌خواهد). ۲) کلید حساب را از همان برنامه کپی کن. ۳) اینجا بچسبان و وصل شو. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
             group = "geph", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("urnetwork", "URnetwork", "URnetwork", "UR", 0xFFCE3BB0, Kind.XRAY,
             "پروفایل WireGuard حساب URnetwork خودت (از بخش Proxies در ur.io، معمولاً مخصوص حساب Pro) را وارد کن؛ با هستهٔ sing-box وصل می‌شود و خروجی از شبکهٔ URnetwork می‌آید.", "urnetwork", engine = "singbox",
@@ -275,10 +277,6 @@ object Methods {
             "کانفیگ فرانتینگ خودت (دامنهٔ جلویی CDN، هاست واقعی و مسیر WebSocket روی TLS) را وارد کن؛ با هستهٔ Xray وصل می‌شود تا فیلتر فقط دامنهٔ جلویی را ببیند.", "fronting", engine = "xray",
             guideFa = "دامنهٔ جلویی باید روی همان CDN سرورت باشد وگرنه وصل نمی‌شود؛ مشخصات را دقیق از کانفیگ سرورت کپی کن. کشور همان کشور سرور است.",
             group = "fronting", hasConfig = true, hasSettings = false, countries = true),
-        MethodDef("gscript", "گوگل اسکریپت", "Google Script", "GS", 0xFF3BCE90, Kind.XRAY,
-            "موتورش هنوز داخل برنامه نیست: Apps Script سوکت خام ندارد و فقط رلهٔ HTTP کند با گواهی واسط می‌شود که عملاً فقط مرورگر کار می‌کند، نه کل گوشی. اتصال جعلی ساخته نمی‌شود.", "gscript", engine = "xray",
-            guideFa = "فعلاً وصل نمی‌شود؛ اگر محدودیت «فقط مرورگر و کند» را قبول داری بگو تا با همان برچسب صادقانه ساخته شود.",
-            group = "gscript", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("whitedns", "WhiteDNS", "WhiteDNS", "WD", 0xFFCE653B, Kind.XRAY,
             "پروفایل WhiteDNS خودت (دامنهٔ تونل، کلید و رزولورها) را وارد کن؛ با هستهٔ CottenDNS (libcottendns.so) داخل DNS تونل می‌زند. کندتر از VPN معمولی است و برای وقتی است که فقط DNS باز است.", "whitedns", engine = "cottendns",
             guideFa = "دامنه و کلید پروفایل WhiteDNS را دقیق بچسبان؛ اولین اتصال اسکن رزولور طول می‌کشد. کشور همان کشور سرور تونل است.",
@@ -307,10 +305,6 @@ object Methods {
             "مشخصات IKEv2 خودت (سرور و نام کاربری/رمز یا کلید PSK) را خط‌به‌خط وارد کن؛ موتور واقعی IKEv2 داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد و UDP 500/4500 در ایران اغلب فیلتر است؛ transport=tcp هم اگر سرور قبول کند کار می‌کند.", "ikev2", engine = "singbox",
             guideFa = "خط‌ها را بنویس: server=نشانی، username=نام کاربری، password=رمز؛ یا به‌جای آن دو psk=کلید. کشور همان کشور سرور است.",
             group = "ikev2", hasConfig = true, hasSettings = false, countries = true),
-        MethodDef("lokinet", "لوکی‌نت", "Lokinet", "Lo", 0xFF3BCE5F, Kind.XRAY,
-            "موتور داخلی Lokinet داخل برنامه نیست؛ نشانی SOCKS5 کلاینت Lokinet خودت (با exit node فعال) را وارد کن تا با هستهٔ Xray ترافیک از همان کلاینت و شبکهٔ Lokinet رد شود. کشور خروجی دست exit node است و وعده داده نمی‌شود.", "lokinet", engine = "xray",
-            guideFa = "اول کلاینت Lokinet خودت را با exit node روشن کن، بعد نشانی SOCKS5 آن را اینجا بچسبان؛ بدون کلاینت روشن وصل نمی‌شود.",
-            group = "lokinet", hasConfig = true, hasSettings = false, countries = false),
         MethodDef("clean_ip", "اسکن IP تمیز", "Clean IP Scan", "IP", 0xFFCE3B42, Kind.TOOL,
             "آی‌پی‌های تمیز کلادفلر را روی اینترنت خودت واقعی اسکن و رتبه‌بندی می‌کند (پینگ و سالم‌بودن) تا بهترین را در کانفیگ‌ها و Aether استفاده کنی؛ خودش تونل نیست و به‌تنهایی وصل نمی‌کند.", "clean_ip",
             guideFa = "اسکن را بزن و صبر کن تمام شود؛ آی‌پی‌های سالم با پینگ کمتر را بردار و در کانفیگ یا ساخت کانفیگ Aether بگذار.",
@@ -321,7 +315,7 @@ object Methods {
      *  inside v2kurd (user instruction). Defs remain for engine routing
      *  and for migrating saved config_<id> values into the v2kurd list.
      *  Engine-needing (lantern, geph, openvpn, softether, amneziawg,
-     *  trusttunnel, ikev2, lokinet, gscript) and account/email/Cloudflare
+     *  trusttunnel, ikev2) and account/email/Cloudflare
      *  (proton, windscribe, mullvad, urnetwork, zerotrust, mozilla,
      *  fenix) protocols are NOT here: restored as separate cards in
      *  v6.4.2 per user correction — he only moved config ones. */
@@ -357,7 +351,9 @@ object Methods {
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
         "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
         "aether_manual", "ai", "game",
-        "clean_ip" -> Readiness.READY
+        "clean_ip",
+        // v6.6.0: real Radiance engine, free, no account.
+        "lantern" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).
         "v2kurd", "studio", "outline", "private", "singbox", "hysteria2", "tuic",
@@ -369,14 +365,15 @@ object Methods {
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
         "proton", "windscribe", "mullvad", "urnetwork", "zerotrust",
-        "mozilla", "fenix" -> Readiness.ACCOUNT
+        "mozilla", "fenix",
+        // v6.6.0: real geph5 engine in app; own account secret needed.
+        "geph" -> Readiness.ACCOUNT
         // No engine for the named brand/protocol in the app (v6.2.2):
         // Lantern/Geph must NOT say "needs config" as if pasting a
         // config made Lantern/Geph itself work — their own engine and
         // servers are not in this app yet (see
         // LANTERN_GEPH_ENGINE_FA.md). Same for the rest here.
-        "lantern", "geph",
-        "trusttunnel", "gscript", "lokinet" ->
+        "trusttunnel" ->
             Readiness.NO_ENGINE
         // Direct/DNS/SNI: real, but the exit IP stays Iranian.
         "direct", "sni", "iran_config", "dns_sanction",

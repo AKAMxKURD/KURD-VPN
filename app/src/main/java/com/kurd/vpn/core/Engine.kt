@@ -43,6 +43,9 @@ enum class EngineId(val fa: String, val libName: String) {
     // v6.5.0: wireproxy-awg (ISC) on amneziawg-go (MIT) — real
     // AmneziaWG userspace client exposing SOCKS5.
     AWG("AmneziaWG", "libawg.so"),
+    // v6.6.0: geph5-client (MPL-2.0) + Lantern Radiance (GPL-3.0).
+    GEPH("Geph", "libgeph.so"),
+    LANTERN("Lantern", "liblanternd.so"),
 }
 
 interface Engine {
@@ -94,6 +97,7 @@ object CoreProcesses {
         "libaether.so", "libxray.so", "libsingbox.so",
         "libpsiphon-tunnel-core.so", "liblyrebird.so",
         "libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so",
+        "libgeph.so", "liblanternd.so",
     )
 
     private fun procPids(): List<Int> = try {
@@ -691,10 +695,288 @@ object AwgEngine : Engine {
     }
 }
 
+/**
+ * v6.6.0 Geph engine: official geph5-client (MPL-2.0) built from pinned
+ * source at build time (libgeph.so), run with a YAML config carrying the
+ * user's OWN account secret (config_geph, pasted by the user; no shared
+ * account, no automated registration — Geph rules forbid it) and the
+ * official broker sources/keys from geph5's default-config.yaml.
+ * Exposes SOCKS5 on the service port; hev + traffic proof as usual.
+ */
+object GephEngine : Engine {
+    override val id = EngineId.GEPH
+    @Volatile private var process: Process? = null
+    fun binary(ctx: Context): File =
+        File(ctx.applicationInfo.nativeLibraryDir, id.libName)
+    override fun isInstalled(ctx: Context): Boolean =
+        binary(ctx).exists() && binary(ctx).length() > 1_000_000
+    override fun isRunning(): Boolean = process?.isAlive == true
+    override fun stop() {
+        val p = process ?: return
+        if (CoreProcesses.killTree(p) && process === p) process = null
+    }
+
+    fun buildConfig(secret: String, port: Int, cacheDir: String,
+                    country: String): String {
+        val esc = secret.trim().replace("\\", "\\\\").replace("\"", "\\\"")
+        val exit = if (country.length == 2 &&
+            country.all { it.isLetter() })
+            "{country: ${country.uppercase()}}" else "auto"
+        return """
+socks5_listen: 127.0.0.1:$port
+http_proxy_listen: null
+pac_listen: null
+control_listen: null
+exit_constraint: $exit
+allow_direct: false
+allow_lan: false
+cache: $cacheDir
+broker:
+  priority_race:
+    1500:
+      aws_lambda:
+        function_name: geph-lambda-bouncer
+        region: us-east-1
+        obfs_key: "855MJGAMB58MCPJBB97NADJ36D64WM2T:C4TN2M1H68VNMRVCCH57GDV2C5VN6V3RB8QMWP235D0P4RT2ACV7GVTRCHX3EC37"
+    1000:
+      fronted: {front: "https://gcore.com/", host: broker-gcore.geph.io}
+    500:
+      fronted: {front: "https://www.cdn77.com/", host: 1826209743.rsc.cdn77.org}
+    0:
+      fronted: {front: "https://fonts.bunny.net/", host: geph-broker-d5ff98b7.b-cdn.net}
+tunneled_broker:
+  direct: https://broker.geph.io
+broker_keys:
+  master: 88c1d2d4197bed815b01a22cadfc6c35aa246dddb553682037a118aebfaa3954
+  mizaru_free: 0558216cbab7a9c46f298f4c26e171add9af87d0694988b8a8fe52ee932aa754
+  mizaru_plus: cf6f58868c6d9459b3a63bc2bd86165631b3e916bad7f62b578cd9614e0bcb3b
+  mizaru_bw: 3082010a0282010100d0ae53a794ea37bf2e100cb3a872177ec6c11e8375fdcbf92960ce0293465674eb1426a1841b7622a58979a5ff3f8aa2301a621545e9b90bb39d1a6bfda19d6ca1aae74a3192ddfd2b9558eb652c3c2c22f42bdde272852fb67d93cae5846213512c474bf799844aee019bf718f6fa64223be06364459fc8dec66796b141d450d730c4fffe1cac7df8f05591560afa44bcf274f6c0e2303b39c21ab09d19b459ee594512b8341f3d407c026e2509f42c6d89f82f6a3a36fd5c05ad423cd99ad39089403eb9122ea60ef6648afff65438e8e26ce41fa55b9b18741965c77a627bae947bd38fc345e9adab42d6c458f6e194e4232cfd3f04924d5a5e932fe769610203010001
+port_forward: []
+spoof_dns: false
+passthrough_china: false
+dry_run: false
+credentials:
+  secret: "$esc"
+sess_metadata: {}
+task_limit: null
+""".trimIndent() + "\n"
+    }
+
+    suspend fun start(
+        ctx: Context, port: Int, country: String,
+        cancelled: () -> Boolean = { false },
+        deadlineMs: Long = 30_000,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isInstalled(ctx)) {
+            return@withContext Result.failure(IllegalStateException(
+                "هستهٔ گف داخل برنامه نیست (libgeph.so در این نسخه نیست)؛ " +
+                    "اتصال جعلی ساخته نمی‌شود."))
+        }
+        val secret = Prefs.str("config_geph", "").trim()
+        if (secret.isBlank()) {
+            return@withContext Result.failure(IllegalStateException(
+                "اول کلید حساب گف خودت را در همین صفحه بچسبان، بعد " +
+                    "اتصال را بزن. حساب رایگان را در برنامهٔ رسمی گف بساز."))
+        }
+        stop()
+        val dir = File(ctx.filesDir, "geph").apply { mkdirs() }
+        val cache = File(dir, "cache").apply { mkdirs() }
+        val cfg = File(dir, "geph.yaml")
+        cfg.writeText(buildConfig(secret, port, cache.absolutePath, country))
+        try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
+        catch (_: Exception) {}
+        LogStore.net("شروع هستهٔ گف: libgeph.so روی پورت $port")
+        try {
+            val pb = ProcessBuilder(binary(ctx).absolutePath,
+                "--config", cfg.absolutePath)
+                .directory(dir).redirectErrorStream(true)
+                .redirectInput(File("/dev/null"))
+            pb.environment()["HOME"] = dir.absolutePath
+            pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
+            val p = pb.start()
+            process = p
+            Thread {
+                try {
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        val lvl = if (line.contains("error", true) ||
+                            line.contains("fail", true)) "error" else "info"
+                        LogStore.add("NET", "Geph: ${line.take(300)}", lvl)
+                    }
+                } catch (_: Throwable) {}
+            }.apply { isDaemon = true }.start()
+            // Geph session setup (broker+bridge) can take a while on a
+            // censored network; manual connect gets a long window.
+            val deadline = System.currentTimeMillis() +
+                maxOf(deadlineMs, 90_000L)
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelled()) {
+                    stop()
+                    return@withContext Result.failure(
+                        IllegalStateException("اتصال لغو شد"))
+                }
+                if (!p.isAlive) {
+                    if (process === p) process = null
+                    return@withContext Result.failure(IllegalStateException(
+                        "هستهٔ گف متوقف شد (کد ${p.exitValue()}). کلید " +
+                            "حساب را بررسی کن و لاگ را ببین."))
+                }
+                val remainMs = deadline - System.currentTimeMillis()
+                if (Aether.socksReady(port,
+                        remainMs.coerceIn(50, 800).toInt())) {
+                    LogStore.net("SOCKS آماده شد روی پورت $port (Geph)")
+                    return@withContext Result.success(Unit)
+                }
+                delay(400L)
+            }
+            stop()
+            Result.failure(IllegalStateException(
+                "گف در زمان مقرر وصل نشد؛ کلید حساب و اینترنت را " +
+                    "بررسی کن و لاگ را ببین."))
+        } catch (e: CancellationException) {
+            stop(); throw e
+        } catch (t: Throwable) {
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ گف خطای داخلی داد (${t.javaClass.simpleName}: ${t.message})"))
+        }
+    }
+}
+
+/**
+ * v6.6.0 Lantern engine: official Radiance daemon (GPL-3.0) built from
+ * pinned source with the novpn tag (liblanternd.so), run as a process
+ * with a mixed SOCKS/HTTP inbound on the service port. No account: the
+ * daemon creates its own anonymous free user in its data dir. Connect
+ * is driven over its IPC unix socket (<data>/lantern.sock):
+ * POST /vpn/connect {"tag":"auto"}, GET /vpn/status. Free tier picks
+ * the exit itself; no country promise. stdin must stay open (the
+ * daemon shuts down when stdin closes) and stop kills the whole tree
+ * (supervisor would otherwise restart the child).
+ */
+object LanternEngine : Engine {
+    override val id = EngineId.LANTERN
+    @Volatile private var process: Process? = null
+    fun binary(ctx: Context): File =
+        File(ctx.applicationInfo.nativeLibraryDir, id.libName)
+    override fun isInstalled(ctx: Context): Boolean =
+        binary(ctx).exists() && binary(ctx).length() > 5_000_000
+    override fun isRunning(): Boolean = process?.isAlive == true
+    override fun stop() {
+        val p = process ?: return
+        if (CoreProcesses.killTree(p) && process === p) process = null
+    }
+
+    /** One raw HTTP/1.1 request over the daemon IPC unix socket. */
+    private fun ipc(dataDir: File, method: String, path: String,
+                    body: String?): String? = try {
+        val sock = android.net.LocalSocket()
+        sock.connect(android.net.LocalSocketAddress(
+            File(dataDir, "lantern.sock").absolutePath,
+            android.net.LocalSocketAddress.Namespace.FILESYSTEM))
+        sock.soTimeout = 20_000
+        val payload = body ?: ""
+        val req = "$method $path HTTP/1.1\r\nHost: localhost\r\n" +
+            "Content-Type: application/json\r\n" +
+            "Content-Length: ${payload.toByteArray().size}\r\n" +
+            "Connection: close\r\n\r\n$payload"
+        sock.outputStream.write(req.toByteArray())
+        sock.outputStream.flush()
+        val resp = sock.inputStream.readBytes().toString(Charsets.UTF_8)
+        sock.close()
+        resp.substringAfter("\r\n\r\n", resp)
+    } catch (_: Throwable) { null }
+
+    suspend fun start(
+        ctx: Context, port: Int,
+        cancelled: () -> Boolean = { false },
+        deadlineMs: Long = 30_000,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isInstalled(ctx)) {
+            return@withContext Result.failure(IllegalStateException(
+                "هستهٔ لنترن داخل برنامه نیست (liblanternd.so در این " +
+                    "نسخه نیست)؛ اتصال جعلی ساخته نمی‌شود."))
+        }
+        stop()
+        val dir = File(ctx.filesDir, "lantern").apply { mkdirs() }
+        val logs = File(ctx.filesDir, "lantern-logs").apply { mkdirs() }
+        var deviceId = Prefs.str("lantern_device_id", "")
+        if (deviceId.isBlank()) {
+            deviceId = java.util.UUID.randomUUID().toString()
+            Prefs.setStr("lantern_device_id", deviceId)
+        }
+        LogStore.net("شروع هستهٔ لنترن: liblanternd.so روی پورت $port")
+        try {
+            val pb = ProcessBuilder(binary(ctx).absolutePath, "run",
+                "--data-path", dir.absolutePath,
+                "--log-path", logs.absolutePath)
+                .directory(dir).redirectErrorStream(true)
+            // stdin stays open: daemon exits when stdin closes.
+            pb.environment()["HOME"] = dir.absolutePath
+            pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
+            pb.environment()["RADIANCE_SOCKS_ADDRESS"] = "127.0.0.1:$port"
+            pb.environment()["RADIANCE_LOG_LEVEL"] = "info"
+            pb.environment()["KURD_DEVICE_ID"] = deviceId
+            val p = pb.start()
+            process = p
+            Thread {
+                try {
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        val lvl = if (line.contains("error", true) ||
+                            line.contains("fail", true)) "error" else "info"
+                        LogStore.add("NET", "Lantern: ${line.take(300)}", lvl)
+                    }
+                } catch (_: Throwable) {}
+            }.apply { isDaemon = true }.start()
+            val deadline = System.currentTimeMillis() +
+                maxOf(deadlineMs, 120_000L)
+            var connectSent = false
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelled()) {
+                    stop()
+                    return@withContext Result.failure(
+                        IllegalStateException("اتصال لغو شد"))
+                }
+                if (!p.isAlive) {
+                    if (process === p) process = null
+                    return@withContext Result.failure(IllegalStateException(
+                        "هستهٔ لنترن متوقف شد (کد ${p.exitValue()}). لاگ را ببین."))
+                }
+                if (!connectSent) {
+                    val r = ipc(dir, "POST", "/vpn/connect",
+                        "{\"tag\":\"auto\"}")
+                    if (r != null) {
+                        connectSent = true
+                        LogStore.net("لنترن: دستور اتصال فرستاده شد: ${r.take(200)}")
+                    }
+                } else {
+                    val status = ipc(dir, "GET", "/vpn/status", null)
+                    if (status != null && status.contains("connected", true) &&
+                        Aether.socksReady(port, 800)) {
+                        LogStore.net("SOCKS آماده شد روی پورت $port (Lantern)")
+                        return@withContext Result.success(Unit)
+                    }
+                }
+                delay(1_500L)
+            }
+            stop()
+            Result.failure(IllegalStateException(
+                "لنترن در زمان مقرر وصل نشد؛ شاید سرورش به این برنامه " +
+                    "سرویس رایگان نمی‌دهد. لاگ را ببین."))
+        } catch (e: CancellationException) {
+            stop(); throw e
+        } catch (t: Throwable) {
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ لنترن خطای داخلی داد (${t.javaClass.simpleName}: ${t.message})"))
+        }
+    }
+}
+
 object Engines {
     val all: List<Engine> = listOf(
         AetherEngine, XrayEngine, SingBoxEngine,
         BrookEngine, CottenDnsEngine, DnsttEngine, AwgEngine,
+        GephEngine, LanternEngine,
     )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
 
@@ -717,6 +999,8 @@ object Engines {
         def.engine == "cottendns" || def.id == "cottendns" -> EngineId.COTTENDNS
         def.engine == "dnstt" || def.id == "dnstt" -> EngineId.DNSTT
         def.engine == "awg" || def.id == "amneziawg" -> EngineId.AWG
+        def.engine == "geph" || def.id == "geph" -> EngineId.GEPH
+        def.engine == "lantern" || def.id == "lantern" -> EngineId.LANTERN
         def.engine == "singbox" -> EngineId.SINGBOX
         def.engine == "xray" -> EngineId.XRAY
         def.engine == "aether" -> EngineId.AETHER

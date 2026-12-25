@@ -3058,9 +3058,8 @@ private val ConfigMethodIds = listOf(
     "v2kurd", "studio", "singbox", "outline", "private", "proton", "windscribe",
     "mullvad", "hysteria2", "tuic", "shadowtls", "naiveproxy",
     "lantern", "geph", "urnetwork", "openvpn", "softether", "amneziawg",
-    "zerotrust", "mozilla", "fenix", "npv", "fronting", "gscript",
-    "whitedns", "cottendns", "slipnet", "brook", "trusttunnel", "ikev2",
-    "lokinet")
+    "zerotrust", "mozilla", "fenix", "npv", "fronting",
+    "whitedns", "cottendns", "slipnet", "brook", "trusttunnel", "ikev2")
 
 /** Representatives in priority order (most likely to work first). */
 private val TestOrder = listOf(
