@@ -641,10 +641,8 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
     when {
         def.id == "lantern" -> LanternBody(openSub)
         def.id == "wayout" -> WayoutBody()
-        def.id == "riseup" -> RiseupBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
-        def.id in listOf("proton", "windscribe", "mullvad",
-            "urnetwork", "zerotrust", "mozilla", "fenix") ->
+        def.id in listOf("proton", "windscribe") ->
             AccountBody(def)
         def.id in listOf("brook", "whitedns", "cottendns",
             "slipnet", "hysteria2", "tuic", "shadowtls", "naiveproxy",
@@ -710,10 +708,8 @@ fun ProtocolSettingsBody(
             GephBody()
         }
         def.id == "wayout" -> WayoutBody()
-        def.id == "riseup" -> RiseupBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
-        def.id in listOf("proton", "windscribe", "mullvad",
-            "urnetwork", "zerotrust", "mozilla", "fenix") ->
+        def.id in listOf("proton", "windscribe") ->
             AccountBody(def)
         def.id in listOf("brook", "whitedns", "cottendns",
             "slipnet", "hysteria2", "tuic", "shadowtls", "naiveproxy",
@@ -1292,26 +1288,11 @@ fun ConfigBox(def: MethodDef) {
                         "Proton WireGuard file", "فایلی وایەرگاردی پرۆتۆن")
                     "windscribe" -> tr("فایل وایرگارد وینداسکرایب",
                         "Windscribe WireGuard file", "فایلی وایەرگاردی ویندسکرایب")
-                    "mullvad" -> tr("فایل وایرگارد مولواد",
-                        "Mullvad WireGuard file", "فایلی وایەرگاردی مولڤاد")
-                    "urnetwork" -> tr("پروفایل وایرگارد URnetwork",
-                        "URnetwork WireGuard profile", "پرۆفایلی وایەرگاردی URnetwork")
-                    "zerotrust" -> tr("کانفیگ وایرگارد Zero Trust",
-                        "Zero Trust WireGuard config", "کانفیگی وایەرگاردی Zero Trust")
-                    "mozilla" -> tr("فایل وایرگارد موزیلا VPN",
-                        "Mozilla VPN WireGuard file", "فایلی وایەرگاردی مۆزیلا")
-                    "fenix" -> tr("کانفیگ وایرگارد فنیکس",
-                        "Fenix WireGuard config", "کانفیگی وایەرگاردی فینیکس")
                     "outline" -> tr("کلید اوتلاین (ss://)",
                         "Outline key (ss://)", "کلیلی ئاوتڵاین (ss://)")
                     "private" -> tr("اشتراک / کانفیگ اختصاصی تو",
                         "Your private subscription / config",
                         "بەشداری / کانفیگی تایبەتی خۆت")
-                    "softether" -> tr("مشخصات سرور SoftEther",
-                        "SoftEther server fields", "زانیارییەکانی ڕاژەی SoftEther")
-                    "trusttunnel" -> tr("لینک tt:// یا مشخصات سرور TrustTunnel",
-                        "tt:// link or TrustTunnel server fields",
-                        "بەستەری tt:// یان زانیارییەکانی ڕاژە")
                     "brook" -> tr("لینک brook:// یا مشخصات سرور Brook",
                         "brook:// link or Brook server fields",
                         "بەستەری brook://")
@@ -1384,8 +1365,6 @@ fun ConfigBox(def: MethodDef) {
                             "shadowtls" -> "shadowtls://…"
                             "naiveproxy" -> "naive+https://…"
                             "outline" -> "ss://…"
-                            "softether" -> "server=…\nport=443\nhub=VPNGATE\nusername=vpn\npassword=vpn"
-                            "trusttunnel" -> "tt://…  یا  server=…\nusername=…\npassword=…"
                             "brook" -> "brook://…  یا  server=host:port\npassword=…"
                             "whitedns", "cottendns" ->
                                 "domain=t.example.com\nkey=…\nresolver=8.8.8.8:53"
@@ -1393,8 +1372,7 @@ fun ConfigBox(def: MethodDef) {
                                 "domain=t.example.com\npubkey=…\nresolver=8.8.8.8:53"
                             "amneziawg" -> "[Interface]\nPrivateKey = …\nJc = …"
                             "openvpn" -> "client\nremote server 1194\n<ca>…</ca>"
-                            "proton", "windscribe", "mullvad", "urnetwork",
-                            "zerotrust", "mozilla", "fenix" ->
+                            "proton", "windscribe" ->
                                 "[Interface]\nPrivateKey = …\n[Peer]\nEndpoint = …"
                             else -> "vless://… / vmess://… / trojan://… / ss://…"
                         }, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -1583,7 +1561,7 @@ fun DirectBody(def: MethodDef) {
             Text(tr("چطور کار می‌کند", "How it works", "چۆن کار دەکات"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
-            if (def.id in listOf("sni", "iran_config")) {
+            if (def.id == "iran_config") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(tr("تکه‌تکه‌کردن ClientHello",
@@ -1939,43 +1917,6 @@ fun WayoutBody() {
     }
 }
 
-/** RiseupVPN own settings (v6.8.0): gateway country + transport only;
- *  no account, no key, no config to paste. */
-@Composable
-fun RiseupBody() {
-    val country = prefStr("riseup_country", "")
-    val proto = prefStr("riseup_proto", "auto")
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("تنظیمات RiseupVPN", "RiseupVPN settings",
-                "ڕێکخستنی RiseupVPN"),
-                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text(tr("رایگان، بدون حساب و بدون کلید؛ برنامه خودش گواهی ناشناس می‌گیرد. کشور خروجی را سرورهای Riseup می‌دهند و از ایران هنوز ثابت نشده؛ OpenVPN مستقیم ممکن است فیلتر باشد.",
-                "Free, no account, no key; the app fetches an anonymous certificate itself. Exit country comes from Riseup gateways and is unproven from Iran; direct OpenVPN may be filtered.",
-                "خۆڕاییە، هەژمار و کلیل ناوێت."),
-                fontSize = 13.sp)
-            Text(tr("کشور گیت‌وی", "Gateway country", "وڵاتی دەروازە"),
-                fontSize = 14.sp)
-            ChoiceChips(
-                listOf("" to L("auto"), "FR" to "فرانسه",
-                    "NL" to "هلند", "CA" to "کانادا", "US" to "آمریکا"),
-                country,
-            ) { Prefs.setStr("riseup_country", it) }
-            Text(tr("راه اتصال", "Transport", "ڕێگای پەیوەندی"),
-                fontSize = 14.sp)
-            ChoiceChips(
-                listOf("auto" to L("auto"), "udp" to "UDP",
-                    "tcp" to "TCP"),
-                proto,
-            ) { Prefs.setStr("riseup_proto", it) }
-            Text(tr("خودکار: اول TCP 80، بعد UDP 53 و TCP 53 و 1194. لیست سرور و گواهی اگر فیلتر باشد از راه DNS امن یا تونل وایرگارد گرفته می‌شود.",
-                "Auto: TCP 80 first, then UDP 53, TCP 53 and 1194. Filtered API is fetched via secure DNS or the WireGuard tunnel.",
-                "خۆکار: سەرەتا UDP."),
-                fontSize = 13.sp)
-        }
-    }
-}
-
 /** Geph own settings: exit country (free exits are limited; a chosen
  *  country is proven from the real exit or the connect is refused). */
 @Composable
@@ -2172,10 +2113,6 @@ fun AccountBody(def: MethodDef) {
     val url = when (def.id) {
         "proton" -> "https://account.protonvpn.com/downloads"
         "windscribe" -> "https://windscribe.com/getconfig/wireguard"
-        "mullvad" -> "https://mullvad.net/en/account/wireguard-config"
-        "urnetwork" -> "https://ur.io"
-        "zerotrust" -> "https://one.dash.cloudflare.com"
-        "mozilla" -> "https://vpn.mozilla.org"
         else -> ""
     }
     GlassPanel(Modifier.fillMaxWidth()) {
@@ -2205,8 +2142,6 @@ fun ServerSpecBody(def: MethodDef) {
         "brook" -> "Brook (libbrook.so)"
         "cottendns" -> "CottenDNS (libcottendns.so)"
         "dnstt" -> "dnstt (libdnstt.so)"
-        "softether" -> "SoftEther بومی (govpn)"
-        "trusttunnel" -> "sing-trusttunnel"
         else -> "Xray"
     }
     GlassPanel(Modifier.fillMaxWidth()) {
@@ -3694,15 +3629,14 @@ fun FlowRowChips(content: @Composable () -> Unit) {
 private val TestSelectors = listOf("quick", "scout", "mae", "smart")
 private val ConfigMethodIds = listOf(
     "v2kurd", "studio", "singbox", "outline", "private", "proton", "windscribe",
-    "mullvad", "hysteria2", "tuic", "shadowtls", "naiveproxy",
-    "geph", "urnetwork", "openvpn", "softether", "amneziawg",
-    "zerotrust", "mozilla", "fenix", "npv", "fronting",
-    "whitedns", "cottendns", "slipnet", "brook", "trusttunnel")
+    "hysteria2", "tuic", "shadowtls", "naiveproxy",
+    "geph", "openvpn", "amneziawg", "npv", "fronting",
+    "whitedns", "cottendns", "slipnet", "brook")
 
 /** Representatives in priority order (most likely to work first). */
 private val TestOrder = listOf(
     "wg", "masque", "psiphon_wg", "gool", "free", "dns_sanction",
-    "dns_changer", "sni", "direct", "wiw", "mim", "psiphon",
+    "dns_changer", "wiw", "mim", "psiphon",
     "psiphon_masque", "tor_wg", "tor", "tor_masque", "ai", "game",
     "iran_config", "aether_manual", "v2kurd")
 
@@ -3718,14 +3652,14 @@ fun testTimeoutMs(def: MethodDef): Long =
     // Slow engines (Lantern/Geph/Tor PT): 60s service cap + grace.
     if (def.id in listOf("lantern", "geph", "tor_snowflake",
             "tor_webtunnel", "tor", "tor_wg", "tor_masque",
-            "wayout", "riseup")) 63_000L
+            "wayout")) 63_000L
     else 18_000L // service hard cap 15s + stop grace
 
 /** Deep test caps: patient enough for Psiphon/Tor to really come up. */
 fun deepTestTimeoutMs(def: MethodDef): Long =
     if (def.id in listOf("lantern", "geph", "tor_snowflake",
             "tor_webtunnel", "tor", "tor_wg", "tor_masque",
-            "wayout", "riseup")) 93_000L
+            "wayout")) 93_000L
     else 33_000L // service hard cap 30s + stop grace
 
 private fun hasStoredConfig(def: MethodDef): Boolean =

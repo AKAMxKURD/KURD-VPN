@@ -152,4 +152,3 @@ build() { # $1=GOARCH $2=clang-prefix $3=abi-dir
   ls -lh "$OUT/$3/liblanternd.so"
 }
 build arm64 aarch64-linux-android23 arm64-v8a
-GOARM=7 build arm armv7a-linux-androideabi23 armeabi-v7a

@@ -177,14 +177,6 @@ object Methods {
             "بدون سرور واسط: تکه‌تکه‌کردن واقعی ClientHello در Xray + DNS ضدتحریم. آی‌پی ایران می‌ماند؛ فقط برای دورزدن فیلتر SNI و تحریم DNS است، فیلترشکن کامل نیست.", "iran_config",
             guideFa = "برای سایت تحریمی یا فیلتر SNI سبک؛ آی‌پی ایران می‌ماند و برای سایت فیلترشدهٔ واقعی جواب نمی‌دهد.",
             group = "iran_config", hasConfig = false, hasSettings = true, countries = false),
-        MethodDef("sni", "ضد فیلتر SNI", "Anti SNI", "SNI", 0xFFCE3B4E, Kind.DIRECT,
-            "تکه‌تکه‌کردن واقعی ClientHello در هستهٔ Xray تا فیلتر اسم سایت را نبیند. سرور واسط ندارد و آی‌پی ایران می‌ماند.", "sni",
-            guideFa = "وقتی سایت فقط با اسمش فیلتر شده و آی‌پی‌اش باز است؛ اگر وصل نشد اندازهٔ تکه را کوچک‌تر کن. آی‌پی ایران می‌ماند.",
-            group = "sni", hasConfig = false, hasSettings = true, countries = false),
-        MethodDef("direct", "اتصال مستقیم", "Direct", "➔", 0xFF3B79CE, Kind.DIRECT,
-            "مستقیم به خود سایت، بدون سرور، بدون تکه‌تکه‌کردن و بدون عوض‌شدن آی‌پی. فیلتر SNI را نمی‌شکند؛ فقط مسیر مستقیم داخل تونل است.", "direct",
-            guideFa = "برای بانک و سایت داخلی که با VPN باز نمی‌شود؛ فیلتر SNI را نمی‌شکند و آی‌پی عوض نمی‌شود.",
-            group = "direct", hasConfig = false, hasSettings = true, countries = false),
         // --- sing-box protocol ---
         MethodDef("singbox", "sing-box", "sing-box", "SB", 0xFFA4CE3B, Kind.XRAY,
             "هستهٔ sing-box: کانفیگ TUIC و AnyTLS و Hysteria2 و ShadowTLS و NaiveProxy و بقیهٔ پروتکل‌ها را اینجا بگذار.", "singbox", engine = "singbox",
@@ -215,10 +207,6 @@ object Methods {
             "کانفیگ رسمی وینداسکرایب فقط برای حساب پولی داده می‌شود؛ فایلش را اینجا وارد کن.", "windscribe",
             guideFa = "رایگان را در اپ خودش استفاده کن؛ برای داخل این برنامه حساب پولی و فایل کانفیگ رسمی لازم است.",
             group = "windscribe", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("mullvad", "مولواد", "Mullvad", "Mu", 0xFF3BAACE, Kind.XRAY,
-            "فایل وایرگارد رسمی حساب مولواد خودت را وارد کن؛ با همان حساب وصل می‌شود.", "mullvad",
-            guideFa = "فایل وایرگارد سرور دلخواه را از حساب مولواد بگیر و اینجا وارد کن؛ کشور همان سرور می‌شود.",
-            group = "mullvad", hasConfig = true, hasSettings = true, countries = true),
         // --- DNS protocol (DNS-only, IP stays Iranian) ---
         MethodDef("dns_sanction", "DNS تحریم", "Anti-Sanction DNS", "DS", 0xFFCEC73B, Kind.DNS,
             "فقط DNS عوض می‌شود (مثل شکن) تا تحریم آی‌پی دور زده شود؛ فیلترشکن نیست، ترافیک مستقیم می‌رود و رمز نمی‌شود. لیست DNS با پینگ زنده داخلش است.", "dns_sanction",
@@ -248,10 +236,6 @@ object Methods {
             "geph", engine = "geph",
             guideFa = "۱) برنامهٔ رسمی گف را نصب کن و حساب رایگان بساز (ایمیل نمی‌خواهد). ۲) کلید حساب را از همان برنامه کپی کن. ۳) اینجا بچسبان و وصل شو. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
             group = "geph", hasConfig = false, hasSettings = true, countries = true),
-        MethodDef("urnetwork", "URnetwork", "URnetwork", "UR", 0xFFCE3BB0, Kind.XRAY,
-            "پروفایل WireGuard حساب URnetwork خودت (از بخش Proxies در ur.io، معمولاً مخصوص حساب Pro) را وارد کن؛ با هستهٔ sing-box وصل می‌شود و خروجی از شبکهٔ URnetwork می‌آید.", "urnetwork", engine = "singbox",
-            guideFa = "در ur.io یک پروکسی WireGuard بساز، کشور را همان‌جا انتخاب کن و فایل .conf را اینجا بچسبان؛ فایل فقط یک بار نشان داده می‌شود، نگهش دار.",
-            group = "urnetwork", hasConfig = true, hasSettings = true, countries = true),
         MethodDef("openvpn", "OpenVPN", "OpenVPN", "OV", 0xFF3BCEC1, Kind.XRAY,
             "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ موتور واقعی OpenVPN داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
@@ -260,18 +244,6 @@ object Methods {
             "کانفیگ AmneziaWG خودت با پارامترهای مبهم‌سازی (Jc و Jmin و Jmax و S1 تا S4 و H1 تا H4) را وارد کن؛ موتور واقعی AmneziaWG داخل برنامه است (wireproxy-awg روی amneziawg-go) و با همان وصل می‌شود تا وایرگارد از فیلتر رد شود.", "amneziawg", engine = "awg",
             guideFa = "کانفیگ را کامل و بدون حذف خط‌های مبهم‌سازی بچسبان؛ اگر آن خط‌ها حذف شوند وایرگارد ساده می‌شود و شاید فیلتر شود. کشور همان کشور سرور کانفیگ است.",
             group = "amneziawg", hasConfig = true, hasSettings = false, countries = true),
-        MethodDef("zerotrust", "Zero Trust", "Zero Trust", "ZT", 0xFF3BCE41, Kind.XRAY,
-            "کانفیگ WireGuard حساب Cloudflare Zero Trust / WARP خودت را وارد کن؛ با هستهٔ sing-box وصل می‌شود. ورود به حساب داخل برنامه انجام نمی‌شود.", "zerotrust", engine = "singbox",
-            guideFa = "کانفیگ وایرگارد تیم Zero Trust خودت را از پنل کلادفلر بگیر و اینجا بچسبان؛ کشور خروجی را کلادفلر انتخاب می‌کند و بعد از اتصال نشان داده می‌شود.",
-            group = "zerotrust", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("mozilla", "موزیلا VPN", "Mozilla VPN", "Mz", 0xFFCE3B61, Kind.XRAY,
-            "فایل WireGuard حساب Mozilla VPN خودت را وارد کن؛ با هستهٔ sing-box وصل می‌شود. ورود داخل برنامه انجام نمی‌شود تا رمزت دست هیچ برنامه‌ای نیفتد.", "mozilla", engine = "singbox",
-            guideFa = "فایل وایرگارد سرور دلخواه را از حساب موزیلا بگیر و اینجا بچسبان؛ کشور همان سرور می‌شود.",
-            group = "mozilla", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("fenix", "فنیکس", "Fenix VPN", "Fx", 0xFF3B8CCE, Kind.XRAY,
-            "کانفیگ WireGuard یا OpenVPN حساب Fenix خودت را وارد کن؛ با هستهٔ sing-box وصل می‌شود. ورود داخل برنامه انجام نمی‌شود.", "fenix", engine = "singbox",
-            guideFa = "کانفیگ سرور دلخواه را از حساب فنیکس بگیر و اینجا بچسبان؛ کشور همان سرور می‌شود.",
-            group = "fenix", hasConfig = true, hasSettings = true, countries = true),
         MethodDef("npv", "NPV Tunnel", "NPV Tunnel", "NP", 0xFFB6CE3B, Kind.XRAY,
             "کانفیگ NPV خودت (لینک vless/vmess/trojan/ss یا مشخصات سرور و پیلود) را وارد کن؛ با هستهٔ Xray وصل می‌شود. سرور آماده ندارد و کانفیگ مال خودت است.", "npv", engine = "xray",
             guideFa = "لینک یا مشخصات کانفیگ NPV را کامل بچسبان و وصل شو؛ کشور همان کشور سرور کانفیگ است.",
@@ -305,11 +277,6 @@ object Methods {
             "wayout", engine = "wayout",
             guideFa = "فقط روشنش کن؛ ورود با وارپ و خروجی با کانفیگ سالم خودش انجام می‌شود. اگر کشور انتخاب کنی فقط خروجی همان کشور قبول می‌شود. صاحب سرور کانفیگ ناشناس است؛ برای کار حساس استفاده نکن.",
             group = "wayout", hasConfig = false, hasSettings = true, countries = true),
-        MethodDef("riseup", "RiseupVPN", "RiseupVPN", "Ru", 0xFFD32F2F, Kind.XRAY,
-            "رایگان، بدون حساب و بدون کلید: برنامه خودش گواهی ناشناس Riseup می‌گیرد و با موتور OpenVPN داخل برنامه وصل می‌شود. کشور خروجی انتخابی نیست و از ایران هنوز روی گوشی ثابت نشده؛ اگر وصل نشد صادقانه خطا می‌دهد.",
-            "riseup", engine = "riseup",
-            guideFa = "فقط روشنش کن و صبر کن گواهی ناشناس گرفته شود؛ حساب و کلید نمی‌خواهد. کشور را سرور Riseup انتخاب می‌کند.",
-            group = "riseup", hasConfig = false, hasSettings = true, countries = false),
         MethodDef("clean_ip", "اسکن IP تمیز", "Clean IP Scan", "IP", 0xFFCE3B42, Kind.TOOL,
             "آی‌پی‌های تمیز کلادفلر را روی اینترنت خودت واقعی اسکن و رتبه‌بندی می‌کند (پینگ و سالم‌بودن) تا بهترین را در کانفیگ‌ها و Aether استفاده کنی؛ خودش تونل نیست و به‌تنهایی وصل نمی‌کند.", "clean_ip",
             guideFa = "اسکن را بزن و صبر کن تمام شود؛ آی‌پی‌های سالم با پینگ کمتر را بردار و در کانفیگ یا ساخت کانفیگ Aether بگذار.",
@@ -363,7 +330,7 @@ object Methods {
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
         "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
         "tor_snowflake",
-        "aether_manual", "ai", "game", "wayout", "riseup",
+        "aether_manual", "ai", "game", "wayout",
         "clean_ip",
         // v6.6.0: real Radiance engine, free, no account.
         "lantern" -> Readiness.READY
@@ -377,8 +344,7 @@ object Methods {
         "amneziawg", "openvpn",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
-        "proton", "windscribe", "mullvad", "urnetwork", "zerotrust",
-        "mozilla", "fenix",
+        "proton", "windscribe",
         // v6.6.0: real geph5 engine in app; own account secret needed.
         "geph" -> Readiness.READY
         // No engine for the named brand/protocol in the app (v6.2.2):
@@ -389,7 +355,7 @@ object Methods {
         "tor_conjure" ->
             Readiness.NO_ENGINE
         // Direct/DNS/SNI: real, but the exit IP stays Iranian.
-        "direct", "sni", "iran_config", "dns_sanction",
+        "iran_config", "dns_sanction",
         "dns_changer" -> Readiness.IP_SAME
         else -> Readiness.CONFIG
     }

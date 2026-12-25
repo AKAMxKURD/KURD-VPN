@@ -21,10 +21,12 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 28
-        versionName = "6.8.4"
-        // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 29
+        versionName = "6.8.5"
+        // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
+        // file will be built later). Halves the APK: every core was
+        // packaged twice before.
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
     // v6.8.4 root cause (akma's phone): every Actions build used a
     // FRESH auto-generated debug key, so each new APK had a different
@@ -172,7 +174,7 @@ val fetchCores by tasks.registering {
         val tmpDir = File(outDir, "_tmp").apply { mkdirs() }
 
         // --- aether (both ABIs are mandatory) ---
-        val abiOf = mapOf("arm64" to "arm64-v8a", "armv7" to "armeabi-v7a")
+        val abiOf = mapOf("arm64" to "arm64-v8a")
         for ((arch, abi) in abiOf) {
             val asset = "aether-android-$arch.tar.gz"
             val tmp = File(tmpDir, asset)
@@ -215,7 +217,7 @@ val fetchCores by tasks.registering {
         project.copy {
             from(project.zipTree(hevTmp))
             into(outDir)
-            include("jni/*/libhev-socks5-tunnel.so")
+            include("jni/arm64-v8a/libhev-socks5-tunnel.so")
             eachFile {
                 val rel = relativePath.pathString // jni/<abi>/libhev-socks5-tunnel.so
                 val abi = rel.split("/").getOrNull(1)
@@ -233,7 +235,6 @@ val fetchCores by tasks.registering {
         // linux-arm32 build (runs on Android; verify on a real armv7 device).
         val xrayAssets = mapOf(
             "arm64-v8a" to "Xray-android-arm64-v8a.zip",
-            "armeabi-v7a" to "Xray-linux-arm32-v7a.zip",
         )
         for ((abi, asset) in xrayAssets) {
             val tmp = File(tmpDir, asset)
@@ -283,8 +284,6 @@ val fetchCores by tasks.registering {
         val singBoxAssets = mapOf(
             "arm64-v8a" to ("sing-box-1.15.0-beta.6-android-arm64.tar.gz" to
                 "b32605c9dcd0a13b7cb15e0157b744691efbb9a7d42da5c06f6517abcbf6a8e2"),
-            "armeabi-v7a" to ("sing-box-1.15.0-beta.6-android-arm.tar.gz" to
-                "3cdd3196695ae92c157328aa1c6b4ea48bb9145e133b03b30a77085e838637ed"),
         )
         for ((abi, assetAndHash) in singBoxAssets) {
             val (asset, expectedSha) = assetAndHash
@@ -448,15 +447,6 @@ val fetchCores by tasks.registering {
                     null, null,
                 ),
                 GoCore(
-                    // sing-trusttunnel v0.3.3 (GPL-3.0), CLI client
-                    // with SOCKS5 + url-to-config for tt:// links.
-                    "trusttunnel", "libtrusttunnel.so",
-                    "./cmd/sing-trusttunnel",
-                    "https://github.com/xchacha20-poly1305/" +
-                        "sing-trusttunnel/archive/refs/tags/v0.3.3.tar.gz",
-                    null, null,
-                ),
-                GoCore(
                     "dnstt", "libdnstt.so", "./dnstt-client",
                     null,
                     "https://www.bamsoftware.com/git/dnstt.git", "v0.20200506.0",
@@ -464,7 +454,6 @@ val fetchCores by tasks.registering {
             )
             val goAbis = listOf(
                 Triple("arm64-v8a", "arm64", null as String?),
-                Triple("armeabi-v7a", "arm", "7"),
             )
 
             // Fetch each source tree once; a fetch failure skips only
@@ -573,57 +562,6 @@ val fetchCores by tasks.registering {
                     }
                 }
                 futures.forEach { println("fetchCores: go-core result: ${it.get()}") }
-                // Native SoftEther wrapper (app/softether, govpn
-                // v0.4.3 MIT): built from the repo source, both ABIs.
-                // Optional like the other Go cores: failure is logged
-                // and the app falls back to labelled SSTP.
-                try {
-                    val seSrc = File(tmpDir, "src-softether")
-                    seSrc.mkdirs()
-                    layout.projectDirectory.dir("softether").asFile
-                        .listFiles()?.forEach { f ->
-                            if (f.isFile) f.copyTo(
-                                File(seSrc, f.name), overwrite = true)
-                        }
-                    val (tidyCode, tidyOut) = runCmd(
-                        listOf(goBin.absolutePath, "mod", "tidy"),
-                        seSrc, goEnv, 8)
-                    if (tidyCode != 0) throw IllegalStateException(
-                        "softether go mod tidy failed: " +
-                            tidyOut.takeLast(1500))
-                    for ((abi, goarch, goarm) in goAbis) {
-                        val destFile = File(outDir, "$abi/libsoftether.so")
-                        var built = false
-                        var lastOut = ""
-                        for (goos in listOf("android", "linux")) {
-                            val env = goEnv + mapOf(
-                                "GOOS" to goos, "GOARCH" to goarch,
-                            ) + (if (goarm != null)
-                                mapOf("GOARM" to goarm) else emptyMap())
-                            val (code, out) = runCmd(
-                                listOf(goBin.absolutePath, "build",
-                                    "-trimpath", "-ldflags", "-s -w",
-                                    "-o", destFile.absolutePath, "."),
-                                seSrc, env, 12)
-                            lastOut = out
-                            if (code == 0 && destFile.isFile &&
-                                destFile.length() >= 500_000) {
-                                built = true
-                                println("fetchCores: softether $abi " +
-                                    "built GOOS=$goos")
-                                break
-                            }
-                            destFile.delete()
-                        }
-                        if (!built) println(
-                            "fetchCores: WARNING softether $abi FAILED, " +
-                                "SSTP fallback only: " +
-                                lastOut.takeLast(1500))
-                    }
-                } catch (e: Exception) {
-                    println("fetchCores: WARNING softether wrapper " +
-                        "FAILED, SSTP fallback only: ${e.message}")
-                }
             } finally {
                 pool.shutdown()
             }
@@ -633,8 +571,8 @@ val fetchCores by tasks.registering {
                 "dnstt) FAILED as a whole, continuing without them; those " +
                 "methods must error honestly: ${e.message}")
             // Remove any partial optional core so nothing empty ships.
-            for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
-                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so", "libtrusttunnel.so", "libsoftether.so")) {
+            for (abi in listOf("arm64-v8a")) {
+                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so")) {
                     val f = File(outDir, "$abi/$lib")
                     if (f.isFile && f.length() < 500_000) f.delete()
                 }
@@ -684,7 +622,7 @@ val fetchCores by tasks.registering {
                         proc.exitValue() + " (see fetchCores[$name] lines above)")
                 }
             }
-            for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+            for (abi in listOf("arm64-v8a")) {
                 requireCore(File(outDir, "$abi/libgeph.so"), 3_000_000,
                     "geph $abi libgeph.so")
                 requireCore(File(outDir, "$abi/liblanternd.so"), 10_000_000,

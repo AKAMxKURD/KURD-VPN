@@ -9,7 +9,7 @@ if ! command -v rustup >/dev/null; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 fi
 rustup toolchain install stable --profile minimal
-rustup target add aarch64-linux-android armv7-linux-androideabi
+rustup target add aarch64-linux-android
 command -v cargo-ndk >/dev/null || cargo install cargo-ndk --locked
 if [ -z "${ANDROID_NDK_HOME:-}" ]; then
   ANDROID_NDK_HOME="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
@@ -24,13 +24,12 @@ fi
 git -C "$SRC" checkout -f "$PIN"
 cd "$SRC/binaries/geph5-client"
 export CARGO_TARGET_DIR="$TMP/geph5-target" CARGO_INCREMENTAL=0
-for abi in arm64-v8a armeabi-v7a; do
+for abi in arm64-v8a; do
   cargo ndk -t "$abi" --platform 21 build --locked --release \
     --features aws_lambda --bin geph5-client
 done
-mkdir -p "$OUT/arm64-v8a" "$OUT/armeabi-v7a"
+mkdir -p "$OUT/arm64-v8a"
 cp "$CARGO_TARGET_DIR/aarch64-linux-android/release/geph5-client" "$OUT/arm64-v8a/libgeph.so"
-cp "$CARGO_TARGET_DIR/armv7-linux-androideabi/release/geph5-client" "$OUT/armeabi-v7a/libgeph.so"
 STRIP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
-"$STRIP" "$OUT/arm64-v8a/libgeph.so" "$OUT/armeabi-v7a/libgeph.so" || true
-ls -lh "$OUT/arm64-v8a/libgeph.so" "$OUT/armeabi-v7a/libgeph.so"
+"$STRIP" "$OUT/arm64-v8a/libgeph.so" || true
+ls -lh "$OUT/arm64-v8a/libgeph.so"

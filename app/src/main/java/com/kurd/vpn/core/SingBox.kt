@@ -659,7 +659,7 @@ object SingBox {
             val p = ProcessBuilder(binary(ctx).absolutePath, "run", "-c",
                 cfg.absolutePath).directory(dir).redirectErrorStream(true)
                 .redirectInput(File("/dev/null")).start()
-            process = p
+            process = p; CoreProcesses.protect(p)
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->

@@ -175,9 +175,9 @@ object Prefs {
                 val hidden = setOf(
                     "studio", "outline", "private", "singbox", "hysteria2",
                     "tuic", "shadowtls", "naiveproxy", "proton",
-                    "windscribe", "mullvad", "lantern", "geph",
-                    "urnetwork", "openvpn", "softether", "amneziawg",
-                    "zerotrust", "mozilla", "fenix", "npv", "fronting",
+                    "windscribe", "lantern", "geph",
+                    "openvpn", "amneziawg",
+                    "npv", "fronting",
                     "gscript", "whitedns", "cottendns", "slipnet", "brook",
                     "trusttunnel", "ikev2", "lokinet")
                 for (key in listOf("selected_method", "method", "last_method")) {
@@ -309,7 +309,7 @@ object Prefs {
         "aethon_config" -> "aether"
         // v6.7.1: deleted at akma's order (server-needed / not free /
         // not working); a saved selection falls back to quick.
-        "softether", "trusttunnel", "tor_webtunnel", "tor_conjure",
+        "trusttunnel", "tor_webtunnel", "tor_conjure",
         "lokinet", "gscript" -> "quick"
         else -> id
     }

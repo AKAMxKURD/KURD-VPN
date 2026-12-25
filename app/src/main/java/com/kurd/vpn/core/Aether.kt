@@ -600,7 +600,7 @@ object Aether {
         psiphonReady = false
         try {
             val p = spawn(ctx, args)
-            process = p
+            process = p; CoreProcesses.protect(p)
             pumpLog(p)
             val deadline = System.currentTimeMillis() + deadlineMs
             var lastLog = 0L
@@ -698,7 +698,7 @@ object Aether {
                 LogStore.net("گرفتن کلید تازهٔ WARP: $lastCommand")
                 val lines = mutableListOf<String>()
                 val p = spawn(ctx, args, dir)
-                registerProcess = p
+                registerProcess = p; CoreProcesses.protect(p)
                 pumpLog(p, lines)
                 val finished = p.waitFor(240, TimeUnit.SECONDS)
                 if (!finished) {
@@ -786,7 +786,7 @@ object Aether {
                 LogStore.net("اسکن سرور aether: $lastCommand")
                 val lines = mutableListOf<String>()
                 val p = spawn(ctx, args)
-                scanProcess = p
+                scanProcess = p; CoreProcesses.protect(p)
                 pumpLog(p, lines)
                 val needAccept = Prefs.str("aether_exit_loc", "").isNotBlank()
                 var pending: String? = null

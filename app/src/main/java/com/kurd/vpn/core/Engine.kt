@@ -47,8 +47,6 @@ enum class EngineId(val fa: String, val libName: String) {
     GEPH("Geph", "libgeph.so"),
     LANTERN("Lantern", "liblanternd.so"),
     // v6.7.0: native SoftEther (govpn) + TrustTunnel (sing-trusttunnel).
-    SOFTETHER("SoftEther", "libsoftether.so"),
-    TRUSTTUNNEL("TrustTunnel", "libtrusttunnel.so"),
 }
 
 interface Engine {
@@ -100,9 +98,30 @@ object CoreProcesses {
         "libaether.so", "libxray.so", "libsingbox.so",
         "libpsiphon-tunnel-core.so", "liblyrebird.so",
         "libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so",
-        "libgeph.so", "liblanternd.so", "libsoftether.so",
-        "libtrusttunnel.so",
+        "libgeph.so", "liblanternd.so",
     )
+
+    /** v6.8.5 root cause (WayOut, akma's phone): killOrphans killed
+     *  EVERY core binary of this app, including the LIVE WayOut entry
+     *  (libaether) while the exit was being tested on the probe port.
+     *  The final chained Xray then dialed a dead entry SOCKS and every
+     *  websocket dial died on a closed pipe. Engines now register
+     *  their live process here; the orphan sweep never touches a
+     *  registered pid or its descendants (Psiphon/Tor helpers). */
+    private val protectedPids =
+        java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    fun protect(p: Process?) {
+        if (p == null) return
+        val pid = pidOf(p)
+        if (pid > 0) protectedPids += pid
+    }
+
+    fun unprotect(p: Process?) {
+        if (p == null) return
+        val pid = pidOf(p)
+        if (pid > 0) protectedPids -= pid
+    }
 
     private fun procPids(): List<Int> = try {
         File("/proc").listFiles()
@@ -175,6 +194,7 @@ object CoreProcesses {
      * Returns true when the parent is really dead.
      */
     fun killTree(p: Process): Boolean {
+        unprotect(p)
         val pid = pidOf(p)
         val kids = descendants(pid)
         kids.forEach { killPid(it) }
@@ -211,8 +231,19 @@ object CoreProcesses {
     fun killOrphans(): Int {
         val myUid = android.os.Process.myUid()
         val myPid = android.os.Process.myPid()
+        // Prune registrations whose process is gone (pid reuse guard:
+        // a live registration must still be one of our core binaries).
+        protectedPids.removeAll { pid ->
+            !File("/proc/$pid").exists() || argv0Base(pid) !in coreLibs
+        }
+        val keep = HashSet<Int>()
+        for (pid in protectedPids) {
+            keep += pid
+            keep += descendants(pid)
+        }
         val victims = procPids().filter { pid ->
-            pid != myPid && argv0Base(pid) in coreLibs && uidOf(pid) == myUid
+            pid != myPid && pid !in keep &&
+                argv0Base(pid) in coreLibs && uidOf(pid) == myUid
         }
         if (victims.isEmpty()) return 0
         LogStore.error("NET",
@@ -496,7 +527,7 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
             pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
             pb.environment()["SSL_CERT_DIR"] = "/system/etc/security/cacerts"
             val p = pb.start()
-            process = p
+            process = p; CoreProcesses.protect(p)
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
@@ -653,7 +684,7 @@ object AwgEngine : Engine {
             pb.environment()["HOME"] = dir.absolutePath
             pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
             val p = pb.start()
-            process = p
+            process = p; CoreProcesses.protect(p)
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
@@ -1021,7 +1052,7 @@ task_limit: null
             pb.environment()["HOME"] = dir.absolutePath
             pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
             val p = pb.start()
-            process = p
+            process = p; CoreProcesses.protect(p)
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
@@ -1178,7 +1209,7 @@ object LanternEngine : Engine {
             // failure). Stamp our own parseable version, honestly.
             pb.environment()["RADIANCE_VERSION"] = "9.1.1" // upstream radiance app version, not KURD version
             val p = pb.start()
-            process = p
+            process = p; CoreProcesses.protect(p)
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
@@ -1337,8 +1368,7 @@ object Engines {
         AetherEngine, XrayEngine, SingBoxEngine,
         BrookEngine, CottenDnsEngine, DnsttEngine, AwgEngine,
         GephEngine, LanternEngine,
-        SoftEtherEngine, TrustTunnelEngine,
-    )
+            )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
 
     /** Generic binary engine for an engine string / method id, if any
@@ -1362,9 +1392,6 @@ object Engines {
         def.engine == "awg" || def.id == "amneziawg" -> EngineId.AWG
         def.engine == "geph" || def.id == "geph" -> EngineId.GEPH
         def.engine == "lantern" || def.id == "lantern" -> EngineId.LANTERN
-        def.engine == "softether" || def.id == "softether" -> EngineId.SOFTETHER
-        def.engine == "trusttunnel" || def.id == "trusttunnel" ->
-            EngineId.TRUSTTUNNEL
         def.engine == "singbox" -> EngineId.SINGBOX
         def.engine == "xray" -> EngineId.XRAY
         def.engine == "aether" -> EngineId.AETHER

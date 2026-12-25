@@ -471,15 +471,13 @@ object Xray {
         cancelled: () -> Boolean = { false }, mode: String = "direct",
         deadlineMs: Long = 30_000,
     ): Result<Unit> {
-        val fragment = mode in listOf("sni", "iran") &&
+        val fragment = mode == "iran" &&
             Prefs.bool("sni_fragment", true)
         LogStore.net(when (mode) {
-            "sni" -> "ضدفیلتر SNI: تکه‌تکه‌کردن ClientHello " +
-                if (fragment) "روشن" else "خاموش (سوییچ)"
             "iran" -> "کانفیگ ایران: تکه‌تکه‌کردن ClientHello + DNS ضدتحریم؛ آی‌پی ایران می‌ماند"
             "dns" -> "DNS تحریم: فقط DNS عوض می‌شود ($dnsOverride)؛ ترافیک مستقیم و آی‌پی ایران می‌ماند"
             "dns_changer" -> "DNS چنجر: فقط DNS عوض می‌شود ($dnsOverride)؛ ترافیک مستقیم و آی‌پی عوض نمی‌شود"
-            else -> "اتصال مستقیم: بدون سرور و بدون تکه‌تکه‌کردن؛ آی‌پی عوض نمی‌شود"
+            else -> "اتصال مستقیم داخلی: بدون سرور؛ آی‌پی عوض نمی‌شود"
         })
         return startWithOutbound(ctx, freedomOutbound(fragment),
             port, mode, dnsOverride, cancelled, deadlineMs)
@@ -510,7 +508,7 @@ object Xray {
                 .redirectInput(File("/dev/null"))
             pb.environment()["XRAY_LOCATION_ASSET"] = dir.absolutePath
             val p = pb.start()
-            process = p
+            process = p; CoreProcesses.protect(p)
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
@@ -626,7 +624,7 @@ object Xray {
                 .redirectInput(File("/dev/null"))
             pb.environment()["XRAY_LOCATION_ASSET"] = dir.absolutePath
             val p = pb.start()
-            hopProcess = p
+            hopProcess = p; CoreProcesses.protect(p)
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
@@ -700,10 +698,6 @@ object Pool {
         val custom = Prefs.str("pool_subs", "").lines().map { it.trim() }.filter { it.isNotEmpty() }
         return custom.ifEmpty {
             listOf(
-                "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub.txt",
-                "https://cdn.jsdelivr.net/gh/Alirewa/V2ray-Configs@main/sub.txt",
-                "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/sub.txt",
-                "https://cdn.jsdelivr.net/gh/morpheusadam/v2ray-config@main/sub.txt",
                 // Same proven feed the free-config section uses.
                 "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt",
                 "https://cdn.jsdelivr.net/gh/0xRadikal/Free-v2ray-Configs@main/top100.txt",
