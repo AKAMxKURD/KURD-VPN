@@ -1186,8 +1186,8 @@ fun DnsChangerBody() {
                     Prefs.setStr("dns_changer_primary", primary.trim())
                     Prefs.setStr("dns_changer_secondary", secondary.trim())
                     toast(ctx, L("save"))
-                }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
-                    "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
+                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+
                 OutlinedButton(enabled = !testing, onClick = {
                     UiTaskController.startDnsChangerPing(
                         primary.trim(), secondary.trim())
@@ -1616,8 +1616,8 @@ fun DirectBody(def: MethodDef) {
                     if (fragDelay.trim().matches(Regex("^\\d+(-\\d+)?$")))
                         Prefs.setStr("sni_fragment_delay", fragDelay.trim())
                     toast(ctx, L("save"))
-                }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
-                    "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
+                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+
             }
         }
     }
@@ -1639,8 +1639,8 @@ fun InfoBody(def: MethodDef, openSub: (String) -> Unit) {
                 Button(onClick = {
                     Prefs.setStr("note_${def.id}", note.trim())
                     toast(ctx, L("save"))
-                }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
-                    "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
+                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+
             }
         }
     }
@@ -1966,8 +1966,8 @@ fun TorPtBody(def: MethodDef) {
                 Button(onClick = {
                     Prefs.setStr(key, text.trim())
                     toast(ctx, tr("خط پل ذخیره شد", "Bridge line saved", "هێڵی پرد پاشەکەوت کرا"))
-                }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
-                    "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
+                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+
                 if (def.id == "tor_webtunnel") OutlinedButton(onClick = {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW,
                         Uri.parse("https://bridges.torproject.org/options/")))
