@@ -93,7 +93,7 @@ RQIgAQj003fHNaIWVth97ldbW7RFHIlPBMOpzlnIAXGRGqsCIQDM0Jup2mwcolhm
         Socket().use { plain ->
             plain.connect(InetSocketAddress(ip, 443), timeoutMs)
             plain.soTimeout = timeoutMs
-            val factory = SSLSocketFactory.getDefault()
+            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
             (factory.createSocket(plain, API_HOST, 443, true)
                 as SSLSocket).use { ssl ->
                 ssl.soTimeout = timeoutMs
