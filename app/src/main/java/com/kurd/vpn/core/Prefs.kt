@@ -212,6 +212,24 @@ object Prefs {
                 e.putBoolean("v66_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v68_migrated", false)) {
+                val e = sp.edit()
+                // v6.8.0: IKEv2 deleted (user order: needs a server).
+                // Aether exact duplicates psiphon_wg/tor_wg lose their
+                // cards; a saved selection lands on psiphon/tor, which
+                // already fall back to the same WireGuard carrier.
+                for (key in listOf("selected_method", "method", "last_method")) {
+                    when (sp.getString(key, "")) {
+                        "ikev2" -> e.putString(key, "quick")
+                        "psiphon_wg" -> e.putString(key, "psiphon")
+                        "tor_wg" -> e.putString(key, "tor")
+                    }
+                }
+                e.remove("config_ikev2"); e.remove("engine_ikev2")
+                e.remove("test_result_ikev2"); e.remove("test_ping_ikev2")
+                e.putBoolean("v68_migrated", true)
+                e.apply()
+            }
         }
     }
 

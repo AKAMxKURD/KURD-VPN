@@ -96,7 +96,7 @@ import java.net.HttpURLConnection
  * HTTP/WireGuard .conf on Xray; TUIC/Hysteria2/Hysteria/AnyTLS/
  * ShadowTLS/NaiveProxy (+ the above) on sing-box; Brook/CottenDNS/
  * WhiteDNS/SlipNet(dnstt) on their bundled Go cores when present.
- * No engine in the app for: OpenVPN .ovpn, IKEv2, SoftEther native,
+ * No engine in the app for: OpenVPN .ovpn, SoftEther native,
  * AmneziaWG obfuscation, TrustTunnel, Lantern/Geph native engines —
  * such entries are kept, labelled, and fail honestly on connect.
  */

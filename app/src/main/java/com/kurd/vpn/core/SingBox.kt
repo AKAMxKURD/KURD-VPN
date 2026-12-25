@@ -21,8 +21,8 @@ import java.net.URLDecoder
  * XHTTP/mKCP stay on Xray. The pinned official Android binary (1.14.10,
  * default build tags for Android incl. with_naive_outbound) carries the
  * naive + shadowtls outbounds, plus (v6.5.0, sing-box 1.15.0-beta.6)
- * the openvpn-client / ikev2-client / sstp-client endpoints that give
- * the OpenVPN, IKEv2 and SoftEther(SSTP) protocols a real engine;
+ * the openvpn-client / sstp-client endpoints that give
+ * the OpenVPN and SoftEther(SSTP) protocols a real engine;
  * `sing-box check` runs before every start,
  * so if a future pinned binary lacked one, the error is honest and early,
  * never a fake connect.
@@ -133,11 +133,9 @@ object SingBox {
         }
         return try {
             when {
-                // v6.5.0 real engines: OpenVPN .ovpn profile, IKEv2 and
+                // v6.5.0 real engines: OpenVPN .ovpn profile and
                 // SoftEther(SSTP) key=value / endpoint-JSON configs.
                 isOpenVpnProfile(t) -> parseOpenVpnProfile(t)
-                t.startsWith("{") && t.contains("ikev2-client") ->
-                    parseEndpointJson(t, "ikev2")
                 t.startsWith("{") && t.contains("sstp-client") ->
                     parseEndpointJson(t, "sstp")
                 t.startsWith("{") && t.contains("openvpn-client") ->
@@ -349,8 +347,8 @@ object SingBox {
     }
 
     // ---------------- v6.5.0 endpoint engines ----------------
-    // OpenVPN / IKEv2 / SoftEther(SSTP) run on sing-box's own endpoint
-    // implementations (openvpn-client since 1.14, ikev2-client and
+    // OpenVPN / SoftEther(SSTP) run on sing-box's own endpoint
+    // implementations (openvpn-client since 1.14,
     // sstp-client since 1.15) — real engines, same SOCKS+hev contract
     // and traffic proof as every other method. SoftEther here is the
     // SSTP protocol SoftEther servers speak on TCP 443, not the native
@@ -373,7 +371,7 @@ object SingBox {
     private fun pemLines(pem: String): JSONArray =
         JSONArray(pem.trim().lines().map { it.trim() }.filter { it.isNotEmpty() })
 
-    /** Endpoint JSON pasted directly ({"type":"ikev2-client",...}). */
+    /** Endpoint JSON pasted directly ({"type":"openvpn-client",...}). */
     fun parseEndpointJson(text: String, protocol: String): Parsed? = try {
         val ep = JSONObject(text)
         ep.put("tag", "proxy")
@@ -464,36 +462,6 @@ object SingBox {
         }
     } catch (e: Exception) {
         LogStore.error("NET", "sing-box openvpn profile: ${e.message}"); null
-    }
-
-    /** IKEv2 key=value config -> ikev2-client endpoint. */
-    fun parseIkeV2Config(text: String): Parsed? = try {
-        val f = keyValueFields(text)
-        val host = f["server"] ?: f["host"] ?: ""
-        if (host.isBlank()) null else {
-            val transport = (f["transport"] ?: f["proto"] ?: "udp").lowercase()
-            val port = (f["port"] ?: f["server_port"])?.toIntOrNull()
-                ?: if (transport == "tcp") 4500 else 500
-            val ep = JSONObject().put("type", "ikev2-client")
-                .put("tag", "proxy").put("server", host)
-                .put("server_port", port)
-            if (transport in listOf("udp", "tcp", "udp_encapsulation"))
-                ep.put("transport", transport)
-            f["local_id"]?.let { ep.put("local_id", it) }
-            (f["remote_id"] ?: f["server_id"])?.let { ep.put("remote_id", it) }
-            val psk = f["psk"] ?: f["pre_shared_key"] ?: f["presharedkey"] ?: ""
-            val username = f["username"] ?: f["user"] ?: ""
-            val password = f["password"] ?: f["pass"] ?: ""
-            if (psk.isNotBlank()) ep.put("pre_shared_key", psk)
-            else if (username.isNotBlank()) {
-                ep.put("username", username)
-                ep.put("password", password)
-            } else throw IllegalArgumentException(
-                "ikev2: username/password or psk required")
-            Parsed("IKEv2", "ikev2", host, port, null, ep, text)
-        }
-    } catch (e: Exception) {
-        LogStore.error("NET", "sing-box ikev2 config: ${e.message}"); null
     }
 
     /** SoftEther(SSTP) key=value config -> sstp-client endpoint. */

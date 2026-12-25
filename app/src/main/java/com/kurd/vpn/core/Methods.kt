@@ -244,7 +244,7 @@ object Methods {
             guideFa = "فقط روشنش کن و صبر کن وصل شود؛ حساب و کانفیگ نمی‌خواهد. اولین اتصال ممکن است طول بکشد. کشور را خودش انتخاب می‌کند.",
             group = "lantern", hasConfig = false, hasSettings = true, countries = false),
         MethodDef("geph", "گف", "Geph", "Ge", 0xFF85CE3B, Kind.XRAY,
-            "موتور واقعی گف (geph5-client) داخل برنامه است. حساب رایگان گف می‌خواهد: کلید حساب خودت را بچسبان تا با همان وصل شود. حساب مشترک و ساخت خودکار حساب نداریم، چون قوانین گف ممنوعش کرده.",
+            "موتور واقعی گف داخل برنامه است. در تنظیماتش دکمهٔ «ساخت حساب رایگان گف» را بزن؛ حساب رایگان خودت ساخته می‌شود و کلید لازم نیست. اگر حساب داری، کلیدش را هم می‌توانی بچسبانی.",
             "geph", engine = "geph",
             guideFa = "۱) برنامهٔ رسمی گف را نصب کن و حساب رایگان بساز (ایمیل نمی‌خواهد). ۲) کلید حساب را از همان برنامه کپی کن. ۳) اینجا بچسبان و وصل شو. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
             group = "geph", hasConfig = false, hasSettings = true, countries = true),
@@ -300,10 +300,16 @@ object Methods {
             "لینک brook:// یا مشخصات سرور Brook خودت (نشانی و رمز) را وارد کن؛ با هستهٔ Brook (libbrook.so) وصل می‌شود. شبکهٔ رایگان آماده ندارد و سرور مال خودت است.", "brook", engine = "brook",
             guideFa = "لینک brook:// را کامل بچسبان یا نشانی و رمز سرورت را وارد کن؛ کشور همان کشور سرور Brook توست.",
             group = "brook", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("ikev2", "IKEv2", "IKEv2", "IK", 0xFF8A3BCE, Kind.XRAY,
-            "مشخصات IKEv2 خودت (سرور و نام کاربری/رمز یا کلید PSK) را خط‌به‌خط وارد کن؛ موتور واقعی IKEv2 داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد و UDP 500/4500 در ایران اغلب فیلتر است؛ transport=tcp هم اگر سرور قبول کند کار می‌کند.", "ikev2", engine = "singbox",
-            guideFa = "خط‌ها را بنویس: server=نشانی، username=نام کاربری، password=رمز؛ یا به‌جای آن دو psk=کلید. کشور همان کشور سرور است.",
-            group = "ikev2", hasConfig = true, hasSettings = true, countries = true),
+        MethodDef("wayout", "WayOut زنجیره‌ای", "WayOut Chain", "WO", 0xFF00BFA5, Kind.XRAY,
+            "روش WayOut با کد خودمان: اول با وارپ روی ماسک (HTTP/3 و HTTP/2) وارد می‌شود، لیست کانفیگ را از داخل همان تونل می‌گیرد، کانفیگ‌ها را واقعی تست می‌کند و اولی که جواب بده و کشورش اثبات شود خروجی می‌شود؛ خروجی مستقیم شماره‌گیری نمی‌شود. چند خروجی آمادهٔ جایگزین هم نگه می‌دارد.",
+            "wayout", engine = "wayout",
+            guideFa = "فقط روشنش کن؛ ورود با وارپ و خروجی با کانفیگ سالم خودش انجام می‌شود. اگر کشور انتخاب کنی فقط خروجی همان کشور قبول می‌شود. صاحب سرور کانفیگ ناشناس است؛ برای کار حساس استفاده نکن.",
+            group = "wayout", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("riseup", "RiseupVPN", "RiseupVPN", "Ru", 0xFFD32F2F, Kind.XRAY,
+            "رایگان، بدون حساب و بدون کلید: برنامه خودش گواهی ناشناس Riseup می‌گیرد و با موتور OpenVPN داخل برنامه وصل می‌شود. کشور خروجی انتخابی نیست و از ایران هنوز روی گوشی ثابت نشده؛ اگر وصل نشد صادقانه خطا می‌دهد.",
+            "riseup", engine = "riseup",
+            guideFa = "فقط روشنش کن و صبر کن گواهی ناشناس گرفته شود؛ حساب و کلید نمی‌خواهد. کشور را سرور Riseup انتخاب می‌کند.",
+            group = "riseup", hasConfig = false, hasSettings = true, countries = false),
         MethodDef("clean_ip", "اسکن IP تمیز", "Clean IP Scan", "IP", 0xFFCE3B42, Kind.TOOL,
             "آی‌پی‌های تمیز کلادفلر را روی اینترنت خودت واقعی اسکن و رتبه‌بندی می‌کند (پینگ و سالم‌بودن) تا بهترین را در کانفیگ‌ها و Aether استفاده کنی؛ خودش تونل نیست و به‌تنهایی وصل نمی‌کند.", "clean_ip",
             guideFa = "اسکن را بزن و صبر کن تمام شود؛ آی‌پی‌های سالم با پینگ کمتر را بردار و در کانفیگ یا ساخت کانفیگ Aether بگذار.",
@@ -314,10 +320,17 @@ object Methods {
      *  inside v2kurd (user instruction). Defs remain for engine routing
      *  and for migrating saved config_<id> values into the v2kurd list.
      *  Engine-needing (lantern, geph, openvpn, softether, amneziawg,
-     *  trusttunnel, ikev2) and account/email/Cloudflare
+     *  trusttunnel) and account/email/Cloudflare
      *  (proton, windscribe, mullvad, urnetwork, zerotrust, mozilla,
      *  fenix) protocols are NOT here: restored as separate cards in
      *  v6.4.2 per user correction — he only moved config ones. */
+    /** Exact duplicates inside Aether (v6.8.0): "psiphon" alone already
+     *  falls back to Psiphon+WireGuard and "tor" alone to Tor+WireGuard,
+     *  so psiphon_wg/tor_wg cards were the same connection twice (user
+     *  saw two WireGuards). Defs stay for Aethon ready-configs, AI/game
+     *  internal routes and saved selections; no duplicate card. */
+    val aetherDuplicateIds: Set<String> = setOf("psiphon_wg", "tor_wg")
+
     val v2kurdHiddenIds: Set<String> = setOf(
         "studio", "outline", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
@@ -350,7 +363,7 @@ object Methods {
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
         "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
         "tor_snowflake",
-        "aether_manual", "ai", "game",
+        "aether_manual", "ai", "game", "wayout", "riseup",
         "clean_ip",
         // v6.6.0: real Radiance engine, free, no account.
         "lantern" -> Readiness.READY
@@ -360,14 +373,14 @@ object Methods {
         "shadowtls", "naiveproxy", "npv", "fronting",
         "whitedns", "cottendns", "slipnet", "brook",
         // v6.5.0 real engines: AmneziaWG (libawg.so) and the sing-box
-        // openvpn-client / ikev2-client / sstp-client endpoints.
-        "amneziawg", "openvpn", "ikev2",
+        // openvpn-client / sstp-client endpoints.
+        "amneziawg", "openvpn",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
         "proton", "windscribe", "mullvad", "urnetwork", "zerotrust",
         "mozilla", "fenix",
         // v6.6.0: real geph5 engine in app; own account secret needed.
-        "geph" -> Readiness.ACCOUNT
+        "geph" -> Readiness.READY
         // No engine for the named brand/protocol in the app (v6.2.2):
         // Lantern/Geph must NOT say "needs config" as if pasting a
         // config made Lantern/Geph itself work — their own engine and

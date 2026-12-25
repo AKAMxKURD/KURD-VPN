@@ -730,7 +730,7 @@ object GephEngine : Engine {
 socks5_listen: 127.0.0.1:$port
 http_proxy_listen: null
 pac_listen: null
-control_listen: null
+control_listen: 127.0.0.1:${port+3}
 exit_constraint: $exit
 allow_direct: false
 allow_lan: false
@@ -766,6 +766,109 @@ task_limit: null
 """.trimIndent() + "\n"
     }
 
+
+    /**
+     * v6.8.0: one free account for THIS user, created only when he taps
+     * the button (same proof-of-work flow as the official Geph app:
+     * start_registration / poll_registration on the engine control RPC).
+     * No mass/automated registration, no shared account. The account
+     * code is stored encrypted (SecretStore) and never logged.
+     */
+    suspend fun registerFreeAccount(
+        ctx: Context,
+        onProgress: (Int) -> Unit = {},
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isInstalled(ctx)) return@withContext Result.failure(
+            IllegalStateException("هستهٔ گف داخل برنامه نیست."))
+        if (SecretStore.get("config_geph").isNotBlank())
+            return@withContext Result.success(Unit)
+        val dir = File(ctx.filesDir, "geph").apply { mkdirs() }
+        val cache = File(dir, "cache").apply { mkdirs() }
+        val cfg = File(dir, "geph-register.yaml")
+        val port = 19110
+        cfg.writeText(buildConfig("kurdregisterplaceholder00000000",
+            port, cache.absolutePath, "")
+            .replace("dry_run: false", "dry_run: true"))
+        LogStore.net("ساخت حساب رایگان گف: شروع (ممکن است چند دقیقه طول بکشد)")
+        var proc: Process? = null
+        try {
+            proc = ProcessBuilder(binary(ctx).absolutePath,
+                "--config", cfg.absolutePath)
+                .directory(dir).redirectErrorStream(true).start()
+            Thread {
+                try { proc.inputStream.bufferedReader().forEachLine {
+                    LogStore.net("گف: $it") } } catch (_: Exception) {}
+            }.apply { isDaemon = true }.start()
+            fun rpc(method: String, params: String): org.json.JSONObject? {
+                java.net.Socket().use { sock ->
+                    sock.connect(java.net.InetSocketAddress(
+                        "127.0.0.1", port + 3), 3000)
+                    sock.soTimeout = 30000
+                    val req = "{\"jsonrpc\":\"2.0\",\"id\":1," +
+                        "\"method\":\"$method\",\"params\":$params}\n"
+                    sock.getOutputStream().write(
+                        req.toByteArray(Charsets.UTF_8))
+                    sock.getOutputStream().flush()
+                    val line = sock.getInputStream().bufferedReader()
+                        .readLine() ?: return null
+                    return org.json.JSONObject(line)
+                }
+            }
+            fun unwrap(o: org.json.JSONObject?): Any? {
+                if (o == null) return null
+                if (o.has("error") && !o.isNull("error"))
+                    throw IllegalStateException(
+                        "سرور گف جواب نداد: ${o.opt("error")}")
+                var r: Any? = o.opt("result")
+                if (r is org.json.JSONObject) {
+                    if (r.has("Err")) throw IllegalStateException(
+                        "ساخت حساب گف نشد: ${r.optString("Err")}")
+                    if (r.has("Ok")) r = r.opt("Ok")
+                }
+                return r
+            }
+            var idx: Int? = null
+            val startDeadline = System.currentTimeMillis() + 60_000
+            while (idx == null &&
+                System.currentTimeMillis() < startDeadline) {
+                try {
+                    val r = unwrap(rpc("start_registration", "[]"))
+                    idx = (r as? Number)?.toInt()
+                } catch (e: IllegalStateException) { throw e }
+                catch (_: Exception) { delay(2000) }
+            }
+            val regIdx = idx ?: throw IllegalStateException(
+                "موتور گف برای ساخت حساب آماده نشد؛ لاگ را ببین.")
+            val deadline = System.currentTimeMillis() + 10 * 60_000
+            while (System.currentTimeMillis() < deadline) {
+                delay(3000)
+                val r = unwrap(rpc("poll_registration", "[$regIdx]"))
+                    as? org.json.JSONObject ?: continue
+                val pct = (r.optDouble("progress", 0.0) * 100)
+                    .toInt().coerceIn(0, 100)
+                onProgress(pct)
+                val secret = r.optString("secret", "")
+                if (secret.isNotBlank() &&
+                    secret.matches(Regex("^[A-Za-z0-9+/=_-]{20,}$"))) {
+                    if (!SecretStore.put("config_geph", secret))
+                        throw IllegalStateException(
+                            "حساب ساخته شد ولی ذخیرهٔ امن کد نشد.")
+                    LogStore.net("حساب رایگان گف ساخته و امن ذخیره شد ✅")
+                    return@withContext Result.success(Unit)
+                }
+            }
+            Result.failure(IllegalStateException(
+                "ساخت حساب گف در ۱۰ دقیقه تمام نشد؛ اینترنت را عوض کن " +
+                    "و دوباره بزن، یا کلید حساب خودت را بچسبان."))
+        } catch (e: CancellationException) { throw e }
+        catch (t: Throwable) {
+            Result.failure(IllegalStateException(
+                t.message ?: "ساخت حساب گف نشد."))
+        } finally {
+            try { proc?.destroy() } catch (_: Exception) {}
+        }
+    }
+
     suspend fun start(
         ctx: Context, port: Int, country: String,
         cancelled: () -> Boolean = { false },
@@ -776,7 +879,7 @@ task_limit: null
                 "هستهٔ گف داخل برنامه نیست (libgeph.so در این نسخه نیست)؛ " +
                     "اتصال جعلی ساخته نمی‌شود."))
         }
-        val secret = Prefs.str("config_geph", "").trim()
+        val secret = SecretStore.get("config_geph").trim()
         if (secret.isNotBlank() &&
             !secret.matches(Regex("^[A-Za-z0-9+/=_-]{20,}$"))) {
             return@withContext Result.failure(IllegalStateException(
@@ -785,8 +888,8 @@ task_limit: null
         }
         if (secret.isBlank()) {
             return@withContext Result.failure(IllegalStateException(
-                "اول کلید حساب گف خودت را در همین صفحه بچسبان، بعد " +
-                    "اتصال را بزن. حساب رایگان را در برنامهٔ رسمی گف بساز."))
+                "اول دکمهٔ «ساخت حساب رایگان گف» را در همین صفحه بزن " +
+                    "یا کلید حساب خودت را بچسبان، بعد اتصال را بزن."))
         }
         stop()
         val dir = File(ctx.filesDir, "geph").apply { mkdirs() }

@@ -17,6 +17,7 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import java.net.Proxy
 import java.net.URLDecoder
 import javax.net.ssl.HttpsURLConnection
 
@@ -324,6 +325,7 @@ object Xray {
 
     private fun buildConfig(
         outbound: JSONObject, port: Int, dnsOverride: String = "",
+        entryPort: Int = 0,
     ): JSONObject {
         val scope = V2Settings.activeScope
         val sniffing = if (scope.isBlank()) Prefs.bool("sniffing", true)
@@ -340,6 +342,16 @@ object Xray {
         for (i in 0 until extra.length()) rules.put(extra.getJSONObject(i))
         // Mux (v6.4.0 settings): real mux block on the proxy outbound.
         val ob = JSONObject(outbound.toString())
+        // WayOut chain (v6.8.0, own code): the exit config is never
+        // dialed directly; Xray dials it through the WARP MASQUE entry
+        // SOCKS via dialerProxy.
+        if (entryPort > 0) {
+            val stream = ob.optJSONObject("streamSettings") ?: JSONObject()
+            val sockopt = stream.optJSONObject("sockopt") ?: JSONObject()
+            sockopt.put("dialerProxy", "wayout-entry")
+            stream.put("sockopt", sockopt)
+            ob.put("streamSettings", stream)
+        }
         if (scope.isNotBlank() && V2Settings.bool(scope, "mux_enabled", false)) {
             ob.put("mux", JSONObject().put("enabled", true)
                 .put("concurrency",
@@ -389,6 +401,14 @@ object Xray {
                     .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
                     .put("routeOnly", routeOnly))))
             .put("outbounds", JSONArray().put(ob)
+                .apply {
+                    if (entryPort > 0) put(JSONObject()
+                        .put("tag", "wayout-entry").put("protocol", "socks")
+                        .put("settings", JSONObject().put("servers",
+                            JSONArray().put(JSONObject()
+                                .put("address", "127.0.0.1")
+                                .put("port", entryPort)))))
+                }
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")
                     .put("settings", JSONObject().put("domainStrategy", "UseIP")))
                 .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
@@ -430,6 +450,16 @@ object Xray {
     ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port, parsed.name,
         dnsOverride, cancelled, deadlineMs)
 
+    /** WayOut exit: [parsed] chained behind the entry SOCKS on
+     *  [entryPort]; the exit server is never dialed directly. */
+    suspend fun startChained(
+        ctx: Context, parsed: Xray.Parsed, port: Int, entryPort: Int,
+        cancelled: () -> Boolean = { false },
+        dnsOverride: String = "", deadlineMs: Long = 30_000,
+    ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port,
+        "WayOut · " + parsed.name, dnsOverride, cancelled, deadlineMs,
+        entryPort = entryPort)
+
     /**
      * Direct family, three honestly different things, no server, IP stays
      * Iranian: "direct" plain freedom; "sni" freedom + real ClientHello
@@ -458,7 +488,7 @@ object Xray {
     private suspend fun startWithOutbound(
         ctx: Context, outbound: JSONObject, port: Int, name: String,
         dnsOverride: String = "", cancelled: () -> Boolean = { false },
-        deadlineMs: Long = 30_000,
+        deadlineMs: Long = 30_000, entryPort: Int = 0,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
         if (!isInstalled(ctx)) {
@@ -471,7 +501,7 @@ object Xray {
         val dir = File(ctx.filesDir, "xray").apply { mkdirs() }
         val cfg = File(dir, "config.json")
         ensureGeoAssets(ctx, dir)
-        cfg.writeText(buildConfig(outbound, port, dnsOverride).toString())
+        cfg.writeText(buildConfig(outbound, port, dnsOverride, entryPort).toString())
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
         LogStore.net("شروع هستهٔ Xray: $name روی پورت $port")
@@ -678,17 +708,18 @@ object Pool {
         }
     }
 
-    suspend fun fetch(timeoutMs: Int = 20_000): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun fetch(timeoutMs: Int = 20_000, proxyPort: Int = 0,
+                      extraUrls: List<String> = emptyList()): Result<Int> = withContext(Dispatchers.IO) {
         val links = LinkedHashSet<String>()
         var ok = 0
         // timeoutMs is the whole fetch budget (test cap): four URLs at
         // timeoutMs each used to blow a 15s protocol cap on its own.
         val fetchDeadline = System.currentTimeMillis() + timeoutMs
-        for (url in subscriptionUrls()) {
+        for (url in (extraUrls + subscriptionUrls()).distinct()) {
             val remainMs = (fetchDeadline - System.currentTimeMillis()).toInt()
             if (remainMs <= 0) break
             try {
-                val body = httpGet(url, remainMs) ?: continue
+                val body = httpGet(url, remainMs, proxyPort) ?: continue
                 ok++
                 val text = if (body.contains("://")) body else try {
                     String(Base64.decode(body.replace("\\s".toRegex(), ""), Base64.DEFAULT))
@@ -788,9 +819,13 @@ object Pool {
         System.currentTimeMillis() - t0
     } catch (_: Exception) { -1L }
 
-    private fun httpGet(url: String, timeoutMs: Int = 20_000): String? {
+    private fun httpGet(url: String, timeoutMs: Int = 20_000,
+                        proxyPort: Int = 0): String? {
         if (timeoutMs <= 0) return null
-        val conn = URL(url).openConnection() as HttpsURLConnection
+        // WayOut: the config list is fetched THROUGH the entry tunnel.
+        val conn = (if (proxyPort > 0) URL(url).openConnection(
+            Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyPort)))
+            else URL(url).openConnection()) as HttpsURLConnection
         conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
         val deadline = System.currentTimeMillis() + timeoutMs
         conn.setRequestProperty("User-Agent", "KURD-VPN")
