@@ -98,7 +98,8 @@ RQIgAQj003fHNaIWVth97ldbW7RFHIlPBMOpzlnIAXGRGqsCIQDM0Jup2mwcolhm
                 as SSLSocket).use { ssl ->
                 ssl.soTimeout = timeoutMs
                 val params = ssl.sslParameters
-                params.serverNames = listOf(SNIHostName(API_HOST))
+                params.serverNames = listOf<javax.net.ssl.SNIServerName>(
+                    SNIHostName(API_HOST))
                 params.endpointIdentificationAlgorithm = "HTTPS"
                 ssl.sslParameters = params
                 ssl.startHandshake()

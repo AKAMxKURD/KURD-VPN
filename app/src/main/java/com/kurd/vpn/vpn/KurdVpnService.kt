@@ -1919,7 +1919,6 @@ class KurdVpnService : VpnService() {
         val carrierCapMs = mapOf("wg" to 90_000L, "h2" to 240_000L,
             "h3" to 60_000L)
         var entryUp = false
-        var entryUsed = ""
         for (carrier in carriers) {
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
@@ -1966,7 +1965,6 @@ class KurdVpnService : VpnService() {
             }
             LogStore.net("WayOut: ورود ثابت شد ($label) · پینگ $ping ms")
             if (!opts.testMode) Prefs.setStr("wayout_carrier_ok", carrier)
-            entryUsed = carrier
             entryUp = true
             break
         }
@@ -2108,7 +2106,7 @@ class KurdVpnService : VpnService() {
                 IllegalStateException(
                     "Riseup: سرور یا گواهی ناشناس گرفته نشد؛ " +
                         "api.black.riseup.net روی این شبکه در دسترس نیست. لاگ را ببین."))
-            val parsed = SingBox.parseOpenVpnProfile(text)
+            val parsed = SingBox.parseOpenVpnProfile(text!!)
                 ?: return Result.failure(IllegalStateException(
                     "Riseup: پروفایل ساخته‌شده خوانده نشد."))
             VpnState.setActiveEngine(EngineId.SINGBOX.name)
