@@ -244,15 +244,15 @@ object Methods {
             guideFa = "در ur.io یک پروکسی WireGuard بساز، کشور را همان‌جا انتخاب کن و فایل .conf را اینجا بچسبان؛ فایل فقط یک بار نشان داده می‌شود، نگهش دار.",
             group = "urnetwork", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("openvpn", "OpenVPN", "OpenVPN", "OV", 0xFF3BCEC1, Kind.XRAY,
-            "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ با هستهٔ sing-box وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
-            guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد همان‌ها را هم در کانفیگ بگذار. کشور همان کشور سرور پروفایل است.",
+            "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ موتور واقعی OpenVPN داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
+            guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
             group = "openvpn", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("softether", "SoftEther", "SoftEther", "SE", 0xFFCE963B, Kind.XRAY,
-            "پروفایل OpenVPN یا L2TP سرور SoftEther خودت (یا سرور عمومی VPN Gate) را وارد کن؛ با هستهٔ sing-box وصل می‌شود. کلاینت بومی SoftEther داخل برنامه نیست.", "softether", engine = "singbox",
-            guideFa = "از سرور SoftEther پروفایل OpenVPN بگیر و اینجا بچسبان؛ کشور همان کشور آن سرور است. سرورهای عمومی VPN Gate شلوغ و ناپایدارند.",
+            "با موتور واقعی SSTP به سرور SoftEther خودت یا سرورهای رایگان VPN Gate وصل می‌شود (SSTP همان پروتکلی است که سرورهای SoftEther روی پورت ۴۴۳ حرف می‌زنند؛ پروتکل بومی SSL-VPN و انتخاب هاب نیست). مشخصات سرور را خط‌به‌خط وارد کن: server= و username= و password=؛ برای VPN Gate معمولاً هر دو vpn است.", "softether", engine = "singbox",
+            guideFa = "چهار خط بنویس: server=نشانی سرور، username=vpn، password=vpn و اگر گواهی سرور خودامضاست insecure=1؛ بعد وصل شو. کشور همان کشور آن سرور است و سرورهای عمومی VPN Gate شلوغ و ناپایدارند.",
             group = "softether", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("amneziawg", "AmneziaWG", "AmneziaWG", "AW", 0xFF6B3BCE, Kind.XRAY,
-            "کانفیگ AmneziaWG خودت با پارامترهای مبهم‌سازی (Jc و Jmin و Jmax و S1 تا S4 و H1 تا H4) را وارد کن؛ با هستهٔ sing-box وصل می‌شود تا وایرگارد از فیلتر رد شود.", "amneziawg", engine = "singbox",
+            "کانفیگ AmneziaWG خودت با پارامترهای مبهم‌سازی (Jc و Jmin و Jmax و S1 تا S4 و H1 تا H4) را وارد کن؛ موتور واقعی AmneziaWG داخل برنامه است (wireproxy-awg روی amneziawg-go) و با همان وصل می‌شود تا وایرگارد از فیلتر رد شود.", "amneziawg", engine = "awg",
             guideFa = "کانفیگ را کامل و بدون حذف خط‌های مبهم‌سازی بچسبان؛ اگر آن خط‌ها حذف شوند وایرگارد ساده می‌شود و شاید فیلتر شود. کشور همان کشور سرور کانفیگ است.",
             group = "amneziawg", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("zerotrust", "Zero Trust", "Zero Trust", "ZT", 0xFF3BCE41, Kind.XRAY,
@@ -276,8 +276,8 @@ object Methods {
             guideFa = "دامنهٔ جلویی باید روی همان CDN سرورت باشد وگرنه وصل نمی‌شود؛ مشخصات را دقیق از کانفیگ سرورت کپی کن. کشور همان کشور سرور است.",
             group = "fronting", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("gscript", "گوگل اسکریپت", "Google Script", "GS", 0xFF3BCE90, Kind.XRAY,
-            "نشانی دیپلوی Apps Script خودت و کلیدش را به شکل کانفیگ وارد کن؛ با هستهٔ Xray از راه رلهٔ اسکریپت گوگل وصل می‌شود. کند است و برای کار سبک است.", "gscript", engine = "xray",
-            guideFa = "نشانی دیپلوی و کلید اسکریپت خودت را دقیق بچسبان؛ سرعتش پایین است و برای دانلود و بازی نیست.",
+            "موتورش هنوز داخل برنامه نیست: Apps Script سوکت خام ندارد و فقط رلهٔ HTTP کند با گواهی واسط می‌شود که عملاً فقط مرورگر کار می‌کند، نه کل گوشی. اتصال جعلی ساخته نمی‌شود.", "gscript", engine = "xray",
+            guideFa = "فعلاً وصل نمی‌شود؛ اگر محدودیت «فقط مرورگر و کند» را قبول داری بگو تا با همان برچسب صادقانه ساخته شود.",
             group = "gscript", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("whitedns", "WhiteDNS", "WhiteDNS", "WD", 0xFFCE653B, Kind.XRAY,
             "پروفایل WhiteDNS خودت (دامنهٔ تونل، کلید و رزولورها) را وارد کن؛ با هستهٔ CottenDNS (libcottendns.so) داخل DNS تونل می‌زند. کندتر از VPN معمولی است و برای وقتی است که فقط DNS باز است.", "whitedns", engine = "cottendns",
@@ -300,12 +300,12 @@ object Methods {
             guideFa = "لینک brook:// را کامل بچسبان یا نشانی و رمز سرورت را وارد کن؛ کشور همان کشور سرور Brook توست.",
             group = "brook", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("trusttunnel", "TrustTunnel", "TrustTunnel", "TT", 0xFFCEB53B, Kind.XRAY,
-            "کانفیگ TrustTunnel سرور شخصی خودت (لینک tt:// یا فایل TOML با نشانی، نام کاربری و رمز) را وارد کن؛ با هستهٔ Xray روی HTTPS وصل می‌شود. سرور آماده ندارد.", "trusttunnel", engine = "xray",
-            guideFa = "کانفیگ tt:// یا TOML سرور خودت را کامل بچسبان؛ گواهی سرور باید معتبر باشد. کشور همان کشور سرور توست.",
+            "موتور TrustTunnel هنوز داخل برنامه نیست: کتابخانهٔ اندروید رسمی‌اش قفل توکن دارد و ساختش در هر بیلد سنگین و شکننده است؛ کانفیگ سرور شخصی‌ات را نگه دار تا موتورش بیاید. اتصال جعلی ساخته نمی‌شود.", "trusttunnel", engine = "xray",
+            guideFa = "فعلاً وصل نمی‌شود؛ کانفیگ tt:// یا TOML سرور خودت را نگه دار. معادل واقعی داخل برنامه کانفیگ وایرگارد یا Xray همان سرور است.",
             group = "trusttunnel", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("ikev2", "IKEv2", "IKEv2", "IK", 0xFF8A3BCE, Kind.XRAY,
-            "پروفایل IKEv2 خودت (سرور، هویت و نام کاربری/رمز یا گواهی کلاینت) را وارد کن؛ با هستهٔ sing-box وصل می‌شود. سرور رایگان آماده ندارد.", "ikev2", engine = "singbox",
-            guideFa = "مشخصات پروفایل IKEv2 را دقیق از ارائه‌دهنده‌ات کپی کن؛ اگر گواهی لازم دارد همان را هم در کانفیگ بگذار. کشور همان کشور سرور است.",
+            "مشخصات IKEv2 خودت (سرور و نام کاربری/رمز یا کلید PSK) را خط‌به‌خط وارد کن؛ موتور واقعی IKEv2 داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد و UDP 500/4500 در ایران اغلب فیلتر است؛ transport=tcp هم اگر سرور قبول کند کار می‌کند.", "ikev2", engine = "singbox",
+            guideFa = "خط‌ها را بنویس: server=نشانی، username=نام کاربری، password=رمز؛ یا به‌جای آن دو psk=کلید. کشور همان کشور سرور است.",
             group = "ikev2", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("lokinet", "لوکی‌نت", "Lokinet", "Lo", 0xFF3BCE5F, Kind.XRAY,
             "موتور داخلی Lokinet داخل برنامه نیست؛ نشانی SOCKS5 کلاینت Lokinet خودت (با exit node فعال) را وارد کن تا با هستهٔ Xray ترافیک از همان کلاینت و شبکهٔ Lokinet رد شود. کشور خروجی دست exit node است و وعده داده نمی‌شود.", "lokinet", engine = "xray",
@@ -363,6 +363,9 @@ object Methods {
         "v2kurd", "studio", "outline", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
         "whitedns", "cottendns", "slipnet", "brook",
+        // v6.5.0 real engines: AmneziaWG (libawg.so) and the sing-box
+        // openvpn-client / ikev2-client / sstp-client endpoints.
+        "amneziawg", "openvpn", "ikev2", "softether",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
         "proton", "windscribe", "mullvad", "urnetwork", "zerotrust",
@@ -372,8 +375,8 @@ object Methods {
         // config made Lantern/Geph itself work — their own engine and
         // servers are not in this app yet (see
         // LANTERN_GEPH_ENGINE_FA.md). Same for the rest here.
-        "lantern", "geph", "openvpn", "softether", "ikev2",
-        "trusttunnel", "gscript", "lokinet", "amneziawg" ->
+        "lantern", "geph",
+        "trusttunnel", "gscript", "lokinet" ->
             Readiness.NO_ENGINE
         // Direct/DNS/SNI: real, but the exit IP stays Iranian.
         "direct", "sni", "iran_config", "dns_sanction",

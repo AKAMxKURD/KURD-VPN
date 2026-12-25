@@ -20,7 +20,10 @@ import java.net.URLDecoder
  * (salamander obfs + port hopping), ShadowTLS and NaiveProxy live here;
  * XHTTP/mKCP stay on Xray. The pinned official Android binary (1.14.10,
  * default build tags for Android incl. with_naive_outbound) carries the
- * naive + shadowtls outbounds; `sing-box check` runs before every start,
+ * naive + shadowtls outbounds, plus (v6.5.0, sing-box 1.15.0-beta.6)
+ * the openvpn-client / ikev2-client / sstp-client endpoints that give
+ * the OpenVPN, IKEv2 and SoftEther(SSTP) protocols a real engine;
+ * `sing-box check` runs before every start,
  * so if a future pinned binary lacked one, the error is honest and early,
  * never a fake connect.
  * Source of the exact binary: https://github.com/SagerNet/sing-box
@@ -130,6 +133,15 @@ object SingBox {
         }
         return try {
             when {
+                // v6.5.0 real engines: OpenVPN .ovpn profile, IKEv2 and
+                // SoftEther(SSTP) key=value / endpoint-JSON configs.
+                isOpenVpnProfile(t) -> parseOpenVpnProfile(t)
+                t.startsWith("{") && t.contains("ikev2-client") ->
+                    parseEndpointJson(t, "ikev2")
+                t.startsWith("{") && t.contains("sstp-client") ->
+                    parseEndpointJson(t, "sstp")
+                t.startsWith("{") && t.contains("openvpn-client") ->
+                    parseEndpointJson(t, "openvpn")
                 t.contains("[Interface]") -> parseWireGuardConf(t)
                 t.startsWith("vless://") -> {
                     val (name, uuid, p) = splitLink(t, "vless://")
@@ -334,6 +346,177 @@ object SingBox {
             LogStore.error("NET", "sing-box parse config: ${e.message}")
             null
         }
+    }
+
+    // ---------------- v6.5.0 endpoint engines ----------------
+    // OpenVPN / IKEv2 / SoftEther(SSTP) run on sing-box's own endpoint
+    // implementations (openvpn-client since 1.14, ikev2-client and
+    // sstp-client since 1.15) — real engines, same SOCKS+hev contract
+    // and traffic proof as every other method. SoftEther here is the
+    // SSTP protocol SoftEther servers speak on TCP 443, not the native
+    // SSL-VPN protocol/hub; the card text says so honestly.
+
+    fun isOpenVpnProfile(t: String): Boolean =
+        Regex("(?im)^\\s*remote\\s+\\S+").containsMatchIn(t) &&
+            (t.contains("<ca>") || Regex("(?im)^\\s*(client|dev\\s+tun|proto\\s+)")
+                .containsMatchIn(t))
+
+    /** key=value lines (server=, username=, ...) -> map, lower-case keys. */
+    fun keyValueFields(text: String): Map<String, String> =
+        text.lines().map { it.trim() }
+            .filter { it.contains('=') && !it.startsWith("#") }
+            .associate {
+                it.substringBefore('=').trim().lowercase() to
+                    it.substringAfter('=').trim().trim('"', '\'')
+            }.filterValues { it.isNotBlank() }
+
+    private fun pemLines(pem: String): JSONArray =
+        JSONArray(pem.trim().lines().map { it.trim() }.filter { it.isNotEmpty() })
+
+    /** Endpoint JSON pasted directly ({"type":"ikev2-client",...}). */
+    fun parseEndpointJson(text: String, protocol: String): Parsed? = try {
+        val ep = JSONObject(text)
+        ep.put("tag", "proxy")
+        val host = ep.optString("server")
+        val port = ep.optInt("server_port", 0)
+        if (host.isBlank()) null
+        else Parsed(protocol.uppercase(), protocol, host, port, null, ep, text)
+    } catch (e: Exception) {
+        LogStore.error("NET", "sing-box endpoint json: ${e.message}"); null
+    }
+
+    /** .ovpn profile -> openvpn-client endpoint. Inline <ca>/<cert>/<key>/
+     *  <tls-auth>/<tls-crypt> blocks are carried over; username/password
+     *  may be added as username= / password= lines in the saved config. */
+    fun parseOpenVpnProfile(text: String): Parsed? = try {
+        fun block(tag: String): String =
+            Regex("(?is)<$tag>(.*?)</$tag>").find(text)
+                ?.groupValues?.get(1)?.trim() ?: ""
+        fun directive(name: String): List<String> =
+            Regex("(?im)^\\s*$name\\s+(.+)$").findAll(text)
+                .map { it.groupValues[1].trim() }.toList()
+        val fields = keyValueFields(text)
+        val remotes = directive("remote")
+        if (remotes.isEmpty()) null else {
+            val defaultProto = directive("proto").firstOrNull()
+                ?.lowercase()?.substringBefore('-') ?: "udp"
+            val servers = JSONArray()
+            var firstHost = ""; var firstPort = 1194
+            for (r in remotes) {
+                val parts = r.split(Regex("\\s+"))
+                val host = parts[0].trim('[', ']')
+                val port = parts.getOrNull(1)?.toIntOrNull() ?: 1194
+                val proto = (parts.getOrNull(2) ?: defaultProto)
+                    .lowercase().substringBefore('-')
+                if (firstHost.isBlank()) { firstHost = host; firstPort = port }
+                servers.put(JSONObject().put("server", host)
+                    .put("server_port", port)
+                    .put("network", if (proto == "tcp") "tcp" else "udp"))
+            }
+            val tlsObj = JSONObject()
+            val ca = block("ca")
+            if (ca.isNotBlank()) tlsObj.put("certificate", pemLines(ca))
+            val cert = block("cert"); val key = block("key")
+            if (cert.isNotBlank() && key.isNotBlank()) {
+                tlsObj.put("client_certificate", pemLines(cert))
+                tlsObj.put("client_key", pemLines(key))
+            }
+            val verifyName = directive("verify-x509-name").firstOrNull()
+                ?.substringBefore(' ')?.trim('"')
+            if (!verifyName.isNullOrBlank()) {
+                tlsObj.put("server_name", verifyName)
+                tlsObj.put("server_name_type", "name")
+            }
+            val wrapType = when {
+                block("tls-crypt-v2").isNotBlank() -> "tls_crypt_v2" to block("tls-crypt-v2")
+                block("tls-crypt").isNotBlank() -> "tls_crypt" to block("tls-crypt")
+                block("tls-auth").isNotBlank() -> "tls_auth" to block("tls-auth")
+                else -> "" to ""
+            }
+            if (wrapType.first.isNotBlank()) {
+                val wrap = JSONObject().put("type", wrapType.first)
+                    .put("key", pemLines(wrapType.second))
+                val dir = directive("key-direction").firstOrNull()
+                    ?: directive("tls-auth").firstOrNull()
+                        ?.split(Regex("\\s+"))?.getOrNull(1)
+                if (wrapType.first == "tls_auth" && dir == "1")
+                    wrap.put("direction", "client")
+                tlsObj.put("control_wrap", wrap)
+            }
+            val ep = JSONObject().put("type", "openvpn-client")
+                .put("tag", "proxy").put("servers", servers)
+                .put("network", if (defaultProto == "tcp") "tcp" else "udp")
+                .put("tls", tlsObj)
+                .put("redirect_gateway", true)
+            val username = fields["username"] ?: fields["user"] ?: ""
+            val password = fields["password"] ?: fields["pass"] ?: ""
+            if (username.isNotBlank()) ep.put("username", username)
+            if (password.isNotBlank()) ep.put("password", password)
+            val ciphers = (directive("data-ciphers").firstOrNull()
+                ?: directive("cipher").firstOrNull())
+                ?.split(":")?.map { it.trim() }?.filter { it.isNotEmpty() }
+            if (!ciphers.isNullOrEmpty())
+                ep.put("data_ciphers", JSONArray(ciphers))
+            directive("auth").firstOrNull()?.let { ep.put("auth", it) }
+            directive("tun-mtu").firstOrNull()?.toIntOrNull()
+                ?.let { ep.put("mtu", it) }
+            Parsed("OpenVPN", "openvpn", firstHost, firstPort, null, ep, text)
+        }
+    } catch (e: Exception) {
+        LogStore.error("NET", "sing-box openvpn profile: ${e.message}"); null
+    }
+
+    /** IKEv2 key=value config -> ikev2-client endpoint. */
+    fun parseIkeV2Config(text: String): Parsed? = try {
+        val f = keyValueFields(text)
+        val host = f["server"] ?: f["host"] ?: ""
+        if (host.isBlank()) null else {
+            val transport = (f["transport"] ?: f["proto"] ?: "udp").lowercase()
+            val port = (f["port"] ?: f["server_port"])?.toIntOrNull()
+                ?: if (transport == "tcp") 4500 else 500
+            val ep = JSONObject().put("type", "ikev2-client")
+                .put("tag", "proxy").put("server", host)
+                .put("server_port", port)
+            if (transport in listOf("udp", "tcp", "udp_encapsulation"))
+                ep.put("transport", transport)
+            f["local_id"]?.let { ep.put("local_id", it) }
+            (f["remote_id"] ?: f["server_id"])?.let { ep.put("remote_id", it) }
+            val psk = f["psk"] ?: f["pre_shared_key"] ?: f["presharedkey"] ?: ""
+            val username = f["username"] ?: f["user"] ?: ""
+            val password = f["password"] ?: f["pass"] ?: ""
+            if (psk.isNotBlank()) ep.put("pre_shared_key", psk)
+            else if (username.isNotBlank()) {
+                ep.put("username", username)
+                ep.put("password", password)
+            } else throw IllegalArgumentException(
+                "ikev2: username/password or psk required")
+            Parsed("IKEv2", "ikev2", host, port, null, ep, text)
+        }
+    } catch (e: Exception) {
+        LogStore.error("NET", "sing-box ikev2 config: ${e.message}"); null
+    }
+
+    /** SoftEther(SSTP) key=value config -> sstp-client endpoint. */
+    fun parseSstpConfig(text: String): Parsed? = try {
+        val f = keyValueFields(text)
+        val host = f["server"] ?: f["host"] ?: ""
+        if (host.isBlank()) null else {
+            val port = (f["port"] ?: f["server_port"])?.toIntOrNull() ?: 443
+            val tlsObj = JSONObject().put("enabled", true)
+                .put("server_name", f["sni"] ?: f["server_name"] ?: host)
+            // VPN Gate relays usually present self-signed certs; only
+            // skip verification when the user explicitly wrote it.
+            if (f["insecure"] == "1" || f["insecure"] == "true")
+                tlsObj.put("insecure", true)
+            val ep = JSONObject().put("type", "sstp-client")
+                .put("tag", "proxy").put("server", host)
+                .put("server_port", port).put("tls", tlsObj)
+                .put("username", f["username"] ?: f["user"] ?: "vpn")
+                .put("password", f["password"] ?: f["pass"] ?: "vpn")
+            Parsed("SoftEther (SSTP)", "sstp", host, port, null, ep, text)
+        }
+    } catch (e: Exception) {
+        LogStore.error("NET", "sing-box sstp config: ${e.message}"); null
     }
 
     /** WireGuard .conf -> sing-box endpoint (Proton/Windscribe official file). */

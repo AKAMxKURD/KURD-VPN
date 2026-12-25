@@ -40,6 +40,9 @@ enum class EngineId(val fa: String, val libName: String) {
     BROOK("Brook", "libbrook.so"),
     COTTENDNS("CottenDNS", "libcottendns.so"),
     DNSTT("dnstt", "libdnstt.so"),
+    // v6.5.0: wireproxy-awg (ISC) on amneziawg-go (MIT) — real
+    // AmneziaWG userspace client exposing SOCKS5.
+    AWG("AmneziaWG", "libawg.so"),
 }
 
 interface Engine {
@@ -90,7 +93,7 @@ object CoreProcesses {
     val coreLibs = setOf(
         "libaether.so", "libxray.so", "libsingbox.so",
         "libpsiphon-tunnel-core.so", "liblyrebird.so",
-        "libbrook.so", "libcottendns.so", "libdnstt.so",
+        "libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so",
     )
 
     private fun procPids(): List<Int> = try {
@@ -565,10 +568,133 @@ object DnsttEngine : Engine {
         impl.start(ctx, methodId, port, cancelled, deadlineMs)
 }
 
+/**
+ * v6.5.0 AmneziaWG engine: wireproxy-awg binary (libawg.so, built from
+ * pinned source at build time) run with a config file built from the
+ * user's saved awg-quick .conf (config_amneziawg) plus a [Socks5]
+ * section on the service port. Same contract as every engine: local
+ * SOCKS5, hev TUN bridge, real traffic proof before «connected».
+ * If the binary is absent from the APK the error is honest.
+ */
+object AwgEngine : Engine {
+    override val id = EngineId.AWG
+    @Volatile private var process: Process? = null
+
+    fun binary(ctx: Context): File =
+        File(ctx.applicationInfo.nativeLibraryDir, id.libName)
+    override fun isInstalled(ctx: Context): Boolean =
+        binary(ctx).exists() && binary(ctx).length() > 100_000
+    override fun isRunning(): Boolean = process?.isAlive == true
+    override fun stop() {
+        val p = process ?: return
+        if (CoreProcesses.killTree(p) && process === p) process = null
+    }
+
+    /** User .conf + forced [Socks5] bind on our port. Any existing
+     *  [Socks5]/[http] sections are dropped so the port is ours. */
+    fun buildConfig(userConf: String, port: Int): String {
+        val kept = mutableListOf<String>()
+        var section = ""
+        for (raw in userConf.lines()) {
+            val line = raw.trim()
+            if (line.startsWith("[") && line.endsWith("]")) {
+                section = line.lowercase()
+                if (section in listOf("[socks5]", "[http]")) continue
+            }
+            if (section in listOf("[socks5]", "[http]")) continue
+            kept += raw
+        }
+        var conf = kept.joinToString("\n").trim()
+        if (!Regex("(?im)^\\s*MTU\\s*=").containsMatchIn(conf)) {
+            // AWG obfuscation padding needs headroom; 1280 is the
+            // value Amnezia exports recommend.
+            conf = conf.replaceFirst(
+                Regex("(?im)^(\\[Interface\\]\\s*)$"), "$1\nMTU = 1280")
+        }
+        return conf + "\n\n[Socks5]\nBindAddress = 127.0.0.1:$port\n"
+    }
+
+    suspend fun start(
+        ctx: Context, port: Int,
+        cancelled: () -> Boolean = { false },
+        deadlineMs: Long = 30_000,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isInstalled(ctx)) {
+            return@withContext Result.failure(IllegalStateException(
+                "هستهٔ AmneziaWG داخل برنامه نیست (libawg.so در این نسخه " +
+                    "نیست)؛ اتصال برقرار نشد و اتصال جعلی ساخته نمی‌شود."))
+        }
+        val userConf = Prefs.str("config_amneziawg", "")
+        if (userConf.isBlank() || !userConf.contains("[Interface]")) {
+            return@withContext Result.failure(IllegalStateException(
+                "اول کانفیگ AmneziaWG (فایل .conf با خط‌های مبهم‌سازی) را " +
+                    "در همین صفحه وارد کن، بعد اتصال را بزن."))
+        }
+        stop()
+        val dir = File(ctx.filesDir, "awg").apply { mkdirs() }
+        val cfg = File(dir, "wireproxy.conf")
+        cfg.writeText(buildConfig(userConf, port))
+        try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
+        catch (_: Exception) {}
+        LogStore.net("شروع هستهٔ AmneziaWG: libawg.so روی پورت $port")
+        try {
+            val pb = ProcessBuilder(binary(ctx).absolutePath, "-c",
+                cfg.absolutePath)
+                .directory(dir).redirectErrorStream(true)
+                .redirectInput(File("/dev/null"))
+            pb.environment()["HOME"] = dir.absolutePath
+            pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
+            val p = pb.start()
+            process = p
+            Thread {
+                try {
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        val lvl = if (line.contains("error", true) ||
+                            line.contains("fail", true)) "error" else "info"
+                        LogStore.add("NET", "AmneziaWG: ${line.take(300)}", lvl)
+                    }
+                } catch (_: Throwable) {}
+            }.apply { isDaemon = true }.start()
+            val deadline = System.currentTimeMillis() + deadlineMs
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelled()) {
+                    stop()
+                    return@withContext Result.failure(
+                        IllegalStateException("اتصال لغو شد"))
+                }
+                if (!p.isAlive) {
+                    if (process === p) process = null
+                    return@withContext Result.failure(IllegalStateException(
+                        "هستهٔ AmneziaWG متوقف شد (کد ${p.exitValue()}). " +
+                            "کانفیگ را بررسی کن و لاگ را ببین."))
+                }
+                val remainMs = deadline - System.currentTimeMillis()
+                if (Aether.socksReady(port,
+                        remainMs.coerceIn(50, 800).toInt())) {
+                    LogStore.net("SOCKS آماده شد روی پورت $port (AmneziaWG)")
+                    return@withContext Result.success(Unit)
+                }
+                delay(minOf(300L,
+                    (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
+            }
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ AmneziaWG در ${deadlineMs / 1000} ثانیه آماده نشد؛ " +
+                    "سرور کانفیگ را بررسی کن و لاگ را ببین."))
+        } catch (e: CancellationException) {
+            stop(); throw e
+        } catch (t: Throwable) {
+            stop()
+            Result.failure(IllegalStateException(
+                "هستهٔ AmneziaWG خطای داخلی داد (${t.javaClass.simpleName}: ${t.message})"))
+        }
+    }
+}
+
 object Engines {
     val all: List<Engine> = listOf(
         AetherEngine, XrayEngine, SingBoxEngine,
-        BrookEngine, CottenDnsEngine, DnsttEngine,
+        BrookEngine, CottenDnsEngine, DnsttEngine, AwgEngine,
     )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
 
@@ -590,6 +716,7 @@ object Engines {
         def.engine == "brook" || def.id == "brook" -> EngineId.BROOK
         def.engine == "cottendns" || def.id == "cottendns" -> EngineId.COTTENDNS
         def.engine == "dnstt" || def.id == "dnstt" -> EngineId.DNSTT
+        def.engine == "awg" || def.id == "amneziawg" -> EngineId.AWG
         def.engine == "singbox" -> EngineId.SINGBOX
         def.engine == "xray" -> EngineId.XRAY
         def.engine == "aether" -> EngineId.AETHER
@@ -601,9 +728,9 @@ object Engines {
 
     /**
      * AmneziaWG config detection: its obfuscation parameters (Jc/Jmin/
-     * Jmax, S1-S4, H1-H4, I1-I5) need the AmneziaWG core, which is not
-     * bundled in this APK. Such a config must fail honestly instead of
-     * being run as plain WireGuard (that would be a fake connection).
+     * Jmax, S1-S4, H1-H4, I1-I5) need the AmneziaWG core (libawg.so,
+     * v6.5.0). Outside the AmneziaWG protocol such a config must fail
+     * honestly instead of being run as plain WireGuard.
      */
     fun isAmneziaConfig(text: String): Boolean =
         Regex("""(?im)^\s*(Jc|Jmin|Jmax|S[1-4]|H[1-4]|I[1-5])\s*=""")

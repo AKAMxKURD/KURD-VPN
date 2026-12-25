@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 19
-        versionName = "6.4.2"
+        versionCode = 20
+        versionName = "6.5.0"
         // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -93,7 +93,7 @@ dependencies {
 //    skipped (no empty file), it does not fail the build.
 //
 // Pinned official releases (v5): aether v2.5.0, hev-socks5-tunnel 2.21.0,
-// Xray-core v26.11.9, sing-box v1.14.10 (SHA-256 verified below). Direct versioned download URLs are used on purpose:
+// Xray-core v26.11.9, sing-box v1.15.0-beta.6 (SHA-256 verified below; beta pin because ikev2-client/sstp-client endpoints only exist in 1.15). Direct versioned download URLs are used on purpose:
 // the previous
 // version regex-parsed the releases API JSON ("name" ... "browser_download_url")
 // and the FIRST match paired the release's own "name" (e.g. "v2.5.0") with the
@@ -251,19 +251,22 @@ val fetchCores by tasks.registering {
 
         // --- sing-box (official SagerNet release, GPL-3.0-or-later) ---
         // Real android CLI binaries for both ABIs; TUIC/AnyTLS/full
-        // Hysteria2 + rule-set routing. SHA-256 of each asset is pinned
-        // and verified before extraction; a mismatch fails the build.
+        // Hysteria2 + rule-set routing + (v6.5.0) openvpn-client /
+        // ikev2-client / sstp-client endpoints. Pinned to 1.15.0-beta.6
+        // because IKEv2/SSTP endpoints only exist in 1.15; SHA-256 of
+        // each asset (from the GitHub release digest) is pinned and
+        // verified before extraction; a mismatch fails the build.
         val singBoxAssets = mapOf(
-            "arm64-v8a" to ("sing-box-1.14.10-android-arm64.tar.gz" to
-                "f0ba978bec169b8b1672c5c184915cf56de5f74507198c539866fe85048f0386"),
-            "armeabi-v7a" to ("sing-box-1.14.10-android-arm.tar.gz" to
-                "8803edac1d35141cc84b8c0b138195f03f0c38cb82215dd37d9554ee6507405d"),
+            "arm64-v8a" to ("sing-box-1.15.0-beta.6-android-arm64.tar.gz" to
+                "b32605c9dcd0a13b7cb15e0157b744691efbb9a7d42da5c06f6517abcbf6a8e2"),
+            "armeabi-v7a" to ("sing-box-1.15.0-beta.6-android-arm.tar.gz" to
+                "3cdd3196695ae92c157328aa1c6b4ea48bb9145e133b03b30a77085e838637ed"),
         )
         for ((abi, assetAndHash) in singBoxAssets) {
             val (asset, expectedSha) = assetAndHash
             val tmp = File(tmpDir, asset)
             download(
-                "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/$asset",
+                "https://github.com/SagerNet/sing-box/releases/download/v1.15.0-beta.6/$asset",
                 tmp
             )
             val digest = MessageDigest.getInstance("SHA-256")
@@ -305,8 +308,10 @@ val fetchCores by tasks.registering {
 
         // --- Go cores built from pinned source (v6.2, OPTIONAL) ---
         // brook (txthinking/brook, cli/brook), cottendns
-        // (WhiteDNS/CottenDNS, cmd/client; also runs WhiteDNS profiles)
-        // and dnstt (bamsoftware dnstt-client; SlipNet) have no usable
+        // (WhiteDNS/CottenDNS, cmd/client; also runs WhiteDNS profiles),
+        // dnstt (bamsoftware dnstt-client; SlipNet) and awg
+        // (artem-russkikh/wireproxy-awg, cmd/wireproxy; AmneziaWG
+        // client on amneziawg-go exposing SOCKS5) have no usable
         // official Android CLI binaries, so they are built here from
         // pinned source with the official Go toolchain for arm64+armv7
         // and packaged as libbrook.so / libcottendns.so / libdnstt.so.
@@ -411,6 +416,11 @@ val fetchCores by tasks.registering {
                     "cottendns", "libcottendns.so", "./cmd/client",
                     "https://github.com/WhiteDNS/CottenDNS/archive/" +
                         "e50a43ef75ad10ae2ffbfa106d13c50de3e77624.tar.gz",
+                    null, null,
+                ),
+                GoCore(
+                    "awg", "libawg.so", "./cmd/wireproxy",
+                    "https://github.com/artem-russkikh/wireproxy-awg/archive/refs/tags/v1.0.18.tar.gz",
                     null, null,
                 ),
                 GoCore(
@@ -540,7 +550,7 @@ val fetchCores by tasks.registering {
                 "methods must error honestly: ${e.message}")
             // Remove any partial optional core so nothing empty ships.
             for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
-                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so")) {
+                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so")) {
                     val f = File(outDir, "$abi/$lib")
                     if (f.isFile && f.length() < 500_000) f.delete()
                 }

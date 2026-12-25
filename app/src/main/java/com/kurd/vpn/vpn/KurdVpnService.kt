@@ -575,12 +575,8 @@ class KurdVpnService : VpnService() {
             opts.budgetEndMs = System.currentTimeMillis() + depth.capMs
         }
         // Honest early failures (before touching any live tunnel/hold).
-        if (def.id == "amneziawg" || def.id == "amnezia") {
-            failEarlyLocked(gen,
-                "هستهٔ AmneziaWG داخل برنامه نیست و کانفیگش با وایرگارد معمولی وصل نمی‌شود؛ " +
-                    "اتصال جعلی ساخته نمی‌شود. کانفیگ وایرگارد معمولی را در کانفیگ استدیو بگذار.")
-            return
-        }
+        // v6.5.0: AmneziaWG has a real engine now (libawg.so); no
+        // early failure — startCore routes it to AwgEngine.
         if (def.kind == Kind.INFO || def.kind == Kind.TOOL) {
             failEarlyLocked(gen, def.descFa)
             return
@@ -1244,6 +1240,15 @@ class KurdVpnService : VpnService() {
             }
             "hysteria2", "tuic", "shadowtls", "naiveproxy" -> return startSingBoxConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)
+            // v6.5.0 real engines: AmneziaWG binary + sing-box
+            // openvpn-client / ikev2-client / sstp-client endpoints.
+            "amneziawg" -> {
+                VpnState.setActiveEngine(EngineId.AWG.name)
+                return com.kurd.vpn.core.AwgEngine.start(
+                    this, port, cancelled, coreDeadline)
+            }
+            "openvpn", "ikev2", "softether" -> return startEndpointConfig(
+                def.id, port, cancelled, dnsOverride, coreDeadline)
             "v2kurd" -> {
                 // Configs that need a dedicated Go core (Brook /
                 // CottenDNS / WhiteDNS / SlipNet-dnstt) live inside
@@ -1375,7 +1380,7 @@ class KurdVpnService : VpnService() {
                         "اول کانفیگ را در همین صفحه وارد کن، بعد اتصال را بزن."))
                 } else if (Engines.isAmneziaConfig(text)) {
                     Result.failure(IllegalStateException(
-                        "این کانفیگ AmneziaWG است و هسته‌اش داخل برنامه نیست؛ " +
+                        "این کانفیگ AmneziaWG است؛ از پروتکل «AmneziaWG» وصل شو، " +
                             "با وایرگارد معمولی وصل نمی‌شود و اتصال جعلی ساخته نمی‌شود."))
                 } else if (Engines.forConfig(def.id, text) == EngineId.SINGBOX) {
                     VpnState.setActiveEngine(EngineId.SINGBOX.name)
@@ -1420,7 +1425,7 @@ class KurdVpnService : VpnService() {
         }
         if (Engines.isAmneziaConfig(text)) {
             return Result.failure(IllegalStateException(
-                "این کانفیگ AmneziaWG است و هسته‌اش داخل برنامه نیست؛ اتصال جعلی ساخته نمی‌شود."))
+                "این کانفیگ AmneziaWG است؛ از پروتکل «AmneziaWG» وصل شو، اتصال جعلی ساخته نمی‌شود."))
         }
         val parsed = SingBox.parseAny(text)
             ?: return Result.failure(IllegalStateException(
@@ -1441,6 +1446,42 @@ class KurdVpnService : VpnService() {
                 "کانفیگ ذخیره‌شده ${parsed.protocol} است، نه ${expected.first()}؛ " +
                     "کانفیگ درست را در همین صفحه وارد کن."))
         }
+        VpnState.setActiveEngine(EngineId.SINGBOX.name)
+        return SingBox.start(this, parsed, port, cancelled,
+            dnsOverride = dnsOverride, deadlineMs = deadlineMs)
+    }
+
+    /** v6.5.0 endpoint engines (OpenVPN / IKEv2 / SoftEther-SSTP):
+     *  config_<id> parsed into a sing-box endpoint, same SOCKS+proof. */
+    private suspend fun startEndpointConfig(
+        methodId: String, port: Int, cancelled: () -> Boolean,
+        dnsOverride: String, deadlineMs: Long,
+    ): Result<Unit> {
+        val text = Prefs.str("config_$methodId", "")
+        val label = when (methodId) {
+            "openvpn" -> "OpenVPN"
+            "ikev2" -> "IKEv2"
+            else -> "SoftEther (SSTP)"
+        }
+        if (text.isBlank()) {
+            return Result.failure(IllegalStateException(
+                "اول کانفیگ $label را در همین صفحه وارد کن، بعد اتصال را بزن."))
+        }
+        val parsed = when (methodId) {
+            "openvpn" -> SingBox.parseAny(text)
+                ?.takeIf { it.protocol == "openvpn" }
+            "ikev2" -> if (text.trim().startsWith("{"))
+                SingBox.parseEndpointJson(text, "ikev2")
+                else SingBox.parseIkeV2Config(text)
+            else -> if (text.trim().startsWith("{"))
+                SingBox.parseEndpointJson(text, "sstp")
+                else SingBox.parseSstpConfig(text)
+        } ?: return Result.failure(IllegalStateException(
+            when (methodId) {
+                "openvpn" -> "پروفایل .ovpn خوانده نشد؛ متن کامل فایل (با <ca>) را بچسبان."
+                "ikev2" -> "کانفیگ IKEv2 خوانده نشد؛ خط‌های server= و username= و password= (یا psk=) را درست بنویس."
+                else -> "کانفیگ SoftEther خوانده نشد؛ خط‌های server= و username= و password= را درست بنویس."
+            }))
         VpnState.setActiveEngine(EngineId.SINGBOX.name)
         return SingBox.start(this, parsed, port, cancelled,
             dnsOverride = dnsOverride, deadlineMs = deadlineMs)
