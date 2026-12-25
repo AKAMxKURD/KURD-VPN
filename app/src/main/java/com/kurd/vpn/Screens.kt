@@ -638,11 +638,7 @@ fun MethodDetailScreen(
 fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
     when {
         def.id == "lantern" -> LanternBody(openSub)
-        def.id == "geph" -> GephBody()
-        def.id == "softether" -> SoftEtherBody()
-        def.id == "trusttunnel" -> TrustTunnelBody()
-        def.id in listOf("tor_snowflake", "tor_webtunnel",
-            "tor_conjure") -> TorPtBody(def)
+        def.id == "tor_snowflake" -> TorPtBody(def)
         def.id in listOf("proton", "windscribe", "mullvad",
             "urnetwork", "zerotrust", "mozilla", "fenix") ->
             AccountBody(def)
@@ -701,11 +697,15 @@ fun ProtocolSettingsBody(
     }
     when {
         def.id == "lantern" -> LanternBody(openSub)
-        def.id == "geph" -> GephBody()
-        def.id == "softether" -> SoftEtherBody()
-        def.id == "trusttunnel" -> TrustTunnelBody()
-        def.id in listOf("tor_snowflake", "tor_webtunnel",
-            "tor_conjure") -> TorPtBody(def)
+        // v6.7.1: Geph has NO configs section; the account-key field
+        // lives at the top of its own settings page (it was unreachable
+        // before: both tabs routed to GephBody and ConfigBox was dead).
+        def.id == "geph" -> Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ConfigBox(def)
+            GephBody()
+        }
+        def.id == "tor_snowflake" -> TorPtBody(def)
         def.id in listOf("proton", "windscribe", "mullvad",
             "urnetwork", "zerotrust", "mozilla", "fenix") ->
             AccountBody(def)
@@ -1186,7 +1186,8 @@ fun DnsChangerBody() {
                     Prefs.setStr("dns_changer_primary", primary.trim())
                     Prefs.setStr("dns_changer_secondary", secondary.trim())
                     toast(ctx, L("save"))
-                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+                }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
+                    "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
                 OutlinedButton(enabled = !testing, onClick = {
                     UiTaskController.startDnsChangerPing(
                         primary.trim(), secondary.trim())
@@ -1277,7 +1278,7 @@ fun ConfigBox(def: MethodDef) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 when (def.id) {
-                    "geph" -> tr("کلید حساب گف", "Geph account key",
+                    "geph" -> tr("کلید حساب گف را اینجا بگذار", "Put your Geph account key here",
                         "کلیلی هەژماری گەف")
                     "proton" -> tr("فایل وایرگارد پروتون",
                         "Proton WireGuard file", "فایلی وایەرگاردی پرۆتۆن")
@@ -1328,7 +1329,14 @@ fun ConfigBox(def: MethodDef) {
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
             )
             if (isGeph) {
-                Text(tr("حساب رایگان را در برنامهٔ رسمی گف بساز، کلید حساب را از همان برنامه کپی کن و اینجا بچسبان. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
+                Text(
+                    if (Prefs.str(key, "").isNotBlank())
+                        tr("✅ کلید ذخیره شد", "✅ Key saved", "✅ کلیلەکە پاشەکەوت کرا")
+                    else tr("❌ هنوز کلید نداری؛ بدون کلید وصل نمی‌شود",
+                        "❌ No key yet; it cannot connect without one",
+                        "❌ هێشتا کلیت نییە"),
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr("۱. برنامهٔ رسمی گف را دانلود و نصب کن. ۲. داخلش حساب رایگان بساز. ۳. کلید حسابت را کپی کن. ۴. اینجا بچسبان و «ذخیرهٔ کلید» را بزن. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
                     "Create the free account in the official Geph app, copy the account key from there and paste it here. Keep the key safe.",
                     "هەژماری خۆڕایی لە بەرنامەی فەرمیی گەف دروست بکە."),
                     fontSize = 13.sp)
@@ -1336,7 +1344,7 @@ fun ConfigBox(def: MethodDef) {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW,
                         Uri.parse("https://geph.io/en/download")))
                 }) {
-                    Text(tr("گرفتن برنامهٔ رسمی گف", "Get the official Geph app",
+                    Text(tr("دانلود برنامهٔ رسمی گف", "Download the official Geph app",
                         "وەرگرتنی بەرنامەی فەرمیی گەف"))
                 }
             }
@@ -1419,11 +1427,12 @@ fun ConfigBox(def: MethodDef) {
                                 "پاشەکەوت کرا، بەڵام کانفیگەکە نەخوێنرایەوە")
                         })
                     }
-                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+                }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
+                    "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
                 OutlinedButton(onClick = {
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
                         as ClipboardManager
-                    text = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+                    text = (cm.primaryClip?.getItemAt(0)?.text?.toString() ?: "").let { if (isGeph) it.trim() else it }
                 }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
             }
             if (!isGeph && parsed != null) Ltr {
@@ -1607,7 +1616,8 @@ fun DirectBody(def: MethodDef) {
                     if (fragDelay.trim().matches(Regex("^\\d+(-\\d+)?$")))
                         Prefs.setStr("sni_fragment_delay", fragDelay.trim())
                     toast(ctx, L("save"))
-                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+                }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
+                    "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
             }
         }
     }
@@ -1629,7 +1639,8 @@ fun InfoBody(def: MethodDef, openSub: (String) -> Unit) {
                 Button(onClick = {
                     Prefs.setStr("note_${def.id}", note.trim())
                     toast(ctx, L("save"))
-                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+                }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
+                    "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
             }
         }
     }
@@ -1773,14 +1784,17 @@ fun AiBody(accent: Color) {
 
 @Composable
 fun GameBody() {
-    val method = prefStr("game_method", "wiw")
+    val method = prefStr("game_method", "handshake")
     val country = prefStr("game_country", "DE")
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("روش گیم", "Game route", "ڕێگای یاری"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             ChoiceChips(
-                listOf("wg" to tr("وایرگارد", "WireGuard", "وایەرگارد"),
+                listOf("handshake" to tr("کشور مستقیم کم‌پینگ (پیشنهادی)",
+                        "Direct country, low ping (recommended)",
+                        "وڵاتی ڕاستەوخۆ، پینگی کەم"),
+                    "wg" to tr("وایرگارد", "WireGuard", "وایەرگارد"),
                     "masque" to tr("ماسک", "MASQUE", "ماسک"),
                     "wgmasque" to tr("وایرگارد روی ماسک",
                         "WireGuard over MASQUE", "وایەرگارد لەسەر ماسک"),
@@ -1790,7 +1804,7 @@ fun GameBody() {
                         "Psiphon gaming country", "سایفۆنی وڵاتی یاری")),
                 method,
             ) { Prefs.setStr("game_method", it) }
-            Text(tr("کشور گیمینگ (سایفون)", "Gaming country (Psiphon)",
+            Text(tr("کشور گیمینگ", "Gaming country",
                 "وڵاتی یاری (سایفۆن)"), fontSize = 14.sp)
             ChoiceChips(
                 listOf("DE" to "آلمان", "NL" to "هلند", "FR" to "فرانسه",
@@ -1798,7 +1812,7 @@ fun GameBody() {
                     "PL" to "لهستان", "CZ" to "چک", "SE" to "سوئد"),
                 country,
             ) { Prefs.setStr("game_country", it) }
-            Text(tr("سایفون خروجی ترکیه ندارد و ترکیه جعل نمی‌شود؛ آلمان نزدیک‌ترین خروجی گیمینگ سایفون است. کشور انتخابی با خروجی واقعی اثبات می‌شود و خروجی ایران/نامشخص قبول نمی‌شود. UDP بازی از سایفون رد نمی‌شود؛ برای پابجی راه وارپ بهتر است و سایفون تلاش دوم است.",
+            Text(tr("روش پیشنهادی: شروع اتصال از سایفون کشور انتخابی، بعد مستقیم و UDP با پینگ پایین؛ کشور با خروجی واقعی اثبات می‌شود و ایران قبول نمی‌شود. ترکیه رایگان و واقعی با این هسته‌ها نیست و جعل نمی‌شود؛ آلمان نزدیک‌ترین خروجی خوب است. سایفون زنجیره‌ای TCP است و پینگش برای بازی بالاست.",
                 "Psiphon has no Turkey exit and Turkey is never faked; Germany is its nearest gaming exit. The chosen country is proven from the real exit; IR/unknown is refused. Game UDP does not pass Psiphon; warp routes suit PUBG better.",
                 "سایفۆن دەرچوونی تورکیای نییە و جەعل ناکرێت."),
                 fontSize = 13.sp)
@@ -1821,6 +1835,20 @@ fun LanternBody(openSub: (String) -> Unit) {
             OutlinedButton(onClick = { openSub("log") }) {
                 Text(tr("دیدن لاگ لنترن", "View Lantern log", "بینینی لۆگی لانتێرن"))
             }
+            val ctx = LocalContext.current
+            OutlinedButton(onClick = {
+                // Stale anonymous identity from earlier broken builds
+                // can make config fetch fail forever; reset it.
+                java.io.File(ctx.filesDir, "lantern").deleteRecursively()
+                java.io.File(ctx.filesDir, "lantern-logs").deleteRecursively()
+                Prefs.setStr("lantern_device_id", "")
+                toast(ctx, tr("دادهٔ لنترن پاک شد؛ دوباره روشنش کن",
+                    "Lantern data cleared; turn it on again",
+                    "داتای لانتێرن پاک کرایەوە"))
+            }) {
+                Text(tr("پاک کردن دادهٔ لنترن", "Clear Lantern data",
+                    "پاککردنەوەی داتای لانتێرن"))
+            }
         }
     }
 }
@@ -1832,7 +1860,7 @@ fun GephBody() {
     val country = prefStr("geph_country", "")
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("کشور خروجی گف", "Geph exit country", "وڵاتی دەرچوونی گەف"),
+            Text(tr("کشور خروجی (اختیاری؛ خودکار بهتر است)", "Exit country (optional; auto is better)", "وڵاتی دەرچوون (ئارەزوومەندانە)"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             ChoiceChips(
                 listOf("" to L("auto"), "US" to "آمریکا", "NL" to "هلند",
@@ -1938,7 +1966,8 @@ fun TorPtBody(def: MethodDef) {
                 Button(onClick = {
                     Prefs.setStr(key, text.trim())
                     toast(ctx, tr("خط پل ذخیره شد", "Bridge line saved", "هێڵی پرد پاشەکەوت کرا"))
-                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+                }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
+                    "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
                 if (def.id == "tor_webtunnel") OutlinedButton(onClick = {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW,
                         Uri.parse("https://bridges.torproject.org/options/")))

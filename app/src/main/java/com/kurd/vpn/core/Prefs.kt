@@ -279,8 +279,14 @@ object Prefs {
     val accent: String get() = str("accent", "red")
     /** v6.2: aethon_config is gone as a separate entry; any saved or
      *  imported selection naming it means the Aether group ("aether"). */
-    fun normalizeMethodId(id: String): String =
-        if (id == "aethon_config") "aether" else id
+    fun normalizeMethodId(id: String): String = when (id) {
+        "aethon_config" -> "aether"
+        // v6.7.1: deleted at akma's order (server-needed / not free /
+        // not working); a saved selection falls back to quick.
+        "softether", "trusttunnel", "tor_webtunnel", "tor_conjure",
+        "lokinet", "gscript" -> "quick"
+        else -> id
+    }
     val method: String get() = normalizeMethodId(str("method", "masque"))
     /** Method chosen on the Protocols tab; the big K button connects this one. */
     val selectedMethod: String

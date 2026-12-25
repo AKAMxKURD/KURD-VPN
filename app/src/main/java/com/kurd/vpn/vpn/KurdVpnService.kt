@@ -194,7 +194,7 @@ class KurdVpnService : VpnService() {
     /** Per-protocol test cap; slow engines get a longer proof budget. */
     private fun testCapMs(methodId: String, depth: TestDepth): Long =
         if (methodId in listOf("lantern", "geph", "tor_snowflake",
-                "tor_webtunnel", "tor", "tor_wg", "tor_masque"))
+                "game", "tor", "tor_wg", "tor_masque"))
             if (depth == TestDepth.FAST) 60_000L else 90_000L
         else depth.capMs
 
@@ -385,6 +385,9 @@ class KurdVpnService : VpnService() {
         var budgetEndMs: Long = Long.MAX_VALUE,
         var attempt: Int = 1,
         var maxAttempts: Int = 1,
+        // Game attempt's proven country (handshake/Psiphon attempt 1);
+        // attempt 2 (WIW !IR) clears it so stale DE never rejects it.
+        var gameExpected: String? = null,
     ) {
         val testMode: Boolean get() = depth != null
         fun remainingMs(): Long =
@@ -472,9 +475,12 @@ class KurdVpnService : VpnService() {
         }
         val base: Method? = when (def.kind) {
             Kind.AI -> catalogMethodOr(Prefs.str("ai_method", "psiphon_wg"), "psiphon_wg")
-            Kind.GAME -> if (Prefs.str("game_method", "wiw") == "psiphon_game")
-                Catalog.method("psiphon_wg")
-            else catalogMethodOr(Prefs.str("game_method", "wiw"), "wiw")
+            Kind.GAME -> when (Prefs.str("game_method", "handshake")) {
+                "psiphon_game" -> Catalog.method("psiphon_wg")
+                "handshake", "" -> Catalog.method("masque")
+                else -> catalogMethodOr(
+                    Prefs.str("game_method", "handshake"), "masque")
+            }
             Kind.AETHER -> when {
                 def.id == "aether_manual" ||
                     Prefs.bool("aether_manual_once", false) -> Aether.manualMethod()
@@ -517,7 +523,7 @@ class KurdVpnService : VpnService() {
         val countryEff = when {
             def.id == "geph" ->
                 Prefs.str("geph_country", "").trim().uppercase()
-            def.kind == Kind.GAME && isPsiphon ->
+            def.kind == Kind.GAME ->
                 Prefs.str("game_country", "DE").trim().uppercase()
                     .ifBlank { "DE" }
             def.kind == Kind.AUTO ->
@@ -1152,8 +1158,7 @@ class KurdVpnService : VpnService() {
         // Reverse Psiphon exits via WARP; its country is not chosen.
         opts.psiphonMode == "reverse" -> null
         def.id == "geph" && country.isNotBlank() -> country.uppercase()
-        def.kind == Kind.GAME && opts.isPsiphon &&
-            country.isNotBlank() -> country.uppercase()
+        def.kind == Kind.GAME -> opts.gameExpected
         def.kind == Kind.AUTO && country.isNotBlank() ->
             country.uppercase()
         opts.isPsiphon && country.isNotBlank() -> country.uppercase()
@@ -1442,36 +1447,58 @@ class KurdVpnService : VpnService() {
             }
             Kind.GAME -> {
                 VpnState.setActiveEngine(EngineId.AETHER.name)
-                // v6.7.0 game paths: UDP warp routes, or Psiphon
-                // gaming-country exit (DE/NL/FR/...; Psiphon has no
-                // TR exit and Turkey is never faked). Attempt 2 is
-                // the other family: warp failure (IR exit) recovers
-                // via Psiphon DE, Psiphon failure recovers via WIW.
-                val chosen = Prefs.str("game_method", "wiw")
+                // v6.7.1 game: Psiphon chain ping was too high (TCP
+                // only, game UDP encapsulated). Default is now
+                // handshake-via: MASQUE H3 starts via Psiphon in the
+                // chosen country, then QUIC migrates direct; exit
+                // country is proven, UDP is direct datagram.
+                // Attempt 2: WIW with --exit-loc !IR. Turkey has no
+                // free real exit in these cores and is never faked.
+                val chosen = Prefs.str("game_method", "handshake")
+                    .ifBlank { "handshake" }
                 val gameCountry = Prefs.str("game_country", "DE")
                     .trim().uppercase().ifBlank { "DE" }
                     .takeIf { it in Catalog.psiphonRegions } ?: "DE"
-                val usePsiphon = if (opts.attempt >= 2)
-                    chosen != "psiphon_game" else chosen == "psiphon_game"
-                if (usePsiphon) {
-                    LogStore.net("گیم: سایفون + وایرگارد با خروجی " +
-                        "$gameCountry (کشور با خروجی واقعی اثبات می‌شود؛ " +
-                        "UDP بازی از سایفون رد نمی‌شود)")
-                    Aether.start(this, Catalog.method("psiphon_wg"),
-                        gameCountry, port, gameMode = true,
-                        forceH2 = forceH2,
-                        deadlineMs = aetherDeadline,
-                        cancelled = cancelled)
-                } else {
-                    val gameMethod = if (opts.attempt >= 2)
-                        Catalog.method("wiw")
-                    else catalogMethodOr(chosen, "wiw")
-                    if (opts.attempt >= 2) LogStore.net(
-                        "گیم: تلاش دوم با وارپ در وارپ برای خروجی غیرایران")
-                    Aether.start(this, gameMethod,
-                        "", port, gameMode = true, forceH2 = forceH2,
-                        deadlineMs = aetherDeadline,
-                        cancelled = cancelled)
+                when {
+                    opts.attempt >= 2 -> {
+                        opts.gameExpected = null
+                        LogStore.net("گیم: تلاش دوم وارپ در وارپ با خروجی غیرایران (کشور واقعی نشان داده می‌شود)")
+                        Aether.start(this, Catalog.method("wiw"),
+                            "", port, gameMode = true, forceH2 = forceH2,
+                            deadlineMs = aetherDeadline,
+                            cancelled = cancelled,
+                            exitLocOverride = "!IR")
+                    }
+                    chosen == "psiphon_game" -> {
+                        opts.gameExpected = gameCountry
+                        LogStore.net("گیم: سایفون + وایرگارد با خروجی " +
+                            "$gameCountry (TCP است؛ پینگش برای بازی بالاست)")
+                        Aether.start(this, Catalog.method("psiphon_wg"),
+                            gameCountry, port, gameMode = true,
+                            forceH2 = forceH2,
+                            deadlineMs = aetherDeadline,
+                            cancelled = cancelled)
+                    }
+                    chosen in listOf("wg", "masque", "wgmasque", "wiw") -> {
+                        opts.gameExpected = null
+                        Aether.start(this, catalogMethodOr(chosen, "masque"),
+                            "", port, gameMode = true, forceH2 = forceH2,
+                            deadlineMs = aetherDeadline,
+                            cancelled = cancelled,
+                            exitLocOverride = "!IR")
+                    }
+                    else -> {
+                        opts.gameExpected = gameCountry
+                        LogStore.net("گیم: $gameCountry مستقیم (MASQUE H3)؛ " +
+                            "شروع از سایفون $gameCountry و بعد مستقیم و UDP. " +
+                            "ممکن است چند دقیقه طول بکشد.")
+                        Aether.start(this, Catalog.method("masque"),
+                            "", port, gameMode = true, forceH2 = false,
+                            deadlineMs = maxOf(aetherDeadline, 180_000L),
+                            cancelled = cancelled,
+                            handshakeVia = gameCountry,
+                            exitLocOverride = gameCountry)
+                    }
                 }
             }
             Kind.DNS -> {

@@ -198,6 +198,8 @@ object Aether {
         torModeOverride: String? = null,
         peerOverride: String? = null,
         torBridgeLines: List<String> = emptyList(),
+        handshakeVia: String? = null,
+        exitLocOverride: String? = null,
     ): List<String> {
         val args = mutableListOf(binary(ctx).absolutePath)
         val bindHost = if (Prefs.lanShare && !scanVariant) "0.0.0.0" else "127.0.0.1"
@@ -206,7 +208,10 @@ object Aether {
         if (classic) args += "--gool-classic"
         val scanModes = listOf("turbo", "balanced", "thorough", "verified", "ironclad")
         val scan = when {
-            gameMode -> "turbo"
+            // v6.7.1 game: balanced keeps the lowest-RTT gateway;
+            // turbo took the first answer and hurt ping.
+            handshakeVia != null -> "balanced"
+            gameMode -> "balanced"
             scanOverride in scanModes -> scanOverride!!
             Prefs.scanMode in scanModes -> Prefs.scanMode
             else -> "balanced"
@@ -215,8 +220,9 @@ object Aether {
         args += listOf("--ip", when (Prefs.str("ip_version", "v4")) {
             "v6" -> "v6"; "both" -> "both"; else -> "v4"
         })
-        args += if (scanVariant) "--no-quick-reconnect" else "--quick-reconnect"
-        val h2 = forceH2 ?: if (manual) {
+        args += if (scanVariant || handshakeVia != null) "--no-quick-reconnect" else "--quick-reconnect"
+        // Handshake-via is HTTP/3 only (official aether v2.5.0).
+        val h2 = if (handshakeVia != null) false else forceH2 ?: if (manual) {
             Prefs.str("aether_manual_transport",
                 if (Prefs.bool("masque_h2", true)) "h2" else "h3") == "h2"
         } else Prefs.bool("masque_h2", true)
@@ -394,6 +400,17 @@ object Aether {
                 if (Prefs.bool("aether_tor_relays", false)) args += "--tor-relays"
             }
         }
+        if (!exitLocOverride.isNullOrBlank() &&
+            exitLocOverride.matches(Regex("""^!?[A-Z]{2}(,!?[A-Z]{2})*$"""))) {
+            args += listOf("--exit-loc", exitLocOverride)
+        }
+        if (handshakeVia != null &&
+            handshakeVia.uppercase() in Catalog.psiphonRegions) {
+            // Start via Psiphon in that country, then QUIC migrates to
+            // the direct line: exit stays that country, game UDP is
+            // direct datagram, not Psiphon TCP chain.
+            args += listOf("--handshake-via", handshakeVia.uppercase())
+        }
         args += apiArgs()
         return args
     }
@@ -526,6 +543,8 @@ object Aether {
         torModeOverride: String? = null,
         peerOverride: String? = null,
         torBridgeLines: List<String> = emptyList(),
+        handshakeVia: String? = null,
+        exitLocOverride: String? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
@@ -540,7 +559,9 @@ object Aether {
                 psiphonModeOverride = psiphonModeOverride,
                 torModeOverride = torModeOverride,
                 peerOverride = peerOverride,
-                torBridgeLines = torBridgeLines)
+                torBridgeLines = torBridgeLines,
+                handshakeVia = handshakeVia,
+                exitLocOverride = exitLocOverride)
         if (manual && "--upstream" !in args) {
             // Hop wait is sliced from this start's deadline (test cap):
             // never a fixed 15s on top of a 15s protocol budget.

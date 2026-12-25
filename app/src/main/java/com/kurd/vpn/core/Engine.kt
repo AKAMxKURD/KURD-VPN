@@ -937,6 +937,10 @@ object LanternEngine : Engine {
             pb.environment()["_LANTERND_CHILD"] = "1"
             pb.environment()["RADIANCE_LOG_TO_STDOUT"] = "true"
             pb.environment()["KURD_DEVICE_ID"] = deviceId
+            // v6.7.1: config-new rejects a non-semver app version
+            // with HTTP 400 (upstream Makefile documents this exact
+            // failure). Stamp our own parseable version, honestly.
+            pb.environment()["RADIANCE_VERSION"] = "6.7.1"
             val p = pb.start()
             process = p
             Thread {
@@ -1019,8 +1023,8 @@ object LanternEngine : Engine {
             }
             stop()
             Result.failure(IllegalStateException(
-                "لنترن در زمان مقرر وصل نشد؛ شاید سرورش به این برنامه " +
-                    "سرویس رایگان نمی‌دهد. لاگ را ببین."))
+                "لنترن وصل نشد؛ سرورش درخواست را رد کرد (در لاگ دنبال «400» و متن بعدش بگرد). " +
+                    "در تنظیمات لنترن «پاک کردن دادهٔ لنترن» را بزن و دوباره تلاش کن."))
         } catch (e: CancellationException) {
             stop(); throw e
         } catch (t: Throwable) {

@@ -142,14 +142,6 @@ object Methods {
             "تور از راه Snowflake (پروکسی داوطلبانهٔ WebRTC، موتور lyrebird داخل برنامه). خط پل پیش‌فرض رسمی تور آماده است و در تنظیماتش می‌توانی عوضش کنی. کندتر از تور معمولی است و UDP بازی رد نمی‌شود.", "aether", "tor_wg",
             guideFa = "فقط روشنش کن و صبر کن؛ خط پل نمی‌خواهد. اگر وصل نشد، در تنظیماتش خط پل تازه بگذار.",
             group = "aether", hasConfig = false, hasSettings = true, countries = false),
-        MethodDef("tor_webtunnel", "تور + WebTunnel", "Tor + WebTunnel", "WT", 0xFF26A69A, Kind.AETHER,
-            "تور از راه WebTunnel (موتور lyrebird داخل برنامه)؛ ترافیک شبیه وب معمولی دیده می‌شود. خط پل WebTunnel لازم دارد: از bridges.torproject.org بگیر و در تنظیماتش بچسبان.", "aether", "tor_wg",
-            guideFa = "اول خط پل webtunnel را در تنظیمات همین پروتکل بچسبان، بعد وصل شو. بدون خط پل وصل نمی‌شود و جعل هم نمی‌شود.",
-            group = "aether", hasConfig = false, hasSettings = true, countries = false),
-        MethodDef("tor_conjure", "تور + Conjure (آزمایشی)", "Tor + Conjure (experimental)", "CJ", 0xFFAB47BC, Kind.XRAY,
-            "Conjure آزمایشی است و موتورش هنوز داخل برنامه نیست: در lyrebird نیست و به libConjure جدا + ثبت‌نام پل نیاز دارد؛ تا وقتی موتور واقعی‌اش نیاید اتصال جعلی ساخته نمی‌شود. خط پلت را در تنظیماتش نگه دار.", "tor_conjure", engine = "conjure",
-            guideFa = "فعلاً وصل نمی‌شود؛ دلیل دقیق: موتور Conjure در lyrebird نیست و باینری جدا می‌خواهد. برای تورِ کارکردنی Snowflake یا WebTunnel را بزن.",
-            group = "tor_conjure", hasConfig = false, hasSettings = true, countries = false),
         // --- separate protocols: manual Aether config / Aethon configs ---
         MethodDef("aether_manual", "ساخت کانفیگ Aether", "Aether Manual Config", "Æ", 0xFF73CE3B, Kind.AETHER,
             "بخش مستقل ساخت دستی کانفیگ Aether مثل PattNG: پروتکل، اسکن، مبهم‌سازی، سایفون/تور، نشانی و پورت، اسکن سرور و کلید تازهٔ WARP؛ با همان کانفیگ وصل می‌شود.", "aether_manual", "manual",
@@ -242,7 +234,7 @@ object Methods {
             guideFa = "روشنش کن، صبر کن خروجی آمریکا اثبات شود، بعد برنامهٔ AI را باز کن؛ اگر باز خطای کشور داد کوکی و کش برنامهٔ AI را پاک کن.",
             group = "ai", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("game", "گیم بوستر", "Game Booster", "🎮", 0xFFCE473B, Kind.GAME,
-            "پابجی و بازی آنلاین: مسیر UDP کم‌تأخیر (وارپ) یا خروجی کشور گیمینگ با سایفون (آلمان و کشورهای نزدیک؛ سایفون ترکیه ندارد و ترکیه جعل نمی‌شود). خروجی ایران یا نامشخص قبول نمی‌شود و کشور انتخابی با خروجی واقعی اثبات می‌شود.", "game",
+            "پابجی و بازی آنلاین: کشور مستقیم کم‌پینگ (آلمان و کشورهای نزدیک) با MASQUE H3 و UDP مستقیم؛ شروع از سایفون همان کشور و بعد مستقیم. ترکیه رایگان و واقعی با این هسته‌ها نیست و جعل نمی‌شود. خروجی ایران قبول نمی‌شود و کشور با خروجی واقعی اثبات می‌شود.", "game",
             guideFa = "اول بوستر را وصل کن، بعد بازی را باز کن و پینگ داخل بازی را ببین؛ اگر بدتر شد قطعش کن. تور و سایفون برای بازی نیستند.",
             group = "game", hasConfig = false, hasSettings = true, countries = true),
         // --- restored in v6.2.0: each its own separate protocol ---
@@ -255,7 +247,7 @@ object Methods {
             "موتور واقعی گف (geph5-client) داخل برنامه است. حساب رایگان گف می‌خواهد: کلید حساب خودت را بچسبان تا با همان وصل شود. حساب مشترک و ساخت خودکار حساب نداریم، چون قوانین گف ممنوعش کرده.",
             "geph", engine = "geph",
             guideFa = "۱) برنامهٔ رسمی گف را نصب کن و حساب رایگان بساز (ایمیل نمی‌خواهد). ۲) کلید حساب را از همان برنامه کپی کن. ۳) اینجا بچسبان و وصل شو. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
-            group = "geph", hasConfig = true, hasSettings = true, countries = true),
+            group = "geph", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("urnetwork", "URnetwork", "URnetwork", "UR", 0xFFCE3BB0, Kind.XRAY,
             "پروفایل WireGuard حساب URnetwork خودت (از بخش Proxies در ur.io، معمولاً مخصوص حساب Pro) را وارد کن؛ با هستهٔ sing-box وصل می‌شود و خروجی از شبکهٔ URnetwork می‌آید.", "urnetwork", engine = "singbox",
             guideFa = "در ur.io یک پروکسی WireGuard بساز، کشور را همان‌جا انتخاب کن و فایل .conf را اینجا بچسبان؛ فایل فقط یک بار نشان داده می‌شود، نگهش دار.",
@@ -264,10 +256,6 @@ object Methods {
             "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ موتور واقعی OpenVPN داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
             group = "openvpn", hasConfig = true, hasSettings = false, countries = true),
-        MethodDef("softether", "SoftEther", "SoftEther", "SE", 0xFFCE963B, Kind.XRAY,
-            "با موتور واقعی SSTP به سرور SoftEther خودت یا سرورهای رایگان VPN Gate وصل می‌شود (SSTP همان پروتکلی است که سرورهای SoftEther روی پورت ۴۴۳ حرف می‌زنند؛ پروتکل بومی SSL-VPN و انتخاب هاب نیست). مشخصات سرور را خط‌به‌خط وارد کن: server= و username= و password=؛ برای VPN Gate معمولاً هر دو vpn است.", "softether", engine = "singbox",
-            guideFa = "خط‌ها را بنویس: server=نشانی سرور، port=443، hub=VPNGATE، username=vpn، password=vpn (برای VPN Gate). در تنظیمات پروتکل می‌توانی بین موتور بومی و SSTP انتخاب کنی؛ کشور همان کشور سرور است.",
-            group = "softether", hasConfig = true, hasSettings = true, countries = true),
         MethodDef("amneziawg", "AmneziaWG", "AmneziaWG", "AW", 0xFF6B3BCE, Kind.XRAY,
             "کانفیگ AmneziaWG خودت با پارامترهای مبهم‌سازی (Jc و Jmin و Jmax و S1 تا S4 و H1 تا H4) را وارد کن؛ موتور واقعی AmneziaWG داخل برنامه است (wireproxy-awg روی amneziawg-go) و با همان وصل می‌شود تا وایرگارد از فیلتر رد شود.", "amneziawg", engine = "awg",
             guideFa = "کانفیگ را کامل و بدون حذف خط‌های مبهم‌سازی بچسبان؛ اگر آن خط‌ها حذف شوند وایرگارد ساده می‌شود و شاید فیلتر شود. کشور همان کشور سرور کانفیگ است.",
@@ -312,10 +300,6 @@ object Methods {
             "لینک brook:// یا مشخصات سرور Brook خودت (نشانی و رمز) را وارد کن؛ با هستهٔ Brook (libbrook.so) وصل می‌شود. شبکهٔ رایگان آماده ندارد و سرور مال خودت است.", "brook", engine = "brook",
             guideFa = "لینک brook:// را کامل بچسبان یا نشانی و رمز سرورت را وارد کن؛ کشور همان کشور سرور Brook توست.",
             group = "brook", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("trusttunnel", "TrustTunnel", "TrustTunnel", "TT", 0xFFCEB53B, Kind.XRAY,
-            "موتور واقعی TrustTunnel داخل برنامه است (sing-trusttunnel). سرور آماده و رایگان ندارد؛ سرور شخصی خودت لازم است. لینک tt:// سرورت را بچسبان یا مشخصات را خط‌به‌خط بنویس: server= و port=443 و username= و password= و server_name= و quic=1. اتصال فقط با عبور واقعی ترافیک «متصل» می‌شود.", "trusttunnel", engine = "trusttunnel",
-            guideFa = "لینک tt:// را کامل بچسبان یا مشخصات سرور شخصی‌ات را خط‌به‌خط بنویس و وصل شو؛ کشور همان کشور سرور توست. سرور رایگان آماده ندارد.",
-            group = "trusttunnel", hasConfig = true, hasSettings = true, countries = true),
         MethodDef("ikev2", "IKEv2", "IKEv2", "IK", 0xFF8A3BCE, Kind.XRAY,
             "مشخصات IKEv2 خودت (سرور و نام کاربری/رمز یا کلید PSK) را خط‌به‌خط وارد کن؛ موتور واقعی IKEv2 داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد و UDP 500/4500 در ایران اغلب فیلتر است؛ transport=tcp هم اگر سرور قبول کند کار می‌کند.", "ikev2", engine = "singbox",
             guideFa = "خط‌ها را بنویس: server=نشانی، username=نام کاربری، password=رمز؛ یا به‌جای آن دو psk=کلید. کشور همان کشور سرور است.",
@@ -365,7 +349,7 @@ object Methods {
         "quick", "scout", "mae", "free", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
         "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
-        "tor_snowflake", "tor_webtunnel",
+        "tor_snowflake",
         "aether_manual", "ai", "game",
         "clean_ip",
         // v6.6.0: real Radiance engine, free, no account.
@@ -377,7 +361,7 @@ object Methods {
         "whitedns", "cottendns", "slipnet", "brook",
         // v6.5.0 real engines: AmneziaWG (libawg.so) and the sing-box
         // openvpn-client / ikev2-client / sstp-client endpoints.
-        "amneziawg", "openvpn", "ikev2", "softether", "trusttunnel",
+        "amneziawg", "openvpn", "ikev2",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
         "proton", "windscribe", "mullvad", "urnetwork", "zerotrust",

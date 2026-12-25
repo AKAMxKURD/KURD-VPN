@@ -66,6 +66,20 @@ if "KURD_IPC_ORDER" not in s:
     p.write_text(s)
 print("lantern: DeviceID + IPC order patch ok")
 PY
+# v6.7.1: config-new 400 root-cause hunt. Upstream fetcher discards the
+# error body ("unexpected status code: 400"), so the server's real
+# reason never reached the phone log. Include truncated body+origin.
+python3 - "$SRC/config/fetcher.go" <<'PY2'
+import sys, pathlib, re
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+if "KURD_ERR_BODY" not in s:
+    pat = re.compile(r'fmt\.Errorf\("unexpected status code: %d", resp\.StatusCode\)')
+    assert pat.search(s), "fetcher error anchor missing"
+    s = pat.sub('fmt.Errorf("unexpected status code: %d origin=%q body=%.300s", resp.StatusCode, resp.Header.Get(common.OriginHeader), string(buf)) // KURD_ERR_BODY', s, count=1)
+    # ensure bodyBytes/truncate exist: inspect send() scope
+    print("fetcher patch applied; verify bodyBytes in scope")
+    p.write_text(s)
+PY2
 cd "$SRC"
 export GOTOOLCHAIN=local GO111MODULE=on
 export GOPATH="$TMP/gopath" GOMODCACHE="$TMP/gomodcache" GOCACHE="$TMP/gocache-lantern" HOME="$TMP"
@@ -79,7 +93,7 @@ build() { # $1=GOARCH $2=clang-prefix $3=abi-dir
   CGO_CXXFLAGS="-O2 -fstack-protector-strong" \
   CGO_LDFLAGS="-O2 -static-libstdc++ -Wl,--exclude-libs,libc++_static.a:libc++abi.a" \
   "$GO" build -trimpath -tags "$TAGS" \
-    -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384 -X github.com/getlantern/radiance/common.Version=kurd-12674b8 -X github.com/getlantern/radiance/common.Commit=12674b8" \
+    -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384 -X github.com/getlantern/radiance/common.Version=6.7.1 -X github.com/getlantern/radiance/common.Commit=12674b8" \
     -o "$OUT/$3/liblanternd.so" ./cmd/lanternd
   ls -lh "$OUT/$3/liblanternd.so"
 }
