@@ -89,6 +89,21 @@ if "KURD_NO_USERMSG" not in s:
     p.write_text(s)
 print("lantern: user-messages disabled")
 PY3
+# v6.8.3 root cause: radiance IPC server enables ONLY unencrypted
+# HTTP/2 (h2c prior-knowledge); our app IPC client speaks HTTP/1.1, so
+# no connect/status request ever reached a handler (config fetched,
+# then silence). Enable HTTP/1 on the same socket.
+python3 - "$SRC/ipc/server.go" <<'PY4'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+if "KURD_HTTP1" not in s:
+    anchor = "\tp.SetUnencryptedHTTP2(true)\n"
+    assert anchor in s, "ipc protocols anchor missing"
+    s = s.replace(anchor, anchor +
+        "\tp.SetHTTP1(true) // KURD_HTTP1: app IPC client speaks HTTP/1.1\n", 1)
+    p.write_text(s)
+print("lantern: IPC HTTP/1 enabled")
+PY4
 cd "$SRC"
 export GOTOOLCHAIN=local GO111MODULE=on
 export GOPATH="$TMP/gopath" GOMODCACHE="$TMP/gomodcache" GOCACHE="$TMP/gocache-lantern" HOME="$TMP"

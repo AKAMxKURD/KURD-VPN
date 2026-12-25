@@ -524,18 +524,32 @@ class KurdVpnService : VpnService() {
         // fail or reroute them.
         val countryEff = when {
             def.id == "geph" -> {
+                // v6.8.3: free countries come from the broker itself
+                // (net_status cache); US/JP/CH are NOT free (phone
+                // proof). Fallback candidates: LT (proven) + broker
+                // default-free CA/NL/FR/PL/DE.
+                val freeList = com.kurd.vpn.core.GephEngine
+                    .cachedFreeCountries()
+                    .ifEmpty { listOf("LT", "DE", "NL", "CA", "PL", "FR") }
                 val chosen = Prefs.str("geph_country", "").trim().uppercase()
-                if (chosen.isNotBlank()) chosen else {
-                    // Measured auto (Blackdey lesson): Geph upstream
-                    // auto is rendezvous-fixed per account = one IP.
-                    // Pick free country with lowest measured latency
-                    // in last 3 days; else upstream auto.
-                    val now = System.currentTimeMillis()
-                    listOf("NL","CA","US","PL","FR","JP","CH")
-                        .map { cc -> cc to Prefs.long("geph_lat_$cc", -1) }
-                        .filter { it.second > 0 &&
-                            now - Prefs.long("geph_lat_at_${it.first}", 0) < 3L*24*3600_000 }
-                        .minByOrNull { it.second }?.first ?: ""
+                when {
+                    chosen.isNotBlank() && chosen in freeList -> chosen
+                    chosen.isNotBlank() -> {
+                        LogStore.error("NET", "گف: کشور $chosen برای حساب " +
+                            "رایگان داده نمی‌شود؛ خودکار وصل می‌شود " +
+                            "(رایگان‌ها: ${freeList.joinToString("، ")})")
+                        ""
+                    }
+                    else -> {
+                        // Measured auto: lowest measured latency among
+                        // genuinely free countries; else upstream auto.
+                        val now = System.currentTimeMillis()
+                        freeList
+                            .map { cc -> cc to Prefs.long("geph_lat_$cc", -1) }
+                            .filter { it.second > 0 &&
+                                now - Prefs.long("geph_lat_at_${it.first}", 0) < 3L*24*3600_000 }
+                            .minByOrNull { it.second }?.first ?: ""
+                    }
                 }
             }
             def.id == "wayout" ->
@@ -1883,31 +1897,56 @@ class KurdVpnService : VpnService() {
             .uppercase().takeIf { it.matches(Regex("^[A-Z]{2}$")) }
         val carrierPref = Prefs.str("wayout_carrier", "auto")
         val remembered = Prefs.str("wayout_carrier_ok", "")
+        // v6.8.3: WireGuard WARP entry first in auto (proven on his
+        // phone; MASQUE entry timed out). MASQUE H2/H3 stay as
+        // fallback for UDP-blocked networks. Entry transport does
+        // not change WayOut semantics: exit is chained, never direct.
         val carriers = when (carrierPref) {
-            "h3" -> listOf(false)
-            "h2" -> listOf(true)
-            else -> if (remembered == "h2") listOf(true, false)
-                else listOf(false, true)
+            "wg" -> listOf("wg")
+            "h3" -> listOf("h3")
+            "h2" -> listOf("h2")
+            else -> (listOf(remembered) + listOf("wg", "h2", "h3"))
+                .filter { it in listOf("wg", "h2", "h3") }.distinct()
         }
-        val entryDeadline = if (opts.testMode)
-            (opts.remainingMs() / 2).coerceAtLeast(0L) else 120_000L
-        if (entryDeadline <= 0) return Result.failure(IllegalStateException(
-            "در سقف زمانی تست وقتی برای ورود WayOut نماند."))
+        // Overall entry budget; each carrier gets a capped slice so
+        // H3 cannot burn everything and H2 is not cut mid-scan.
+        val entryEnd = System.currentTimeMillis() +
+            if (opts.testMode) (opts.remainingMs() / 2).coerceAtLeast(0L)
+            else 330_000L
+        if (entryEnd <= System.currentTimeMillis()) return Result.failure(
+            IllegalStateException(
+                "در سقف زمانی تست وقتی برای ورود WayOut نماند."))
+        val carrierCapMs = mapOf("wg" to 90_000L, "h2" to 240_000L,
+            "h3" to 60_000L)
         var entryUp = false
-        for (h2 in carriers) {
+        var entryUsed = ""
+        for (carrier in carriers) {
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
-            LogStore.net("WayOut: ورود با وارپ ماسک " +
-                if (h2) "HTTP/2" else "HTTP/3")
-            // STUN opener is inside aether (--opener stun) now.
+            val slice = minOf(carrierCapMs[carrier] ?: 90_000L,
+                entryEnd - System.currentTimeMillis())
+            if (slice <= 5_000L) continue
+            val label = when (carrier) {
+                "wg" -> "وایرگارد وارپ"
+                "h2" -> "وارپ ماسک HTTP/2"
+                else -> "وارپ ماسک HTTP/3"
+            }
+            LogStore.net("WayOut: ورود با $label")
             VpnState.setActiveEngine(EngineId.AETHER.name)
-            val r = Aether.start(this, Catalog.method("masque"), "",
-                entryPort, forceH2 = h2, deadlineMs = entryDeadline,
-                cancelled = cancelled, scanOverride = "balanced",
-                wayoutProfile = true)
+            val r = if (carrier == "wg") {
+                // Byte-identical to the proven WireGuard card except
+                // bind port; scan = user's proven setting.
+                Aether.start(this, Catalog.method("wg"), "",
+                    entryPort, deadlineMs = slice,
+                    cancelled = cancelled, scanOverride = null)
+            } else {
+                Aether.start(this, Catalog.method("masque"), "",
+                    entryPort, forceH2 = carrier == "h2",
+                    deadlineMs = slice, cancelled = cancelled,
+                    scanOverride = "turbo", wayoutProfile = true)
+            }
             if (r.isFailure) {
-                LogStore.error("NET", "WayOut: ورود " +
-                    (if (h2) "HTTP/2" else "HTTP/3") + " نشد؛ " +
+                LogStore.error("NET", "WayOut: ورود $label نشد؛ " +
                     (r.exceptionOrNull()?.message ?: ""))
                 Aether.stop()
                 if (!waitPortsFree(listOf(entryPort), 2_500L)) break
@@ -1919,21 +1958,21 @@ class KurdVpnService : VpnService() {
             val ping = NetTools.pingThroughSocks(entryPort,
                 timeoutMs = probeMs)
             if (ping < 0) {
-                LogStore.error("NET", "WayOut: ورود " +
-                    (if (h2) "HTTP/2" else "HTTP/3") +
-                    " ترافیک رد نکرد (blackhole)؛ حامل عوض می‌شود")
+                LogStore.error("NET", "WayOut: ورود $label " +
+                    "ترافیک رد نکرد (blackhole)؛ حامل عوض می‌شود")
                 Aether.stop()
                 if (!waitPortsFree(listOf(entryPort), 2_500L)) break
                 continue
             }
-            LogStore.net("WayOut: ورود ثابت شد · پینگ $ping ms")
-            if (!opts.testMode) Prefs.setStr("wayout_carrier_ok",
-                if (h2) "h2" else "h3")
+            LogStore.net("WayOut: ورود ثابت شد ($label) · پینگ $ping ms")
+            if (!opts.testMode) Prefs.setStr("wayout_carrier_ok", carrier)
+            entryUsed = carrier
             entryUp = true
             break
         }
         if (!entryUp) return Result.failure(IllegalStateException(
-            "WayOut: ورود وارپ ماسک روی این شبکه جواب نداد (HTTP/3 و HTTP/2). لاگ را ببین."))
+            "WayOut: هیچ ورودی روی این شبکه جواب نداد " +
+                "(وایرگارد، ماسک HTTP/2 و HTTP/3). لاگ را ببین."))
         // Config list through the entry tunnel; cached pool fallback.
         val ownSub = Prefs.str("wayout_sub_url", "").trim()
         LogStore.net("WayOut: گرفتن لیست کانفیگ از داخل تونل ورود…")
@@ -2038,10 +2077,35 @@ class KurdVpnService : VpnService() {
         for (attempt in 0 until attempts) {
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
-            val text = Riseup.profileText(15_000,
+            var text = Riseup.profileText(20_000,
                 forceFreshCert = attempt == attempts - 1,
                 candidate = attempt)
-                ?: return Result.failure(IllegalStateException(
+            if (text == null && attempt == 0) {
+                // v6.8.3: API host is DNS/SNI-filtered on his network.
+                // Fetch list+cert through the proven WireGuard WARP
+                // entry, then stop it before OpenVPN starts.
+                LogStore.net("Riseup: گرفتن لیست و گواهی از داخل " +
+                    "تونل وایرگارد…")
+                val entryPort = port + 10
+                VpnState.setActiveEngine(EngineId.AETHER.name)
+                val entry = Aether.start(this, Catalog.method("wg"), "",
+                    entryPort, deadlineMs = 90_000,
+                    cancelled = cancelled, scanOverride = null)
+                if (entry.isSuccess &&
+                    NetTools.pingThroughSocks(entryPort,
+                        timeoutMs = 10_000) >= 0) {
+                    text = Riseup.profileText(20_000,
+                        forceFreshCert = false, candidate = attempt,
+                        proxyPort = entryPort)
+                } else {
+                    LogStore.error("NET",
+                        "Riseup: تونل ورود برای گرفتن لیست هم نشد")
+                }
+                Aether.stop()
+                waitPortsFree(listOf(entryPort), 2_500L)
+            }
+            if (text == null) return Result.failure(
+                IllegalStateException(
                     "Riseup: سرور یا گواهی ناشناس گرفته نشد؛ " +
                         "api.black.riseup.net روی این شبکه در دسترس نیست. لاگ را ببین."))
             val parsed = SingBox.parseOpenVpnProfile(text)
@@ -2579,6 +2643,7 @@ class KurdVpnService : VpnService() {
             return listOf(port)
         }
         if (def.id == "wayout") return listOf(port, port + 10, port + 11)
+        if (def.id == "riseup") return listOf(port, port + 10)
         return when (def.kind) {
             Kind.POOL, Kind.AUTO -> listOf(port, port + 1)
             Kind.AETHER, Kind.AI, Kind.GAME -> {

@@ -1872,15 +1872,16 @@ fun WayoutBody() {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("تنظیمات WayOut", "WayOut settings", "ڕێکخستنی WayOut"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text(tr("اول با وارپ ماسک وارد می‌شود، لیست کانفیگ را از داخل همان تونل می‌گیرد و خروجی سالم را پشتش می‌نشاند؛ خروجی مستقیم وصل نمی‌شود.",
-                "Enters via WARP MASQUE, fetches the config list through that tunnel and chains a proven exit behind it; the exit is never dialed directly.",
+            Text(tr("اول وارد می‌شود (خودکار: وایرگارد وارپ، بعد ماسک)، لیست کانفیگ را از داخل همان تونل می‌گیرد و خروجی سالم را پشتش می‌نشاند؛ خروجی مستقیم وصل نمی‌شود.",
+                "Enters first (auto: WireGuard WARP, then MASQUE), fetches the config list through that tunnel and chains a proven exit behind it; the exit is never dialed directly.",
                 "سەرەتا بە WARP MASQUE دەچێتە ژوورەوە."),
                 fontSize = 13.sp)
             Text(tr("حامل ورود", "Entry carrier", "هەڵگری چوونەژوورەوە"),
                 fontSize = 14.sp)
             ChoiceChips(
-                listOf("auto" to L("auto"), "h3" to "HTTP/3",
-                    "h2" to "HTTP/2"),
+                listOf("auto" to L("auto"),
+                    "wg" to tr("وایرگارد", "WireGuard", "وایەرگارد"),
+                    "h2" to "HTTP/2", "h3" to "HTTP/3"),
                 carrier,
             ) { Prefs.setStr("wayout_carrier", it) }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1967,8 +1968,8 @@ fun RiseupBody() {
                     "tcp" to "TCP"),
                 proto,
             ) { Prefs.setStr("riseup_proto", it) }
-            Text(tr("خودکار: اول UDP 1194، بعد TCP 80 و 1194. اگر وصل نشد TCP را امتحان کن.",
-                "Auto: UDP 1194 first, then TCP 80 and 1194. If it fails, try TCP.",
+            Text(tr("خودکار: اول TCP 80، بعد UDP 53 و TCP 53 و 1194. لیست سرور و گواهی اگر فیلتر باشد از راه DNS امن یا تونل وایرگارد گرفته می‌شود.",
+                "Auto: TCP 80 first, then UDP 53, TCP 53 and 1194. Filtered API is fetched via secure DNS or the WireGuard tunnel.",
                 "خۆکار: سەرەتا UDP."),
                 fontSize = 13.sp)
         }
@@ -2017,18 +2018,42 @@ fun GephBody() {
         }
     }
     val country = prefStr("geph_country", "")
+    // v6.8.3: chips = genuinely free countries from the broker
+    // (net_status cache), refreshed in background on open. US/JP/CH
+    // are not free and are never offered.
+    var freeCountries by remember {
+        mutableStateOf(GephEngine.cachedFreeCountries()) }
+    var freeMsg by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val stale = System.currentTimeMillis() -
+            Prefs.long("geph_free_at", 0) > 24L * 3600_000
+        if (freeCountries.isEmpty() || stale) {
+            freeMsg = tr("در حال گرفتن کشورهای رایگان از سرور گف…",
+                "Fetching free countries from Geph…", "…")
+            val r = GephEngine.queryFreeCountries(ctx)
+            if (r.isSuccess) {
+                freeCountries = r.getOrDefault(emptyList())
+                freeMsg = ""
+            } else if (freeCountries.isEmpty()) {
+                freeMsg = tr("لیست کشورهای رایگان گرفته نشد؛ «خودکار» مطمئن است.",
+                    "Free-country list failed; Auto is safest.", "…")
+            } else freeMsg = ""
+        }
+    }
+    val shown = freeCountries.ifEmpty {
+        listOf("LT", "DE", "NL", "CA", "PL", "FR") }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("کشور خروجی (اختیاری؛ خودکار بهتر است)", "Exit country (optional; auto is better)", "وڵاتی دەرچوون (ئارەزوومەندانە)"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             ChoiceChips(
-                listOf("" to L("auto"), "NL" to "هلند", "CA" to "کانادا",
-                    "US" to "آمریکا", "PL" to "لهستان", "FR" to "فرانسه",
-                    "JP" to "ژاپن", "CH" to "سوئیس"),
+                listOf("" to L("auto")) + shown.map { cc ->
+                    cc to (CountryFa[cc] ?: cc) },
                 country,
             ) { Prefs.setStr("geph_country", it) }
-            Text(tr("حساب رایگان همهٔ کشورها را نمی‌دهد؛ اگر کشور انتخابی داده نشود اتصال قبول نمی‌شود و کشور جعلی نشان داده نمی‌شود. «خودکار» مطمئن‌تر است.",
-                "Free accounts do not get every country; if the chosen one is not given, the connect is refused, never faked. Auto is safest.",
+            if (freeMsg.isNotBlank()) Text(freeMsg, fontSize = 13.sp)
+            Text(tr("فقط کشورهایی نشان داده می‌شوند که سرور گف برای حساب رایگان می‌دهد؛ آمریکا رایگان نیست. اگر فقط یک کشور رایگان باشد همان است و کشور جعلی نشان داده نمی‌شود. «خودکار» مطمئن‌تر است.",
+                "Only countries the Geph broker gives free accounts are shown; US is not free. Auto is safest.",
                 "هەژماری خۆڕایی هەموو وڵاتەکان نادات؛ خۆکار سەلامەتترە."),
                 fontSize = 13.sp)
         }

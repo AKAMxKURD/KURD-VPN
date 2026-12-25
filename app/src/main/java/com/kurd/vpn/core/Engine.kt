@@ -873,6 +873,113 @@ task_limit: null
         }
     }
 
+    /** Free-exit countries from cache (comma list), empty if unknown. */
+    fun cachedFreeCountries(): List<String> =
+        Prefs.str("geph_free_countries", "").split(",")
+            .map { it.trim().uppercase() }
+            .filter { it.matches(Regex("^[A-Z]{2}$")) }
+
+    /**
+     * v6.8.3: ask the broker which exits a FREE account may use,
+     * via the engine control RPC `net_status` on a secret-less
+     * dry-run query engine (same shape as registration; official
+     * app does exactly this). Caches free countries in prefs.
+     * Phone proof: US is NOT free (broker: no exits match), LT is.
+     */
+    suspend fun queryFreeCountries(
+        ctx: Context,
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        if (!isInstalled(ctx)) return@withContext Result.failure(
+            IllegalStateException("هستهٔ گف داخل برنامه نیست."))
+        val dir = File(ctx.filesDir, "geph").apply { mkdirs() }
+        File(dir, "cache").mkdirs()
+        val cacheFile = File(dir, "cache/query-db")
+        val sockFile = File(dir, "exits.sock").apply { delete() }
+        val cfg = File(dir, "geph-query.yaml")
+        cfg.writeText(buildConfig("", 0, cacheFile.absolutePath, "",
+            dryRun = true, controlUnix = sockFile.absolutePath))
+        var proc: Process? = null
+        try {
+            proc = ProcessBuilder(binary(ctx).absolutePath,
+                "--config", cfg.absolutePath)
+                .directory(dir).redirectErrorStream(true).start()
+            Thread {
+                try { proc.inputStream.bufferedReader().forEachLine {
+                    LogStore.net("گف: $it") } } catch (_: Exception) {}
+            }.apply { isDaemon = true }.start()
+            fun rpcOnce(): org.json.JSONObject? {
+                android.net.LocalSocket().use { sock ->
+                    sock.connect(android.net.LocalSocketAddress(
+                        sockFile.absolutePath,
+                        android.net.LocalSocketAddress.Namespace.FILESYSTEM))
+                    sock.soTimeout = 60000
+                    val req = "{\"jsonrpc\":\"2.0\",\"id\":1," +
+                        "\"method\":\"net_status\",\"params\":[]}\n"
+                    sock.getOutputStream().write(
+                        req.toByteArray(Charsets.UTF_8))
+                    sock.getOutputStream().flush()
+                    val line = sock.getInputStream().bufferedReader()
+                        .readLine() ?: return null
+                    return org.json.JSONObject(line)
+                }
+            }
+            var result: org.json.JSONObject? = null
+            val deadline = System.currentTimeMillis() + 90_000
+            while (result == null &&
+                System.currentTimeMillis() < deadline) {
+                try {
+                    val o = rpcOnce()
+                    if (o != null) {
+                        if (o.has("error") && !o.isNull("error"))
+                            throw IllegalStateException(
+                                "سرور گف جواب نداد: ${o.opt("error")}")
+                        var r: Any? = o.opt("result")
+                        if (r is org.json.JSONObject) {
+                            if (r.has("Err")) throw IllegalStateException(
+                                "لیست خروجی گف گرفته نشد: ${r.optString("Err")}")
+                            if (r.has("Ok")) r = r.opt("Ok")
+                        }
+                        result = r as? org.json.JSONObject
+                    }
+                } catch (e: IllegalStateException) { throw e }
+                catch (_: Exception) { delay(2000) }
+            }
+            val exits = result?.optJSONObject("exits")
+                ?: throw IllegalStateException(
+                    "لیست خروجی‌های گف در زمان مقرر گرفته نشد.")
+            val free = sortedSetOf<String>()
+            val keys = exits.keys()
+            while (keys.hasNext()) {
+                val arr = exits.optJSONArray(keys.next()) ?: continue
+                if (arr.length() < 3) continue
+                val desc = arr.optJSONObject(1) ?: continue
+                val meta = arr.optJSONObject(2) ?: continue
+                val levels = meta.optJSONArray("allowed_levels")
+                    ?: continue
+                var isFree = false
+                for (i in 0 until levels.length()) {
+                    if (levels.optString(i) == "Free") isFree = true
+                }
+                val cc = desc.optString("country").uppercase()
+                if (isFree && cc.matches(Regex("^[A-Z]{2}$"))) free += cc
+            }
+            if (free.isEmpty()) throw IllegalStateException(
+                "در لیست گف خروجی رایگانی پیدا نشد.")
+            Prefs.setStr("geph_free_countries", free.joinToString(","))
+            Prefs.setLong("geph_free_at", System.currentTimeMillis())
+            LogStore.net("گف: کشورهای رایگان واقعی: " +
+                free.joinToString("، "))
+            Result.success(free.toList())
+        } catch (e: CancellationException) { throw e }
+        catch (t: Throwable) {
+            Result.failure(IllegalStateException(
+                t.message ?: "لیست خروجی‌های گف گرفته نشد."))
+        } finally {
+            try { proc?.let { CoreProcesses.killTree(it) } } catch (_: Exception) {}
+            try { sockFile.delete() } catch (_: Exception) {}
+        }
+    }
+
     suspend fun start(
         ctx: Context, port: Int, country: String,
         cancelled: () -> Boolean = { false },
@@ -998,12 +1105,13 @@ object LanternEngine : Engine {
      *  Returns (HTTP status, body); only 200 is success (v6.7.0: a
      *  non-200 reply used to count as "connect sent"). */
     private fun ipc(dataDir: File, method: String, path: String,
-                    body: String?): Pair<Int, String>? = try {
+                    body: String?, timeoutMs: Int = 5_000,
+    ): Pair<Int, String>? = try {
         val sock = android.net.LocalSocket()
         sock.connect(android.net.LocalSocketAddress(
             File(dataDir, "lantern.sock").absolutePath,
             android.net.LocalSocketAddress.Namespace.FILESYSTEM))
-        sock.soTimeout = 180_000
+        sock.soTimeout = timeoutMs
         val payload = body ?: ""
         val req = "$method $path HTTP/1.1\r\nHost: localhost\r\n" +
             "Content-Type: application/json\r\n" +
@@ -1108,9 +1216,24 @@ object LanternEngine : Engine {
                     }
                 }
             }.apply { isDaemon = true }.start()
+            // v6.8.3 root causes (radiance source, pinned commit):
+            // (1) IPC server was h2c-only vs our HTTP/1.1 client —
+            // fixed in build-lantern.sh (SetHTTP1). (2) The single
+            // connect POST fired before the socket existed, failed
+            // silently and was never retried. Now: wait for IPC
+            // readiness, POST with logging, poll status, re-POST on
+            // failure while disconnected. POST blocks until the
+            // tunnel is up (200) or errors (500); status polling
+            // concurrently is safe upstream.
             val deadline = System.currentTimeMillis() +
-                maxOf(deadlineMs, 120_000L)
-            var connectSent = false
+                maxOf(deadlineMs, 180_000L)
+            var ipcReady = false
+            val connectInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+            var connectAttempts = 0
+            var lastStatus = ""
+            val lastConnectError = java.util.concurrent.atomic.AtomicReference("")
+            var nextPostAt = 0L
+            LogStore.net("لنترن: مرحله ۱ — صبر برای آماده شدن هسته و کانفیگ…")
             while (System.currentTimeMillis() < deadline) {
                 if (cancelled()) {
                     stop()
@@ -1122,37 +1245,72 @@ object LanternEngine : Engine {
                     return@withContext Result.failure(IllegalStateException(
                         "هستهٔ لنترن متوقف شد (کد ${p.exitValue()}). لاگ را ببین."))
                 }
-                if (!connectSent) {
-                    // ONE connect POST on a side thread: upstream
-                    // ConnectVPN blocks awaiting config; retry-POSTs
-                    // cancelled it. Poll status only afterwards.
-                    connectSent = true
-                    Thread {
-                        val r = ipc(dir, "POST", "/vpn/connect",
-                            "{\"tag\":\"auto\"}")
-                        if (r != null) LogStore.net(
-                            "لنترن: دستور اتصال HTTP ${r.first} " +
-                                r.second.take(200))
-                    }.apply { isDaemon = true }.start()
-                } else {
-                    val status = ipc(dir, "GET", "/vpn/status", null)
-                    // Exact status only: "disconnected" contains
-                    // "connected" and must never count (v6.7.0).
-                    val exact = status?.second?.trim()?.trim('"')
-                        ?.lowercase()
-                    if (status != null && status.first == 200 &&
-                        exact == "connected" &&
+                val status = ipc(dir, "GET", "/vpn/status", null, 5_000)
+                val exact = status?.second?.trim()?.trim('"')
+                    ?.lowercase() ?: ""
+                if (status != null && status.first == 200) {
+                    if (!ipcReady) {
+                        ipcReady = true
+                        LogStore.net("لنترن: مرحله ۲ — هسته آماده شد " +
+                            "(وضعیت: $exact)؛ دستور اتصال فرستاده می‌شود")
+                    }
+                    if (exact != lastStatus) {
+                        lastStatus = exact
+                        LogStore.net("لنترن: وضعیت هسته = $exact")
+                    }
+                    if (exact == "connected" &&
                         Aether.socksReady(port, 800)) {
                         LogStore.net("SOCKS آماده شد روی پورت $port (Lantern)")
                         return@withContext Result.success(Unit)
                     }
+                } else if (status != null && status.first == 503) {
+                    // Socket up, backend not ready yet; keep waiting.
+                    if (lastStatus != "503") {
+                        lastStatus = "503"
+                        LogStore.net("لنترن: هسته هنوز در حال آماده‌شدن است…")
+                    }
+                }
+                val now = System.currentTimeMillis()
+                if (ipcReady && !connectInFlight.get() &&
+                    exact != "connected" && exact != "connecting" &&
+                    now >= nextPostAt && connectAttempts < 6) {
+                    connectInFlight.set(true)
+                    connectAttempts++
+                    val attemptNo = connectAttempts
+                    LogStore.net("لنترن: مرحله ۳ — دستور اتصال " +
+                        "(تلاش $attemptNo)…")
+                    Thread {
+                        val r = ipc(dir, "POST", "/vpn/connect",
+                            "{\"tag\":\"auto\"}", 180_000)
+                        if (r == null) {
+                            lastConnectError.set("جوابی از هسته نیامد")
+                            LogStore.error("NET",
+                                "لنترن: دستور اتصال جواب نگرفت (تلاش $attemptNo)")
+                        } else {
+                            LogStore.net("لنترن: جواب دستور اتصال " +
+                                "HTTP ${r.first} " + r.second.take(200))
+                            if (r.first != 200) lastConnectError.set(
+                                "HTTP ${r.first}: " + r.second.take(160))
+                        }
+                        connectInFlight.set(false)
+                    }.apply { isDaemon = true }.start()
+                    nextPostAt = now + 20_000L
                 }
                 delay(1_500L)
             }
             stop()
-            Result.failure(IllegalStateException(
-                "لنترن وصل نشد؛ سرورش درخواست را رد کرد (در لاگ دنبال «400» و متن بعدش بگرد). " +
-                    "در تنظیمات لنترن «پاک کردن دادهٔ لنترن» را بزن و دوباره تلاش کن."))
+            Result.failure(IllegalStateException(when {
+                !ipcReady ->
+                    "لنترن وصل نشد؛ هسته‌اش آماده نشد (کانفیگ یا " +
+                        "سوکت داخلی). لاگ را ببین و دوباره تلاش کن."
+                lastConnectError.get().isNotBlank() ->
+                    "لنترن وصل نشد؛ هسته دستور اتصال را قبول نکرد " +
+                        "(${lastConnectError.get()}). لاگ را ببین."
+                else ->
+                    "لنترن در زمان مقرر وصل نشد؛ وضعیت آخر هسته: " +
+                        "${lastStatus.ifBlank { "نامشخص" }}. " +
+                        "اینترنت را عوض کن و دوباره تلاش کن."
+            }))
         } catch (e: CancellationException) {
             stop(); throw e
         } catch (t: Throwable) {

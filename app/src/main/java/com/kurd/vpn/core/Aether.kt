@@ -218,8 +218,9 @@ object Aether {
             else -> "balanced"
         }
         args += listOf("--scan", scan)
-        args += listOf("--ip", if (wayoutProfile) "both"
-            else when (Prefs.str("ip_version", "v4")) {
+        // v6.8.3: WayOut entry uses v4 like the proven cards; forcing
+        // "both" doubled the scan pool with dead v6 candidates.
+        args += listOf("--ip", when (Prefs.str("ip_version", "v4")) {
             "v6" -> "v6"; "both" -> "both"; else -> "v4"
         })
         args += if (scanVariant || handshakeVia != null) "--no-quick-reconnect" else "--quick-reconnect"
@@ -994,7 +995,7 @@ object NetTools {
 
     /** Real A-record query for [domain] (proof uses a real domain, and
      *  the exact DNS server the tunnel will hand to apps). */
-    private fun dnsQuery(domain: String = "example.com"): ByteArray {
+    internal fun dnsQuery(domain: String = "example.com"): ByteArray {
         val out = mutableListOf<Byte>(
             0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0)
         for (label in domain.trim().trimEnd('.').split(".")) {
@@ -1176,6 +1177,44 @@ object NetTools {
             }
         } catch (_: Exception) {}
         return ""
+    }
+
+    /** All A records in a DNS response (Riseup DoH answers). */
+    internal fun parseAllA(buf: ByteArray, len: Int): List<String> {
+        val out = mutableListOf<String>()
+        try {
+            if (len < 12) return out
+            val qd = ((buf[4].toInt() and 0xFF) shl 8) or
+                (buf[5].toInt() and 0xFF)
+            val an = ((buf[6].toInt() and 0xFF) shl 8) or
+                (buf[7].toInt() and 0xFF)
+            var i = 12
+            fun skipName(): Boolean {
+                while (i < len) {
+                    val l = buf[i].toInt() and 0xFF
+                    if (l == 0) { i++; return true }
+                    if (l and 0xC0 == 0xC0) { i += 2; return true }
+                    i += 1 + l
+                }
+                return false
+            }
+            repeat(qd) { if (!skipName()) return out; i += 4 }
+            repeat(an) {
+                if (!skipName() || i + 10 > len) return out
+                val type = ((buf[i].toInt() and 0xFF) shl 8) or
+                    (buf[i + 1].toInt() and 0xFF)
+                val rdlen = ((buf[i + 8].toInt() and 0xFF) shl 8) or
+                    (buf[i + 9].toInt() and 0xFF)
+                i += 10
+                if (type == 1 && rdlen == 4 && i + 4 <= len) {
+                    out += (0..3).joinToString(".") {
+                        (buf[i + it].toInt() and 0xFF).toString()
+                    }
+                }
+                i += rdlen
+            }
+        } catch (_: Exception) {}
+        return out
     }
 
     /**
