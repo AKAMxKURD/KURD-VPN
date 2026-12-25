@@ -104,6 +104,36 @@ if "KURD_HTTP1" not in s:
     p.write_text(s)
 print("lantern: IPC HTTP/1 enabled")
 PY4
+# v6.8.4 root cause (akma's phone): radiance baseOpts sets
+# AutoDetectInterface=true, so its internal sing-box creates a
+# netlink network monitor, which Android bans for normal apps:
+# config fetched + connect command OK, then "Failed to initialize
+# tunnel: ... netlink socket in Android is banned" every attempt.
+# Official Lantern avoids this with an Android platform interface;
+# our novpn build has no TUN inside Lantern (KURD hev does TUN and
+# excludes its own uid), so no interface monitor is needed at all.
+# Disable it at every site that turns it on.
+python3 - "$SRC" <<'PY5'
+import sys, pathlib
+root = pathlib.Path(sys.argv[1])
+sites = {
+    "vpn/boxoptions.go": ("\t\t\tAutoDetectInterface: true,",
+        "\t\t\tAutoDetectInterface: false, // KURD_NO_NETLINK"),
+    "vpn/vpn.go": ("\t\t\tAutoDetectInterface: true,",
+        "\t\t\tAutoDetectInterface: false, // KURD_NO_NETLINK"),
+    "peer/peer.go": ("opts.Route.AutoDetectInterface = true",
+        "opts.Route.AutoDetectInterface = false // KURD_NO_NETLINK"),
+    "peer/bridgebox.go": ("opts.Route.AutoDetectInterface = true",
+        "opts.Route.AutoDetectInterface = false // KURD_NO_NETLINK"),
+}
+for rel, (old, new) in sites.items():
+    p = root / rel; s = p.read_text()
+    if "KURD_NO_NETLINK" in s:
+        print("lantern: already patched", rel); continue
+    assert old in s, f"AutoDetect anchor missing in {rel}"
+    p.write_text(s.replace(old, new, 1))
+    print("lantern: AutoDetectInterface off in", rel)
+PY5
 cd "$SRC"
 export GOTOOLCHAIN=local GO111MODULE=on
 export GOPATH="$TMP/gopath" GOMODCACHE="$TMP/gomodcache" GOCACHE="$TMP/gocache-lantern" HOME="$TMP"

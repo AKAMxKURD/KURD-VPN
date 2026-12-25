@@ -704,6 +704,9 @@ object Pool {
                 "https://cdn.jsdelivr.net/gh/Alirewa/V2ray-Configs@main/sub.txt",
                 "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/sub.txt",
                 "https://cdn.jsdelivr.net/gh/morpheusadam/v2ray-config@main/sub.txt",
+                // Same proven feed the free-config section uses.
+                "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt",
+                "https://cdn.jsdelivr.net/gh/0xRadikal/Free-v2ray-Configs@main/top100.txt",
             )
         }
     }
@@ -716,11 +719,21 @@ object Pool {
         // timeoutMs each used to blow a 15s protocol cap on its own.
         val fetchDeadline = System.currentTimeMillis() + timeoutMs
         for (url in (extraUrls + subscriptionUrls()).distinct()) {
+            if (links.size >= 80) break // enough exits; save time
             val remainMs = (fetchDeadline - System.currentTimeMillis()).toInt()
             if (remainMs <= 0) break
+            val host = try { URL(url).host } catch (_: Throwable) { "?" }
             try {
-                val body = httpGet(url, remainMs, proxyPort) ?: continue
+                val body = httpGet(url, minOf(remainMs, 20_000),
+                    proxyPort)
+                if (body == null) {
+                    LogStore.error("NET",
+                        "لیست کانفیگ از $host گرفته نشد" +
+                            if (proxyPort > 0) " (از داخل تونل)" else "")
+                    continue
+                }
                 ok++
+                LogStore.net("لیست کانفیگ از $host گرفته شد")
                 val text = if (body.contains("://")) body else try {
                     String(Base64.decode(body.replace("\\s".toRegex(), ""), Base64.DEFAULT))
                 } catch (_: Exception) { body }
@@ -730,14 +743,34 @@ object Pool {
                     .take(250).forEach { links.add(it) }
             } catch (e: CancellationException) { throw e
             } catch (t: Throwable) {
-                LogStore.error("NET", "pool fetch $url: ${t.message}")
+                LogStore.error("NET",
+                    "لیست کانفیگ از $host نشد: " +
+                        "${t.javaClass.simpleName} ${t.message ?: ""}")
             }
         }
-        if (ok == 0) return@withContext Result.failure(
-            IllegalStateException("هیچ اشتراکی دانلود نشد. اینترنت یا آدرس اشتراک را بررسی کن."))
+        if (ok == 0 || links.isEmpty()) {
+            // v6.8.4: last good list survives as fallback, so one
+            // failed fetch (WayOut on akma's phone) is not fatal.
+            val saved = Prefs.str("pool_last_links", "").lines()
+                .map { it.trim() }.filter { it.contains("://") }
+            if (saved.isNotEmpty() && entries.isEmpty()) {
+                entries = saved.mapNotNull { Xray.parseLink(it) }
+                    .take(200).map { Entry(it) }
+                LogStore.net("از لیست ذخیره‌شدهٔ قبلی استفاده شد " +
+                    "(${entries.size} کانفیگ)")
+                if (entries.isNotEmpty())
+                    return@withContext Result.success(entries.size)
+            }
+            if (entries.isNotEmpty())
+                return@withContext Result.success(entries.size)
+            return@withContext Result.failure(
+                IllegalStateException("هیچ اشتراکی دانلود نشد. اینترنت یا آدرس اشتراک را بررسی کن."))
+        }
         val parsed = links.mapNotNull { Xray.parseLink(it) }.take(200)
         entries = parsed.map { Entry(it) }
         lastFetch = System.currentTimeMillis()
+        Prefs.setStr("pool_last_links",
+            parsed.take(100).joinToString("\n") { it.link })
         LogStore.net("استخر کانفیگ: ${entries.size} کانفیگ گرفته شد")
         Result.success(entries.size)
     }
@@ -822,10 +855,13 @@ object Pool {
     private fun httpGet(url: String, timeoutMs: Int = 20_000,
                         proxyPort: Int = 0): String? {
         if (timeoutMs <= 0) return null
-        // WayOut: the config list is fetched THROUGH the entry tunnel.
-        val conn = (if (proxyPort > 0) URL(url).openConnection(
-            Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyPort)))
-            else URL(url).openConnection()) as HttpsURLConnection
+        // v6.8.4 root cause (WayOut, akma's phone): Java SOCKS proxy
+        // resolves the target host LOCALLY, so filtered/poisoned DNS
+        // killed the fetch in ~3s even though the entry tunnel was
+        // up. Manual SOCKS5 with domain address = remote DNS inside
+        // the tunnel, then TLS with SNI + hostname verification.
+        if (proxyPort > 0) return httpGetViaSocks(url, timeoutMs, proxyPort)
+        val conn = URL(url).openConnection() as HttpsURLConnection
         conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
         val deadline = System.currentTimeMillis() + timeoutMs
         conn.setRequestProperty("User-Agent", "KURD-VPN")
@@ -845,5 +881,144 @@ object Pool {
         }
         conn.disconnect()
         return out.toString()
+    }
+
+    /** HTTPS GET through a local SOCKS5 with remote DNS (domain
+     *  address type), SNI and hostname verification. Follows up to
+     *  3 redirects; body capped at 2 MB. Own implementation. */
+    private fun httpGetViaSocks(url: String, timeoutMs: Int,
+                                proxyPort: Int, depth: Int = 0): String? {
+        val u = URL(url)
+        val host = u.host
+        val port = if (u.port > 0) u.port else 443
+        val path = (u.path.ifBlank { "/" }) +
+            if (u.query.isNullOrBlank()) "" else "?" + u.query
+        val deadline = System.currentTimeMillis() + timeoutMs
+        fun remain(): Int =
+            (deadline - System.currentTimeMillis()).toInt()
+                .coerceAtLeast(1)
+        Socket().use { raw ->
+            raw.connect(InetSocketAddress("127.0.0.1", proxyPort),
+                remain())
+            raw.soTimeout = remain()
+            val out = raw.getOutputStream()
+            val inp = raw.getInputStream()
+            // SOCKS5 greeting: no auth.
+            out.write(byteArrayOf(5, 1, 0)); out.flush()
+            val greet = ByteArray(2)
+            if (inp.read(greet) != 2 || greet[0].toInt() != 5 ||
+                greet[1].toInt() != 0) return null
+            // CONNECT with domain name (remote DNS in the tunnel).
+            val hb = host.toByteArray(Charsets.UTF_8)
+            out.write(byteArrayOf(5, 1, 0, 3, hb.size.toByte()) + hb +
+                byteArrayOf((port shr 8).toByte(), port.toByte()))
+            out.flush()
+            val head = ByteArray(4)
+            var got = 0
+            while (got < 4) {
+                val n = inp.read(head, got, 4 - got)
+                if (n < 0) return null
+                got += n
+            }
+            if (head[1].toInt() != 0) return null
+            val addrLen = when (head[3].toInt()) {
+                1 -> 4; 4 -> 16
+                3 -> inp.read().also { if (it < 0) return null }
+                else -> return null
+            }
+            var skip = addrLen + 2
+            val buf = ByteArray(256)
+            while (skip > 0) {
+                val n = inp.read(buf, 0, minOf(skip, buf.size))
+                if (n < 0) return null
+                skip -= n
+            }
+            val factory = javax.net.ssl.SSLSocketFactory.getDefault()
+                as javax.net.ssl.SSLSocketFactory
+            val tls = factory.createSocket(raw, host, port, false)
+                as javax.net.ssl.SSLSocket
+            tls.soTimeout = remain()
+            val params = tls.sslParameters
+            params.serverNames =
+                listOf(javax.net.ssl.SNIHostName(host))
+            params.endpointIdentificationAlgorithm = "HTTPS"
+            tls.sslParameters = params
+            tls.startHandshake()
+            val req = "GET $path HTTP/1.1\r\nHost: $host\r\n" +
+                "User-Agent: KURD-VPN\r\nAccept-Encoding: identity\r\n" +
+                "Connection: close\r\n\r\n"
+            tls.outputStream.write(req.toByteArray(Charsets.UTF_8))
+            tls.outputStream.flush()
+            val tin = tls.inputStream.buffered()
+            // Status line + headers.
+            fun readLine(): String? {
+                val sb = StringBuilder()
+                while (true) {
+                    val c = tin.read()
+                    if (c < 0) return if (sb.isEmpty()) null
+                        else sb.toString()
+                    if (c == '\n'.code) break
+                    if (c != '\r'.code) sb.append(c.toChar())
+                    if (sb.length > 8192) break
+                }
+                return sb.toString()
+            }
+            val status = readLine() ?: return null
+            val code = status.split(" ").getOrNull(1)?.toIntOrNull()
+                ?: return null
+            var chunked = false
+            var location: String? = null
+            while (true) {
+                val line = readLine() ?: break
+                if (line.isEmpty()) break
+                val lower = line.lowercase()
+                if (lower.startsWith("transfer-encoding:") &&
+                    lower.contains("chunked")) chunked = true
+                if (lower.startsWith("location:"))
+                    location = line.substringAfter(":").trim()
+            }
+            if (code in listOf(301, 302, 303, 307, 308) &&
+                location != null && depth < 3) {
+                val next = URL(u, location).toString()
+                return httpGetViaSocks(next, remain(), proxyPort,
+                    depth + 1)
+            }
+            if (code != 200) {
+                LogStore.error("NET",
+                    "لیست کانفیگ از $host: جواب HTTP $code")
+                return null
+            }
+            val cap = 2_000_000
+            val body = StringBuilder()
+            if (chunked) {
+                while (body.length < cap &&
+                    System.currentTimeMillis() < deadline) {
+                    val sizeLine = readLine() ?: break
+                    val size = sizeLine.trim()
+                        .substringBefore(";").toIntOrNull(16) ?: break
+                    if (size <= 0) break
+                    var left = size
+                    val chunk = ByteArray(8192)
+                    while (left > 0) {
+                        val n = tin.read(chunk, 0,
+                            minOf(left, chunk.size))
+                        if (n < 0) break
+                        body.append(String(chunk, 0, n,
+                            Charsets.UTF_8))
+                        left -= n
+                    }
+                    readLine() // trailing CRLF
+                }
+            } else {
+                val chunk = ByteArray(8192)
+                while (body.length < cap &&
+                    System.currentTimeMillis() < deadline) {
+                    val n = tin.read(chunk)
+                    if (n < 0) break
+                    body.append(String(chunk, 0, n, Charsets.UTF_8))
+                }
+            }
+            return body.toString()
+        }
     }
 }

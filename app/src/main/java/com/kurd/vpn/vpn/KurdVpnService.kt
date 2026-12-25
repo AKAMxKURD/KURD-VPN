@@ -1974,7 +1974,7 @@ class KurdVpnService : VpnService() {
         // Config list through the entry tunnel; cached pool fallback.
         val ownSub = Prefs.str("wayout_sub_url", "").trim()
         LogStore.net("WayOut: گرفتن لیست کانفیگ از داخل تونل ورود…")
-        Pool.fetch(timeoutMs = if (opts.testMode) 6_000 else 25_000,
+        Pool.fetch(timeoutMs = if (opts.testMode) 6_000 else 60_000,
             proxyPort = entryPort,
             extraUrls = if (ownSub.startsWith("http"))
                 listOf(ownSub) else emptyList())
@@ -1998,7 +1998,7 @@ class KurdVpnService : VpnService() {
         if (candidates.isEmpty()) {
             Aether.stop()
             return Result.failure(IllegalStateException(
-                "WayOut: کانفیگی برای خروجی پیدا نشد؛ اشتراک خودت را در تنظیماتش بگذار یا دوباره تلاش کن."))
+                "WayOut: لیست کانفیگ خروجی گرفته نشد و لیست ذخیره‌شده‌ای هم نیست؛ دوباره تلاش کن. جزئیات هر منبع در لاگ است."))
         }
         val maxCheck = if (opts.testMode) 6 else 24
         val proven = mutableListOf<Pair<Xray.Parsed, String>>()
@@ -2072,6 +2072,7 @@ class KurdVpnService : VpnService() {
         // success only after real traffic through SOCKS (handshake
         // proof), then next candidate on failure. Budget sliced.
         val attempts = 6
+        var lastCoreError = ""
         for (attempt in 0 until attempts) {
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
@@ -2114,9 +2115,16 @@ class KurdVpnService : VpnService() {
             val r = SingBox.start(this, parsed, port, cancelled,
                 dnsOverride = dnsOverride, deadlineMs = 15_000)
             if (r.isFailure) {
-                LogStore.error("NET", "Riseup: شروع نشد؛ " +
-                    (r.exceptionOrNull()?.message ?: ""))
-                SingBox.stop(); continue
+                lastCoreError = r.exceptionOrNull()?.message ?: ""
+                LogStore.error("NET", "Riseup: شروع نشد؛ $lastCoreError")
+                SingBox.stop()
+                // Deterministic core failure: other gateways will
+                // fail identically; do not burn 6 attempts.
+                if (lastCoreError.contains("netlink", true) ||
+                    lastCoreError.contains("داخل برنامه نیست"))
+                    return Result.failure(IllegalStateException(
+                        "Riseup وصل نشد؛ $lastCoreError"))
+                continue
             }
             val ping = NetTools.pingThroughSocks(port, timeoutMs = 8_000)
             if (ping >= 0) {
@@ -2129,7 +2137,9 @@ class KurdVpnService : VpnService() {
             waitPortsFree(listOf(port), 2_000L)
         }
         return Result.failure(IllegalStateException(
-            "Riseup وصل نشد؛ OpenVPN مستقیم روی این شبکه ممکن است فیلتر باشد. لاگ را ببین."))
+            if (lastCoreError.isNotBlank())
+                "Riseup وصل نشد؛ آخرین خطای هسته: $lastCoreError"
+            else "Riseup وصل نشد؛ گیت‌وی‌ها جواب ندادند (OpenVPN مستقیم روی این شبکه ممکن است فیلتر باشد). لاگ را ببین."))
     }
 
     private suspend fun startFromPool(

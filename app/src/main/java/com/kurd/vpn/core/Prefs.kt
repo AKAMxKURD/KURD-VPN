@@ -269,6 +269,14 @@ object Prefs {
         if (str(key, "\u0000") == v) return
         sp.edit().putString(key, v).apply(); publish(key, v)
     }
+
+    /** Synchronous write for secrets/accounts: apply() can lose the
+     *  value if the process dies before the async disk flush. */
+    fun setStrSync(key: String, v: String): Boolean {
+        val ok = sp.edit().putString(key, v).commit()
+        publish(key, v)
+        return ok
+    }
     fun setStrSet(key: String, v: Set<String>) {
         sp.edit().putStringSet(key, v).apply(); publish(key, v)
     }

@@ -221,7 +221,9 @@ object RealDelay {
                 .put("inbounds", inbounds).put("outbounds", outbounds)
                 .put("route", JSONObject().put("rules", rules)
                     .put("final", "direct")
-                    .put("auto_detect_interface", true)
+                    // v6.8.4: true = netlink monitor = banned on
+                    // Android, delay-test core died instantly.
+                    .put("auto_detect_interface", false)
                     .put("default_domain_resolver", "dns"))
             if (endpoints.length() > 0) cfg.put("endpoints", endpoints)
             val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }

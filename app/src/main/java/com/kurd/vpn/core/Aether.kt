@@ -1483,7 +1483,11 @@ object NetTools {
             c.setRequestProperty("User-Agent", "KURD-VPN")
             c.setRequestProperty("Accept-Encoding", "identity")
             val t0 = System.currentTimeMillis()
-            if (c.responseCode != 200) 0L
+            if (c.responseCode != 200) {
+                LogStore.error("NET",
+                    "تست سرعت دانلود: جواب HTTP ${c.responseCode}")
+                0L
+            }
             else {
                 var total = 0L
                 val buf = ByteArray(32_768)

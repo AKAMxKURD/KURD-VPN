@@ -545,8 +545,14 @@ object SingBox {
             rules.put(JSONObject().put("domain_suffix",
                 JSONArray().put(".ir")).put("outbound", "direct"))
         }
+        // v6.8.4 root cause (akma's phone, Riseup/OpenVPN): 
+        // auto_detect_interface makes the sing-box CLI create a
+        // netlink network monitor, which Android bans for normal
+        // apps -> core died before any network try. KURD already
+        // does TUN via hev and excludes its own uid, so sing-box
+        // only needs SOCKS-in -> outbound, no interface monitor.
         val route = JSONObject().put("rules", rules).put("final", "proxy")
-            .put("auto_detect_interface", true)
+            .put("auto_detect_interface", false)
             .put("default_domain_resolver", "dns-direct")
         val lan = if (scope.isBlank()) Prefs.lanShare
             else V2Settings.bool(scope, "lan_share", false)
@@ -635,7 +641,11 @@ object SingBox {
             if (!finished || check.exitValue() != 0) {
                 LogStore.error("NET", "sing-box check: $out")
                 return@withContext Result.failure(IllegalStateException(
-                    "کانفیگ sing-box درست نیست؛ متنش را بررسی کن. جزئیات در لاگ است."))
+                    if (out.contains("netlink", true))
+                        "هستهٔ sing-box روی اندروید شروع نشد (محدودیت " +
+                            "netlink اندروید)؛ مشکل از کانفیگ تو نیست. " +
+                            "جزئیات در لاگ است."
+                    else "کانفیگ sing-box درست نیست؛ متنش را بررسی کن. جزئیات در لاگ است."))
             }
         } catch (e: CancellationException) {
             throw e

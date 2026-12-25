@@ -1270,6 +1270,17 @@ object LanternEngine : Engine {
                         LogStore.net("لنترن: هسته هنوز در حال آماده‌شدن است…")
                     }
                 }
+                // v6.8.4: deterministic core error (netlink ban)
+                // will fail identically every retry; fail fast with
+                // the real reason instead of 6 tries over ~3 min.
+                if (lastConnectError.get().contains("netlink", true)) {
+                    stop()
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "لنترن وصل نشد؛ هسته‌اش روی اندروید شروع " +
+                                "نشد (محدودیت netlink اندروید). مشکل از " +
+                                "اینترنت یا حساب تو نیست. لاگ را ببین."))
+                }
                 val now = System.currentTimeMillis()
                 if (ipcReady && !connectInFlight.get() &&
                     exact != "connected" && exact != "connecting" &&

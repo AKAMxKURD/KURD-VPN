@@ -21,14 +21,38 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 27
-        versionName = "6.8.3"
+        versionCode = 28
+        versionName = "6.8.4"
         // Universal APK: both 64-bit and 32-bit ARM in one file, no splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+    // v6.8.4 root cause (akma's phone): every Actions build used a
+    // FRESH auto-generated debug key, so each new APK had a different
+    // signature and Android forced uninstall-first, wiping ALL app
+    // data (Geph free account, configs, settings) on every update.
+    // One fixed signing key (base64 text like icon.b64, decoded at
+    // build time) makes updates install in place and keep data.
+    // NOTE: repo is public, so this key is public; it only protects
+    // update continuity. Move to an Actions secret later.
+    signingConfigs {
+        create("kurd") {
+            val ksB64 = layout.projectDirectory
+                .file("kurd-debug.keystore.b64").asFile
+            val ksFile = layout.buildDirectory
+                .file("kurd-debug.keystore").get().asFile
+            ksFile.parentFile.mkdirs()
+            ksFile.writeBytes(Base64.getDecoder().decode(
+                ksB64.readText().replace(Regex("\\s"), "")))
+            storeFile = ksFile
+            storeType = "PKCS12"
+            storePassword = "kurdvpn"
+            keyAlias = "kurdvpn"
+            keyPassword = "kurdvpn"
+        }
+    }
     buildTypes {
-        release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
-        debug { isMinifyEnabled = true; isShrinkResources = true; isDebuggable = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
+        release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); signingConfig = signingConfigs.getByName("kurd") }
+        debug { isMinifyEnabled = true; isShrinkResources = true; isDebuggable = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); signingConfig = signingConfigs.getByName("kurd") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

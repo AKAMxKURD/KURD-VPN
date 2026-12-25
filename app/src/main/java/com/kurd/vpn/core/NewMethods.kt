@@ -465,8 +465,10 @@ object SecretStore {
         val ct = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val blob = android.util.Base64.encodeToString(
             iv + ct, android.util.Base64.NO_WRAP)
-        Prefs.setStr(prefKey, "enc1:$blob")
-        true
+        // v6.8.4: commit() + readback, so a created Geph account
+        // is really on disk before we tell the user it is saved.
+        Prefs.setStrSync(prefKey, "enc1:$blob") &&
+            get(prefKey) == value
     } catch (t: Throwable) {
         LogStore.error("NET", "ذخیرهٔ رمزنگاری‌شده نشد: ${t.message}")
         false

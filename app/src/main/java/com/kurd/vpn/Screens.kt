@@ -2040,8 +2040,10 @@ fun GephBody() {
             } else freeMsg = ""
         }
     }
-    val shown = freeCountries.ifEmpty {
-        listOf("LT", "DE", "NL", "CA", "PL", "FR") }
+    // v6.8.4: only broker-proven free countries (phone proof:
+    // CA, LT, NL, PL). No guessed fallback list; until the broker
+    // answers, only Auto is offered.
+    val shown = freeCountries
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("کشور خروجی (اختیاری؛ خودکار بهتر است)", "Exit country (optional; auto is better)", "وڵاتی دەرچوون (ئارەزوومەندانە)"),
