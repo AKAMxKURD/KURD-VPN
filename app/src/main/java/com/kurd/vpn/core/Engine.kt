@@ -720,21 +720,23 @@ object GephEngine : Engine {
         if (CoreProcesses.killTree(p) && process === p) process = null
     }
 
-    fun buildConfig(secret: String, port: Int, cacheDir: String,
-                    country: String): String {
+    fun buildConfig(secret: String, port: Int, cacheFile: String,
+                    country: String, dryRun: Boolean = false,
+                    controlUnix: String = ""): String {
         val esc = secret.trim().replace("\\", "\\\\").replace("\"", "\\\"")
         val exit = if (country.length == 2 &&
             country.all { it.isLetter() })
             "{country: ${country.uppercase()}}" else "auto"
         return """
-socks5_listen: 127.0.0.1:$port
+socks5_listen: ${if (dryRun) "null" else "127.0.0.1:$port"}
 http_proxy_listen: null
 pac_listen: null
-control_listen: 127.0.0.1:${port+3}
+control_listen: null
+control_listen_unix: ${if (controlUnix.isBlank()) "null" else controlUnix}
 exit_constraint: $exit
 allow_direct: false
 allow_lan: false
-cache: $cacheDir
+cache: $cacheFile
 broker:
   priority_race:
     1500:
@@ -758,7 +760,7 @@ broker_keys:
 port_forward: []
 spoof_dns: false
 passthrough_china: false
-dry_run: false
+dry_run: $dryRun
 credentials:
   secret: "$esc"
 sess_metadata: {}
@@ -783,12 +785,12 @@ task_limit: null
         if (SecretStore.get("config_geph").isNotBlank())
             return@withContext Result.success(Unit)
         val dir = File(ctx.filesDir, "geph").apply { mkdirs() }
-        val cache = File(dir, "cache").apply { mkdirs() }
+        File(dir, "cache").mkdirs()
+        val cacheFile = File(dir, "cache/query-db")
+        val sockFile = File(dir, "query.sock").apply { delete() }
         val cfg = File(dir, "geph-register.yaml")
-        val port = 19110
-        cfg.writeText(buildConfig("kurdregisterplaceholder00000000",
-            port, cache.absolutePath, "")
-            .replace("dry_run: false", "dry_run: true"))
+        cfg.writeText(buildConfig("", 0, cacheFile.absolutePath, "",
+            dryRun = true, controlUnix = sockFile.absolutePath))
         LogStore.net("ساخت حساب رایگان گف: شروع (ممکن است چند دقیقه طول بکشد)")
         var proc: Process? = null
         try {
@@ -800,10 +802,11 @@ task_limit: null
                     LogStore.net("گف: $it") } } catch (_: Exception) {}
             }.apply { isDaemon = true }.start()
             fun rpc(method: String, params: String): org.json.JSONObject? {
-                java.net.Socket().use { sock ->
-                    sock.connect(java.net.InetSocketAddress(
-                        "127.0.0.1", port + 3), 3000)
-                    sock.soTimeout = 30000
+                android.net.LocalSocket().use { sock ->
+                    sock.connect(android.net.LocalSocketAddress(
+                        sockFile.absolutePath,
+                        android.net.LocalSocketAddress.Namespace.FILESYSTEM))
+                    sock.soTimeout = 60000
                     val req = "{\"jsonrpc\":\"2.0\",\"id\":1," +
                         "\"method\":\"$method\",\"params\":$params}\n"
                     sock.getOutputStream().write(
@@ -839,7 +842,7 @@ task_limit: null
             }
             val regIdx = idx ?: throw IllegalStateException(
                 "موتور گف برای ساخت حساب آماده نشد؛ لاگ را ببین.")
-            val deadline = System.currentTimeMillis() + 10 * 60_000
+            val deadline = System.currentTimeMillis() + 15 * 60_000
             while (System.currentTimeMillis() < deadline) {
                 delay(3000)
                 val r = unwrap(rpc("poll_registration", "[$regIdx]"))
@@ -858,14 +861,15 @@ task_limit: null
                 }
             }
             Result.failure(IllegalStateException(
-                "ساخت حساب گف در ۱۰ دقیقه تمام نشد؛ اینترنت را عوض کن " +
+                "ساخت حساب گف در ۱۵ دقیقه تمام نشد؛ اینترنت را عوض کن " +
                     "و دوباره بزن، یا کلید حساب خودت را بچسبان."))
         } catch (e: CancellationException) { throw e }
         catch (t: Throwable) {
             Result.failure(IllegalStateException(
                 t.message ?: "ساخت حساب گف نشد."))
         } finally {
-            try { proc?.destroy() } catch (_: Exception) {}
+            try { proc?.let { CoreProcesses.killTree(it) } } catch (_: Exception) {}
+            try { sockFile.delete() } catch (_: Exception) {}
         }
     }
 
@@ -893,9 +897,11 @@ task_limit: null
         }
         stop()
         val dir = File(ctx.filesDir, "geph").apply { mkdirs() }
-        val cache = File(dir, "cache").apply { mkdirs() }
+        File(dir, "cache").mkdirs()
+        val acctTag = secret.hashCode().toUInt().toString(16)
+        val cacheFile = File(dir, "cache/db-$acctTag")
         val cfg = File(dir, "geph.yaml")
-        cfg.writeText(buildConfig(secret, port, cache.absolutePath, country))
+        cfg.writeText(buildConfig(secret, port, cacheFile.absolutePath, country))
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
         LogStore.net("شروع هستهٔ گف: libgeph.so روی پورت $port" +
