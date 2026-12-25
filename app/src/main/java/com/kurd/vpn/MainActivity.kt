@@ -333,7 +333,6 @@ private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
     "shadowtls" to ("ST" to 0xFF37474F),
     "naiveproxy" to ("NP" to 0xFF00897B),
     "proton" to ("Pr" to 0xFF7C4DFF), "windscribe" to ("Ws" to 0xFF039BE5),
-    "dns_sanction" to ("D✓" to 0xFF2E7D32),
     "dns_changer" to ("D⇄" to 0xFF1565C0),
     "ai" to ("AI" to 0xFFBA68C8), "game" to ("G▶" to 0xFFE53935),
     "clean_ip" to ("IP" to 0xFF00E5FF),
@@ -586,12 +585,16 @@ fun HomeScreen(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 when {
+                                    // v6.8.6 (akma): Home shows the name
+                                    // of the connected config/method.
+                                    state == ConnState.CONNECTED &&
+                                        active.isNotBlank() ->
+                                        tr("متصل: ", "Connected: ",
+                                            "پەیوەستە: ") +
+                                            connectedLabel(active)
                                     def.id == "aether_manual" &&
                                         selectedCfgName.isNotBlank() ->
                                         selectedCfgName
-                                    isThis && state == ConnState.CONNECTED ->
-                                        tr("متصل با همین پروتکل", "Connected with this protocol",
-                                            "بەم پڕۆتۆکۆڵە پەیوەستە")
                                     isThis && state == ConnState.CONNECTING ->
                                         L("connecting")
                                     else -> tr("پروتکل انتخاب‌شده", "Selected protocol",

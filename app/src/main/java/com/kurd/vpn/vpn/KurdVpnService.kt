@@ -577,7 +577,7 @@ class KurdVpnService : VpnService() {
     }
 
     private fun isDnsOnlyMethod(def: MethodDef): Boolean =
-        def.id in listOf("dns_changer", "dns_sanction", "iran_config") ||
+        def.id in listOf("dns_changer", "iran_config") ||
             def.kind == Kind.DNS
 
     private fun validIp(s: String): Boolean =
@@ -614,7 +614,7 @@ class KurdVpnService : VpnService() {
 
     private fun proofDomainFor(def: MethodDef): String = when {
         def.kind == Kind.AI -> "gemini.google.com"
-        def.id == "dns_sanction" || def.id == "iran_config" ||
+        def.id == "dns_changer" || def.id == "iran_config" ||
             def.kind == Kind.DNS -> "dl.google.com"
         else -> "www.google.com"
     }
@@ -859,8 +859,8 @@ class KurdVpnService : VpnService() {
         val base = when {
             def.id == "dns_changer" ->
                 "DNS چنجر · ${dnsServers.joinToString(" / ")} (فقط DNS عوض می‌شود، آی‌پی عوض نمی‌شود)"
-            def.id == "dns_sanction" || def.kind == Kind.DNS ->
-                "DNS تحریم · ${dnsServers.first()} (فقط DNS عوض می‌شود، آی‌پی ایران می‌ماند)"
+            def.kind == Kind.DNS ->
+                "DNS · ${dnsServers.first()} (فقط DNS عوض می‌شود، آی‌پی ایران می‌ماند)"
             def.kind == Kind.AI ->
                 "مخصوص AI · خروجی آمریکا اثبات شد (${proof.exit?.ip ?: ""}) · DNS داخل تونل 1.1.1.1 · نتیجهٔ Gemini در لاگ"
             isWarpMethod(def) && proof.exit?.loc == "IR" ->
@@ -1483,6 +1483,26 @@ class KurdVpnService : VpnService() {
                             cancelled = cancelled,
                             exitLocOverride = "!IR")
                     }
+                    chosen == "hy2tuic" && opts.attempt < 2 -> {
+                        startGameHy2Tuic(port, gen, opts, dnsOverride)
+                    }
+                    chosen == "colo_scan" && opts.attempt < 2 -> {
+                        // v6.8.6 game (akma): WARP/MASQUE scan toward
+                        // Istanbul/Dubai/Frankfurt exits. Country is
+                        // labelled only from the proven real exit
+                        // (verifyTraffic rejects IR/unknown for game);
+                        // never faked.
+                        opts.gameExpected = null
+                        LogStore.net("گیم: اسکن وارپ سمت استانبول/دبی/" +
+                            "فرانکفورت (MASQUE H3)؛ کشور فقط با خروجی " +
+                            "واقعی گفته می‌شود")
+                        Aether.start(this, Catalog.method("masque"),
+                            "", port, gameMode = true, forceH2 = false,
+                            deadlineMs = maxOf(aetherDeadline, 180_000L),
+                            cancelled = cancelled,
+                            scanOverride = "thorough",
+                            exitLocOverride = "TR,AE,DE")
+                    }
                     chosen == "psiphon_game" -> {
                         opts.gameExpected = gameCountry
                         LogStore.net("گیم: سایفون + وایرگارد با خروجی " +
@@ -2072,6 +2092,95 @@ class KurdVpnService : VpnService() {
     }
 
 
+    /**
+     * v6.8.6 game (akma, registered): Hysteria2/TUIC from the free
+     * pool, filtered to a proven Turkey/Germany exit. Real delay
+     * through each config first, then connect best-first and prove
+     * exit country + real UDP (DNS-over-UDP through the SOCKS)
+     * before accepting. Honest failure if none proves TR/DE.
+     */
+    private suspend fun startGameHy2Tuic(
+        port: Int, gen: Int, opts: Opts, dnsOverride: String,
+    ): Result<Unit> {
+        val cancelled = { gen != generation.get() }
+        if (Pool.rawLinks.isEmpty() ||
+            System.currentTimeMillis() - Pool.lastFetch > 30 * 60_000) {
+            LogStore.net("گیم: گرفتن کانفیگ‌های رایگان برای شکار ترکیه/آلمان…")
+            Pool.fetch(timeoutMs = if (opts.testMode)
+                (opts.remainingMs() - 8_000L).coerceIn(2_000L, 8_000L)
+                    .toInt() else 20_000)
+                .onFailure { LogStore.error("NET", it.message ?: "fetch") }
+        }
+        if (cancelled()) return Result.failure(
+            IllegalStateException("اتصال لغو شد"))
+        val links = Pool.rawLinks.filter {
+            it.startsWith("hysteria2://") || it.startsWith("hy2://") ||
+                it.startsWith("tuic://")
+        }.distinct().take(48)
+        if (links.isEmpty()) return Result.failure(IllegalStateException(
+            "گیم: در کانفیگ‌های رایگان فعلی Hysteria2/TUIC پیدا نشد؛ " +
+                "روش «کشور مستقیم کم‌پینگ» را بزن."))
+        LogStore.net("گیم: تست واقعی ${links.size} کانفیگ Hysteria2/TUIC…")
+        val delays = com.kurd.vpn.core.RealDelay.testAll(this, links)
+        val alive = links.filter { (delays[it] ?: 0L) > 0 }
+            .sortedBy { delays[it] }
+        LogStore.net("گیم: کانفیگ سالم Hysteria2/TUIC: ${alive.size}")
+        if (alive.isEmpty()) return Result.failure(IllegalStateException(
+            "گیم: هیچ کانفیگ Hysteria2/TUIC سالمی جواب نداد؛ " +
+                "روش «کشور مستقیم کم‌پینگ» را بزن."))
+        for (link in alive.take(6)) {
+            if (cancelled()) return Result.failure(
+                IllegalStateException("اتصال لغو شد"))
+            if (opts.testMode && opts.remainingMs() < 6_000L) break
+            val parsed = SingBox.parseAny(link) ?: continue
+            LogStore.net("گیم: امتحان ${parsed.name} " +
+                "(${delays[link]}ms)…")
+            VpnState.setActiveEngine(EngineId.SINGBOX.name)
+            val r = SingBox.start(this, parsed, port, cancelled,
+                dnsOverride = dnsOverride,
+                deadlineMs = if (opts.testMode)
+                    (opts.remainingMs() / 3).coerceAtMost(8_000L)
+                else 30_000L)
+            if (r.isFailure) {
+                LogStore.error("NET",
+                    "گیم: این کانفیگ شروع نشد؛ بعدی")
+                continue
+            }
+            val probeMs = if (opts.testMode)
+                minOf(4_000L, (opts.remainingMs() - 3_000L)
+                    .coerceAtLeast(0L)).toInt() else 10_000
+            val exit = if (probeMs > 0)
+                NetTools.exitInfoFull(port, probeMs) else null
+            val loc = exit?.loc?.uppercase() ?: ""
+            if (loc !in listOf("TR", "DE")) {
+                LogStore.error("NET",
+                    "گیم: خروجی این کانفیگ ${loc.ifBlank { "نامشخص" }} " +
+                        "است، ترکیه/آلمان نیست؛ بعدی")
+                SingBox.stop()
+                if (!waitPortsFree(listOf(port), 2_500L)) break
+                continue
+            }
+            val udpMs = NetTools.dnsUdpThroughSocks(
+                port, "1.1.1.1", "example.com",
+                if (opts.testMode) 2_500 else 5_000)
+            if (udpMs < 0) {
+                LogStore.error("NET",
+                    "گیم: UDP بازی از این کانفیگ رد نشد؛ بعدی")
+                SingBox.stop()
+                if (!waitPortsFree(listOf(port), 2_500L)) break
+                continue
+            }
+            opts.gameExpected = loc
+            LogStore.net("گیم: خروجی $loc اثبات شد · UDP واقعی " +
+                "$udpMs ms · ${parsed.name}")
+            return Result.success(Unit)
+        }
+        return Result.failure(IllegalStateException(
+            "گیم: کانفیگ Hysteria2/TUIC با خروجی واقعی ترکیه/آلمان " +
+                "پیدا نشد؛ کشور جعلی ساخته نمی‌شود. روش «کشور مستقیم " +
+                "کم‌پینگ» را بزن."))
+    }
+
     private suspend fun startFromPool(
         methodId: String, country: String, port: Int, gen: Int,
         opts: Opts, dnsOverride: String,
@@ -2389,6 +2498,25 @@ class KurdVpnService : VpnService() {
             } catch (_: Exception) {}
         } else {
             LogStore.vpn("IPv6 خاموش است؛ اگر شبکه IPv6 داشته باشد ممکن است نشت کند")
+        }
+        // v6.8.6 game (akma): only the game app through the tunnel,
+        // everything else direct, for lower game ping.
+        val gameOnlyPkg = if (game && Prefs.bool("game_only_app", false))
+            Prefs.str("game_app_pkg", "").trim() else ""
+        if (gameOnlyPkg.isNotBlank()) {
+            try {
+                builder.addAllowedApplication(gameOnlyPkg)
+                LogStore.vpn("گیم: فقط $gameOnlyPkg از تونل رد می‌شود")
+            } catch (_: PackageManager.NameNotFoundException) {
+                LogStore.error("VPN",
+                    "گیم: برنامهٔ بازی پیدا نشد ($gameOnlyPkg)؛ همه از تونل می‌روند")
+                try { builder.addDisallowedApplication(packageName) }
+                catch (_: Exception) {}
+            }
+            return try { builder.establish() } catch (e: Exception) {
+                LogStore.error("VPN", "ساخت تونل خطا داد: ${e.message}")
+                null
+            }
         }
         val splitOn = Prefs.bool("split_enabled", false)
         val splitMode = Prefs.str("split_mode", "exclude")

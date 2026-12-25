@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 29
-        versionName = "6.8.5"
+        versionCode = 30
+        versionName = "6.8.6"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -493,6 +493,61 @@ val fetchCores by tasks.registering {
                     println(
                         "fetchCores: WARNING optional core ${core.name} source " +
                         "fetch FAILED, skipping it (build continues): ${e.message}")
+                }
+            }
+
+            // v6.8.6 AmneziaWG fix (akma's phone log): wireproxy-awg
+            // calls go-landlock at startup (main.lock ->
+            // LandlockGetABIVersion); Android seccomp bans that
+            // syscall, so libawg.so died with SIGSYS before ever
+            // reading the config. Same class as Lantern's netlink
+            // ban. Patch the pinned source at build time: empty the
+            // lock()/lockNetwork() sandbox bodies (Android app
+            // sandbox already confines the process) and drop the
+            // landlock import if it becomes unused.
+            srcDirs["awg"]?.let { src ->
+                val mainGo = File(src, "cmd/wireproxy/main.go")
+                if (mainGo.isFile) {
+                    fun emptyBody(t: String, sig: String): String {
+                        val start = t.indexOf(sig)
+                        if (start < 0) return t
+                        val open = t.indexOf('{', start)
+                        if (open < 0) return t
+                        var depth = 0
+                        var i = open
+                        while (i < t.length) {
+                            when (t[i]) {
+                                '{' -> depth++
+                                '}' -> {
+                                    depth--
+                                    if (depth == 0) {
+                                        return t.substring(0, open + 1) +
+                                            "\n\t// landlock sandbox disabled on Android (SIGSYS)\n" +
+                                            t.substring(i)
+                                    }
+                                }
+                            }
+                            i++
+                        }
+                        return t
+                    }
+                    var text = mainGo.readText()
+                    val before = text
+                    text = emptyBody(text, "func lock(")
+                    text = emptyBody(text, "func lockNetwork(")
+                    if (!text.contains("landlock.")) {
+                        text = text.lines()
+                            .filterNot { it.contains("go-landlock") }
+                            .joinToString("\n")
+                    }
+                    if (text != before) {
+                        mainGo.writeText(text)
+                        println("fetchCores: awg landlock sandbox " +
+                            "patched off for Android")
+                    } else {
+                        println("fetchCores: WARNING awg landlock " +
+                            "patch found nothing to change")
+                    }
                 }
             }
 

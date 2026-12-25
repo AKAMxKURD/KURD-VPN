@@ -208,13 +208,12 @@ object Methods {
             guideFa = "رایگان را در اپ خودش استفاده کن؛ برای داخل این برنامه حساب پولی و فایل کانفیگ رسمی لازم است.",
             group = "windscribe", hasConfig = true, hasSettings = true, countries = true),
         // --- DNS protocol (DNS-only, IP stays Iranian) ---
-        MethodDef("dns_sanction", "DNS تحریم", "Anti-Sanction DNS", "DS", 0xFFCEC73B, Kind.DNS,
-            "فقط DNS عوض می‌شود (مثل شکن) تا تحریم آی‌پی دور زده شود؛ فیلترشکن نیست، ترافیک مستقیم می‌رود و رمز نمی‌شود. لیست DNS با پینگ زنده داخلش است.", "dns_sanction",
-            guideFa = "برای سایت یا بازی تحریمی روشنش کن؛ اگر سایت فیلتر است این روش به‌تنهایی بازش نمی‌کند و آی‌پی عوض نمی‌شود.",
-            group = "dns_sanction", hasConfig = false, hasSettings = true, countries = false),
+        // v6.8.6 (akma): anti-sanction DNS merged INTO DNS changer;
+        // no separate dns_sanction card. Its presets (Shecan etc.)
+        // live in the changer list, plus named saved DNS entries.
         MethodDef("dns_changer", "DNS چنجر", "DNS Changer", "DC", 0xFF9C3BCE, Kind.DNS,
-            "فقط سرور DNS گوشی عوض می‌شود (DNS اول و دوم خودت، مثل کلادفلر یا گوگل)؛ ترافیک از سرور دوردست نمی‌رود، آی‌پی عوض نمی‌شود و سایت فیلترشده باز نمی‌شود.", "dns_changer",
-            guideFa = "برای سرعت و پایداری DNS و ردکردن DNS خراب اپراتور؛ برای بازکردن سایت فیلترشده نیست.",
+            "فقط سرور DNS گوشی عوض می‌شود؛ DNSهای ضدتحریم (مثل شکن) و عمومی داخل لیستش هست و DNS خودت را هم با اسم ثبت می‌کنی. ترافیک از سرور دوردست نمی‌رود، آی‌پی عوض نمی‌شود و سایت فیلترشده باز نمی‌شود.", "dns_changer",
+            guideFa = "از لیست یک DNS انتخاب کن یا با «ثبت DNS» اسم و DNS بالا و پایین خودت را ذخیره کن، تست بگیر و وصل شو. برای سایت تحریمی ضدتحریم‌ها را بزن؛ آی‌پی عوض نمی‌شود.",
             group = "dns_changer", hasConfig = false, hasSettings = true, countries = false),
         // --- special modes (aether presets) ---
         MethodDef("ai", "مخصوص AI", "AI Mode", "AI", 0xFF3BCE72, Kind.AI,
@@ -316,6 +315,8 @@ object Methods {
         // "aether" is the Aether group (Prefs maps a saved aethon_config
         // selection to it); its representative method is smart.
         "aether", "aethon_config" -> all.first { it.id == "smart" }
+        // v6.8.6: dns_sanction merged into dns_changer.
+        "dns_sanction" -> all.first { it.id == "dns_changer" }
         else -> all.firstOrNull { it.id == id } ?: all[0]
     }
 
@@ -355,7 +356,7 @@ object Methods {
         "tor_conjure" ->
             Readiness.NO_ENGINE
         // Direct/DNS/SNI: real, but the exit IP stays Iranian.
-        "iran_config", "dns_sanction",
+        "iran_config",
         "dns_changer" -> Readiness.IP_SAME
         else -> Readiness.CONFIG
     }

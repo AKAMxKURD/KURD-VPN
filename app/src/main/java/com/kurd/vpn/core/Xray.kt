@@ -690,6 +690,10 @@ object Pool {
 
     @Volatile var entries: List<Entry> = emptyList()
         private set
+    /** Raw links incl. sing-box-only protocols (hysteria2/tuic),
+     *  for the game booster TR/DE hunt (v6.8.6). */
+    @Volatile var rawLinks: List<String> = emptyList()
+        private set
     @Volatile var lastFetch: Long = 0
         private set
 
@@ -733,7 +737,9 @@ object Pool {
                 } catch (_: Exception) { body }
                 text.lineSequence().map { it.trim() }
                     .filter { it.startsWith("vless://") || it.startsWith("vmess://") ||
-                        it.startsWith("trojan://") || it.startsWith("ss://") }
+                        it.startsWith("trojan://") || it.startsWith("ss://") ||
+                        it.startsWith("hysteria2://") || it.startsWith("hy2://") ||
+                        it.startsWith("tuic://") }
                     .take(250).forEach { links.add(it) }
             } catch (e: CancellationException) { throw e
             } catch (t: Throwable) {
@@ -747,6 +753,7 @@ object Pool {
             // failed fetch (WayOut on akma's phone) is not fatal.
             val saved = Prefs.str("pool_last_links", "").lines()
                 .map { it.trim() }.filter { it.contains("://") }
+            if (saved.isNotEmpty()) rawLinks = saved
             if (saved.isNotEmpty() && entries.isEmpty()) {
                 entries = saved.mapNotNull { Xray.parseLink(it) }
                     .take(200).map { Entry(it) }
@@ -760,11 +767,12 @@ object Pool {
             return@withContext Result.failure(
                 IllegalStateException("هیچ اشتراکی دانلود نشد. اینترنت یا آدرس اشتراک را بررسی کن."))
         }
+        rawLinks = links.toList()
         val parsed = links.mapNotNull { Xray.parseLink(it) }.take(200)
         entries = parsed.map { Entry(it) }
         lastFetch = System.currentTimeMillis()
         Prefs.setStr("pool_last_links",
-            parsed.take(100).joinToString("\n") { it.link })
+            links.take(150).joinToString("\n"))
         LogStore.net("استخر کانفیگ: ${entries.size} کانفیگ گرفته شد")
         Result.success(entries.size)
     }

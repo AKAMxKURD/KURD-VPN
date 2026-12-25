@@ -51,6 +51,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -329,6 +332,46 @@ fun GuideDialog(def: MethodDef, onClose: () -> Unit) {
  * Connection clock: ticks once a second, only while really connected
  * (connectedSince > 0). Isolated so the tick recomposes nothing else.
  */
+/**
+ * v6.8.6 (akma): label of what is actually connected, for Home.
+ * Config-based methods show the config name; method-based ones show
+ * the method name (e.g. «سایفون + وایرگارد»).
+ */
+fun connectedLabel(methodId: String): String {
+    val def = Methods.byId(methodId)
+    val cfgName = when (methodId) {
+        "aether_manual" -> Prefs.str("aether_selected_config", "")
+        "amneziawg", "openvpn" ->
+            Prefs.str("config_${methodId}_selected_name", "")
+        "dns_changer" -> Prefs.str("dns_selected_name", "")
+        "free" -> {
+            val txt = Prefs.str("config_free_selected", "")
+            Xray.parseAny(txt)?.name ?: SingBox.parseAny(txt)?.name ?: ""
+        }
+        "v2kurd" -> {
+            val txt = Prefs.str("config_v2kurd", "")
+            Xray.parseAny(txt)?.name ?: SingBox.parseAny(txt)?.name ?: ""
+        }
+        "game" -> when (Prefs.str("game_method", "handshake")) {
+            "hy2tuic" -> "Hysteria2/TUIC"
+            "colo_scan" -> tr("اسکن وارپ", "WARP scan", "سکانى WARP")
+            "psiphon_game" -> tr("سایفون + وایرگارد",
+                "Psiphon + WireGuard", "سایفۆن + وایەرگارد")
+            "wg" -> tr("وایرگارد", "WireGuard", "وایەرگارد")
+            "masque" -> tr("ماسک", "MASQUE", "ماسک")
+            "wgmasque" -> tr("وایرگارد روی ماسک",
+                "WireGuard over MASQUE", "وایەرگارد لەسەر ماسک")
+            "wiw" -> tr("وارپ در وارپ", "WARP in WARP", "وارپ لە وارپدا")
+            else -> tr("کشور مستقیم کم‌پینگ", "Direct low-ping country",
+                "وڵاتی ڕاستەوخۆ")
+        }
+        else -> ""
+    }.trim()
+    return if (cfgName.isNotBlank() && cfgName != methodName(def))
+        "${methodName(def)} · $cfgName"
+    else methodName(def)
+}
+
 @Composable
 fun ConnectedClock() {
     val state by VpnState.state.collectAsState()
@@ -353,7 +396,7 @@ fun ConnectedClock() {
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                 Text(
-                    methodName(Methods.byId(active)), fontSize = 14.sp,
+                    connectedLabel(active), fontSize = 14.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -649,6 +692,7 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
             "studio", "singbox", "private", "outline", "npv",
             "fronting") -> ServerSpecBody(def)
         def.id == "aether_manual" -> AetherManualBody(openSub)
+        def.id in listOf("amneziawg", "openvpn") -> SavedConfigBody(def)
         def.id == "telegram" -> TelegramBody()
         def.id in listOf("free") -> PoolBox(def)
         else -> ConfigBox(def)
@@ -718,7 +762,6 @@ fun ProtocolSettingsBody(
         def.id == "aether_manual" -> AetherManualBody(openSub)
         def.id == "aethon_config" -> AethonBody(onOpenMethod)
         def.id == "dns_changer" -> DnsChangerBody()
-        def.id == "dns_sanction" -> DnsBox(openSub)
         def.kind == Kind.AETHER -> AetherSettings(def, openSub)
         def.kind == Kind.AUTO -> AutoBody(def)
         def.kind == Kind.AI -> AiBody(accent)
@@ -1123,10 +1166,17 @@ fun AethonModeCard(
     }
 }
 
-/** DNS changer body: primary/secondary fields + real ping test for each. */
+/**
+ * DNS changer (v6.8.6, akma): anti-sanction DNS merged in here.
+ * Home-like panel: selected DNS on top, preset list (anti-sanction +
+ * public) kept connectable, «ثبت DNS» form (name + upper + lower DNS)
+ * saved persistently, real ping test buttons. IP stays Iranian.
+ */
 @Composable
 fun DnsChangerBody() {
     val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    var name by remember { mutableStateOf("") }
     var primary by remember {
         mutableStateOf(Prefs.str("dns_changer_primary", "1.1.1.1"))
     }
@@ -1134,70 +1184,197 @@ fun DnsChangerBody() {
         mutableStateOf(Prefs.str("dns_changer_secondary", "1.0.0.1"))
     }
     val dnsPing by UiTaskController.dnsChangerState.collectAsState()
-    val pingPrimary = dnsPing.primaryMs
-    val pingSecondary = dnsPing.secondaryMs
-    val testing = dnsPing.running
-    LaunchedEffect(Unit) {
-        if (Prefs.str("dns_changer_primary", "").isBlank())
-            Prefs.setStr("dns_changer_primary", primary.trim())
-        if (Prefs.str("dns_changer_secondary", "").isBlank())
-            Prefs.setStr("dns_changer_secondary", secondary.trim())
+    val dnsList by UiTaskController.dnsListState.collectAsState()
+    val selectedName = remember(tick) {
+        Prefs.str("dns_selected_name", "")
     }
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("سرورهای DNS", "DNS servers", "ڕاژەکانی DNS"),
-                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            ChoiceChips(
-                listOf("cf" to "Cloudflare", "gg" to "Google",
-                    "q9" to "Quad9"),
-                when (primary) {
-                    "1.1.1.1" -> "cf"; "8.8.8.8" -> "gg"; "9.9.9.9" -> "q9"
-                    else -> ""
-                },
-            ) {
-                when (it) {
-                    "cf" -> { primary = "1.1.1.1"; secondary = "1.0.0.1" }
-                    "gg" -> { primary = "8.8.8.8"; secondary = "8.8.4.4" }
-                    else -> { primary = "9.9.9.9"; secondary = "149.112.112.112" }
+    val saved = remember(tick) {
+        Prefs.str("dns_saved_entries", "").lines()
+            .mapNotNull { line ->
+                val p = line.split("|")
+                if (p.size == 3 && p[0].isNotBlank())
+                    Triple(p[0], p[1], p[2]) else null
+            }
+    }
+    fun selectDns(nm: String, up: String, down: String) {
+        primary = up; secondary = down
+        Prefs.setStr("dns_changer_primary", up.trim())
+        Prefs.setStr("dns_changer_secondary", down.trim())
+        Prefs.setStr("dns_selected_name", nm)
+        tick++
+        toast(ctx, tr("انتخاب شد: $nm؛ حالا وصل شو",
+            "Selected: $nm; now connect", "هەڵبژێردرا: $nm"))
+    }
+    fun pairFor(ip: String): String = when (ip) {
+        "178.22.122.100" -> "185.51.200.2"
+        "185.51.200.2" -> "178.22.122.100"
+        "78.157.42.100" -> "78.157.42.101"
+        "78.157.42.101" -> "78.157.42.100"
+        "1.1.1.1" -> "1.0.0.1"
+        "8.8.8.8" -> "8.8.4.4"
+        "9.9.9.9" -> "149.112.112.112"
+        "94.140.14.14" -> "94.140.15.15"
+        "208.67.222.222" -> "208.67.220.220"
+        "114.114.114.114" -> "114.114.115.115"
+        else -> ip
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("DNS انتخاب‌شده", "Selected DNS", "DNSی هەڵبژێردراو"),
+                    fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text(
+                    if (selectedName.isNotBlank()) selectedName
+                    else tr("هنوز انتخاب نشده", "None selected yet",
+                        "هێشتا هەڵنەبژێردراوە"),
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Ltr {
+                    Text("$primary  ·  $secondary", fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.7f), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                Text(tr("آی‌پی عوض نمی‌شود؛ فقط DNS عوض می‌شود.",
+                    "IP does not change; only DNS changes.",
+                    "IP ناگۆڕێت؛ تەنها DNS دەگۆڕێت."),
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.65f))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !dnsPing.running, onClick = {
+                        UiTaskController.startDnsChangerPing(
+                            primary.trim(), secondary.trim())
+                    }) {
+                        Text(if (dnsPing.running)
+                            tr("در حال تست…", "Testing…", "تاقیکردنەوە…")
+                        else tr("تست DNS انتخاب‌شده", "Test selected DNS",
+                            "تاقیکردنەوەی DNS"))
+                    }
+                    dnsPing.primaryMs?.let { PingBadge(it) }
+                    dnsPing.secondaryMs?.let { PingBadge(it) }
                 }
             }
-            Text(tr("DNS بالا (اصلی)", "Primary DNS", "DNSی سەرەکی"),
-                fontSize = 14.sp)
-            Ltr {
-                OutlinedTextField(primary, { primary = it },
+        }
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("ثبت DNS", "Register DNS", "تۆمارکردنی DNS"),
+                    fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                OutlinedTextField(name, { name = it },
                     Modifier.fillMaxWidth(), singleLine = true,
-                    textStyle = LtrTextStyle,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number),
-                    placeholder = { Text("1.1.1.1") })
-            }
-            pingPrimary?.let { PingBadge(it) }
-            Text(tr("DNS پایین (دوم)", "Secondary DNS", "DNSی دووەم"),
-                fontSize = 14.sp)
-            Ltr {
-                OutlinedTextField(secondary, { secondary = it },
-                    Modifier.fillMaxWidth(), singleLine = true,
-                    textStyle = LtrTextStyle,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number),
-                    placeholder = { Text("1.0.0.1") })
-            }
-            pingSecondary?.let { PingBadge(it) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    placeholder = { Text(tr("اسم DNS", "DNS name",
+                        "ناوی DNS")) })
+                Text(tr("DNS بالا", "Upper DNS", "DNSی سەرەوە"),
+                    fontSize = 14.sp)
+                Ltr {
+                    OutlinedTextField(primary, { primary = it },
+                        Modifier.fillMaxWidth(), singleLine = true,
+                        textStyle = LtrTextStyle,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number),
+                        placeholder = { Text("1.1.1.1") })
+                }
+                Text(tr("DNS پایین", "Lower DNS", "DNSی خوارەوە"),
+                    fontSize = 14.sp)
+                Ltr {
+                    OutlinedTextField(secondary, { secondary = it },
+                        Modifier.fillMaxWidth(), singleLine = true,
+                        textStyle = LtrTextStyle,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number),
+                        placeholder = { Text("1.0.0.1") })
+                }
                 Button(onClick = {
-                    Prefs.setStr("dns_changer_primary", primary.trim())
-                    Prefs.setStr("dns_changer_secondary", secondary.trim())
-                    toast(ctx, L("save"))
-                }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
-
-                OutlinedButton(enabled = !testing, onClick = {
-                    UiTaskController.startDnsChangerPing(
-                        primary.trim(), secondary.trim())
-                }) {
-                    Text(if (testing) tr("در حال تست…", "Testing…",
-                        "تاقیکردنەوە…")
-                    else tr("تست پینگ هر دو", "Ping both",
-                        "پینگی هەردووکیان"))
+                    val nm = name.trim().replace("|", " ")
+                    val up = primary.trim(); val down = secondary.trim()
+                    if (nm.isBlank() || up.isBlank()) {
+                        toast(ctx, tr("اسم و DNS بالا را بنویس",
+                            "Write a name and the upper DNS",
+                            "ناو و DNSی سەرەوە بنووسە"))
+                    } else {
+                        val entries = saved.filter { it.first != nm } +
+                            Triple(nm, up, down.ifBlank { up })
+                        Prefs.setStr("dns_saved_entries",
+                            entries.joinToString("\n") {
+                                "${it.first}|${it.second}|${it.third}"
+                            })
+                        name = ""
+                        selectDns(nm, up, down.ifBlank { up })
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("ثبت DNS", "Register DNS", "تۆمارکردنی DNS"))
+                }
+            }
+        }
+        if (saved.isNotEmpty()) {
+            Text(tr("DNSهای ثبت‌شدهٔ تو", "Your saved DNS",
+                "DNSە تۆمارکراوەکانت"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            saved.forEach { (nm, up, down) ->
+                GlassPanel(Modifier.fillMaxWidth(),
+                    selected = selectedName == nm,
+                    onClick = { selectDns(nm, up, down) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(nm, fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Ltr {
+                                Text("$up · $down", fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurface.copy(alpha = 0.7f))
+                            }
+                        }
+                        if (selectedName == nm) Text("✅  ",
+                            fontSize = 16.sp)
+                        OutlinedButton(onClick = {
+                            val entries = saved.filter { it.first != nm }
+                            Prefs.setStr("dns_saved_entries",
+                                entries.joinToString("\n") {
+                                    "${it.first}|${it.second}|${it.third}"
+                                })
+                            if (selectedName == nm)
+                                Prefs.setStr("dns_selected_name", "")
+                            tick++
+                        }) {
+                            Text(tr("حذف", "Delete", "سڕینەوە"))
+                        }
+                    }
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("لیست DNSها", "DNS list", "لیستی DNS"),
+                Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp)
+            OutlinedButton(enabled = !dnsList.running, onClick = {
+                UiTaskController.startDnsListTest()
+            }) {
+                Text(if (dnsList.running)
+                    tr("در حال تست…", "Testing…", "تاقیکردنەوە…")
+                else tr("تست همه", "Test all", "تاقیکردنەوەی هەموو"))
+            }
+        }
+        DnsList.forEach { e ->
+            val sel = selectedName == e.name ||
+                (selectedName.isBlank() && primary == e.ip)
+            GlassPanel(Modifier.fillMaxWidth(), selected = sel,
+                onClick = { selectDns(e.name, e.ip, pairFor(e.ip)) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(e.name, fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text("${e.ip} · ${e.note}", fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.7f))
+                    }
+                    PingBadge(dnsList.pings[e.ip],
+                        dnsList.running && dnsList.pings[e.ip] == null)
+                    if (sel) Text("  ✅", fontSize = 16.sp)
                 }
             }
         }
@@ -1259,6 +1436,213 @@ fun EngineChoiceCard(def: MethodDef) {
                 Text("sing-box · UDP", fontSize = 14.sp)
             } else {
                 Text("Xray", fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+/**
+ * Named saved configs for AmneziaWG / OpenVPN (v6.8.6, akma):
+ * name + save (persist, multiple), select/delete, real config test
+ * (single-protocol test through the real connect path), and a file
+ * picker for the ready .conf/.ovpn from phone files. The selected
+ * config text stays in config_<id> where the engine reads it, and
+ * its name in config_<id>_selected_name for Home.
+ */
+@Composable
+fun SavedConfigBody(def: MethodDef) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var tick by remember(def.id) { mutableIntStateOf(0) }
+    var name by remember(def.id) { mutableStateOf("") }
+    var text by remember(def.id) {
+        mutableStateOf(Prefs.str("config_${def.id}", ""))
+    }
+    val selectedName = remember(def.id, tick) {
+        Prefs.str("config_${def.id}_selected_name", "")
+    }
+    val saved = remember(def.id, tick) {
+        try {
+            val arr = org.json.JSONArray(
+                Prefs.str("saved_configs_${def.id}", "[]"))
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val n = o.optString("name"); val c = o.optString("text")
+                if (n.isNotBlank() && c.isNotBlank()) n to c else null
+            }
+        } catch (_: Throwable) { emptyList() }
+    }
+    fun persist(list: List<Pair<String, String>>) {
+        val arr = org.json.JSONArray()
+        list.forEach { (n, c) ->
+            arr.put(org.json.JSONObject().put("name", n).put("text", c))
+        }
+        Prefs.setStr("saved_configs_${def.id}", arr.toString())
+    }
+    fun select(nm: String, cfg: String) {
+        name = nm; text = cfg
+        Prefs.setStr("config_${def.id}", cfg)
+        Prefs.setStr("config_${def.id}_selected_name", nm)
+        tick++
+    }
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val body = withContext(Dispatchers.IO) {
+                try {
+                    ctx.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()?.readText() ?: ""
+                } catch (_: Throwable) { "" }
+            }
+            if (body.isBlank()) {
+                toast(ctx, tr("فایل خوانده نشد", "File could not be read",
+                    "فایلەکە نەخوێنرایەوە"))
+            } else {
+                text = body
+                if (name.isBlank()) {
+                    name = uri.lastPathSegment
+                        ?.substringAfterLast('/') ?: ""
+                }
+                toast(ctx, tr("فایل انتخاب شد؛ اسم بگذار و ثبت کن",
+                    "File chosen; name it and register",
+                    "فایل هەڵبژێردرا؛ ناو بنێ و تۆماری بکە"))
+            }
+        }
+    }
+    val testState by UiTaskController.testState.collectAsState()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (def.id == "amneziawg")
+                        tr("کانفیگ AmneziaWG", "AmneziaWG config",
+                            "کانفیگی AmneziaWG")
+                    else tr("پروفایل OpenVPN", "OpenVPN profile",
+                        "پرۆفایلی OpenVPN"),
+                    fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                if (selectedName.isNotBlank()) {
+                    Text(tr("انتخاب‌شده: $selectedName",
+                        "Selected: $selectedName",
+                        "هەڵبژێردراو: $selectedName"),
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedTextField(name, { name = it },
+                    Modifier.fillMaxWidth(), singleLine = true,
+                    placeholder = { Text(tr("اسم کانفیگ",
+                        "Config name", "ناوی کانفیگ")) })
+                Ltr {
+                    OutlinedTextField(text, { text = it },
+                        Modifier.fillMaxWidth().height(130.dp),
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.5.sp,
+                            textDirection = TextDirection.Ltr),
+                        placeholder = {
+                            Text(if (def.id == "amneziawg")
+                                "[Interface]\nPrivateKey = …\nJc = …"
+                            else "client\nremote server 1194\n<ca>…</ca>",
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis)
+                        })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val nm = name.trim()
+                        val cfg = text.trim()
+                        if (nm.isBlank() || cfg.isBlank()) {
+                            toast(ctx, tr("اسم و کانفیگ را بنویس",
+                                "Write a name and the config",
+                                "ناو و کانفیگ بنووسە"))
+                        } else {
+                            persist(saved.filter { it.first != nm } +
+                                (nm to cfg))
+                            select(nm, cfg)
+                            toast(ctx, tr("کانفیگ ثبت شد ✅",
+                                "Config registered ✅",
+                                "کانفیگ تۆمار کرا ✅"))
+                        }
+                    }) {
+                        Text(tr("ثبت کانفیگ", "Register config",
+                            "تۆمارکردنی کانفیگ"))
+                    }
+                    OutlinedButton(onClick = {
+                        fileLauncher.launch(arrayOf("*/*"))
+                    }) {
+                        Text(tr("انتخاب فایل", "Choose file",
+                            "هەڵبژاردنی فایل"))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !testState.running,
+                        onClick = {
+                            val cfg = text.trim()
+                            if (cfg.isBlank()) {
+                                toast(ctx, tr("اول کانفیگ را بگذار",
+                                    "Put a config first",
+                                    "سەرەتا کانفیگ دابنێ"))
+                            } else {
+                                // Test the config in the box through
+                                // the real connect path.
+                                Prefs.setStr("config_${def.id}", cfg)
+                                if (name.isNotBlank()) Prefs.setStr(
+                                    "config_${def.id}_selected_name",
+                                    name.trim())
+                                UiTaskController.startSingleTest(def)
+                            }
+                        }) {
+                        Text(if (testState.running &&
+                            testState.testingId == def.id)
+                            tr("در حال تست…", "Testing…",
+                                "تاقیکردنەوە…")
+                        else tr("تست کانفیگ", "Test config",
+                            "تاقیکردنەوەی کانفیگ"))
+                    }
+                    OutlinedButton(onClick = {
+                        val cm = ctx.getSystemService(
+                            Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        text = cm.primaryClip?.getItemAt(0)?.text
+                            ?.toString() ?: ""
+                    }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
+                }
+                if (testState.progress.isNotBlank()) {
+                    Text(testState.progress, fontSize = 13.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        if (saved.isNotEmpty()) {
+            Text(tr("کانفیگ‌های ثبت‌شده", "Saved configs",
+                "کانفیگە تۆمارکراوەکان"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            saved.forEach { (nm, cfg) ->
+                GlassPanel(Modifier.fillMaxWidth(),
+                    selected = selectedName == nm,
+                    onClick = { select(nm, cfg) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(nm, Modifier.weight(1f),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        if (selectedName == nm) Text("✅  ",
+                            fontSize = 16.sp)
+                        OutlinedButton(onClick = {
+                            select(nm, cfg)
+                            UiTaskController.startSingleTest(def)
+                        }) {
+                            Text(tr("تست", "Test", "تاقیکردنەوە"))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        OutlinedButton(onClick = {
+                            persist(saved.filter { it.first != nm })
+                            if (selectedName == nm) Prefs.setStr(
+                                "config_${def.id}_selected_name", "")
+                            tick++
+                        }) {
+                            Text(tr("حذف", "Delete", "سڕینەوە"))
+                        }
+                    }
+                }
             }
         }
     }
@@ -1533,6 +1917,8 @@ fun DnsListScreen(accent: Color, back: () -> Unit) {
             val sel = selected == e.ip
             GlassPanel(Modifier.fillMaxWidth(), selected = sel, onClick = {
                 Prefs.setStr("dns_sanction_server", e.ip)
+                Prefs.setStr("dns_changer_primary", e.ip)
+                Prefs.setStr("dns_selected_name", e.name)
             }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -1784,7 +2170,11 @@ fun GameBody() {
                     "wiw" to tr("وارپ در وارپ", "WARP in WARP",
                         "وارپ لە وارپدا"),
                     "psiphon_game" to tr("سایفون کشور گیمینگ",
-                        "Psiphon gaming country", "سایفۆنی وڵاتی یاری")),
+                        "Psiphon gaming country", "سایفۆنی وڵاتی یاری"),
+                    "hy2tuic" to "Hysteria2/TUIC ترکیه/آلمان",
+                    "colo_scan" to tr("اسکن وارپ استانبول/دبی/فرانکفورت",
+                        "WARP scan Istanbul/Dubai/Frankfurt",
+                        "سکانى WARP")),
                 method,
             ) { Prefs.setStr("game_method", it) }
             Text(tr("کشور گیمینگ", "Gaming country",
@@ -1795,7 +2185,49 @@ fun GameBody() {
                     "PL" to "لهستان", "CZ" to "چک", "SE" to "سوئد"),
                 country,
             ) { Prefs.setStr("game_country", it) }
-            Text(tr("روش پیشنهادی: شروع اتصال از سایفون کشور انتخابی، بعد مستقیم و UDP با پینگ پایین؛ کشور با خروجی واقعی اثبات می‌شود و ایران قبول نمی‌شود. ترکیه رایگان و واقعی با این هسته‌ها نیست و جعل نمی‌شود؛ آلمان نزدیک‌ترین خروجی خوب است. سایفون زنجیره‌ای TCP است و پینگش برای بازی بالاست.",
+            val gameOnly = prefBool("game_only_app", false)
+            val gamePkg = prefStr("game_app_pkg", "com.tencent.ig")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("فقط بازی از تونل رد بشه",
+                        "Only the game through the tunnel",
+                        "تەنیا یارییەکە لە تونێلەوە بڕوات"),
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("بقیهٔ برنامه‌ها مستقیم می‌روند تا پینگ بازی بهتر شود.",
+                        "Other apps go direct for better game ping.",
+                        "بەرنامەکانی تر ڕاستەوخۆ دەڕۆن."),
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                }
+                Switch(gameOnly, { Prefs.setBool("game_only_app", it) })
+            }
+            if (gameOnly) {
+                ChoiceChips(
+                    listOf("com.tencent.ig" to "PUBG Global",
+                        "com.pubg.krmobile" to "PUBG Korea",
+                        "com.vng.pubgmobile" to "PUBG VN",
+                        "com.rekoo.pubgm" to "PUBG TW"),
+                    gamePkg,
+                ) { Prefs.setStr("game_app_pkg", it) }
+                var pkgText by remember(gamePkg) {
+                    mutableStateOf(gamePkg)
+                }
+                Ltr {
+                    OutlinedTextField(pkgText, { pkgText = it },
+                        Modifier.fillMaxWidth(), singleLine = true,
+                        textStyle = LtrTextStyle,
+                        placeholder = { Text("com.tencent.ig") })
+                }
+                OutlinedButton(onClick = {
+                    if (pkgText.trim().isNotBlank())
+                        Prefs.setStr("game_app_pkg", pkgText.trim())
+                }) {
+                    Text(tr("ثبت برنامهٔ بازی", "Save game app",
+                        "تۆمارکردنی بەرنامەی یاری"))
+                }
+            }
+            Text(tr("روش پیشنهادی: شروع اتصال از سایفون کشور انتخابی، بعد مستقیم و UDP با پینگ پایین؛ کشور با خروجی واقعی اثبات می‌شود و ایران قبول نمی‌شود. Hysteria2/TUIC از کانفیگ‌های رایگان فقط با خروجی اثبات‌شدهٔ ترکیه/آلمان و UDP واقعی قبول می‌شود؛ اسکن وارپ هم کشور را فقط با خروجی واقعی می‌گوید و جعل نمی‌شود.",
                 "Psiphon has no Turkey exit and Turkey is never faked; Germany is its nearest gaming exit. The chosen country is proven from the real exit; IR/unknown is refused. Game UDP does not pass Psiphon; warp routes suit PUBG better.",
                 "سایفۆن دەرچوونی تورکیای نییە و جەعل ناکرێت."),
                 fontSize = 13.sp)
@@ -3635,7 +4067,7 @@ private val ConfigMethodIds = listOf(
 
 /** Representatives in priority order (most likely to work first). */
 private val TestOrder = listOf(
-    "wg", "masque", "psiphon_wg", "gool", "free", "dns_sanction",
+    "wg", "masque", "psiphon_wg", "gool", "free",
     "dns_changer", "wiw", "mim", "psiphon",
     "psiphon_masque", "tor_wg", "tor", "tor_masque", "ai", "game",
     "iran_config", "aether_manual", "v2kurd")
@@ -4271,8 +4703,13 @@ object UiTaskController {
                 val best = found
                     .filter { it.value > 0 && it.key in sanctionIps }
                     .minByOrNull { it.value }
-                if (best != null)
+                if (best != null) {
                     Prefs.setStr("dns_sanction_server", best.key)
+                    Prefs.setStr("dns_changer_primary", best.key)
+                    DnsList.firstOrNull { it.ip == best.key }?.let {
+                        Prefs.setStr("dns_selected_name", it.name)
+                    }
+                }
             } catch (_: Throwable) {
             } finally {
                 _dnsListState.update { it.copy(running = false) }
