@@ -2022,9 +2022,9 @@ fun GephBody() {
             Text(tr("کشور خروجی (اختیاری؛ خودکار بهتر است)", "Exit country (optional; auto is better)", "وڵاتی دەرچوون (ئارەزوومەندانە)"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             ChoiceChips(
-                listOf("" to L("auto"), "US" to "آمریکا", "NL" to "هلند",
-                    "DE" to "آلمان", "GB" to "بریتانیا", "FR" to "فرانسه",
-                    "CA" to "کانادا", "JP" to "ژاپن", "SG" to "سنگاپور"),
+                listOf("" to L("auto"), "NL" to "هلند", "CA" to "کانادا",
+                    "US" to "آمریکا", "PL" to "لهستان", "FR" to "فرانسه",
+                    "JP" to "ژاپن", "CH" to "سوئیس"),
                 country,
             ) { Prefs.setStr("geph_country", it) }
             Text(tr("حساب رایگان همهٔ کشورها را نمی‌دهد؛ اگر کشور انتخابی داده نشود اتصال قبول نمی‌شود و کشور جعلی نشان داده نمی‌شود. «خودکار» مطمئن‌تر است.",

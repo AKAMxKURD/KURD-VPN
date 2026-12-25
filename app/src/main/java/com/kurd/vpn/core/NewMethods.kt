@@ -75,6 +75,7 @@ RQIgAQj003fHNaIWVth97ldbW7RFHIlPBMOpzlnIAXGRGqsCIQDM0Jup2mwcolhm
      *  [forceFreshCert] re-fetches the anonymous cert (expiry/reject). */
     suspend fun profileText(
         deadlineMs: Long, forceFreshCert: Boolean = false,
+        candidate: Int = 0,
     ): String? = withContext(Dispatchers.IO) {
         val timeout = deadlineMs.coerceIn(5_000L, 20_000L).toInt()
         // Gateway list: fresh first, cached fallback.
@@ -143,19 +144,27 @@ RQIgAQj003fHNaIWVth97ldbW7RFHIlPBMOpzlnIAXGRGqsCIQDM0Jup2mwcolhm
             LogStore.error("NET",
                 "Riseup: کشور $wantCountry گیت‌وی ندارد؛ خودکار انتخاب می‌شود")
             gateways
-        }.shuffled().take(3)
+        }
+        // One gateway per attempt (LEAP-like): rotate deterministically
+        // so retries really try another gateway/transport.
+        val pool = chosen.sortedBy { it.host }
+        val chosenOne = listOf(pool[candidate.mod(pool.size)])
         val protoPref = Prefs.str("riseup_proto", "auto")
         val remotes = StringBuilder()
-        for (g in chosen) {
+        for (g in chosenOne) {
             LogStore.net("Riseup: گیت‌وی ${g.host} (${g.loc} ${g.cc})")
             when (protoPref) {
-                "udp" -> remotes.append("remote ${g.ip} 1194 udp\n")
-                    .append("remote ${g.ip} 53 udp\n")
+                // Iran order: TCP/80 and UDP/53 first, 1194 last
+                // (fingerprintable/filtered). One remote per profile
+                // chosen by candidate rotation across attempts.
+                "udp" -> remotes.append("remote ${g.ip} 53 udp\n")
                 "tcp" -> remotes.append("remote ${g.ip} 80 tcp\n")
-                    .append("remote ${g.ip} 1194 tcp\n")
-                else -> remotes.append("remote ${g.ip} 1194 udp\n")
-                    .append("remote ${g.ip} 80 tcp\n")
-                    .append("remote ${g.ip} 1194 tcp\n")
+                else -> remotes.append(when (candidate.mod(4)) {
+                    0 -> "remote ${g.ip} 80 tcp\n"
+                    1 -> "remote ${g.ip} 53 udp\n"
+                    2 -> "remote ${g.ip} 53 tcp\n"
+                    else -> "remote ${g.ip} 1194 tcp\n"
+                })
             }
         }
         val ovpnCfg = root.optJSONObject("openvpn_configuration")
@@ -167,8 +176,12 @@ RQIgAQj003fHNaIWVth97ldbW7RFHIlPBMOpzlnIAXGRGqsCIQDM0Jup2mwcolhm
 client
 dev tun
 proto udp
-$remotes data-ciphers $cipher
+${remotes}data-ciphers $cipher
 auth $auth
+tls-cipher TLS-ECDHE-ECDSA-WITH-AES-256-GCM-SHA384
+tls-version-min 1.2
+keepalive 10 30
+verify-x509-name ${chosenOne.first().host} name
 <ca>
 $CA_PEM
 </ca>

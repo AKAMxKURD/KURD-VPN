@@ -734,7 +734,7 @@ pac_listen: null
 control_listen: null
 control_listen_unix: ${if (controlUnix.isBlank()) "null" else controlUnix}
 exit_constraint: $exit
-allow_direct: false
+allow_direct: ${Prefs.bool("geph_allow_direct", false)}
 allow_lan: false
 cache: $cacheFile
 broker:
@@ -898,7 +898,7 @@ task_limit: null
         stop()
         val dir = File(ctx.filesDir, "geph").apply { mkdirs() }
         File(dir, "cache").mkdirs()
-        val acctTag = secret.hashCode().toUInt().toString(16)
+        val acctTag = java.security.MessageDigest.getInstance("SHA-256").digest(secret.toByteArray()).joinToString(""){"%02x".format(it)}.take(32)
         val cacheFile = File(dir, "cache/db-$acctTag")
         val cfg = File(dir, "geph.yaml")
         cfg.writeText(buildConfig(secret, port, cacheFile.absolutePath, country))
@@ -986,6 +986,14 @@ object LanternEngine : Engine {
         if (CoreProcesses.killTree(p) && process === p) process = null
     }
 
+    /** Keep server reason visible: body= segment first, no 300 cut. */
+    private fun lanternLogLine(line: String): String {
+        val body = line.substringAfter("body=", "")
+        return if (body.isNotBlank())
+            line.take(180) + " body=" + body.take(400)
+        else line.take(600)
+    }
+
     /** One raw HTTP/1.1 request over the daemon IPC unix socket.
      *  Returns (HTTP status, body); only 200 is success (v6.7.0: a
      *  non-200 reply used to count as "connect sent"). */
@@ -995,7 +1003,7 @@ object LanternEngine : Engine {
         sock.connect(android.net.LocalSocketAddress(
             File(dataDir, "lantern.sock").absolutePath,
             android.net.LocalSocketAddress.Namespace.FILESYSTEM))
-        sock.soTimeout = 20_000
+        sock.soTimeout = 180_000
         val payload = body ?: ""
         val req = "$method $path HTTP/1.1\r\nHost: localhost\r\n" +
             "Content-Type: application/json\r\n" +
@@ -1021,13 +1029,24 @@ object LanternEngine : Engine {
                     "نسخه نیست)؛ اتصال جعلی ساخته نمی‌شود."))
         }
         stop()
+        // Identity scheme v2 (Aimobix/official lesson): stable
+        // ANDROID_ID device id + one-time wipe of stale anonymous
+        // identity bound to old UUID/version (deterministic 400).
+        if (Prefs.str("lantern_identity_v", "") != "2") {
+            File(ctx.filesDir, "lantern").deleteRecursively()
+            File(ctx.filesDir, "lantern-logs").deleteRecursively()
+            Prefs.setStr("lantern_identity_v", "2")
+            LogStore.net("لنترن: هویت قدیمی پاک شد؛ هویت تازه ساخته می‌شود")
+        }
         val dir = File(ctx.filesDir, "lantern").apply { mkdirs() }
         val logs = File(ctx.filesDir, "lantern-logs").apply { mkdirs() }
-        var deviceId = Prefs.str("lantern_device_id", "")
-        if (deviceId.isBlank()) {
-            deviceId = java.util.UUID.randomUUID().toString()
-            Prefs.setStr("lantern_device_id", deviceId)
-        }
+        val deviceId = android.provider.Settings.Secure.getString(
+            ctx.contentResolver,
+            android.provider.Settings.Secure.ANDROID_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?: Prefs.str("lantern_device_id", "").ifBlank {
+                java.util.UUID.randomUUID().toString().also {
+                    Prefs.setStr("lantern_device_id", it) } }
         LogStore.net("شروع هستهٔ لنترن: liblanternd.so روی پورت $port")
         try {
             val pb = ProcessBuilder(binary(ctx).absolutePath, "run",
@@ -1049,7 +1068,7 @@ object LanternEngine : Engine {
             // v6.7.1: config-new rejects a non-semver app version
             // with HTTP 400 (upstream Makefile documents this exact
             // failure). Stamp our own parseable version, honestly.
-            pb.environment()["RADIANCE_VERSION"] = "6.7.1"
+            pb.environment()["RADIANCE_VERSION"] = "9.1.1" // upstream radiance app version, not KURD version
             val p = pb.start()
             process = p
             Thread {
@@ -1057,7 +1076,7 @@ object LanternEngine : Engine {
                     p.inputStream.bufferedReader().forEachLine { line ->
                         val lvl = if (line.contains("error", true) ||
                             line.contains("fail", true)) "error" else "info"
-                        LogStore.add("NET", "Lantern: ${line.take(300)}", lvl)
+                        LogStore.add("NET", "Lantern: ${lanternLogLine(line)}", lvl)
                     }
                 } catch (_: Throwable) {}
             }.apply { isDaemon = true }.start()
@@ -1077,7 +1096,7 @@ object LanternEngine : Engine {
                                     line.contains("fail", true))
                                     "error" else "info"
                                 LogStore.add("NET",
-                                    "Lantern(file): ${line.take(300)}", lvl)
+                                    "Lantern(file): ${lanternLogLine(line)}", lvl)
                                 line = raf.readLine()
                             }
                             offset = raf.filePointer
@@ -1104,17 +1123,17 @@ object LanternEngine : Engine {
                         "هستهٔ لنترن متوقف شد (کد ${p.exitValue()}). لاگ را ببین."))
                 }
                 if (!connectSent) {
-                    val r = ipc(dir, "POST", "/vpn/connect",
-                        "{\"tag\":\"auto\"}")
-                    if (r != null && r.first == 200) {
-                        connectSent = true
-                        LogStore.net("لنترن: دستور اتصال قبول شد (HTTP 200)")
-                    } else if (r != null) {
-                        // Retry the POST: backend may not be ready yet.
-                        LogStore.error("NET",
-                            "لنترن: دستور اتصال HTTP ${r.first} داد " +
-                                "(${r.second.take(160)})؛ دوباره تلاش می‌شود")
-                    }
+                    // ONE connect POST on a side thread: upstream
+                    // ConnectVPN blocks awaiting config; retry-POSTs
+                    // cancelled it. Poll status only afterwards.
+                    connectSent = true
+                    Thread {
+                        val r = ipc(dir, "POST", "/vpn/connect",
+                            "{\"tag\":\"auto\"}")
+                        if (r != null) LogStore.net(
+                            "لنترن: دستور اتصال HTTP ${r.first} " +
+                                r.second.take(200))
+                    }.apply { isDaemon = true }.start()
                 } else {
                     val status = ipc(dir, "GET", "/vpn/status", null)
                     // Exact status only: "disconnected" contains

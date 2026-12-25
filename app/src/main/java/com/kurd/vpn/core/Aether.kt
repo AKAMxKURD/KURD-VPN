@@ -200,6 +200,7 @@ object Aether {
         torBridgeLines: List<String> = emptyList(),
         handshakeVia: String? = null,
         exitLocOverride: String? = null,
+        wayoutProfile: Boolean = false,
     ): List<String> {
         val args = mutableListOf(binary(ctx).absolutePath)
         val bindHost = if (Prefs.lanShare && !scanVariant) "0.0.0.0" else "127.0.0.1"
@@ -217,7 +218,8 @@ object Aether {
             else -> "balanced"
         }
         args += listOf("--scan", scan)
-        args += listOf("--ip", when (Prefs.str("ip_version", "v4")) {
+        args += listOf("--ip", if (wayoutProfile) "both"
+            else when (Prefs.str("ip_version", "v4")) {
             "v6" -> "v6"; "both" -> "both"; else -> "v4"
         })
         args += if (scanVariant || handshakeVia != null) "--no-quick-reconnect" else "--quick-reconnect"
@@ -236,12 +238,26 @@ object Aether {
             val sni = Prefs.str("aether_masque_sni", "www.cloudflare.com").trim()
                 .ifBlank { "www.cloudflare.com" }
             val names = sni.split(",").map { it.trim() }.filter { hostLike(it) }
-            if (manual && names.isNotEmpty() && sni != "www.cloudflare.com") {
+            if (wayoutProfile) {
+                // WayOut/PattNG proven entry profile (own code): rotating
+                // SNI list, never www.cloudflare.com first (blocked).
+                val idx = (System.currentTimeMillis() / 60000 % 4).toInt()
+                val pool = listOf("cdn.cloudflare.com","cloudflare-ech.com",
+                    "www.cloudflare.net","one.one.one.one")
+                args += listOf("--masque-sni",
+                    (pool.drop(idx)+pool.take(idx)).joinToString(","))
+                args += fingerprintArgs("chrome120")
+            } else if (manual && names.isNotEmpty() && sni != "www.cloudflare.com") {
                 args += listOf("--masque-sni", names.joinToString(","))
             }
             if (h2) {
                 args += "--h2"
-                args += fragmentArgs("aether_")
+                if (!wayoutProfile) args += fragmentArgs("aether_")
+            } else if (wayoutProfile) {
+                // Real STUN opener on the MASQUE flow itself (aether
+                // --opener), not a side socket. No --h3 flag: H3 is
+                // the default carrier in the proven profile.
+                args += listOf("--opener", "stun")
             } else {
                 args += "--h3"
                 val opener = Prefs.str("aether_opener", "auto")
@@ -545,6 +561,7 @@ object Aether {
         torBridgeLines: List<String> = emptyList(),
         handshakeVia: String? = null,
         exitLocOverride: String? = null,
+        wayoutProfile: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) {
             return@withContext Result.failure(IllegalStateException(
@@ -561,7 +578,8 @@ object Aether {
                 peerOverride = peerOverride,
                 torBridgeLines = torBridgeLines,
                 handshakeVia = handshakeVia,
-                exitLocOverride = exitLocOverride)
+                exitLocOverride = exitLocOverride,
+                wayoutProfile = wayoutProfile)
         if (manual && "--upstream" !in args) {
             // Hop wait is sliced from this start's deadline (test cap):
             // never a fixed 15s on top of a 15s protocol budget.

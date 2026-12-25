@@ -523,8 +523,21 @@ class KurdVpnService : VpnService() {
         // generic methods get "" so a saved Psiphon country can never
         // fail or reroute them.
         val countryEff = when {
-            def.id == "geph" ->
-                Prefs.str("geph_country", "").trim().uppercase()
+            def.id == "geph" -> {
+                val chosen = Prefs.str("geph_country", "").trim().uppercase()
+                if (chosen.isNotBlank()) chosen else {
+                    // Measured auto (Blackdey lesson): Geph upstream
+                    // auto is rendezvous-fixed per account = one IP.
+                    // Pick free country with lowest measured latency
+                    // in last 3 days; else upstream auto.
+                    val now = System.currentTimeMillis()
+                    listOf("NL","CA","US","PL","FR","JP","CH")
+                        .map { cc -> cc to Prefs.long("geph_lat_$cc", -1) }
+                        .filter { it.second > 0 &&
+                            now - Prefs.long("geph_lat_at_${it.first}", 0) < 3L*24*3600_000 }
+                        .minByOrNull { it.second }?.first ?: ""
+                }
+            }
             def.id == "wayout" ->
                 Prefs.str("wayout_country", "").trim().uppercase()
             def.kind == Kind.GAME ->
@@ -892,7 +905,7 @@ class KurdVpnService : VpnService() {
     ): Proof? {
         LogStore.vpn("مرحله ۴: تست ترافیک و خروجی از داخل اتصال…")
         val slow = opts.isPsiphon || opts.isTor || def.kind == Kind.AI ||
-            def.id in listOf("lantern", "geph")
+            def.id in listOf("lantern", "geph", "riseup", "wayout")
         // Same proof as manual; only attempts/timeouts scale to the cap.
         // DEEP gets more attempts than FAST so a slow-but-working manual
         // protocol (Psiphon/Tor) is not falsely marked "does not connect".
@@ -982,6 +995,10 @@ class KurdVpnService : VpnService() {
         } else {
             LogStore.net("خروجی این روش مستقیم است و آی‌پی خروجی گرفته نشد؛ " +
                 "اثبات با ترافیک واقعی و DNS انجام می‌شود.")
+        }
+        if (def.id == "geph" && exit != null && exit.loc.length == 2 && ping > 0) {
+            Prefs.setLong("geph_lat_${exit.loc}", ping)
+            Prefs.setLong("geph_lat_at_${exit.loc}", System.currentTimeMillis())
         }
         val expected = expectedCountry(def, opts, country)
         if (expected != null && exit != null) {
@@ -1882,11 +1899,12 @@ class KurdVpnService : VpnService() {
                 IllegalStateException("اتصال لغو شد"))
             LogStore.net("WayOut: ورود با وارپ ماسک " +
                 if (h2) "HTTP/2" else "HTTP/3")
-            if (!h2 && Prefs.bool("wayout_stun", true)) StunOpener.open()
+            // STUN opener is inside aether (--opener stun) now.
             VpnState.setActiveEngine(EngineId.AETHER.name)
             val r = Aether.start(this, Catalog.method("masque"), "",
                 entryPort, forceH2 = h2, deadlineMs = entryDeadline,
-                cancelled = cancelled, scanOverride = opts.scanOverride)
+                cancelled = cancelled, scanOverride = "balanced",
+                wayoutProfile = true)
             if (r.isFailure) {
                 LogStore.error("NET", "WayOut: ورود " +
                     (if (h2) "HTTP/2" else "HTTP/3") + " نشد؛ " +
@@ -1945,11 +1963,11 @@ class KurdVpnService : VpnService() {
             return Result.failure(IllegalStateException(
                 "WayOut: کانفیگی برای خروجی پیدا نشد؛ اشتراک خودت را در تنظیماتش بگذار یا دوباره تلاش کن."))
         }
-        val maxCheck = if (opts.testMode) 4 else 14
+        val maxCheck = if (opts.testMode) 6 else 24
         val proven = mutableListOf<Pair<Xray.Parsed, String>>()
         var checked = 0
         for (cand in candidates) {
-            if (proven.size >= 5 || checked >= maxCheck) break
+            if (proven.isNotEmpty() || checked >= maxCheck) break // serve FIRST proven; spares later
             if (cancelled()) { Aether.stop(); Xray.stop()
                 return Result.failure(IllegalStateException("اتصال لغو شد")) }
             if (opts.testMode && opts.remainingMs() < 8_000L) break
@@ -2013,12 +2031,16 @@ class KurdVpnService : VpnService() {
         port: Int, cancelled: () -> Boolean,
         dnsOverride: String, deadlineMs: Long,
     ): Result<Unit> {
-        val budget = maxOf(deadlineMs, 60_000L)
-        for (attempt in 1..2) {
+        // Candidate loop: one gateway x one transport per attempt,
+        // success only after real traffic through SOCKS (handshake
+        // proof), then next candidate on failure. Budget sliced.
+        val attempts = 6
+        for (attempt in 0 until attempts) {
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
-            val text = Riseup.profileText(budget,
-                forceFreshCert = attempt == 2)
+            val text = Riseup.profileText(15_000,
+                forceFreshCert = attempt == attempts - 1,
+                candidate = attempt)
                 ?: return Result.failure(IllegalStateException(
                     "Riseup: سرور یا گواهی ناشناس گرفته نشد؛ " +
                         "api.black.riseup.net روی این شبکه در دسترس نیست. لاگ را ببین."))
@@ -2026,13 +2048,23 @@ class KurdVpnService : VpnService() {
                 ?: return Result.failure(IllegalStateException(
                     "Riseup: پروفایل ساخته‌شده خوانده نشد."))
             VpnState.setActiveEngine(EngineId.SINGBOX.name)
-            LogStore.net("Riseup: اتصال با OpenVPN به ${parsed.address}" +
-                if (attempt == 2) " (گواهی تازه)" else "")
+            LogStore.net("Riseup: تلاش ${attempt + 1} OpenVPN به ${parsed.address}:${parsed.port}")
             val r = SingBox.start(this, parsed, port, cancelled,
-                dnsOverride = dnsOverride, deadlineMs = budget)
-            if (r.isSuccess) return r
-            LogStore.error("NET", "Riseup: شروع نشد؛ " +
-                (r.exceptionOrNull()?.message ?: ""))
+                dnsOverride = dnsOverride, deadlineMs = 15_000)
+            if (r.isFailure) {
+                LogStore.error("NET", "Riseup: شروع نشد؛ " +
+                    (r.exceptionOrNull()?.message ?: ""))
+                SingBox.stop(); continue
+            }
+            val ping = NetTools.pingThroughSocks(port, timeoutMs = 8_000)
+            if (ping >= 0) {
+                LogStore.net("Riseup: دست‌دادن و ترافیک ثابت شد · پینگ $ping ms")
+                return Result.success(Unit)
+            }
+            LogStore.error("NET",
+                "Riseup: این گیت‌وی/حمل جواب نداد؛ بعدی")
+            SingBox.stop()
+            waitPortsFree(listOf(port), 2_000L)
         }
         return Result.failure(IllegalStateException(
             "Riseup وصل نشد؛ OpenVPN مستقیم روی این شبکه ممکن است فیلتر باشد. لاگ را ببین."))

@@ -456,6 +456,17 @@ object SingBox {
             if (!ciphers.isNullOrEmpty())
                 ep.put("data_ciphers", JSONArray(ciphers))
             directive("auth").firstOrNull()?.let { ep.put("auth", it) }
+            directive("tls-cipher").firstOrNull()?.let {
+                tlsObj.put("cipher", it) }
+            directive("tls-version-min").firstOrNull()?.let {
+                tlsObj.put("version_min", it) }
+            directive("keepalive").firstOrNull()?.split(Regex("\\s+"))
+                ?.let { ka ->
+                    ka.getOrNull(0)?.toIntOrNull()?.let {
+                        ep.put("ping_interval", "${it}s") }
+                    ka.getOrNull(1)?.toIntOrNull()?.let {
+                        ep.put("ping_restart", "${it}s") }
+                }
             directive("tun-mtu").firstOrNull()?.toIntOrNull()
                 ?.let { ep.put("mtu", it) }
             Parsed("OpenVPN", "openvpn", firstHost, firstPort, null, ep, text)

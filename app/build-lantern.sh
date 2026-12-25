@@ -80,6 +80,15 @@ if "KURD_ERR_BODY" not in s:
     print("fetcher patch applied; verify bodyBytes in scope")
     p.write_text(s)
 PY2
+python3 - "$SRC/cmd/lanternd/lanternd.go" <<'PY3'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+if "KURD_NO_USERMSG" not in s:
+    s = s.replace("UserMessageCapabilities:  userMessageCapabilities(),",
+        "UserMessageCapabilities:  wire.ClientCapabilities{}, // KURD_NO_USERMSG", 1)
+    p.write_text(s)
+print("lantern: user-messages disabled")
+PY3
 cd "$SRC"
 export GOTOOLCHAIN=local GO111MODULE=on
 export GOPATH="$TMP/gopath" GOMODCACHE="$TMP/gomodcache" GOCACHE="$TMP/gocache-lantern" HOME="$TMP"
@@ -93,7 +102,7 @@ build() { # $1=GOARCH $2=clang-prefix $3=abi-dir
   CGO_CXXFLAGS="-O2 -fstack-protector-strong" \
   CGO_LDFLAGS="-O2 -static-libstdc++ -Wl,--exclude-libs,libc++_static.a:libc++abi.a" \
   "$GO" build -trimpath -tags "$TAGS" \
-    -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384 -X github.com/getlantern/radiance/common.Version=6.7.1 -X github.com/getlantern/radiance/common.Commit=12674b8" \
+    -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384 -X github.com/getlantern/radiance/common.Version=9.1.1 -X github.com/getlantern/radiance/common.Commit=12674b8" \
     -o "$OUT/$3/liblanternd.so" ./cmd/lanternd
   ls -lh "$OUT/$3/liblanternd.so"
 }
