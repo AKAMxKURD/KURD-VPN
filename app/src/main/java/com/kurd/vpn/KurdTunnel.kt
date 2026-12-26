@@ -704,9 +704,8 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                             try {
                                 val t = SecretStore.get(
                                     "kt_token_${active.id}")
-                                if (t.isBlank()) throw
-                                    IllegalStateException(
-                                        "توکن این پنل ذخیره نشده")
+                                if (t.isBlank()) throw IllegalStateException(
+                                    "توکن این پنل ذخیره نشده")
                                 KtCloudflare.buildPanel(
                                     t, active.name, active) {
                                     status = it
