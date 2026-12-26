@@ -446,6 +446,25 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         }
     }
 
+    // v6.8.7: QR from gallery -> add config.
+    val qrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                QrScan.decode(ctx, uri)
+            }
+            if (decoded.isNullOrBlank()) toast(ctx, tr(
+                "توی این عکس QR پیدا نشد",
+                "No QR code found in that image",
+                "لەم وێنەیەدا QR نەدۆزرایەوە"))
+            else {
+                val n = addTexts(V2Store.extract(decoded))
+                toast(ctx, tr("$n کانفیگ از QR اضافه شد",
+                    "$n configs added from QR", "$n کانفیگ زیاد کرا"))
+            }
+        }
+    }
+
     if (showAdd) AddConfigDialog(
         onClose = { showAdd = false },
         onAddText = { text ->
@@ -476,6 +495,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             }
         },
         onPickFile = { fileLauncher.launch(arrayOf("*/*")) },
+        onScanQr = { qrLauncher.launch(arrayOf("image/*")) },
     )
     when (page) {
         "menu" -> { V2MenuScreen("v2kurd", "v2kurd",
@@ -724,7 +744,8 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
 
 @Composable
 fun AddConfigDialog(onClose: () -> Unit, onAddText: (String) -> Unit,
-                    onAddSub: (String) -> Unit, onPickFile: () -> Unit) {
+                    onAddSub: (String) -> Unit, onPickFile: () -> Unit,
+                    onScanQr: () -> Unit = {}) {
     val ctx = LocalContext.current
     var text by remember { mutableStateOf("") }
     var sub by remember { mutableStateOf("") }
@@ -756,6 +777,10 @@ fun AddConfigDialog(onClose: () -> Unit, onAddText: (String) -> Unit,
                     }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
                     OutlinedButton(onClick = onPickFile) {
                         Text(tr("از فایل", "From file", "لە فایلەوە"))
+                    }
+                    OutlinedButton(onClick = onScanQr) {
+                        Text(tr("QR از گالری", "QR from gallery",
+                            "QR لە گالێری"))
                     }
                 }
                 Ltr {
@@ -1059,6 +1084,50 @@ fun FreeConfigsScreen(back: () -> Unit) {
         }
     }
 
+    // v6.8.7: QR from gallery + file picker (added as saved).
+    fun addOwn(texts: List<String>): Int {
+        val cur = entries.toMutableList(); var added = 0
+        for (t in texts) {
+            if (cur.any { it.text == t }) continue
+            val e = V2Entry(UUID.randomUUID().toString(), "", t,
+                saved = true)
+            e.name = V2Store.info(e).first
+            cur.add(0, e); added++
+        }
+        persist(cur); return added
+    }
+    val qrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                QrScan.decode(ctx, uri)
+            }
+            if (decoded.isNullOrBlank()) toast(ctx, tr(
+                "توی این عکس QR پیدا نشد",
+                "No QR code found in that image",
+                "لەم وێنەیەدا QR نەدۆزرایەوە"))
+            else {
+                val n = addOwn(V2Store.extract(decoded))
+                toast(ctx, tr("$n کانفیگ از QR اضافه شد",
+                    "$n configs added from QR", "$n کانفیگ زیاد کرا"))
+            }
+        }
+    }
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val body = withContext(Dispatchers.IO) {
+                try {
+                    ctx.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()?.readText() ?: ""
+                } catch (_: Throwable) { "" }
+            }
+            val n = addOwn(V2Store.extract(body))
+            toast(ctx, tr("$n کانفیگ از فایل اضافه شد",
+                "$n configs added from file", "$n کانفیگ زیاد کرا"))
+        }
+    }
+
     LaunchedEffect(Unit) { if (entries.isEmpty()) update() }
 
     val shown = entries
@@ -1131,6 +1200,14 @@ fun FreeConfigsScreen(back: () -> Unit) {
                         persist(entries.sortedBy {
                             if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
                         })
+                    }
+                    TopAction("▦", tr("QR گالری", "QR gallery",
+                        "QR گالێری")) {
+                        qrLauncher.launch(arrayOf("image/*"))
+                    }
+                    TopAction("▤", tr("از فایل", "From file",
+                        "لە فایلەوە")) {
+                        fileLauncher.launch(arrayOf("*/*"))
                     }
                     TopAction("★", tr("ذخیره‌شده‌ها", "Saved", "پاشەکەوتکراوەکان")) {
                         toast(ctx, tr(
@@ -1324,6 +1401,38 @@ fun TelegramProxyScreen(back: () -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
     var addText by remember { mutableStateOf("") }
     var showSecretId by remember { mutableStateOf("") }
+    // v6.8.7: QR from gallery + file picker for proxy links.
+    val qrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                QrScan.decode(ctx, uri)
+            }
+            if (decoded.isNullOrBlank()) toast(ctx, tr(
+                "توی این عکس QR پیدا نشد",
+                "No QR code found in that image",
+                "لەم وێنەیەدا QR نەدۆزرایەوە"))
+            else { addText = decoded; showAdd = true }
+        }
+    }
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val body = withContext(Dispatchers.IO) {
+                try {
+                    ctx.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()?.readText() ?: ""
+                } catch (_: Throwable) { "" }
+            }
+            val found = Regex("tg://proxy\\?\\S+|https://t\\.me/proxy\\?\\S+")
+                .find(body)?.value
+            if (found == null) toast(ctx, tr(
+                "توی این فایل لینک پروکسی پیدا نشد",
+                "No proxy link in that file",
+                "لەم فایلەدا بەستەری پرۆکسی نییە"))
+            else { addText = found; showAdd = true }
+        }
+    }
 
     fun persist(list: List<V2Entry>) {
         FeedStore.save("tg_proxy_list", list); entries = list.toList()
@@ -1376,6 +1485,7 @@ fun TelegramProxyScreen(back: () -> Unit) {
         onDismissRequest = { showAdd = false },
         title = { Text(tr("افزودن پروکسی", "Add proxy", "زیادکردنی پرۆکسی")) },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Ltr {
                 OutlinedTextField(
                     value = addText, onValueChange = { addText = it },
@@ -1383,6 +1493,20 @@ fun TelegramProxyScreen(back: () -> Unit) {
                     placeholder = { Text("tg://proxy?server=…&port=…&secret=…",
                         maxLines = 2) },
                 )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    qrLauncher.launch(arrayOf("image/*"))
+                }) {
+                    Text(tr("QR از گالری", "QR from gallery",
+                        "QR لە گالێری"))
+                }
+                OutlinedButton(onClick = {
+                    fileLauncher.launch(arrayOf("*/*"))
+                }) {
+                    Text(tr("از فایل", "From file", "لە فایلەوە"))
+                }
+            }
             }
         },
         confirmButton = {

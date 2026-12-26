@@ -685,14 +685,24 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
         def.id == "lantern" -> LanternBody(openSub)
         def.id == "wayout" -> WayoutBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
-        def.id in listOf("proton", "windscribe") ->
+        def.id in listOf("proton", "windscribe") -> Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AccountBody(def)
+            // v6.8.7: the config box was missing on this tab, so the
+            // official WireGuard file could not be pasted at all.
+            ConfigBox(def)
+        }
         def.id in listOf("brook", "whitedns", "cottendns",
             "slipnet", "hysteria2", "tuic", "shadowtls", "naiveproxy",
             "studio", "singbox", "private", "outline", "npv",
-            "fronting") -> ServerSpecBody(def)
+            "fronting") -> Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ServerSpecBody(def)
+            ConfigBox(def)
+        }
         def.id == "aether_manual" -> AetherManualBody(openSub)
-        def.id in listOf("amneziawg", "openvpn") -> SavedConfigBody(def)
+        def.id in listOf("amneziawg", "openvpn", "wireguard_own") ->
+            SavedConfigBody(def)
         def.id == "telegram" -> TelegramBody()
         def.id in listOf("free") -> PoolBox(def)
         else -> ConfigBox(def)
@@ -1509,12 +1519,48 @@ fun SavedConfigBody(def: MethodDef) {
             }
         }
     }
+    var showBuilder by remember(def.id) { mutableStateOf(false) }
+    if (showBuilder) ConfigBuilderDialog(def,
+        onClose = { showBuilder = false }) { nm, cfg ->
+        showBuilder = false
+        persist(saved.filter { it.first != nm } + (nm to cfg))
+        Prefs.setStr("config_${def.id}", cfg)
+        Prefs.setStr("config_${def.id}_selected_name", nm)
+        name = ""; text = ""; tick++
+        toast(ctx, tr("کانفیگ ساخته و ثبت شد ✅",
+            "Config built & registered ✅",
+            "کانفیگ دروست و تۆمار کرا ✅"))
+    }
+    // v6.8.7: QR from gallery.
+    val qrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                QrScan.decode(ctx, uri)
+            }
+            if (decoded.isNullOrBlank()) toast(ctx, tr(
+                "توی این عکس QR پیدا نشد",
+                "No QR code found in that image",
+                "لەم وێنەیەدا QR نەدۆزرایەوە"))
+            else {
+                text = decoded
+                toast(ctx, tr(
+                    "QR خوانده شد؛ اسم بگذار و ثبت کن",
+                    "QR read; name it and register",
+                    "QR خوێنرایەوە؛ ناو بنێ و تۆماری بکە"))
+            }
+        }
+    }
     val testState by UiTaskController.testState.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    if (def.id == "amneziawg")
+                    if (def.id == "wireguard_own")
+                        tr("کانفیگ وایرگارد خودم",
+                            "My WireGuard config",
+                            "کانفیگی وایەرگاردی خۆم")
+                    else if (def.id == "amneziawg")
                         tr("کانفیگ AmneziaWG", "AmneziaWG config",
                             "کانفیگی AmneziaWG")
                     else tr("پروفایل OpenVPN", "OpenVPN profile",
@@ -1541,6 +1587,8 @@ fun SavedConfigBody(def: MethodDef) {
                         placeholder = {
                             Text(if (def.id == "amneziawg")
                                 "[Interface]\nPrivateKey = …\nJc = …"
+                            else if (def.id == "wireguard_own")
+                                "[Interface]\nPrivateKey = …\n[Peer]\nEndpoint = …"
                             else "client\nremote server 1194\n<ca>…</ca>",
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis)
@@ -1557,7 +1605,14 @@ fun SavedConfigBody(def: MethodDef) {
                         } else {
                             persist(saved.filter { it.first != nm } +
                                 (nm to cfg))
-                            select(nm, cfg)
+                            Prefs.setStr("config_${def.id}", cfg)
+                            Prefs.setStr(
+                                "config_${def.id}_selected_name", nm)
+                            // v6.8.7 (akma's photo): after registering,
+                            // the name and config fields clear
+                            // themselves; the saved config stays in
+                            // the list below and stays selected.
+                            name = ""; text = ""; tick++
                             toast(ctx, tr("کانفیگ ثبت شد ✅",
                                 "Config registered ✅",
                                 "کانفیگ تۆمار کرا ✅"))
@@ -1576,7 +1631,9 @@ fun SavedConfigBody(def: MethodDef) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !testState.running,
                         onClick = {
-                            val cfg = text.trim()
+                            val cfg = text.trim().ifBlank {
+                                Prefs.str("config_${def.id}", "")
+                            }
                             if (cfg.isBlank()) {
                                 toast(ctx, tr("اول کانفیگ را بگذار",
                                     "Put a config first",
@@ -1605,9 +1662,32 @@ fun SavedConfigBody(def: MethodDef) {
                             ?.toString() ?: ""
                     }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        qrLauncher.launch(arrayOf("image/*"))
+                    }) {
+                        Text(tr("اسکن QR از گالری",
+                            "Scan QR from gallery",
+                            "سکانى QR لە گالێری"))
+                    }
+                    OutlinedButton(onClick = { showBuilder = true }) {
+                        Text(tr("ساخت کانفیگ", "Build config",
+                            "دروستکردنی کانفیگ"))
+                    }
+                }
                 if (testState.progress.isNotBlank()) {
                     Text(testState.progress, fontSize = 13.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                // Real measured ping of THIS config, from the real
+                // connect-path test (never a fake number).
+                val result = testState.results[def.id]
+                    ?: Prefs.str("test_result_${def.id}", "")
+                if (result.isNotBlank() && result != "…") {
+                    Text(result, fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (result.startsWith("✅"))
+                            Color(0xFF2ECC71) else Color(0xFFE57373))
                 }
             }
         }
@@ -1662,6 +1742,57 @@ fun ConfigBox(def: MethodDef) {
         if (text.isBlank()) null else SingBox.parseAny(text)
     }
     val isGeph = def.id == "geph"
+    // v6.8.7 (akma): every file-config protocol gets a file picker
+    // and QR-from-gallery like AmneziaWG/OpenVPN, plus its own
+    // «ساخت کانفیگ» builder. Geph is an account key, not a config.
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var showBuilder by remember(def.id) { mutableStateOf(false) }
+    if (showBuilder) ConfigBuilderDialog(def,
+        onClose = { showBuilder = false }) { _, cfg ->
+        showBuilder = false
+        text = cfg
+        Prefs.setStr(key, cfg)
+        toast(ctx, tr("کانفیگ ساخته و ذخیره شد ✅",
+            "Config built & saved ✅", "کانفیگ دروست و پاشەکەوت کرا ✅"))
+    }
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val body = withContext(Dispatchers.IO) {
+                try {
+                    ctx.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()?.readText() ?: ""
+                } catch (_: Throwable) { "" }
+            }
+            if (body.isBlank()) toast(ctx, tr(
+                "فایل خوانده نشد", "File could not be read",
+                "فایلەکە نەخوێنرایەوە"))
+            else {
+                text = body
+                toast(ctx, tr("فایل انتخاب شد؛ ذخیره را بزن",
+                    "File chosen; tap Save",
+                    "فایل هەڵبژێردرا؛ پاشەکەوت بکە"))
+            }
+        }
+    }
+    val qrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                QrScan.decode(ctx, uri)
+            }
+            if (decoded.isNullOrBlank()) toast(ctx, tr(
+                "توی این عکس QR پیدا نشد",
+                "No QR code found in that image",
+                "لەم وێنەیەدا QR نەدۆزرایەوە"))
+            else {
+                text = decoded
+                toast(ctx, tr("QR خوانده شد؛ ذخیره را بزن",
+                    "QR read; tap Save",
+                    "QR خوێنرایەوە؛ پاشەکەوت بکە"))
+            }
+        }
+    }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -1801,6 +1932,26 @@ fun ConfigBox(def: MethodDef) {
                         as ClipboardManager
                     text = (cm.primaryClip?.getItemAt(0)?.text?.toString() ?: "").let { if (isGeph) it.trim() else it }
                 }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
+            }
+            if (!isGeph) Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    fileLauncher.launch(arrayOf("*/*"))
+                }) {
+                    Text(tr("انتخاب فایل", "Choose file",
+                        "هەڵبژاردنی فایل"))
+                }
+                OutlinedButton(onClick = {
+                    qrLauncher.launch(arrayOf("image/*"))
+                }) {
+                    Text(tr("اسکن QR از گالری",
+                        "Scan QR from gallery", "سکانى QR لە گالێری"))
+                }
+                if (def.id in BuilderMethodIds) OutlinedButton(
+                    onClick = { showBuilder = true }) {
+                    Text(tr("ساخت کانفیگ", "Build config",
+                        "دروستکردنی کانفیگ"))
+                }
             }
             if (!isGeph && parsed != null) Ltr {
                 Text("✅ ${parsed.protocol} · ${parsed.address}:${parsed.port}",
@@ -2027,7 +2178,40 @@ fun ToolBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
 @Composable
 fun TelegramBody() {
     val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var link by remember { mutableStateOf("") }
+    // v6.8.7: QR from gallery + file picker for proxy links.
+    val qrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                QrScan.decode(ctx, uri)
+            }
+            if (decoded.isNullOrBlank()) toast(ctx, tr(
+                "توی این عکس QR پیدا نشد",
+                "No QR code found in that image",
+                "لەم وێنەیەدا QR نەدۆزرایەوە"))
+            else link = decoded
+        }
+    }
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val body = withContext(Dispatchers.IO) {
+                try {
+                    ctx.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()?.readText() ?: ""
+                } catch (_: Throwable) { "" }
+            }
+            val found = Regex("tg://proxy\\?\\S+|https://t\\.me/proxy\\?\\S+")
+                .find(body)?.value
+            if (found == null) toast(ctx, tr(
+                "توی این فایل لینک پروکسی پیدا نشد",
+                "No proxy link in that file",
+                "لەم فایلەدا بەستەری پرۆکسی نییە"))
+            else link = found
+        }
+    }
     val saved = prefStr("tg_proxies", "")
     val proxies = remember(saved) { saved.lines().filter { it.isNotBlank() } }
     val pings by UiTaskController.telegramPings.collectAsState()
@@ -2043,6 +2227,20 @@ fun TelegramBody() {
                         Text("tg://proxy?server=…&port=…&secret=…",
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    qrLauncher.launch(arrayOf("image/*"))
+                }) {
+                    Text(tr("اسکن QR از گالری",
+                        "Scan QR from gallery", "سکانى QR لە گالێری"))
+                }
+                OutlinedButton(onClick = {
+                    fileLauncher.launch(arrayOf("*/*"))
+                }) {
+                    Text(tr("انتخاب فایل", "Choose file",
+                        "هەڵبژاردنی فایل"))
+                }
             }
             Button(onClick = {
                 val l = link.trim()
@@ -4062,7 +4260,7 @@ private val TestSelectors = listOf("quick", "scout", "mae", "smart")
 private val ConfigMethodIds = listOf(
     "v2kurd", "studio", "singbox", "outline", "private", "proton", "windscribe",
     "hysteria2", "tuic", "shadowtls", "naiveproxy",
-    "geph", "openvpn", "amneziawg", "npv", "fronting",
+    "geph", "openvpn", "amneziawg", "wireguard_own", "npv", "fronting",
     "whitedns", "cottendns", "slipnet", "brook")
 
 /** Representatives in priority order (most likely to work first). */

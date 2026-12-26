@@ -644,11 +644,26 @@ object AwgEngine : Engine {
             kept += raw
         }
         var conf = kept.joinToString("\n").trim()
-        if (!Regex("(?im)^\\s*MTU\\s*=").containsMatchIn(conf)) {
-            // AWG obfuscation padding needs headroom; 1280 is the
-            // value Amnezia exports recommend.
-            conf = conf.replaceFirst(
+        // v6.8.7 (akma's phone: handshake OK, zero traffic, same
+        // config works in the official app): S4/header-protection/
+        // content padding grow every transport packet, so a config
+        // MTU of 1420 makes data packets exceed the path MTU and
+        // they are silently dropped while the small handshake
+        // succeeds. Clamp AWG MTU to 1280 always (Amnezia value).
+        conf = if (Regex("(?im)^\\s*MTU\\s*=").containsMatchIn(conf)) {
+            conf.replace(Regex("(?im)^\\s*MTU\\s*=\\s*\\d+\\s*$"),
+                "MTU = 1280")
+        } else {
+            conf.replaceFirst(
                 Regex("(?im)^(\\[Interface\\]\\s*)$"), "$1\nMTU = 1280")
+        }
+        // No DNS line = wireproxy resolves via the system resolver
+        // OUTSIDE the tunnel (filtered in Iran -> dials die). Give
+        // it an in-tunnel resolver when the config has none.
+        if (!Regex("(?im)^\\s*DNS\\s*=").containsMatchIn(conf)) {
+            conf = conf.replaceFirst(
+                Regex("(?im)^(\\[Interface\\]\\s*)$"),
+                "$1\nDNS = 1.1.1.1")
         }
         return conf + "\n\n[Socks5]\nBindAddress = 127.0.0.1:$port\n"
     }
@@ -676,6 +691,16 @@ object AwgEngine : Engine {
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
         LogStore.net("شروع هستهٔ AmneziaWG: libawg.so روی پورت $port")
+        // Diagnostic summary only (no keys): which AWG params the
+        // config carries, so a handshake-ok/no-traffic log is
+        // diagnosable from akma's screenshot alone.
+        val params = listOf("Jc", "Jmin", "Jmax", "S1", "S2", "S3",
+            "S4", "H1", "H2", "H3", "H4", "I1", "HeaderProtectionKey",
+            "ContentPaddingAddition", "RandomTrailers",
+            "PersistentKeepalive", "AllowedIPs", "Address", "DNS")
+            .filter { Regex("(?im)^\\s*$it\\s*=").containsMatchIn(userConf) }
+        LogStore.net("AmneziaWG: MTU=1280 · پارامترهای کانفیگ: " +
+            params.joinToString("،"))
         try {
             val pb = ProcessBuilder(binary(ctx).absolutePath, "-c",
                 cfg.absolutePath)

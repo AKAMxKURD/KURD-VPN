@@ -243,6 +243,16 @@ object Methods {
             "کانفیگ AmneziaWG خودت با پارامترهای مبهم‌سازی (Jc و Jmin و Jmax و S1 تا S4 و H1 تا H4) را وارد کن؛ موتور واقعی AmneziaWG داخل برنامه است (wireproxy-awg روی amneziawg-go) و با همان وصل می‌شود تا وایرگارد از فیلتر رد شود.", "amneziawg", engine = "awg",
             guideFa = "کانفیگ را کامل و بدون حذف خط‌های مبهم‌سازی بچسبان؛ اگر آن خط‌ها حذف شوند وایرگارد ساده می‌شود و شاید فیلتر شود. کشور همان کشور سرور کانفیگ است.",
             group = "amneziawg", hasConfig = true, hasSettings = false, countries = true),
+        // v6.8.7 (akma): own WireGuard config card, like the
+        // official WireGuard app. Distinct from the WARP WireGuard
+        // card above (that one needs no config).
+        MethodDef("wireguard_own", "وایرگارد (کانفیگ خودم)",
+            "WireGuard (my config)", "WG", 0xFFCE3B3B, Kind.XRAY,
+            "کانفیگ وایرگارد خودت (فایل .conf) را وارد کن و وصل شو؛ مثل برنامهٔ رسمی وایرگارد. موتور واقعی وایرگارد داخل برنامه است. با کارت «وایرگارد» وارپ فرق دارد؛ آن یکی کانفیگ نمی‌خواهد، این یکی کانفیگ سرور خودت است.",
+            "wireguard_own", engine = "singbox",
+            guideFa = "کانفیگ را بچسبان، از فایل گوشی انتخاب کن، با QR از گالری بیاور یا با «ساخت کانفیگ» خودت بساز؛ اسم بگذار و ثبت کن، تست بگیر و وصل شو. کشور همان کشور سرور کانفیگ است.",
+            group = "wireguard_own", hasConfig = true,
+            hasSettings = false, countries = true),
         MethodDef("npv", "NPV Tunnel", "NPV Tunnel", "NP", 0xFFB6CE3B, Kind.XRAY,
             "کانفیگ NPV خودت (لینک vless/vmess/trojan/ss یا مشخصات سرور و پیلود) را وارد کن؛ با هستهٔ Xray وصل می‌شود. سرور آماده ندارد و کانفیگ مال خودت است.", "npv", engine = "xray",
             guideFa = "لینک یا مشخصات کانفیگ NPV را کامل بچسبان و وصل شو؛ کشور همان کشور سرور کانفیگ است.",
@@ -342,7 +352,7 @@ object Methods {
         "whitedns", "cottendns", "slipnet", "brook",
         // v6.5.0 real engines: AmneziaWG (libawg.so) and the sing-box
         // openvpn-client / sstp-client endpoints.
-        "amneziawg", "openvpn",
+        "amneziawg", "openvpn", "wireguard_own",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
         "proton", "windscribe",

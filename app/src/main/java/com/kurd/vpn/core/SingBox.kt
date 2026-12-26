@@ -511,10 +511,16 @@ object SingBox {
         else {
             val host = endpoint.substringBeforeLast(":").trim('[', ']')
             val port = endpoint.substringAfterLast(":").toIntOrNull() ?: 51820
+            val allowed = field("AllowedIPs").split(",")
+                .map { it.trim() }.filter { it.isNotEmpty() }
             val peer = JSONObject().put("address", host).put("port", port)
                 .put("public_key", publicKey)
-                .put("allowed_ips", JSONArray().put("0.0.0.0/0").put("::/0"))
+                .put("allowed_ips", JSONArray(
+                    allowed.ifEmpty { listOf("0.0.0.0/0", "::/0") }))
             if (preshared.isNotBlank()) peer.put("pre_shared_key", preshared)
+            field("PersistentKeepalive").toIntOrNull()?.let {
+                if (it > 0) peer.put("persistent_keepalive_interval", it)
+            }
             val ep = JSONObject().put("type", "wireguard").put("tag", "proxy")
                 .put("address", JSONArray(address.ifEmpty { listOf("10.0.0.2/32") }))
                 .put("private_key", privateKey)
@@ -566,8 +572,14 @@ object SingBox {
                     .put(JSONObject().put("type", "tcp").put("tag", "dns")
                         .put("server", dns).put("server_port", 53)
                         .put("detour", "proxy"))
+                    // v6.8.7 (akma's OpenVPN log): detour:"direct" to
+                    // the empty direct outbound is FATAL in sing-box
+                    // 1.15 ("detour to an empty direct outbound makes
+                    // no sense") and killed OpenVPN (and every other
+                    // sing-box path) at start. No detour = dialed
+                    // directly, which is what dns-direct is for.
                     .put(JSONObject().put("type", "udp").put("tag", "dns-direct")
-                        .put("server", dns).put("detour", "direct")))
+                        .put("server", dns)))
                 .put("final", "dns")
                 .put("strategy",
                     if (scope.isNotBlank() &&

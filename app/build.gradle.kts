@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 30
-        versionName = "6.8.6"
+        versionCode = 31
+        versionName = "6.8.7"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -103,6 +103,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // v6.8.7: real QR decoding from gallery images (ZXing core, Apache-2.0).
+    implementation("com.google.zxing:core:3.5.3")
 }
 
 // ---------------------------------------------------------------------------
@@ -548,6 +550,50 @@ val fetchCores by tasks.registering {
                         println("fetchCores: WARNING awg landlock " +
                             "patch found nothing to change")
                     }
+                }
+            }
+
+            // v6.8.7 AmneziaWG traffic fix (akma's phone: handshake
+            // response received, no traffic; same config works in the
+            // official app): wireproxy's resolver shuffles A/AAAA and
+            // dials the first, so an IPv6 answer on an IPv4-only
+            // tunnel kills every dial; endpoint resolution can also
+            // pick IPv6. Prefer IPv4 in both places (fall back to v6
+            // only when no v4 answer exists).
+            srcDirs["awg"]?.let { src ->
+                val routineGo = File(src, "routine.go")
+                if (routineGo.isFile) {
+                    var t = routineGo.readText()
+                    val before = t
+                    t = t.replace(
+                        "rand.Shuffle(size, func(i, j int) {\n\t\taddrs[i], addrs[j] = addrs[j], addrs[i]\n\t})",
+                        "// v6.8.7: prefer IPv4 (IPv6-first dials die on IPv4-only tunnels)\n" +
+                        "\tsort.SliceStable(addrs, func(i, j int) bool {\n" +
+                        "\t\tai, _ := netip.ParseAddr(addrs[i])\n" +
+                        "\t\taj, _ := netip.ParseAddr(addrs[j])\n" +
+                        "\t\treturn ai.Is4() && !aj.Is4()\n\t})")
+                    if (t != before && !t.contains("\"sort\"")) {
+                        t = t.replace("import (", "import (\n\t\"sort\"", )
+                    }
+                    if (t != before) {
+                        routineGo.writeText(t)
+                        println("fetchCores: awg resolver IPv4-preference patched")
+                    } else println("fetchCores: WARNING awg resolver patch no-op")
+                }
+                val configGo = File(src, "config.go")
+                if (configGo.isFile) {
+                    var t = configGo.readText()
+                    val before = t
+                    t = t.replace(
+                        "func resolveIP(ip string) (*net.IPAddr, error) {\n\treturn net.ResolveIPAddr(\"ip\", ip)\n}",
+                        "func resolveIP(ip string) (*net.IPAddr, error) {\n" +
+                        "\t// v6.8.7: prefer an IPv4 endpoint answer\n" +
+                        "\tif a, err := net.ResolveIPAddr(\"ip4\", ip); err == nil { return a, nil }\n" +
+                        "\treturn net.ResolveIPAddr(\"ip\", ip)\n}")
+                    if (t != before) {
+                        configGo.writeText(t)
+                        println("fetchCores: awg endpoint IPv4-preference patched")
+                    } else println("fetchCores: WARNING awg endpoint patch no-op")
                 }
             }
 

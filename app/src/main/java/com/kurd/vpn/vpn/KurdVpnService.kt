@@ -1360,7 +1360,7 @@ class KurdVpnService : VpnService() {
             }
             "wayout" -> return startWayout(
                 port, gen, opts, dnsOverride)
-            "openvpn" -> return startEndpointConfig(
+            "openvpn", "wireguard_own" -> return startEndpointConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)
             "tor_conjure" -> return Result.failure(IllegalStateException(
                 "موتور Conjure هنوز داخل برنامه نیست؛ اتصال جعلی ساخته نمی‌شود."))
@@ -1635,15 +1635,27 @@ class KurdVpnService : VpnService() {
         dnsOverride: String, deadlineMs: Long,
     ): Result<Unit> {
         val text = Prefs.str("config_$methodId", "")
-        val label = "OpenVPN"
+        val label = if (methodId == "wireguard_own")
+            "وایرگارد (کانفیگ خودم)" else "OpenVPN"
         if (text.isBlank()) {
             return Result.failure(IllegalStateException(
                 "اول کانفیگ $label را در همین صفحه وارد کن، بعد اتصال را بزن."))
         }
+        if (methodId == "wireguard_own" &&
+            com.kurd.vpn.core.Engines.isAmneziaConfig(text)) {
+            return Result.failure(IllegalStateException(
+                "این کانفیگ AmneziaWG است؛ از پروتکل «AmneziaWG» وصل شو، " +
+                    "با وایرگارد معمولی وصل نمی‌شود."))
+        }
+        val want = if (methodId == "wireguard_own") "wireguard"
+            else "openvpn"
         val parsed = SingBox.parseAny(text)
-            ?.takeIf { it.protocol == "openvpn" }
+            ?.takeIf { it.protocol == want }
             ?: return Result.failure(IllegalStateException(
-                "پروفایل .ovpn خوانده نشد؛ متن کامل فایل (با <ca>) را بچسبان."))
+                if (methodId == "wireguard_own")
+                    "کانفیگ وایرگارد خوانده نشد؛ متن کامل فایل .conf " +
+                        "(با [Interface] و [Peer]) را بچسبان."
+                else "پروفایل .ovpn خوانده نشد؛ متن کامل فایل (با <ca>) را بچسبان."))
         VpnState.setActiveEngine(EngineId.SINGBOX.name)
         return SingBox.start(this, parsed, port, cancelled,
             dnsOverride = dnsOverride, deadlineMs = deadlineMs)
