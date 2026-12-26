@@ -31,12 +31,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kurd.vpn.core.LogStore
-import com.kurd.vpn.core.NetTools
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.RealDelay
 import com.kurd.vpn.core.SecretStore
 import com.kurd.vpn.core.Xray
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,6 +49,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
@@ -70,6 +77,20 @@ data class KtConfig(
     val link: String, val ping: Long, val panelId: String,
     val subName: String,
 )
+
+/** v6.9.6: panel/config work runs on an app-level scope, never on
+ *  rememberCoroutineScope of the screen. The screen sits in a
+ *  LazyColumn; when its item leaves composition (scroll/navigation/
+ *  recomposition) the screen scope is cancelled and the country
+ *  test died with "The coroutine scope left the composition"
+ *  (akma phone log 2026-12-26). Busy/status/configs state also
+ *  lives here so results survive leaving and returning. */
+object KtWork {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val busy = mutableStateOf(false)
+    val status = mutableStateOf("")
+    val configs = mutableStateOf<List<KtConfig>>(emptyList())
+}
 
 object KtStore {
     fun panels(): List<KtPanel> {
@@ -454,17 +475,56 @@ object KtCloudflare {
  *  tried only if the plain variant does not prove). */
 fun ktLink(
     panel: KtPanel, uuid: String, country: String, ip: String,
-    name: String, variant: Int,
+    name: String, variant: Int, port: Int = 443,
 ): String {
     val path = URLEncoder.encode(
         "/kurd/${panel.secret}/$country", "UTF-8")
     val extra = if (variant >= 2)
         "&fp=unsafe&dialMode=Decoy222.auto.chatgpt.com"
     else "&fp=chrome"
-    return "vless://$uuid@$ip:443?encryption=none&security=tls" +
+    return "vless://$uuid@$ip:$port?encryption=none&security=tls" +
         "&sni=${panel.domain}&type=ws&host=${panel.domain}" +
         "&path=$path$extra#" +
         URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+}
+
+/** Real exit IP+country THROUGH a candidate SOCKS port.
+ *  First source is ip-api.com over plain HTTP: it is NOT behind
+ *  Cloudflare. The old probe asked www.cloudflare.com/cdn-cgi/trace
+ *  through the panel worker, i.e. the worker had to TCP-connect to
+ *  a Cloudflare address — Cloudflare restricts worker connect() to
+ *  Cloudflare IPs, so the probe could fail for every candidate and
+ *  no country ever proved (DE, akma phone log 2026-12-26).
+ *  Returns (ip, countryCode) or null. */
+private fun ktExitCheck(port: Int, timeoutMs: Int): Pair<String, String>? {
+    val proxy = Proxy(Proxy.Type.SOCKS,
+        InetSocketAddress("127.0.0.1", port))
+    fun get(url: String): String? = try {
+        val conn = URL(url).openConnection(proxy) as HttpURLConnection
+        conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
+        conn.setRequestProperty("User-Agent", "KURD-VPN")
+        if (conn.responseCode != 200) { conn.disconnect(); null }
+        else conn.inputStream.bufferedReader().readText()
+            .also { conn.disconnect() }
+    } catch (_: Exception) { null }
+    get("http://ip-api.com/json/?fields=status,countryCode,query")
+        ?.let { body ->
+            try {
+                val o = JSONObject(body)
+                val cc = o.optString("countryCode").uppercase()
+                val ip = o.optString("query")
+                if (cc.length == 2 && ip.isNotBlank()) return ip to cc
+            } catch (_: Exception) { }
+        }
+    get("https://ipapi.co/json/")?.let { body ->
+        try {
+            val o = JSONObject(body)
+            val cc = o.optString("country_code").uppercase()
+            val ip = o.optString("ip")
+            if (cc.length == 2 && ip.isNotBlank()) return ip to cc
+        } catch (_: Exception) { }
+    }
+    return null
 }
 
 /** Prove exit country THROUGH each candidate config (throwaway
@@ -519,16 +579,40 @@ suspend fun ktProbe(
             delay(150); waited += 150
         }
         delay(300)
-        items.forEachIndexed { i, (link, _) ->
-            val t0 = System.currentTimeMillis()
-            val exit = NetTools.exitInfoFull(base + i, 8_000)
-            if (exit != null && exit.loc.isNotBlank()) {
-                out[link] = (System.currentTimeMillis() - t0) to
-                    exit.loc.uppercase()
-            }
+        // All candidates in parallel: sequential 8s probes made one
+        // round take minutes and looked like a hang.
+        coroutineScope {
+            items.mapIndexed { i, (link, _) ->
+                async(Dispatchers.IO) {
+                    val t0 = System.currentTimeMillis()
+                    val exit = ktExitCheck(base + i, 7_000)
+                    if (exit != null) {
+                        synchronized(out) {
+                            out[link] =
+                                (System.currentTimeMillis() - t0) to
+                                    exit.second
+                        }
+                        LogStore.net("KURD TUNNEL تست کشور: خروجی " +
+                            "واقعی ${exit.second} · آی‌پی ${exit.first}")
+                    }
+                }
+            }.awaitAll()
         }
+        val seen = out.values.map { it.second }
+            .filter { it.isNotBlank() }
+        LogStore.net("KURD TUNNEL تست کشور: از ${items.size} " +
+            "کانفیگ، ${seen.size} تا جواب دادند" +
+            if (seen.isEmpty()) " (هیچ‌کدام؛ تونل یا چک خروجی " +
+                "جواب نداد)"
+            else "؛ کشور واقعی: " + seen.groupingBy { it }
+                .eachCount().entries.joinToString("، ") {
+                    "${it.key}×${it.value}"
+                })
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
-        LogStore.error("NET", "KURD TUNNEL تست کشور: ${t.message}")
+        LogStore.error("NET", "KURD TUNNEL تست کشور نشد: " +
+            "${t.javaClass.simpleName}: ${t.message}")
     } finally {
         proc?.let {
             try {
@@ -542,13 +626,18 @@ suspend fun ktProbe(
 @Composable
 fun KurdTunnelBody(goHome: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // App-level scope: leaving this screen must not kill panel /
+    // config / country-test work (v6.9.6 fix).
+    val scope = KtWork.scope
     var tick by remember { mutableIntStateOf(0) }
     val panels = remember(tick) { KtStore.panels() }
     val active = remember(tick) { KtStore.activePanel() }
-    var configs by remember(tick) { mutableStateOf(KtStore.configs()) }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
+    var configs by KtWork.configs
+    remember(tick) {
+        if (configs.isEmpty()) configs = KtStore.configs(); true
+    }
+    var busy by KtWork.busy
+    var status by KtWork.status
     var token by remember { mutableStateOf("") }
     var panelName by remember { mutableStateOf("") }
     var showPanelSettings by remember { mutableStateOf(false) }
@@ -844,24 +933,54 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                             val uuid = UUID.randomUUID().toString()
                             status = "کانفیگ‌ها ساخته و کشور واقعی " +
                                 "تست می‌شود…"
-                            // Candidates: rotated CF IPs, plain
-                            // variant first; Unsafe/dialMode only
-                            // if plain does not prove (hidden auto).
+                            // Candidates in rounds, all probed
+                            // through the config itself; a config
+                            // is saved ONLY if its real exit is
+                            // the chosen country. Round 1: many
+                            // rotated CF IPs on 443, plain. Round
+                            // 2: other Cloudflare HTTPS ports
+                            // (different edge entry). Round 3:
+                            // hidden Unsafe/dialMode variant.
+                            // Real exits seen are reported
+                            // honestly when the country does not
+                            // prove; no fake country is saved.
                             val ips = KtCfIps.shuffled(Random.Default)
                             val made = mutableListOf<KtConfig>()
-                            for (variant in listOf(1, 2)) {
+                            val seenReal = mutableListOf<String>()
+                            val rounds: List<Triple<Int, Int, Int>> =
+                                listOf(
+                                    Triple(1, 443, maxOf(count * 6, 18)),
+                                    Triple(1, 8443, 8),
+                                    Triple(1, 2053, 8),
+                                    Triple(1, 2083, 8),
+                                    Triple(1, 2087, 8),
+                                    Triple(1, 2096, 8),
+                                    Triple(2, 443, maxOf(count * 4, 12)),
+                                )
+                            var ipOffset = 0
+                            for ((variant, port, take) in rounds) {
                                 if (made.size >= count) break
-                                val cand = ips.take(count * 4)
-                                    .mapIndexed { i, ip ->
-                                        ktLink(active, uuid, country,
-                                            ip,
-                                            "$name-$country-${i + 1}",
-                                            variant)
-                                    }
+                                status = "تست کشور $country: پورت " +
+                                    "$port" +
+                                    (if (variant >= 2)
+                                        " (حالت دوم)" else "") +
+                                    "…"
+                                val candIps = (0 until take).map {
+                                    ips[(ipOffset + it) % ips.size]
+                                }
+                                ipOffset += take
+                                val cand = candIps.mapIndexed { i, ip ->
+                                    ktLink(active, uuid, country,
+                                        ip,
+                                        "$name-$country-${i + 1}",
+                                        variant, port)
+                                }
                                 val probed = ktProbe(ctx, cand)
                                 cand.forEach { link ->
                                     val (ping, loc) =
                                         probed[link] ?: (0L to "")
+                                    if (loc.isNotBlank())
+                                        seenReal += loc
                                     if (loc == country &&
                                         made.size < count) {
                                         made += KtConfig(
@@ -874,14 +993,24 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                                     }
                                 }
                             }
+                            val realSummary = if (seenReal.isEmpty())
+                                "هیچ کانفیگی جواب نداد (تونل یا چک " +
+                                    "خروجی وصل نشد)"
+                            else "خروجی واقعی این‌ها بود: " +
+                                seenReal.groupingBy { it }
+                                    .eachCount().entries
+                                    .joinToString("، ") {
+                                        "${it.key}×${it.value}"
+                                    }
                             if (made.isEmpty()) {
-                                status = "❌ کشور $country با خروجی " +
-                                    "واقعی ثابت نشد؛ کانفیگ الکی " +
-                                    "ساخته نشد. کشور دیگری را " +
-                                    "امتحان کن یا دوباره بزن."
+                                status = "❌ کشور $country ثابت " +
+                                    "نشد؛ کانفیگ الکی ساخته نشد. " +
+                                    realSummary + ". کشوری که در " +
+                                    "خروجی واقعی آمده را انتخاب کن " +
+                                    "یا دوباره بزن."
                                 LogStore.error("NET",
                                     "KURD TUNNEL: کشور $country " +
-                                        "ثابت نشد")
+                                        "ثابت نشد؛ " + realSummary)
                             } else {
                                 configs = (made + configs)
                                     .distinctBy { it.link }
@@ -890,8 +1019,13 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                                     "$country ساخته و کشورش " +
                                     "اثبات شد"
                             }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             status = "ساخت کانفیگ نشد: ${e.message}"
+                            LogStore.error("NET",
+                                "KURD TUNNEL ساخت کانفیگ نشد: " +
+                                    "${e.message}")
                         }
                         busy = false
                     }
