@@ -521,7 +521,8 @@ fun MethodDetailScreen(
     // otherwise the protocol's own settings.
     var tab by remember(def.id) {
         mutableStateOf(
-            if (def.id == "aether_manual" || (def.hasConfig && !def.hasSettings))
+            if (def.id == "aether_manual" || def.id == "kurd_tunnel" ||
+                (def.hasConfig && !def.hasSettings))
                 "config" else "settings")
     }
     val lastTest = prefStr("test_result_${def.id}", "")
@@ -604,10 +605,20 @@ fun MethodDetailScreen(
                     val sel = tab == "config"
                     if (sel) Button(onClick = { tab = "config" },
                         modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(L("configs"), fontSize = 14.sp, maxLines = 1)
+                        Text(if (def.id == "kurd_tunnel")
+                            tr("ساخت پنل / ساخت کانفیگ",
+                                "Build panel / configs",
+                                "دروستکردنی پانێڵ / کانفیگ")
+                        else L("configs"),
+                        fontSize = 14.sp, maxLines = 1)
                     } else OutlinedButton(onClick = { tab = "config" },
                         modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(L("configs"), fontSize = 14.sp, maxLines = 1)
+                        Text(if (def.id == "kurd_tunnel")
+                            tr("ساخت پنل / ساخت کانفیگ",
+                                "Build panel / configs",
+                                "دروستکردنی پانێڵ / کانفیگ")
+                        else L("configs"),
+                        fontSize = 14.sp, maxLines = 1)
                     }
                 }
                 // Picker only where selectable (Psiphon). countries=true
