@@ -53,7 +53,11 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
 import java.net.URLEncoder
+import java.net.Socket
 import java.util.UUID
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlin.random.Random
 
 /**
@@ -167,17 +171,30 @@ val KtCountries: List<Pair<String, String>> = listOf(
 
 /** Cloudflare anycast addresses rotated as config addresses
  *  (auto IP rotation); host/SNI stay the panel domain. */
-private val KtCfIps = listOf(
-    "104.16.0.1", "104.17.0.1", "104.18.0.1", "104.19.0.1",
-    "104.20.0.1", "104.21.0.1", "104.22.0.1", "104.24.0.1",
-    "104.25.0.1", "104.26.0.1", "104.27.0.1", "104.31.0.1",
-    "172.64.0.1", "172.65.0.1", "172.66.0.1", "172.67.0.1",
-    "162.159.0.1", "162.159.2.1", "162.159.3.1", "162.159.8.1",
-    "188.114.96.1", "188.114.97.1", "188.114.98.1",
-    "188.114.99.1", "198.41.192.1", "198.41.193.1",
-    "198.41.194.1", "198.41.195.1", "141.101.64.1",
-    "141.101.65.1", "108.162.192.1", "108.162.193.1",
-)
+// Diverse Cloudflare anycast IPs (not only .1): varied ranges and
+// host parts, scanned with a real TLS handshake before use.
+private val KtCfIps: List<String> = run {
+    val prefixes = listOf(
+        "104.16.0", "104.17.0", "104.18.0", "104.19.0", "104.20.0",
+        "104.21.0", "104.22.0", "104.24.0", "104.25.0", "104.26.0",
+        "104.27.0", "104.28.0", "104.31.0", "172.64.0", "172.65.0",
+        "172.66.0", "172.67.0", "162.159.0", "162.159.2",
+        "162.159.3", "162.159.8", "162.159.16", "162.159.36",
+        "188.114.96", "188.114.97", "188.114.98", "188.114.99",
+        "198.41.192", "198.41.193", "198.41.194", "198.41.195",
+        "141.101.64", "141.101.65", "141.101.120", "141.101.121",
+        "108.162.192", "108.162.193", "108.162.194", "108.162.195",
+        "173.245.48", "173.245.49", "190.93.244", "190.93.245",
+        "197.234.240", "197.234.241", "103.21.244", "103.22.200",
+        "103.31.4", "104.16.1", "104.17.1", "104.18.1", "104.19.1",
+        "104.20.1", "104.21.1", "172.64.1", "172.65.1", "172.66.1",
+        "162.159.1", "188.114.96", "198.41.192",
+    )
+    val suffixes = listOf(1, 10, 50, 100, 150, 200)
+    prefixes.flatMap { pre ->
+        suffixes.map { "$pre.$it" }
+    }.distinct()
+}
 
 /** Panel worker (own code): VLESS over WebSocket, TCP only.
  *  Secret path + per-subscription UUID checked; UDP refused. */
@@ -469,23 +486,74 @@ object KtCloudflare {
         }
 }
 
-/** Build one VLESS link. Hidden auto settings: port 443, IP
- *  rotation (address varies), unlimited (no quota anywhere).
- *  Variant 2 adds fingerprint Unsafe + dialMode Decoy222 (hidden,
- *  tried only if the plain variant does not prove). */
+/** Connection methods tried automatically, in order, until one
+ *  really connects (v6.9.9, consensus of the reviews akma brought:
+ *  pages.dev SNI is filtered in Iran, so hide/split the ClientHello).
+ *  The method is encoded in the link itself, so a saved config
+ *  reconnects the same way it proved. */
+data class KtMethod(val id: String, val label: String, val extra: String)
+val KtMethods = listOf(
+    KtMethod("chrome", "معمولی (کروم)", "&fp=chrome"),
+    KtMethod("frag", "تکه‌تکه کردن اتصال", "&fp=chrome&frag=1"),
+    KtMethod("ech", "پنهان کردن اسم سایت", "&fp=chrome&ech=1"),
+    KtMethod("echfrag", "پنهان + تکه‌تکه",
+        "&fp=chrome&ech=1&frag=1"),
+    KtMethod("frag2", "تکه‌تکه حالت دوم", "&fp=chrome&frag=2"),
+    KtMethod("randfrag", "ظاهر تصادفی + تکه‌تکه",
+        "&fp=randomized&frag=1"),
+    KtMethod("unsafe", "حالت مخفی دوم",
+        "&fp=unsafe&dialMode=Decoy222.auto.chatgpt.com"),
+)
+
+/** Build one VLESS link. SNI and Host are exactly the panel
+ *  domain; allowInsecure stays false. */
 fun ktLink(
     panel: KtPanel, uuid: String, country: String, ip: String,
-    name: String, variant: Int, port: Int = 443,
+    name: String, method: KtMethod, port: Int = 443,
 ): String {
     val path = URLEncoder.encode(
         "/kurd/${panel.secret}/$country", "UTF-8")
-    val extra = if (variant >= 2)
-        "&fp=unsafe&dialMode=Decoy222.auto.chatgpt.com"
-    else "&fp=chrome"
     return "vless://$uuid@$ip:$port?encryption=none&security=tls" +
         "&sni=${panel.domain}&type=ws&host=${panel.domain}" +
-        "&path=$path$extra#" +
+        "&path=$path${method.extra}#" +
         URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+}
+
+/** Clean-IP scan: real TLS handshake with the panel's real SNI
+ *  (not just ping). Returns IPs ordered: handshake-ok first by
+ *  latency, then the rest. */
+suspend fun ktTlsScan(
+    ips: List<String>, domain: String,
+): List<String> = withContext(Dispatchers.IO) {
+    val results = coroutineScope {
+        ips.map { ip ->
+            async(Dispatchers.IO) {
+                val t0 = System.currentTimeMillis()
+                val ok = try {
+                    val raw = Socket()
+                    raw.connect(InetSocketAddress(ip, 443), 2_500)
+                    raw.soTimeout = 2_500
+                    val ssl = (SSLSocketFactory.getDefault()
+                        as SSLSocketFactory).createSocket(
+                        raw, domain, 443, true) as SSLSocket
+                    val params = ssl.sslParameters
+                    params.serverNames = listOf(SNIHostName(domain))
+                    params.applicationProtocols =
+                        arrayOf("http/1.1")
+                    ssl.sslParameters = params
+                    ssl.startHandshake()
+                    ssl.close()
+                    true
+                } catch (_: Exception) { false }
+                Triple(ip, ok, System.currentTimeMillis() - t0)
+            }
+        }.awaitAll()
+    }
+    val good = results.filter { it.second }.sortedBy { it.third }
+    LogStore.net("KURD TUNNEL اسکن آی‌پی تمیز: از ${ips.size} " +
+        "آی‌پی، ${good.size} تا اتصال امن واقعی دادند")
+    good.map { it.first } +
+        results.filter { !it.second }.map { it.first }
 }
 
 /** Real exit IP+country THROUGH a candidate SOCKS port.
@@ -553,6 +621,9 @@ suspend fun ktProbe(
                 .put("inboundTag", JSONArray().put("in-$i"))
                 .put("outboundTag", "out-$i"))
         }
+        val frags = Xray.fragmentOutbounds()
+        for (i in 0 until frags.length())
+            outbounds.put(frags.getJSONObject(i))
         outbounds.put(JSONObject().put("tag", "direct")
             .put("protocol", "freedom"))
         val cfg = JSONObject()
@@ -958,27 +1029,32 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                             // Real exits seen are reported
                             // honestly when the country does not
                             // prove; no fake country is saved.
-                            val ips = KtCfIps.shuffled(Random.Default)
+                            // Clean-IP scan first: real TLS
+                            // handshake with the panel SNI.
+                            status = "اسکن آی‌پی تمیز…"
+                            val scanned = ktTlsScan(
+                                KtCfIps.shuffled(Random.Default)
+                                    .take(48), active.domain)
+                            val ips = scanned +
+                                KtCfIps.shuffled(Random.Default)
+                                    .filter { it !in scanned }
                             val made = mutableListOf<KtConfig>()
                             val seenReal = mutableListOf<String>()
-                            val rounds: List<Triple<Int, Int, Int>> =
-                                listOf(
-                                    Triple(1, 443, maxOf(count * 6, 18)),
-                                    Triple(1, 8443, 8),
-                                    Triple(1, 2053, 8),
-                                    Triple(1, 2083, 8),
-                                    Triple(1, 2087, 8),
-                                    Triple(1, 2096, 8),
-                                    Triple(2, 443, maxOf(count * 4, 12)),
-                                )
+                            // Methods in order; the method that
+                            // worked last time goes first.
+                            val savedId = Prefs.str("kt_method")
+                            val methods = KtMethods.sortedBy {
+                                if (it.id == savedId) 0 else 1
+                            }
                             var ipOffset = 0
-                            for ((variant, port, take) in rounds) {
+                            for (method in methods) {
                                 if (made.size >= count) break
-                                status = "تست کشور $country: پورت " +
-                                    "$port" +
-                                    (if (variant >= 2)
-                                        " (حالت دوم)" else "") +
-                                    "…"
+                                val take = maxOf(count * 6, 18)
+                                status = "تست کشور $country با " +
+                                    "روش «${method.label}»…"
+                                LogStore.net("KURD TUNNEL روش " +
+                                    "«${method.label}» امتحان " +
+                                    "می‌شود")
                                 val candIps = (0 until take).map {
                                     ips[(ipOffset + it) % ips.size]
                                 }
@@ -987,8 +1063,9 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                                     ktLink(active, uuid, country,
                                         ip,
                                         "$name-$country-${i + 1}",
-                                        variant, port)
+                                        method)
                                 }
+                                val before = seenReal.size
                                 val probed = ktProbe(ctx, cand)
                                 cand.forEach { link ->
                                     val (ping, loc) =
@@ -1005,6 +1082,58 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                                             country, link, ping,
                                             active.id, name)
                                     }
+                                }
+                                if (seenReal.size > before) {
+                                    // This method really connects:
+                                    // remember it for next time.
+                                    Prefs.setStr("kt_method",
+                                        method.id)
+                                    LogStore.net("KURD TUNNEL روش " +
+                                        "«${method.label}» وصل " +
+                                        "شد و ذخیره شد")
+                                    if (made.size < count) {
+                                        // Same method, more IPs,
+                                        // to fill the count.
+                                        val moreIps =
+                                            (0 until take).map {
+                                                ips[(ipOffset + it) %
+                                                    ips.size]
+                                            }
+                                        ipOffset += take
+                                        val more =
+                                            moreIps.mapIndexed { i, ip ->
+                                                ktLink(active, uuid,
+                                                    country, ip,
+                                                    "$name-$country-" +
+                                                        "${i + 1}",
+                                                    method)
+                                            }
+                                        val probed2 =
+                                            ktProbe(ctx, more)
+                                        more.forEach { link ->
+                                            val (ping, loc) =
+                                                probed2[link]
+                                                    ?: (0L to "")
+                                            if (loc.isNotBlank())
+                                                seenReal += loc
+                                            if (loc == country &&
+                                                made.size < count) {
+                                                made += KtConfig(
+                                                    UUID.randomUUID()
+                                                        .toString(),
+                                                    "$name-$country-" +
+                                                        "${made.size + 1}",
+                                                    country, link,
+                                                    ping, active.id,
+                                                    name)
+                                            }
+                                        }
+                                    }
+                                    break
+                                } else {
+                                    LogStore.net("KURD TUNNEL روش " +
+                                        "«${method.label}» جواب " +
+                                        "نداد")
                                 }
                             }
                             val realSummary = if (seenReal.isEmpty())

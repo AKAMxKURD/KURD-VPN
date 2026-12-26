@@ -136,6 +136,9 @@ object RealDelay {
                     .put("inboundTag", JSONArray().put("in-$i"))
                     .put("outboundTag", "out-$i"))
             }
+            val frags = Xray.fragmentOutbounds()
+            for (i in 0 until frags.length())
+                outbounds.put(frags.getJSONObject(i))
             outbounds.put(JSONObject().put("tag", "direct")
                 .put("protocol", "freedom"))
             val cfg = JSONObject()

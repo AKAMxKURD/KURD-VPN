@@ -142,7 +142,15 @@ object Xray {
                     .put("allowInsecure", p["allowInsecure"] == "1" || p["insecure"] == "1")
                 if (!p["alpn"].isNullOrBlank()) {
                     t.put("alpn", JSONArray(p["alpn"]!!.split(",")))
+                } else if (net == "ws") {
+                    t.put("alpn", JSONArray().put("http/1.1"))
                 }
+                // ECH (v6.9.9): hide the real SNI (pages.dev is
+                // SNI-filtered in Iran). Dynamic config via an
+                // unfiltered DoH; Xray v26.11.9 supports echConfigList.
+                if (p["ech"] == "1") t.put("echConfigList",
+                    "cloudflare-ech.com+" +
+                        "https://dns.alidns.com/dns-query")
                 ss.put("tlsSettings", t)
             }
             "reality" -> {
@@ -155,7 +163,39 @@ object Xray {
                 ss.put("realitySettings", r)
             }
         }
+        // Fragment (v6.9.9): split the TLS ClientHello so DPI
+        // cannot read the SNI. frag=1 tlshello, frag=2 packets 1-1.
+        when (p["frag"]) {
+            "1", "2" -> ss.put("sockopt", JSONObject()
+                .put("dialerProxy",
+                    if (p["frag"] == "2") "fragment2" else "fragment")
+                .put("tcpNoDelay", true))
+        }
         return ss
+    }
+
+    /** Fragment freedom outbounds (finalmask, same format as the
+     *  proven Iran-config fragmentation). Added to every Xray
+     *  config so frag=1/2 links really fragment. */
+    fun fragmentOutbounds(): JSONArray {
+        fun frag(tag: String, packets: String, length: String,
+                 delayV: String) = JSONObject()
+            .put("tag", tag).put("protocol", "freedom")
+            .put("settings", JSONObject()
+                .put("domainStrategy", "UseIP"))
+            .put("streamSettings", JSONObject()
+                .put("finalmask", JSONObject().put("tcp",
+                    JSONArray().put(JSONObject()
+                        .put("type", "fragment")
+                        .put("settings", JSONObject()
+                            .put("packets", packets)
+                            .put("length", length)
+                            .put("delay", delayV)))))
+                .put("sockopt", JSONObject()
+                    .put("tcpNoDelay", true)))
+        return JSONArray()
+            .put(frag("fragment", "tlshello", "10-20", "10-20"))
+            .put(frag("fragment2", "1-1", "10-30", "5-15"))
     }
 
     /** socks://[user:pass@]host:port#name and http(s):// proxy links
@@ -411,6 +451,8 @@ object Xray {
                 }
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")
                     .put("settings", JSONObject().put("domainStrategy", "UseIP")))
+                .apply { val f = fragmentOutbounds()
+                    for (i in 0 until f.length()) put(f.getJSONObject(i)) }
                 .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
                 .put(JSONObject().put("tag", "block").put("protocol", "blackhole")))
             .put("routing", JSONObject().put("domainStrategy", strategy)
@@ -608,6 +650,8 @@ object Xray {
                 .put("protocol", "socks")
                 .put("settings", JSONObject().put("udp", true))))
             .put("outbounds", JSONArray().put(exitOutbound)
+                .apply { val f = fragmentOutbounds()
+                    for (i in 0 until f.length()) put(f.getJSONObject(i)) }
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")))
             .put("routing", JSONObject().put("rules", JSONArray().put(
                 JSONObject().put("type", "field")
