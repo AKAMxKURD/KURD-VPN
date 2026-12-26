@@ -223,7 +223,7 @@ object Aether {
         args += listOf("--ip", when (Prefs.str("ip_version", "v4")) {
             "v6" -> "v6"; "both" -> "both"; else -> "v4"
         })
-        args += if (scanVariant || handshakeVia != null) "--no-quick-reconnect" else "--quick-reconnect"
+        args += "--no-quick-reconnect"
         // Handshake-via is HTTP/3 only (official aether v2.5.0).
         val h2 = if (handshakeVia != null) false else forceH2 ?: if (manual) {
             Prefs.str("aether_manual_transport",
@@ -906,6 +906,10 @@ object NetTools {
     /** One HTTPS probe; -1 when it does not answer in time. */
     private fun pingOne(port: Int, url: String, timeoutMs: Int): Long = try {
         val t0 = System.currentTimeMillis()
+        if (port > 0) {
+            val body = Pool.httpGetViaSocks(url, timeoutMs, port)
+            if (body != null) System.currentTimeMillis() - t0 else -1L
+        } else {
         val conn = URL(url).openConnection(proxyFor(port)) as HttpsURLConnection
         conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
         conn.requestMethod = "HEAD"; conn.instanceFollowRedirects = false
@@ -915,6 +919,7 @@ object NetTools {
         val ok = if (url.contains("generate_204")) code == 204 || code == 200
             else code in 200..399
         if (ok) System.currentTimeMillis() - t0 else -1L
+        }
     } catch (_: Exception) { -1L }
 
     /**
@@ -933,18 +938,8 @@ object NetTools {
         port: Int, url: String = "https://www.gstatic.com/generate_204",
         timeoutMs: Int = 10_000,
     ): Long = withContext(Dispatchers.IO) {
-        val perSample = timeoutMs.coerceIn(800, 4_000)
-        fun warmMedian(ep: String): Long {
-            val samples = mutableListOf<Long>()
-            repeat(3) {
-                val ms = pingOne(port, ep, perSample)
-                if (ms >= 0) samples += ms
-            }
-            if (samples.isEmpty()) return -1L
-            val warm = if (samples.size >= 2) samples.drop(1) else samples
-            return warm.sorted()[warm.size / 2]
-        }
-        val primary = warmMedian(url)
+        val perSample = timeoutMs.coerceIn(800, 10_000)
+        val primary = pingOne(port, url, perSample)
         if (primary >= 0) return@withContext primary
         if (url != "https://www.gstatic.com/generate_204")
             return@withContext -1L
@@ -1094,7 +1089,7 @@ object NetTools {
             val relayPort = ((rest[addrLen].toInt() and 0xFF) shl 8) or
                 (rest[addrLen + 1].toInt() and 0xFF)
             val relayHost = if (head[3].toInt() == 1) {
-                InetAddress.getByAddress(rest.copyOf(4)).hostAddress ?: "127.0.0.1"
+                InetAddress.getByAddress(rest.copyOf(4)).hostAddress?.takeIf { it != "0.0.0.0" } ?: "127.0.0.1"
             } else "127.0.0.1"
             val query = dnsQuery(domain)
             val serverBytes = InetAddress.getByName(server).address

@@ -907,7 +907,8 @@ object Pool {
 
     private fun needsTls(parsed: Xray.Parsed): Boolean {
         val ss = parsed.outbound.optJSONObject("streamSettings") ?: return false
-        return ss.optString("security") in listOf("tls", "reality")
+        if (ss.optString("security") != "tls") return false
+        return ss.optJSONObject("tlsSettings")?.optBoolean("allowInsecure") != true
     }
 
     private fun tlsPing(parsed: Xray.Parsed, timeoutMs: Int = 5_000): Long = try {
@@ -972,7 +973,7 @@ object Pool {
     /** HTTPS GET through a local SOCKS5 with remote DNS (domain
      *  address type), SNI and hostname verification. Follows up to
      *  3 redirects; body capped at 2 MB. Own implementation. */
-    private fun httpGetViaSocks(url: String, timeoutMs: Int,
+    fun httpGetViaSocks(url: String, timeoutMs: Int,
                                 proxyPort: Int, depth: Int = 0): String? {
         val u = URL(url)
         val host = u.host

@@ -161,7 +161,9 @@ object CoreProcesses {
         val f = p.javaClass.getDeclaredField("pid")
         f.isAccessible = true
         f.getInt(p)
-    } catch (_: Throwable) { -1 }
+    } catch (_: Throwable) {
+        Regex("pid=([0-9]+)").find(p.toString())?.groupValues?.get(1)?.toIntOrNull() ?: -1
+    }
 
     /** All descendant pids of [rootPid], deepest first. */
     private fun descendants(rootPid: Int): List<Int> {

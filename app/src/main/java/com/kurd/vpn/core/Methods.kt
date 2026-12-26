@@ -316,7 +316,7 @@ object Methods {
      *  so psiphon_wg/tor_wg cards were the same connection twice (user
      *  saw two WireGuards). Defs stay for Aethon ready-configs, AI/game
      *  internal routes and saved selections; no duplicate card. */
-    val aetherDuplicateIds: Set<String> = setOf("psiphon_wg", "tor_wg")
+    val aetherDuplicateIds: Set<String> = emptySet()
 
     val v2kurdHiddenIds: Set<String> = setOf(
         "studio", "outline", "private", "singbox", "hysteria2", "tuic",

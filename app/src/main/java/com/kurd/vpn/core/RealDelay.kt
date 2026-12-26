@@ -33,7 +33,7 @@ import java.net.URL
  */
 object RealDelay {
     private const val BASE_PORT = 21_000
-    private const val CHUNK = 16
+    private const val CHUNK = 8
 
     /** Returns map text -> real delay ms (0 = failed). */
     suspend fun testAll(
@@ -76,19 +76,8 @@ object RealDelay {
     private suspend fun httpThroughSocks(port: Int, timeoutMs: Int): Long =
         withContext(Dispatchers.IO) {
             try {
-                val proxy = Proxy(Proxy.Type.SOCKS,
-                    InetSocketAddress("127.0.0.1", port))
-                val t0 = System.currentTimeMillis()
-                val conn = URL("https://www.gstatic.com/generate_204")
-                    .openConnection(proxy) as HttpURLConnection
-                conn.connectTimeout = timeoutMs
-                conn.readTimeout = timeoutMs
-                conn.requestMethod = "HEAD"
-                conn.instanceFollowRedirects = false
-                val code = conn.responseCode
-                conn.disconnect()
-                if (code == 204 || code == 200)
-                    System.currentTimeMillis() - t0 else 0L
+                val ms = NetTools.pingThroughSocks(port, timeoutMs = timeoutMs)
+                if (ms >= 0) ms else 0L
             } catch (_: Throwable) { 0L }
         }
 

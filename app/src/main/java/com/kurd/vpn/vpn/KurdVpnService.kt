@@ -2737,7 +2737,7 @@ class KurdVpnService : VpnService() {
         }
         val splitOn = Prefs.bool("split_enabled", false)
         val splitMode = Prefs.str("split_mode", "exclude")
-        if (splitOn && splitMode == "only") {
+        if (splitOn && splitMode == "only" && Prefs.strSet("split_bypass").isNotEmpty()) {
             // Only selected apps enter the tunnel; our own core traffic
             // stays out automatically (we are not in the allowed list).
             for (pkg in Prefs.strSet("split_bypass")) {
