@@ -304,7 +304,7 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
         val p = process ?: return
         // Keep the reference until the process is really dead, so a
         // later stop retries instead of losing track of a live core.
-        if (CoreProcesses.killTree(p)) process = null
+        if (CoreProcesses.killTree(p) && process === p) process = null
     }
 
     private fun label(): String = when (id) {

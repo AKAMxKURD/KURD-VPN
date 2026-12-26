@@ -4574,18 +4574,26 @@ fun connectableMethods(): List<MethodDef> = Methods.all.filter {
 }
 
 fun testTimeoutMs(def: MethodDef): Long =
-    // Slow engines (Lantern/Geph/Tor PT): 60s service cap + grace.
+    // v6.11.2: matches the service caps (slow families 45s) plus a
+    // real cleanup grace, so a queued test is not marked dead
+    // before it even starts.
     if (def.id in listOf("lantern", "geph", "tor_snowflake",
             "tor_webtunnel", "tor", "tor_wg", "tor_masque",
-            "wayout")) 63_000L
-    else 18_000L // service hard cap 15s + stop grace
+            "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
+            "ai", "game", "smart", "quick", "scout", "mae", "free",
+            "v2kurd", "aether_manual", "brook", "cottendns",
+            "whitedns", "slipnet", "clean_ip", "kurd_tunnel")) 60_000L
+    else 30_000L // service hard cap 15s + cleanup grace
 
 /** Deep test caps: patient enough for Psiphon/Tor to really come up. */
 fun deepTestTimeoutMs(def: MethodDef): Long =
     if (def.id in listOf("lantern", "geph", "tor_snowflake",
             "tor_webtunnel", "tor", "tor_wg", "tor_masque",
-            "wayout")) 93_000L
-    else 33_000L // service hard cap 30s + stop grace
+            "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
+            "ai", "game", "smart", "quick", "scout", "mae", "free",
+            "v2kurd", "aether_manual", "brook", "cottendns",
+            "whitedns", "slipnet", "clean_ip", "kurd_tunnel")) 105_000L
+    else 45_000L // service hard cap 30s + cleanup grace
 
 private fun hasStoredConfig(def: MethodDef): Boolean =
     Prefs.str("config_${def.id}", "").isNotBlank() ||

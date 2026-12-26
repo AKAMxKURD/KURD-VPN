@@ -277,9 +277,20 @@ class KurdVpnService : VpnService() {
         connectJob?.cancel()
         VpnState.set(ConnState.IDLE, "")
         scope.launch(Dispatchers.IO) {
-            try { Engines.stopAll() } catch (_: Throwable) {}
-            try { stopHev() } catch (_: Throwable) {}
-            try { closeTun() } catch (_: Throwable) {}
+            // v6.11.2 race fix: this async stop used to land AFTER a
+            // new connect/test had already started and kill its core,
+            // hev or TUN (test-all: IDLE is announced before cleanup
+            // finishes). Every step now checks the generation; a new
+            // connect's own cleanupLocked stops the old cores anyway.
+            if (gen == generation.get()) {
+                try { Engines.stopAll() } catch (_: Throwable) {}
+            }
+            if (gen == generation.get()) {
+                try { stopHev() } catch (_: Throwable) {}
+            }
+            if (gen == generation.get()) {
+                try { closeTun() } catch (_: Throwable) {}
+            }
         }
         scope.launch {
             lock.withLock {
@@ -986,7 +997,8 @@ class KurdVpnService : VpnService() {
         // OpenVPN endpoint needs handshake+auth after SOCKS is up;
         // proving instantly burns attempts on "endpoint not ready".
         val slow = opts.isPsiphon || opts.isTor || def.kind == Kind.AI ||
-            def.id in listOf("lantern", "geph", "wayout", "openvpn")
+            def.id in listOf("lantern", "geph", "wayout", "openvpn",
+                "wireguard_own", "amneziawg")
         // Same proof as manual; only attempts/timeouts scale to the cap.
         // DEEP gets more attempts than FAST so a slow-but-working manual
         // protocol (Psiphon/Tor) is not falsely marked "does not connect".
@@ -2909,8 +2921,12 @@ class KurdVpnService : VpnService() {
             return listOf(port)
         }
         if (def.id == "wayout") return listOf(port, port + 10, port + 11)
-        // Classic tor + WARP carrier upstream SOCKS.
-        if (opts.torCountry.isNotBlank()) return listOf(port, port + 7)
+        // Classic tor + WARP carrier upstream SOCKS (only when a
+        // carrier really runs; snowflake/direct tor need no +7).
+        if (opts.torCountry.isNotBlank() &&
+            def.id in listOf("tor_wg", "tor_masque", "aethon_config"))
+            return listOf(port, port + 7)
+        if (opts.torCountry.isNotBlank()) return listOf(port)
         return when (def.kind) {
             Kind.POOL, Kind.AUTO -> listOf(port, port + 1)
             Kind.AETHER, Kind.AI, Kind.GAME -> {
