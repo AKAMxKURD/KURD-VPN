@@ -177,10 +177,9 @@ private val KtCfIps: List<String> = run {
     val prefixes = listOf(
         "104.16.0", "104.17.0", "104.18.0", "104.19.0", "104.20.0",
         "104.21.0", "104.22.0", "104.24.0", "104.25.0", "104.26.0",
-        "104.27.0", "104.28.0", "104.31.0", "172.64.0", "172.65.0",
+        "104.27.0", "104.31.0", "172.64.0", "172.65.0",
         "172.66.0", "172.67.0", "162.159.0", "162.159.2",
         "162.159.3", "162.159.8", "162.159.16", "162.159.36",
-        "188.114.96", "188.114.97", "188.114.98", "188.114.99",
         "198.41.192", "198.41.193", "198.41.194", "198.41.195",
         "141.101.64", "141.101.65", "141.101.120", "141.101.121",
         "108.162.192", "108.162.193", "108.162.194", "108.162.195",
@@ -188,7 +187,7 @@ private val KtCfIps: List<String> = run {
         "197.234.240", "197.234.241", "103.21.244", "103.22.200",
         "103.31.4", "104.16.1", "104.17.1", "104.18.1", "104.19.1",
         "104.20.1", "104.21.1", "172.64.1", "172.65.1", "172.66.1",
-        "162.159.1", "188.114.96", "198.41.192",
+        "162.159.1", "198.41.192",
     )
     val suffixes = listOf(1, 10, 50, 100, 150, 200)
     prefixes.flatMap { pre ->
@@ -656,18 +655,19 @@ private fun ktExitCheck(
             ip to cc
         } catch (_: Exception) { null }
     }
+    // ip-api.com first (not behind Cloudflare); ipapi.co is
+    // behind Cloudflare and rate-limits parallel checks, so it
+    // is not used. Fallbacks stay independent HTTPS sources.
     val sources: List<() -> Pair<String, String>?> = listOf(
-        { parse(get("https://ipwho.is/"),
-            listOf("country_code"), listOf("ip")) },
-        { parse(get("https://ipapi.co/json/"),
-            listOf("country_code"), listOf("ip")) },
-        { parse(get("https://api.country.is/"),
-            listOf("country"), listOf("ip")) },
         { parse(get(
             "http://ip-api.com/json/?fields=status,countryCode,query"),
             listOf("countryCode"), listOf("query")) },
+        { parse(get("https://ipwho.is/"),
+            listOf("country_code"), listOf("ip")) },
+        { parse(get("https://api.country.is/"),
+            listOf("country"), listOf("ip")) },
     )
-    val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
     try {
         val futures = sources.map { src ->
             pool.submit<Pair<String, String>?> { src() }
@@ -687,6 +687,23 @@ private fun ktExitCheck(
     } finally { pool.shutdownNow() }
     return Triple("", "", answered.get())
 }
+
+/** Tunnel-only check: generate_204 through the candidate.
+ *  204 = tunnel itself is healthy, separate from country. */
+private fun ktTunnelCheck(port: Int, timeoutMs: Int): Boolean =
+    try {
+        val proxy = Proxy(Proxy.Type.SOCKS,
+            InetSocketAddress("127.0.0.1", port))
+        val conn = URL(
+            "https://connectivitycheck.gstatic.com/generate_204")
+            .openConnection(proxy) as HttpURLConnection
+        conn.connectTimeout = timeoutMs
+        conn.readTimeout = timeoutMs
+        conn.instanceFollowRedirects = false
+        val code = conn.responseCode
+        conn.disconnect()
+        code == 204
+    } catch (_: Exception) { false }
 
 /** Prove exit country THROUGH each candidate config (throwaway
  *  Xray, own SOCKS per config). Returns link -> (ping, country). */
@@ -743,37 +760,58 @@ suspend fun ktProbe(
             delay(150); waited += 150
         }
         delay(300)
-        // All candidates in parallel: sequential 8s probes made one
-        // round take minutes and looked like a hang.
-        coroutineScope {
-            items.mapIndexed { i, (link, _) ->
-                async(Dispatchers.IO) {
-                    val t0 = System.currentTimeMillis()
-                    val exit = ktExitCheck(base + i, 7_000)
-                    if (exit.second.isNotBlank()) {
-                        synchronized(out) {
-                            out[link] =
-                                (System.currentTimeMillis() - t0) to
-                                    exit.second
+        // Batches of 5 (not 18 at once): tunnel check first
+        // (generate_204, 13s), then country check only on up
+        // to 3 healthy configs so the exit service is not
+        // rate-limited by parallel requests.
+        val healthy = mutableListOf<Pair<Int, String>>()
+        items.withIndex().chunked(5).forEach { batch ->
+            coroutineScope {
+                batch.map { (i, pair) ->
+                    async(Dispatchers.IO) {
+                        val t0 = System.currentTimeMillis()
+                        if (ktTunnelCheck(base + i, 13_000)) {
+                            synchronized(healthy) {
+                                healthy.add(i to pair.first)
+                            }
+                            synchronized(out) {
+                                out[pair.first] =
+                                    (System.currentTimeMillis() - t0) to ""
+                            }
                         }
-                        LogStore.net("KURD TUNNEL تست کشور: خروجی " +
-                            "واقعی ${exit.second} · آی‌پی ${exit.first}")
-                    } else if (exit.third) {
-                        LogStore.net("KURD TUNNEL تست کشور: تونل " +
-                            "وصل شد ولی چک خروجی جواب نداد")
                     }
+                }.awaitAll()
+            }
+        }
+        LogStore.net("KURD TUNNEL تست تونل: از ${items.size} " +
+            "کانفیگ، ${healthy.size} تا تونل سالم دادند")
+        healthy.take(3).forEach { (i, link) ->
+            val t0 = System.currentTimeMillis()
+            val exit = ktExitCheck(base + i, 13_000)
+            if (exit.second.isNotBlank()) {
+                synchronized(out) {
+                    out[link] =
+                        (System.currentTimeMillis() - t0) to
+                            exit.second
                 }
-            }.awaitAll()
+                LogStore.net("KURD TUNNEL تست کشور: خروجی " +
+                    "واقعی ${exit.second} · آی‌پی ${exit.first}")
+            } else {
+                LogStore.net("KURD TUNNEL تست کشور: تونل " +
+                    "سالم بود ولی چک کشور جواب نداد")
+            }
         }
         val seen = out.values.map { it.second }
             .filter { it.isNotBlank() }
-        if (seen.isEmpty()) {
+        if (seen.isEmpty() && healthy.isEmpty()) {
             // Why did nothing answer? Show Xray's own last error
             // lines (secret path redacted) so the log separates
             // "tunnel never connected" from "exit check failed".
             try {
                 val tail = File(dir, "kurdtunnel.log").readLines()
-                    .filter { it.isNotBlank() }.takeLast(4)
+                    .filter { it.contains("[Error]") ||
+                        it.contains("[Warning]") }
+                    .takeLast(4)
                 tail.forEach { line ->
                     LogStore.error("NET", "KURD TUNNEL هسته: " +
                         line.replace(Regex("/kurd/[^/ ]+"),
@@ -781,8 +819,9 @@ suspend fun ktProbe(
                 }
             } catch (_: Exception) { }
         }
-        LogStore.net("KURD TUNNEL تست کشور: از ${items.size} " +
-            "کانفیگ، ${seen.size} تا جواب دادند" +
+        LogStore.net("KURD TUNNEL تست کشور: از " +
+            "${healthy.take(3).size} کانفیگ سالم، " +
+            "${seen.size} تا کشورشان ثابت شد" +
             if (seen.isEmpty()) " (هیچ‌کدام؛ تونل یا چک خروجی " +
                 "جواب نداد)"
             else "؛ کشور واقعی: " + seen.groupingBy { it }
