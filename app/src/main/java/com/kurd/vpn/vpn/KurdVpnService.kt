@@ -194,9 +194,17 @@ class KurdVpnService : VpnService() {
 
     /** Per-protocol test cap; slow engines get a longer proof budget. */
     private fun testCapMs(methodId: String, depth: TestDepth): Long =
+        // v6.11.1: a 15s FAST cap marked psiphon/smart/free/v2kurd and
+        // the DNS tunnels dead even when a manual connect works.
+        // Slow families get a real budget; the card still shows the
+        // measured result only.
         if (methodId in listOf("lantern", "geph", "tor_snowflake",
-                "game", "tor", "tor_wg", "tor_masque", "wayout"))
-            if (depth == TestDepth.FAST) 60_000L else 90_000L
+                "game", "tor", "tor_wg", "tor_masque", "wayout",
+                "psiphon", "psiphon_wg", "psiphon_masque", "ai",
+                "smart", "quick", "scout", "mae", "free", "v2kurd",
+                "aether_manual", "brook", "cottendns", "whitedns",
+                "slipnet", "clean_ip", "kurd_tunnel"))
+            if (depth == TestDepth.FAST) 45_000L else 90_000L
         else depth.capMs
 
     private fun requestStart(methodId: String, country: String, depth: TestDepth?) {
@@ -376,7 +384,7 @@ class KurdVpnService : VpnService() {
         val depth: TestDepth? = null,
         val proxyOnlyTemp: Boolean = false,
         val aetherMethod: Method? = null,
-        val scanOverride: String? = null,
+        var scanOverride: String? = null,
         val psiphonTransport: String? = null,
         var psiphonMode: String? = null,
         var torMode: String? = null,
@@ -394,6 +402,10 @@ class KurdVpnService : VpnService() {
         // Game attempt's proven country (handshake/Psiphon attempt 1);
         // attempt 2 (WIW !IR) clears it so stale DE never rejects it.
         var gameExpected: String? = null,
+        // v6.11.1 recovery: attempt 2 runs a DIFFERENT proven route
+        // (masque<->wg, psiphon_masque->psiphon_wg, tor_masque carrier
+        // ->wg) instead of repeating the exact failed attempt.
+        var fallbackAetherId: String? = null,
     ) {
         val testMode: Boolean get() = depth != null
         fun remainingMs(): Long =
@@ -920,7 +932,9 @@ class KurdVpnService : VpnService() {
     }
 
     private fun canRecover(def: MethodDef, opts: Opts): Boolean =
-        opts.depth != TestDepth.FAST && isAetherFamily(def) && def.id != "smart" &&
+        opts.depth != TestDepth.FAST && def.id != "smart" &&
+            (isAetherFamily(def) || def.id in listOf(
+                "lantern", "geph", "wayout", "free")) &&
             (!opts.testMode || opts.remainingMs() > 8_000L)
 
     private fun recoveryH2(def: MethodDef, opts: Opts, forceH2: Boolean?): Boolean? {
@@ -928,13 +942,33 @@ class KurdVpnService : VpnService() {
         // WireGuard carrier instead of repeating the same failure.
         if (opts.psiphonMode == "only") opts.psiphonMode = "chain"
         if (opts.torMode == "only") opts.torMode = "chain"
-        return if (isMasqueFamily(def, opts) && forceH2 != true &&
-            !Prefs.bool("masque_h2", true)) true else forceH2
+        // v6.11.1: attempt 2 is a different proven route, not a repeat.
+        // MASQUE-family failure -> WireGuard; WireGuard failure ->
+        // MASQUE over HTTP/2; chains keep their exit (Psiphon/Tor
+        // country proof is unchanged) and only swap the carrier.
+        opts.fallbackAetherId = when (def.id) {
+            "masque", "wiw", "gool", "mim" -> "wg"
+            "wg" -> "masque"
+            "psiphon_masque" -> "psiphon_wg"
+            "tor_masque" -> "tor_wg"
+            else -> opts.fallbackAetherId
+        }
+        if (!opts.testMode && isAetherFamily(def) &&
+            opts.scanOverride == null) {
+            // Fresh, deeper endpoint scan on the manual retry.
+            opts.scanOverride = "thorough"
+        }
+        return when {
+            opts.fallbackAetherId == "masque" -> true
+            isMasqueFamily(def, opts) && forceH2 != true &&
+                !Prefs.bool("masque_h2", true) -> true
+            else -> forceH2
+        }
     }
 
     private fun recoveryNote(forceH2: Boolean?): String =
         if (forceH2 == true) "افت خودکار ماسک از HTTP/3 به HTTP/2"
-        else "راه جایگزین اثبات‌شده (وایرگارد/وارپ در وارپ) و اسکن تازه"
+        else "راه جایگزین اثبات‌شده و اسکن تازه"
 
     /**
      * Proof before CONNECTED/PROXY: HTTPS with checked status, exit
@@ -960,14 +994,14 @@ class KurdVpnService : VpnService() {
             opts.depth == TestDepth.FAST -> 4
             opts.depth == TestDepth.DEEP -> if (slow) 5 else 4
             opts.isTor -> 10
-            slow -> 6
-            else -> 3
+            slow -> 8
+            else -> 4
         }
         val configLike = def.kind == Kind.XRAY || def.kind == Kind.POOL
         val timeoutMs = when (opts.depth) {
             TestDepth.FAST -> 2_500
             TestDepth.DEEP -> 4_000
-            null -> if (configLike) 6_000 else 10_000
+            null -> if (configLike) 8_000 else 10_000
         }
         // Direct/DNS methods: proof must not force Cloudflare trace or
         // gstatic (both can be filtered while the direct path works);
@@ -1348,6 +1382,8 @@ class KurdVpnService : VpnService() {
         val proto = opts.aetherMethod?.protocol ?: def.aetherId
         val carrierId = when {
             def.id == "tor_snowflake" -> ""
+            // v6.11.1 recovery: tor_masque attempt 2 rides WireGuard.
+            opts.fallbackAetherId == "tor_wg" -> "wg"
             def.id == "tor_masque" || proto == "tor_masque" -> "masque"
             def.id == "tor_wg" || proto == "tor_wg" -> "wg"
             def.id == "aethon_config" && opts.aetherMethod?.tor == true ->
@@ -1410,7 +1446,10 @@ class KurdVpnService : VpnService() {
                 "در سقف زمانی تست (${opts.depth!!.capMs / 1000} ثانیه) وصل نشد."))
         }
         val aetherDeadline = if (opts.testMode) sliceMs else 180_000L
-        val coreDeadline = if (opts.testMode) sliceMs else 30_000L
+        // v6.11.1: 30s was too short for config/DNS-tunnel cores on a
+        // weak filtered network; manual connects get 60s. Test caps
+        // still bound test mode.
+        val coreDeadline = if (opts.testMode) sliceMs else 60_000L
         // Only DNS/direct methods pin the exact chosen DNS in the core;
         // general config/pool methods keep the [dns, 1.1.1.1] fallback
         // (v5.1), instead of dnsOnly with no fallback.
@@ -1448,10 +1487,12 @@ class KurdVpnService : VpnService() {
                     return startTorClassic(def, port, gen, forceH2,
                         opts, aetherDeadline)
                 }
-                // No country chosen: proven aether Tor path, unchanged.
+                // No country chosen: proven aether Tor path; recovery
+                // swaps a failed MASQUE carrier for WireGuard.
                 VpnState.setActiveEngine(EngineId.AETHER.name)
                 return Aether.start(this,
-                    catalogMethodOr(def.aetherId, "masque"),
+                    catalogMethodOr(opts.fallbackAetherId ?: def.aetherId,
+                        "masque"),
                     country, port, forceH2 = forceH2,
                     deadlineMs = aetherDeadline, cancelled = cancelled,
                     scanOverride = opts.scanOverride,
@@ -1573,7 +1614,11 @@ class KurdVpnService : VpnService() {
                 } else if (def.id == "smart") {
                     startSmart(country, port, gen, opts)
                 } else {
-                    Aether.start(this, catalogMethodOr(def.aetherId, "masque"),
+                    // v6.11.1: recovery attempt runs the fallback route.
+                    val routeId = opts.fallbackAetherId ?: def.aetherId
+                    if (opts.fallbackAetherId != null) LogStore.net(
+                        "تلاش دوم با راه جایگزین: $routeId")
+                    Aether.start(this, catalogMethodOr(routeId, "masque"),
                         country, port, forceH2 = forceH2,
                         deadlineMs = aetherDeadline, cancelled = cancelled,
                         scanOverride = opts.scanOverride,

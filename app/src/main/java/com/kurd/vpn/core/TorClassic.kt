@@ -40,9 +40,14 @@ object TorClassic : Engine {
     override fun isRunning(): Boolean = process?.isAlive == true
 
     override fun stop() {
-        val p = process ?: return
         bootstrapped = false
-        if (CoreProcesses.killTree(p)) process = null
+        val p = process ?: return
+        // v6.11.1: classic tor must never outlive its own connect —
+        // a surviving tor (plus its lyrebird helper) starves every
+        // other protocol. Unprotect first so the orphan sweep in
+        // Engines.stopAll can reap it even if killTree struggles.
+        CoreProcesses.unprotect(p)
+        if (CoreProcesses.killTree(p) && process === p) process = null
     }
 
     /** Copy the bundled geoip databases next to the torrc once

@@ -1464,6 +1464,13 @@ object Engines {
         // One engine failing to stop must not leave the others running.
         all.forEach { try { it.stop() } catch (_: Throwable) {} }
         try { Xray.stopExitHop() } catch (_: Throwable) {}
+        // v6.11.1 isolation: reap any helper that survived its parent
+        // (classic tor / lyrebird / psiphon helpers). A leftover tor
+        // kept eating bandwidth/CPU and holding ports, so every next
+        // protocol connected weak or not at all. stopAll is only
+        // called on cleanup/stop, never while a chain must stay live;
+        // killOrphans still respects protected live pids.
+        try { CoreProcesses.killOrphans() } catch (_: Throwable) {}
     }
     fun anyRunning(): Boolean = all.any { it.isRunning() }
     fun running(): Engine? = all.firstOrNull { it.isRunning() }

@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 50
-        versionName = "6.11.0"
+        versionCode = 51
+        versionName = "6.11.1"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -722,6 +722,13 @@ val fetchCores by tasks.registering {
                 }
             }
         }
+
+        // v6.11.1: AmneziaWG is phone-proven and its card claims a
+        // real engine, so it is MANDATORY like Geph/Lantern — a build
+        // without libawg.so must fail loudly, never ship green with a
+        // dead AmneziaWG card.
+        requireCore(File(outDir, "arm64-v8a/libawg.so"), 500_000,
+            "awg arm64-v8a libawg.so (mandatory)")
 
         // --- Geph + Lantern engines (v6.6.0, MANDATORY) ---
         // geph5-client (MPL-2.0, Rust) and Lantern Radiance lanternd
