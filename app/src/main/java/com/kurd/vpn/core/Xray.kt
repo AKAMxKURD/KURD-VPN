@@ -494,7 +494,7 @@ object Xray {
                         .put("length",
                             if (length.matches(Regex("""^\d+(-\d+)?$"""))) length else "100-200")
                         .put("delay",
-                            if (delayV.matches(Regex("""^\d+(-\d+)?$"""))) delayV else "10-20"))))))
+                            if (delayV.matches(Regex("""^\d+(-\d+)?$"""))) delayV else "10-20")))))
         }
         return ob
     }
