@@ -231,22 +231,52 @@ function concat(parts) {
 object KtCloudflare {
     private const val API = "https://api.cloudflare.com/client/v4"
 
-    /** Token page with exact permissions pre-filled: only Pages
-     *  Edit, D1 Edit and Account Settings Read. If the dashboard
-     *  does not tick them, the UI lists them for manual choice. */
+    /** Token page with exact permissions pre-filled: only
+     *  Cloudflare Pages Edit and Account Settings Read.
+     *  NOTE: the permission key is "page", not "pages" — with
+     *  "pages" the dashboard silently drops it and the token
+     *  is created without Pages access (Authentication error
+     *  10000 on panel build, akma phone log 2026-12-26). */
     fun tokenUrl(): String {
-        val perms = """[{"key":"pages","type":"edit"},""" +
+        // akma: every permission the panel path can need,
+        // pre-ticked, so he only taps Continue/Create.
+        val perms = """[{"key":"page","type":"edit"},""" +
+            """{"key":"workers_scripts","type":"edit"},""" +
             """{"key":"d1","type":"edit"},""" +
-            """{"key":"account_settings","type":"read"}]"""
+            """{"key":"workers_kv_storage","type":"edit"},""" +
+            """{"key":"account_settings","type":"read"},""" +
+            """{"key":"user_details","type":"read"},""" +
+            """{"key":"memberships","type":"read"}]"""
         return "https://dash.cloudflare.com/profile/api-tokens" +
             "?permissionGroupKeys=" +
             URLEncoder.encode(perms, "UTF-8") +
             "&accountId=*&zoneId=all&name=KURD-TUNNEL"
     }
 
+    private fun cfError(stage: String, code: Int,
+                        json: JSONObject): IllegalStateException {
+        val err = json.optJSONArray("errors")?.optJSONObject(0)
+        val cfCode = err?.optInt("code", 0) ?: 0
+        val msg = err?.optString("message")?.ifBlank { null }
+            ?: "HTTP $code"
+        val hint = when {
+            cfCode == 10000 || code == 401 || code == 403 ->
+                " یعنی توکن مجوز لازم را ندارد یا کامل کپی نشده؛" +
+                " با دکمه «ورود به کلادفلر و ساخت توکن» یک توکن" +
+                " تازه بساز (مجوز Cloudflare Pages روی Edit و" +
+                " Account Settings روی Read) و همان را بچسبان."
+            else -> ""
+        }
+        return IllegalStateException(
+            "مرحله $stage: کلادفلر گفت «$msg»" +
+                (if (cfCode != 0) " (کد $cfCode، HTTP $code)" else
+                    " (HTTP $code)") + hint)
+    }
+
     private fun call(
         token: String, method: String, path: String,
         body: String? = null, contentType: String = "application/json",
+        stage: String = "درخواست به کلادفلر",
     ): JSONObject {
         val conn = URL(API + path).openConnection()
             as HttpURLConnection
@@ -270,10 +300,7 @@ object KtCloudflare {
             JSONObject()
         }
         if (code !in 200..299 || json.optBoolean("success") != true) {
-            val msg = json.optJSONArray("errors")
-                ?.optJSONObject(0)?.optString("message")
-                ?: "HTTP $code"
-            throw IllegalStateException(msg)
+            throw cfError(stage, code, json)
         }
         return json
     }
@@ -281,6 +308,7 @@ object KtCloudflare {
     private fun callRaw(
         token: String, method: String, path: String,
         bytes: ByteArray, contentType: String,
+        stage: String = "فرستادن پنل به Pages",
     ): JSONObject {
         val conn = URL(API + path).openConnection()
             as HttpURLConnection
@@ -300,10 +328,7 @@ object KtCloudflare {
             JSONObject()
         }
         if (code !in 200..299 || json.optBoolean("success") != true) {
-            val msg = json.optJSONArray("errors")
-                ?.optJSONObject(0)?.optString("message")
-                ?: "HTTP $code"
-            throw IllegalStateException(msg)
+            throw cfError(stage, code, json)
         }
         return json
     }
@@ -314,8 +339,13 @@ object KtCloudflare {
         onStage: (String) -> Unit,
     ): KtPanel = withContext(Dispatchers.IO) {
         LogStore.currentMethod = "kurd_tunnel"
+        val cleanToken = token.replace(Regex("\\s+"), "")
+        onStage("توکن چک می‌شود…")
+        call(cleanToken, "GET", "/user/tokens/verify",
+            stage = "چک کردن توکن")
         onStage("حساب کلادفلر چک می‌شود…")
-        val accounts = call(token, "GET", "/accounts?per_page=50")
+        val accounts = call(cleanToken, "GET",
+            "/accounts?per_page=50", stage = "خواندن حساب")
             .optJSONArray("result") ?: JSONArray()
         if (accounts.length() == 0) throw IllegalStateException(
             "حسابی با این توکن پیدا نشد؛ مجوز خواندن حساب را چک کن.")
@@ -333,17 +363,19 @@ object KtCloudflare {
             }.joinToString("")
         onStage("پروژه Pages ساخته می‌شود…")
         try {
-            call(token, "POST",
+            call(cleanToken, "POST",
                 "/accounts/$accountId/pages/projects",
                 JSONObject().put("name", project)
-                    .put("production_branch", "main").toString())
+                    .put("production_branch", "main").toString(),
+                stage = "ساخت پروژه Pages")
         } catch (e: Exception) {
             // Already exists (redeploy/repair) is fine.
             if (!e.message.orEmpty().contains("already", true) &&
+                !e.message.orEmpty().contains("8000002") &&
                 existing == null) throw e
         }
         onStage("پنل روی Pages فرستاده می‌شود…")
-        deploy(token, accountId, project, secret)
+        deploy(cleanToken, accountId, project, secret)
         val domain = "$project.pages.dev"
         onStage("پنل ساخته شد ✅ $domain")
         LogStore.net("KURD TUNNEL: پنل روی Pages ساخته شد ($domain)")
@@ -410,9 +442,9 @@ object KtCloudflare {
 
     suspend fun deletePanel(token: String, panel: KtPanel) =
         withContext(Dispatchers.IO) {
-            call(token, "DELETE",
+            call(token.replace(Regex("\\s+"), ""), "DELETE",
                 "/accounts/${panel.accountId}/pages/projects/" +
-                    panel.project)
+                    panel.project, stage = "حذف پنل")
         }
 }
 
@@ -597,13 +629,18 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                 Text(tr(
                     "در کلادفلر فقط «Continue to summary» و بعد " +
                         "«Create Token» را بزن و توکن را کپی کن. " +
-                        "مجوزها آماده‌اند: فقط Pages و D1 و خواندن " +
-                        "حساب. اگر تیک نخورده بودند همین سه تا را " +
+                        "همه دسترسی‌های لازم از قبل تیک خورده‌اند؛ " +
+                        "فقط Continue و Create را بزن. این توکن " +
+                        "دسترسی زیادی به حسابت دارد، برای همین فقط " +
+                        "داخل گوشی خودت می‌ماند و " +
                         "خودت انتخاب کن. توکن را به هیچ ربات یا " +
                         "کسی نده؛ فقط اینجا بچسبان.",
                     "In Cloudflare tap Continue to summary, then " +
                         "Create Token and copy it. Permissions are " +
-                        "pre-filled: Pages, D1, account read only. " +
+                        "all needed permissions are pre-ticked; " +
+                        "just tap Continue and Create. This token " +
+                        "has broad account access and stays only " +
+                        "on your phone. " +
                         "Never give the token to any bot.",
                     "تۆکنەکە مەدە بە هیچ بۆتێک."),
                     fontSize = 12.5.sp)
