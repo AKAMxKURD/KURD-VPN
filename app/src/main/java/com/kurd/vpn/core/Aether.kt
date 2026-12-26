@@ -1423,7 +1423,7 @@ object NetTools {
     suspend fun countryPings(
         codes: List<String>, timeoutMs: Int = 3_000,
     ): Map<String, Long> = coroutineScope {
-        val sem = Semaphore(8)
+        val sem = Semaphore(4)
         codes.filter { it.isNotBlank() }.map { code ->
             async(Dispatchers.IO) {
                 sem.withPermit { code to countryPingMs(code, timeoutMs) }

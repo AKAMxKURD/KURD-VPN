@@ -1574,7 +1574,7 @@ fun TelegramProxyScreen(back: () -> Unit) {
                             scope.launch {
                                 val list = entries.map { it.copy(pingMs = -1) }
                                 persist(list)
-                                val sem = Semaphore(12)
+                                val sem = Semaphore(4)
                                 coroutineScope {
                                     list.map { e ->
                                         async(Dispatchers.IO) {

@@ -94,7 +94,7 @@ object RealDelay {
 
     private suspend fun probeAll(ports: List<Int>): List<Long> =
         coroutineScope {
-            val sem = Semaphore(8)
+            val sem = Semaphore(3) // max 3 heavy probes at once (weak phone/network)
             ports.map { port ->
                 async(Dispatchers.IO) {
                     sem.withPermit {

@@ -5253,7 +5253,7 @@ object UiTaskController {
                 val codes = (Catalog.countries + Catalog.torCountries)
                     .map { it.first }.filter { it.isNotBlank() }
                     .distinct()
-                val sem = Semaphore(16)
+                val sem = Semaphore(3) // country ping: max 3 at once
                 val found = withContext(Dispatchers.IO) {
                     codes.map { code ->
                         async {
@@ -5368,7 +5368,7 @@ object UiTaskController {
         scope.launch {
             try {
                 val doneCount = java.util.concurrent.atomic.AtomicInteger(0)
-                val sem = Semaphore(32)
+                val sem = Semaphore(8) // telegram proxy test: bounded parallel
                 val found = withContext(Dispatchers.IO) {
                     candidates.map { ip ->
                         async {

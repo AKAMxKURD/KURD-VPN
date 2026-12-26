@@ -873,7 +873,7 @@ object Pool {
         val sample = entries.shuffled().take(limit)
         // Bounded: 60-120 simultaneous sockets+TLS handshakes was an
         // OOM/FD-exhaustion crash path during test-all on weak phones.
-        val sem = Semaphore(12)
+        val sem = Semaphore(4)
         // Detached scope: coroutineScope would wait for every blocking
         // socket probe even after the overall cap, blowing the test
         // budget. Probes are socket-timeout bounded and end on their own.

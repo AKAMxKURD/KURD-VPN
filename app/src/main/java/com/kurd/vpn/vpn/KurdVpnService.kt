@@ -1998,7 +1998,7 @@ class KurdVpnService : VpnService() {
             val deadline = System.currentTimeMillis() + scanBudgetMs
             // Bounded parallel TCP pings (16 at a time), each socket
             // timeout-capped; stop when the scan budget is spent.
-            val sem = kotlinx.coroutines.sync.Semaphore(16)
+            val sem = kotlinx.coroutines.sync.Semaphore(8)
             val scope = kotlinx.coroutines.CoroutineScope(
                 kotlinx.coroutines.SupervisorJob() +
                     kotlinx.coroutines.Dispatchers.IO)
@@ -2654,7 +2654,7 @@ class KurdVpnService : VpnService() {
             failClosedHold = true
             stopLoopsJoined(2_000L)
             stopHev()
-            Engines.stopAll()
+            Engines.stopAll { gen == generation.get() }
             LogStore.error("VPN",
                 "$message Kill switch روشن است: تونل مسدود ماند و ترافیک رد نمی‌شود " +
                     "تا خودت قطع کنی یا دوباره وصل شوی.")
