@@ -609,7 +609,7 @@ suspend fun ktProbe(
                     .filter { it.isNotBlank() }.takeLast(4)
                 tail.forEach { line ->
                     LogStore.error("NET", "KURD TUNNEL هسته: " +
-                        line.replace(Regex("/kurd/[^/\s]+"),
+                        line.replace(Regex("/kurd/[^/ ]+"),
                             "/kurd/…").take(220))
                 }
             } catch (_: Exception) { }
