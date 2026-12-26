@@ -203,8 +203,10 @@ class KurdVpnService : VpnService() {
                 "psiphon", "psiphon_wg", "psiphon_masque", "ai",
                 "smart", "quick", "scout", "mae", "free", "v2kurd",
                 "aether_manual", "brook", "cottendns", "whitedns",
-                "slipnet", "clean_ip", "kurd_tunnel"))
-            if (depth == TestDepth.FAST) 45_000L else 90_000L
+                "slipnet", "clean_ip", "kurd_tunnel",
+                "wg", "masque", "wiw", "gool", "mim", "openvpn",
+                "amneziawg", "wireguard_own"))
+            if (depth == TestDepth.FAST) 60_000L else 90_000L
         else depth.capMs
 
     private fun requestStart(methodId: String, country: String, depth: TestDepth?) {
@@ -282,13 +284,16 @@ class KurdVpnService : VpnService() {
             // hev or TUN (test-all: IDLE is announced before cleanup
             // finishes). Every step now checks the generation; a new
             // connect's own cleanupLocked stops the old cores anyway.
-            if (gen == generation.get()) {
-                try { Engines.stopAll() } catch (_: Throwable) {}
-            }
+            // Capture THIS generation's TUN fd: a stale stop must
+            // never close a newer connect's tunnel.
+            val oldTun = tun
+            try {
+                Engines.stopAll { gen == generation.get() }
+            } catch (_: Throwable) {}
             if (gen == generation.get()) {
                 try { stopHev() } catch (_: Throwable) {}
             }
-            if (gen == generation.get()) {
+            if (gen == generation.get() && tun === oldTun) {
                 try { closeTun() } catch (_: Throwable) {}
             }
         }

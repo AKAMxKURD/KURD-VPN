@@ -4582,7 +4582,9 @@ fun testTimeoutMs(def: MethodDef): Long =
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "cottendns",
-            "whitedns", "slipnet", "clean_ip", "kurd_tunnel")) 60_000L
+            "whitedns", "slipnet", "clean_ip", "kurd_tunnel",
+            "wg", "masque", "wiw", "gool", "mim", "openvpn",
+            "amneziawg", "wireguard_own")) 75_000L
     else 30_000L // service hard cap 15s + cleanup grace
 
 /** Deep test caps: patient enough for Psiphon/Tor to really come up. */
@@ -4592,7 +4594,9 @@ fun deepTestTimeoutMs(def: MethodDef): Long =
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "cottendns",
-            "whitedns", "slipnet", "clean_ip", "kurd_tunnel")) 105_000L
+            "whitedns", "slipnet", "clean_ip", "kurd_tunnel",
+            "wg", "masque", "wiw", "gool", "mim", "openvpn",
+            "amneziawg", "wireguard_own")) 105_000L
     else 45_000L // service hard cap 30s + cleanup grace
 
 private fun hasStoredConfig(def: MethodDef): Boolean =

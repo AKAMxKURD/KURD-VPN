@@ -104,10 +104,15 @@ object Xray {
         val security = p["security"]?.lowercase()?.ifBlank { "none" } ?: defaultSecurity
         val ss = JSONObject().put("network", net).put("security", security)
         when (net) {
-            "ws" -> ss.put("wsSettings", JSONObject()
-                .put("path", p["path"] ?: "/")
-                .put("host",
-                    (p["host"] ?: p["sni"] ?: host).ifBlank { host }))
+            "ws" -> {
+                val wsHost = (p["host"] ?: p["sni"] ?: host).ifBlank { host }
+                ss.put("wsSettings", JSONObject()
+                    .put("path", p["path"] ?: "/")
+                    .put("host", wsHost)
+                    // v6.11.3: send both forms; some servers/cores
+                    // only honour headers.Host.
+                    .put("headers", JSONObject().put("Host", wsHost)))
+            }
             "grpc" -> {
                 val g = JSONObject()
                     .put("serviceName", p["serviceName"] ?: p["path"] ?: "")
@@ -142,7 +147,10 @@ object Xray {
                     .put("allowInsecure", p["allowInsecure"] == "1" || p["insecure"] == "1")
                 if (!p["alpn"].isNullOrBlank()) {
                     t.put("alpn", JSONArray(p["alpn"]!!.split(",")))
-                } else if (net == "ws") {
+                } else if (net == "ws" && (!p["dialMode"].isNullOrBlank() ||
+                        p["frag"] in listOf("1", "2") || p["ech"] == "1")) {
+                    // Forced ALPN only for KURD TUNNEL-style methods,
+                    // not every ws config (v6.11.3).
                     t.put("alpn", JSONArray().put("http/1.1"))
                 }
                 // ECH: format verified against Xray docs for
@@ -189,6 +197,11 @@ object Xray {
     /** Fragment freedom outbounds (finalmask, same format as the
      *  proven Iran-config fragmentation). Added to every Xray
      *  config so frag=1/2 links really fragment. */
+    /** True only when this outbound really dials via fragment. */
+    fun needsFragment(ob: JSONObject): Boolean =
+        ob.optJSONObject("streamSettings")?.optJSONObject("sockopt")
+            ?.optString("dialerProxy") in listOf("fragment", "fragment2")
+
     fun fragmentOutbounds(): JSONArray {
         fun frag(tag: String, packets: String, length: String,
                  delayV: String) = JSONObject()
@@ -463,8 +476,16 @@ object Xray {
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")
                     .put("streamSettings", JSONObject().put("sockopt",
                         JSONObject().put("domainStrategy", "UseIP"))))
-                .apply { val f = fragmentOutbounds()
-                    for (i in 0 until f.length()) put(f.getJSONObject(i)) }
+                .apply {
+                    // v6.11.3: fragment outbounds only when the
+                    // config actually fragments; adding finalmask
+                    // outbounds to every config risked the whole
+                    // Xray family if the format was rejected.
+                    if (needsFragment(ob)) {
+                        val f = fragmentOutbounds()
+                        for (i in 0 until f.length()) put(f.getJSONObject(i))
+                    }
+                }
                 .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
                 .put(JSONObject().put("tag", "block").put("protocol", "blackhole")))
             .put("routing", JSONObject().put("domainStrategy", strategy)
@@ -665,8 +686,12 @@ object Xray {
                 .put("protocol", "socks")
                 .put("settings", JSONObject().put("udp", true))))
             .put("outbounds", JSONArray().put(exitOutbound)
-                .apply { val f = fragmentOutbounds()
-                    for (i in 0 until f.length()) put(f.getJSONObject(i)) }
+                .apply {
+                    if (needsFragment(exitOutbound)) {
+                        val f = fragmentOutbounds()
+                        for (i in 0 until f.length()) put(f.getJSONObject(i))
+                    }
+                }
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")))
             .put("routing", JSONObject().put("rules", JSONArray().put(
                 JSONObject().put("type", "field")

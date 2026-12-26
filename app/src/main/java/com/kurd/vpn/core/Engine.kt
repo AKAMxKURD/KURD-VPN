@@ -1460,9 +1460,15 @@ object Engines {
         }
     }
 
-    fun stopAll() {
+    fun stopAll(stillCurrent: () -> Boolean = { true }) {
         // One engine failing to stop must not leave the others running.
-        all.forEach { try { it.stop() } catch (_: Throwable) {} }
+        // v6.11.3: generation guard before EVERY engine, so a stale
+        // async stop can never kill a newer connect's core.
+        for (e in all) {
+            if (!stillCurrent()) return
+            try { e.stop() } catch (_: Throwable) {}
+        }
+        if (!stillCurrent()) return
         try { Xray.stopExitHop() } catch (_: Throwable) {}
         // v6.11.1 isolation: reap any helper that survived its parent
         // (classic tor / lyrebird / psiphon helpers). A leftover tor
