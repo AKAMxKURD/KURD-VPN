@@ -33,6 +33,9 @@ object SingBox {
     @Volatile private var process: Process? = null
     @Volatile var lastConfigName: String = ""
         private set
+    /** Set from core log when OpenVPN server rejects credentials. */
+    @Volatile var openVpnAuthFailed: Boolean = false
+        private set
 
     fun binary(ctx: Context): File =
         File(ctx.applicationInfo.nativeLibraryDir, "libsingbox.so")
@@ -368,8 +371,20 @@ object SingBox {
                     it.substringAfter('=').trim().trim('"', '\'')
             }.filterValues { it.isNotBlank() }
 
-    private fun pemLines(pem: String): JSONArray =
-        JSONArray(pem.trim().lines().map { it.trim() }.filter { it.isNotEmpty() })
+    private fun pemLines(pem: String): JSONArray {
+        // Keep only PEM blocks: bag attributes / comments before
+        // -----BEGIN----- in some .ovpn exports break strict parsers
+        // and the client certificate then never reaches the server.
+        val lines = pem.lines().map { it.trim() }
+        val out = mutableListOf<String>(); var inside = false
+        for (l in lines) {
+            if (l.startsWith("-----BEGIN ")) inside = true
+            if (inside && l.isNotEmpty()) out += l
+            if (l.startsWith("-----END ")) inside = false
+        }
+        return JSONArray(if (out.isEmpty())
+            lines.filter { it.isNotEmpty() } else out)
+    }
 
     /** Endpoint JSON pasted directly ({"type":"openvpn-client",...}). */
     fun parseEndpointJson(text: String, protocol: String): Parsed? = try {
@@ -383,9 +398,30 @@ object SingBox {
         LogStore.error("NET", "sing-box endpoint json: ${e.message}"); null
     }
 
+    /** Credentials in a profile: inline <auth-user-pass> block first,
+     *  then username= / password= lines. Never logged. */
+    fun openVpnCredentials(text: String): Pair<String, String> {
+        val inline = Regex("(?is)<auth-user-pass>(.*?)</auth-user-pass>")
+            .find(text)?.groupValues?.get(1)?.trim()?.lines()
+            ?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+        fun line(key: String) = Regex("(?im)^\\s*$key\\s*=\\s*(.+)$")
+            .find(text)?.groupValues?.get(1)?.trim()?.trim('"', '\'') ?: ""
+        val user = inline.getOrNull(0) ?: line("username").ifBlank { line("user") }
+        val pass = inline.getOrNull(1) ?: line("password").ifBlank { line("pass") }
+        return user to pass
+    }
+
+    /** True when profile asks server auth but carries no credentials. */
+    fun openVpnNeedsAuth(text: String): Boolean {
+        val (u, p) = openVpnCredentials(text)
+        if (u.isNotBlank() && p.isNotBlank()) return false
+        return Regex("(?im)^\\s*auth-user-pass\\b").containsMatchIn(text) ||
+            text.contains("<auth-user-pass>")
+    }
+
     /** .ovpn profile -> openvpn-client endpoint. Inline <ca>/<cert>/<key>/
-     *  <tls-auth>/<tls-crypt> blocks are carried over; username/password
-     *  may be added as username= / password= lines in the saved config. */
+     *  <tls-auth>/<tls-crypt> blocks are carried over; credentials come
+     *  from <auth-user-pass> block or username= / password= lines. */
     fun parseOpenVpnProfile(text: String): Parsed? = try {
         fun block(tag: String): String =
             Regex("(?is)<$tag>(.*?)</$tag>").find(text)
@@ -420,7 +456,13 @@ object SingBox {
                 tlsObj.put("client_key", pemLines(key))
             }
             val verifyName = directive("verify-x509-name").firstOrNull()
-                ?.substringBefore(' ')?.trim('"')
+                ?.let { v ->
+                    val parts = v.split(Regex("\\s+"))
+                    // "name-prefix X" / "name X" / bare X forms.
+                    if (parts.size > 1 && parts[0] in
+                        listOf("name", "name-prefix", "subject"))
+                        parts[1].trim('"') else parts[0].trim('"')
+                }
             if (!verifyName.isNullOrBlank()) {
                 tlsObj.put("server_name", verifyName)
                 tlsObj.put("server_name_type", "name")
@@ -446,8 +488,7 @@ object SingBox {
                 .put("network", if (defaultProto == "tcp") "tcp" else "udp")
                 .put("tls", tlsObj)
                 .put("redirect_gateway", true)
-            val username = fields["username"] ?: fields["user"] ?: ""
-            val password = fields["password"] ?: fields["pass"] ?: ""
+            val (username, password) = openVpnCredentials(text)
             if (username.isNotBlank()) ep.put("username", username)
             if (password.isNotBlank()) ep.put("password", password)
             val ciphers = (directive("data-ciphers").firstOrNull()
@@ -469,6 +510,12 @@ object SingBox {
                 }
             directive("tun-mtu").firstOrNull()?.toIntOrNull()
                 ?.let { ep.put("mtu", it) }
+            LogStore.net("OpenVPN profile: ca=${ca.isNotBlank()} " +
+                "cert=${cert.isNotBlank()} key=${key.isNotBlank()} " +
+                "wrap=${wrapType.first.ifBlank { "none" }} " +
+                "authUserPass=" + Regex("(?im)^\\s*auth-user-pass\\b")
+                    .containsMatchIn(text) +
+                " creds=${username.isNotBlank()} proto=$defaultProto")
             Parsed("OpenVPN", "openvpn", firstHost, firstPort, null, ep, text)
         }
     } catch (e: Exception) {
@@ -628,6 +675,7 @@ object SingBox {
                 "هستهٔ sing-box داخل برنامه نیست (دانلود هنگام ساخت ناموفق بوده). اتصال برقرار نشد."))
         }
         stop()
+        openVpnAuthFailed = false
         delay(60)
         lastConfigName = parsed.name
         val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }
@@ -675,6 +723,8 @@ object SingBox {
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
+                        if (line.contains("authentication failed", true))
+                            openVpnAuthFailed = true
                         val lvl = if (line.contains("error", true) ||
                             line.contains("fatal", true)) "error" else "info"
                         LogStore.add("NET", line.take(300), lvl)

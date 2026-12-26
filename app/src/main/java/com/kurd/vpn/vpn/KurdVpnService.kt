@@ -767,7 +767,13 @@ class KurdVpnService : VpnService() {
             val proof = verifyTraffic(def, opts, countryEff, port, gen, dnsServers)
             if (gen != generation.get()) { cleanupLocked(); return }
             if (proof == null) {
-                lastError = "ترافیک، خروجی یا DNS از اتصال اثبات نشد؛ «متصل» اعلام نمی‌شود. لاگ را ببین."
+                lastError = if (def.id == "openvpn" &&
+                    SingBox.openVpnAuthFailed)
+                    "OpenVPN وصل نشد: سرور احراز هویت را قبول نکرد. " +
+                        "اگر این کانفیگ نام کاربری و رمز دارد در صفحهٔ " +
+                        "OpenVPN بنویس؛ اگر ندارد، فایل کانفیگ را دوباره " +
+                        "از منبعش بگیر، شاید منقضی شده باشد."
+                else "ترافیک، خروجی یا DNS از اتصال اثبات نشد؛ «متصل» اعلام نمی‌شود. لاگ را ببین."
                 if (attempt == 1 && canRecover(def, opts)) {
                     forceH2 = recoveryH2(def, opts, forceH2)
                     LogStore.error("VPN", "تلاش دوم: ${recoveryNote(forceH2)}")
@@ -917,8 +923,10 @@ class KurdVpnService : VpnService() {
         dnsServers: List<String>,
     ): Proof? {
         LogStore.vpn("مرحله ۴: تست ترافیک و خروجی از داخل اتصال…")
+        // OpenVPN endpoint needs handshake+auth after SOCKS is up;
+        // proving instantly burns attempts on "endpoint not ready".
         val slow = opts.isPsiphon || opts.isTor || def.kind == Kind.AI ||
-            def.id in listOf("lantern", "geph", "wayout")
+            def.id in listOf("lantern", "geph", "wayout", "openvpn")
         // Same proof as manual; only attempts/timeouts scale to the cap.
         // DEEP gets more attempts than FAST so a slow-but-working manual
         // protocol (Psiphon/Tor) is not falsely marked "does not connect".
@@ -944,6 +952,11 @@ class KurdVpnService : VpnService() {
         var exit: NetTools.ExitInfo? = null
         for (attempt in 1..attempts) {
             if (gen != generation.get()) return null
+            if (def.id == "openvpn" && SingBox.openVpnAuthFailed) {
+                LogStore.error("NET",
+                    "OpenVPN: سرور نام کاربری/رمز را قبول نکرد")
+                return null
+            }
             if (opts.testMode && opts.remainingMs() < 700L) break
             // No floor above the budget: the probe timeout is whatever
             // is actually left (minus a small reserve), or we stop.

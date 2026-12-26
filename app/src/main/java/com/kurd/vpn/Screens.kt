@@ -1464,10 +1464,24 @@ fun SavedConfigBody(def: MethodDef) {
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var tick by remember(def.id) { mutableIntStateOf(0) }
+    // v6.8.8 clear-fields fix: LazyColumn disposal re-created this
+    // body and the initializer re-read config_<id>, so registered
+    // name/text "came back". A persisted cleared flag keeps fields
+    // empty across recomposition/re-entry until user picks/types.
+    var fieldsCleared by remember(def.id) {
+        mutableStateOf(Prefs.bool("cfg_fields_cleared_${def.id}"))
+    }
+    fun markCleared(v: Boolean) {
+        fieldsCleared = v
+        Prefs.setBool("cfg_fields_cleared_${def.id}", v)
+    }
     var name by remember(def.id) { mutableStateOf("") }
     var text by remember(def.id) {
-        mutableStateOf(Prefs.str("config_${def.id}", ""))
+        mutableStateOf(if (Prefs.bool("cfg_fields_cleared_${def.id}"))
+            "" else Prefs.str("config_${def.id}", ""))
     }
+    var ovpnUser by remember(def.id) { mutableStateOf("") }
+    var ovpnPass by remember(def.id) { mutableStateOf("") }
     val selectedName = remember(def.id, tick) {
         Prefs.str("config_${def.id}_selected_name", "")
     }
@@ -1490,7 +1504,12 @@ fun SavedConfigBody(def: MethodDef) {
         Prefs.setStr("saved_configs_${def.id}", arr.toString())
     }
     fun select(nm: String, cfg: String) {
+        markCleared(false)
         name = nm; text = cfg
+        if (def.id == "openvpn") {
+            val (u, pw) = SingBox.openVpnCredentials(cfg)
+            ovpnUser = u; ovpnPass = pw
+        }
         Prefs.setStr("config_${def.id}", cfg)
         Prefs.setStr("config_${def.id}_selected_name", nm)
         tick++
@@ -1508,7 +1527,7 @@ fun SavedConfigBody(def: MethodDef) {
                 toast(ctx, tr("فایل خوانده نشد", "File could not be read",
                     "فایلەکە نەخوێنرایەوە"))
             } else {
-                text = body
+                markCleared(false); text = body
                 if (name.isBlank()) {
                     name = uri.lastPathSegment
                         ?.substringAfterLast('/') ?: ""
@@ -1526,7 +1545,8 @@ fun SavedConfigBody(def: MethodDef) {
         persist(saved.filter { it.first != nm } + (nm to cfg))
         Prefs.setStr("config_${def.id}", cfg)
         Prefs.setStr("config_${def.id}_selected_name", nm)
-        name = ""; text = ""; tick++
+        name = ""; text = ""; ovpnUser = ""; ovpnPass = ""
+        markCleared(true); tick++
         toast(ctx, tr("کانفیگ ساخته و ثبت شد ✅",
             "Config built & registered ✅",
             "کانفیگ دروست و تۆمار کرا ✅"))
@@ -1543,7 +1563,7 @@ fun SavedConfigBody(def: MethodDef) {
                 "No QR code found in that image",
                 "لەم وێنەیەدا QR نەدۆزرایەوە"))
             else {
-                text = decoded
+                markCleared(false); text = decoded
                 toast(ctx, tr(
                     "QR خوانده شد؛ اسم بگذار و ثبت کن",
                     "QR read; name it and register",
@@ -1573,12 +1593,14 @@ fun SavedConfigBody(def: MethodDef) {
                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                OutlinedTextField(name, { name = it },
+                OutlinedTextField(name,
+                    { name = it; if (fieldsCleared) markCleared(false) },
                     Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text(tr("اسم کانفیگ",
                         "Config name", "ناوی کانفیگ")) })
                 Ltr {
-                    OutlinedTextField(text, { text = it },
+                    OutlinedTextField(text,
+                        { text = it; if (fieldsCleared) markCleared(false) },
                         Modifier.fillMaxWidth().height(130.dp),
                         textStyle = TextStyle(
                             fontFamily = FontFamily.Monospace,
@@ -1594,10 +1616,44 @@ fun SavedConfigBody(def: MethodDef) {
                                 overflow = TextOverflow.Ellipsis)
                         })
                 }
+                if (def.id == "openvpn") {
+                    // Optional only: cert-only profiles need neither.
+                    OutlinedTextField(ovpnUser, { ovpnUser = it },
+                        Modifier.fillMaxWidth(), singleLine = true,
+                        placeholder = { Text(tr(
+                            "نام کاربری OpenVPN (اگر دارد)",
+                            "OpenVPN username (if it has one)",
+                            "ناوی بەکارهێنەری OpenVPN (ئەگەر هەیە)")) })
+                    OutlinedTextField(ovpnPass, { ovpnPass = it },
+                        Modifier.fillMaxWidth(), singleLine = true,
+                        visualTransformation =
+                            PasswordVisualTransformation(),
+                        placeholder = { Text(tr(
+                            "رمز OpenVPN (اگر دارد)",
+                            "OpenVPN password (if it has one)",
+                            "وشەی نهێنی OpenVPN (ئەگەر هەیە)")) })
+                    if (text.isNotBlank() &&
+                        SingBox.openVpnNeedsAuth(text) &&
+                        ovpnUser.isBlank()) Text(tr(
+                        "این فایل خط نام کاربری دارد؛ اگر نام کاربری و رمز داری اینجا بنویس، اگر ندارد خالی بگذار.",
+                        "This file has an auth line; fill username/password only if it has them.",
+                        "ئەم فایلە هێڵی ناوی بەکارهێنەری هەیە؛ تەنها ئەگەر هەیە پڕی بکە."),
+                        fontSize = 13.sp)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         val nm = name.trim()
-                        val cfg = text.trim()
+                        var cfg = text.trim()
+                        if (def.id == "openvpn" &&
+                            (ovpnUser.isNotBlank() ||
+                                ovpnPass.isNotBlank())) {
+                            cfg = cfg.lines().filterNot {
+                                Regex("(?i)^\\s*(username|user|password|pass)\\s*=")
+                                    .containsMatchIn(it)
+                            }.joinToString("\n").trim() +
+                                "\nusername=${ovpnUser.trim()}" +
+                                "\npassword=${ovpnPass.trim()}"
+                        }
                         if (nm.isBlank() || cfg.isBlank()) {
                             toast(ctx, tr("اسم و کانفیگ را بنویس",
                                 "Write a name and the config",
@@ -1612,7 +1668,9 @@ fun SavedConfigBody(def: MethodDef) {
                             // the name and config fields clear
                             // themselves; the saved config stays in
                             // the list below and stays selected.
-                            name = ""; text = ""; tick++
+                            name = ""; text = ""
+                            ovpnUser = ""; ovpnPass = ""
+                            markCleared(true); tick++
                             toast(ctx, tr("کانفیگ ثبت شد ✅",
                                 "Config registered ✅",
                                 "کانفیگ تۆمار کرا ✅"))
@@ -1658,6 +1716,7 @@ fun SavedConfigBody(def: MethodDef) {
                     OutlinedButton(onClick = {
                         val cm = ctx.getSystemService(
                             Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        markCleared(false)
                         text = cm.primaryClip?.getItemAt(0)?.text
                             ?.toString() ?: ""
                     }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
@@ -1732,9 +1791,19 @@ fun SavedConfigBody(def: MethodDef) {
 fun ConfigBox(def: MethodDef) {
     val ctx = LocalContext.current
     val key = "config_${def.id}"
+    var fieldsCleared by remember(def.id) {
+        mutableStateOf(Prefs.bool("cfg_fields_cleared_${def.id}"))
+    }
+    fun markCleared(v: Boolean) {
+        fieldsCleared = v
+        Prefs.setBool("cfg_fields_cleared_${def.id}", v)
+    }
     var text by remember(def.id) { mutableStateOf(
         // Geph account code is stored encrypted; never show the blob.
-        if (def.id == "geph") "" else Prefs.str(key, "")) }
+        // Cleared flag: after save fields stay empty (v6.8.8).
+        if (def.id == "geph" ||
+            Prefs.bool("cfg_fields_cleared_${def.id}")) ""
+        else Prefs.str(key, "")) }
     val parsed = remember(text) {
         if (text.isBlank()) null else Xray.parseAny(text)
     }
@@ -1750,7 +1819,7 @@ fun ConfigBox(def: MethodDef) {
     if (showBuilder) ConfigBuilderDialog(def,
         onClose = { showBuilder = false }) { _, cfg ->
         showBuilder = false
-        text = cfg
+        markCleared(false); text = cfg
         Prefs.setStr(key, cfg)
         toast(ctx, tr("کانفیگ ساخته و ذخیره شد ✅",
             "Config built & saved ✅", "کانفیگ دروست و پاشەکەوت کرا ✅"))
@@ -1768,7 +1837,7 @@ fun ConfigBox(def: MethodDef) {
                 "فایل خوانده نشد", "File could not be read",
                 "فایلەکە نەخوێنرایەوە"))
             else {
-                text = body
+                markCleared(false); text = body
                 toast(ctx, tr("فایل انتخاب شد؛ ذخیره را بزن",
                     "File chosen; tap Save",
                     "فایل هەڵبژێردرا؛ پاشەکەوت بکە"))
@@ -1786,7 +1855,7 @@ fun ConfigBox(def: MethodDef) {
                 "No QR code found in that image",
                 "لەم وێنەیەدا QR نەدۆزرایەوە"))
             else {
-                text = decoded
+                markCleared(false); text = decoded
                 toast(ctx, tr("QR خوانده شد؛ ذخیره را بزن",
                     "QR read; tap Save",
                     "QR خوێنرایەوە؛ پاشەکەوت بکە"))
@@ -1862,7 +1931,9 @@ fun ConfigBox(def: MethodDef) {
             }
             Ltr {
                 OutlinedTextField(
-                    value = text, onValueChange = { text = it },
+                    value = text, onValueChange = {
+                        text = it; if (fieldsCleared) markCleared(false)
+                    },
                     modifier = Modifier.fillMaxWidth()
                         .height(if (isGeph) 64.dp else 130.dp),
                     singleLine = isGeph,
@@ -1902,6 +1973,7 @@ fun ConfigBox(def: MethodDef) {
                         // never run it through a config parser.
                         if (value.matches(Regex("^[A-Za-z0-9+/=_-]{20,}$"))) {
                             SecretStore.put(key, value)
+                            text = ""; markCleared(true)
                             toast(ctx, tr("کلید ذخیره شد", "Key saved",
                                 "کلیلەکە پاشەکەوت کرا"))
                         } else {
@@ -1911,6 +1983,7 @@ fun ConfigBox(def: MethodDef) {
                         }
                     } else {
                         Prefs.setStr(key, value)
+                        text = ""; markCleared(true)
                         toast(ctx, when {
                             parsed != null ->
                                 "✅ ${parsed.name} · ${parsed.address}:${parsed.port}"
@@ -1930,6 +2003,7 @@ fun ConfigBox(def: MethodDef) {
                 OutlinedButton(onClick = {
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
                         as ClipboardManager
+                    markCleared(false)
                     text = (cm.primaryClip?.getItemAt(0)?.text?.toString() ?: "").let { if (isGeph) it.trim() else it }
                 }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
             }
