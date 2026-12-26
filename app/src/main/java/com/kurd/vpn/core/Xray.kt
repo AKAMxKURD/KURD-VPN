@@ -106,8 +106,8 @@ object Xray {
         when (net) {
             "ws" -> ss.put("wsSettings", JSONObject()
                 .put("path", p["path"] ?: "/")
-                .put("headers", JSONObject().put("Host",
-                    (p["host"] ?: p["sni"] ?: host).ifBlank { host })))
+                .put("host",
+                    (p["host"] ?: p["sni"] ?: host).ifBlank { host }))
             "grpc" -> {
                 val g = JSONObject()
                     .put("serviceName", p["serviceName"] ?: p["path"] ?: "")
@@ -145,9 +145,13 @@ object Xray {
                 } else if (net == "ws") {
                     t.put("alpn", JSONArray().put("http/1.1"))
                 }
-                // ECH (v6.9.9): hide the real SNI (pages.dev is
-                // SNI-filtered in Iran). Dynamic config via an
-                // unfiltered DoH; Xray v26.11.9 supports echConfigList.
+                // ECH: format verified against Xray docs for
+                // v26.11.9: "<domain>+<DoH URL>" is correct.
+                // Phone log 2026-12-26: the DoH itself was
+                // unreachable, so Xray got no ECHConfig and
+                // failed with "malformed ECHConfigList".
+                // KurdTunnel pre-checks the DoH and skips ECH
+                // methods fast when it does not answer.
                 if (p["ech"] == "1") t.put("echConfigList",
                     "cloudflare-ech.com+" +
                         "https://dns.alidns.com/dns-query")
@@ -188,8 +192,6 @@ object Xray {
         fun frag(tag: String, packets: String, length: String,
                  delayV: String) = JSONObject()
             .put("tag", tag).put("protocol", "freedom")
-            .put("settings", JSONObject()
-                .put("domainStrategy", "UseIP"))
             .put("streamSettings", JSONObject()
                 .put("finalmask", JSONObject().put("tcp",
                     JSONArray().put(JSONObject()
@@ -199,7 +201,8 @@ object Xray {
                             .put("length", length)
                             .put("delay", delayV)))))
                 .put("sockopt", JSONObject()
-                    .put("tcpNoDelay", true)))
+                    .put("tcpNoDelay", true)
+                    .put("domainStrategy", "UseIP")))
         return JSONArray()
             .put(frag("fragment", "tlshello", "10-20", "10-20"))
             .put(frag("fragment2", "1-1", "10-30", "5-15"))
@@ -457,7 +460,8 @@ object Xray {
                                 .put("port", entryPort)))))
                 }
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")
-                    .put("settings", JSONObject().put("domainStrategy", "UseIP")))
+                    .put("streamSettings", JSONObject().put("sockopt",
+                        JSONObject().put("domainStrategy", "UseIP"))))
                 .apply { val f = fragmentOutbounds()
                     for (i in 0 until f.length()) put(f.getJSONObject(i)) }
                 .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
@@ -475,11 +479,13 @@ object Xray {
     /** Real ClientHello fragmentation on a freedom outbound (finalmask). */
     private fun freedomOutbound(fragment: Boolean): JSONObject {
         val ob = JSONObject().put("tag", "proxy").put("protocol", "freedom")
-            .put("settings", JSONObject().put("domainStrategy", "UseIP"))
+            .put("streamSettings", JSONObject().put("sockopt",
+                JSONObject().put("domainStrategy", "UseIP")))
         if (fragment) {
             val length = Prefs.str("sni_fragment_length", "100-200").trim()
             val delayV = Prefs.str("sni_fragment_delay", "10-20").trim()
-            ob.put("streamSettings", JSONObject().put("finalmask", JSONObject()
+            ob.getJSONObject("streamSettings")
+                .put("finalmask", JSONObject()
                 .put("tcp", JSONArray().put(JSONObject()
                     .put("type", "fragment")
                     .put("settings", JSONObject()
@@ -621,9 +627,9 @@ object Xray {
         if (name.isEmpty() || name.equals("freedom", true)) {
             exitOutbound = JSONObject().put("tag", "exit-node")
                 .put("protocol", "freedom")
-                .put("settings", JSONObject().put("domainStrategy", "UseIP"))
             val fm = finalMask.trim()
-            val stream = JSONObject()
+            val stream = JSONObject().put("sockopt",
+                JSONObject().put("domainStrategy", "UseIP"))
             if (fm.isNotEmpty()) {
                 val parsedFm = try { JSONObject(fm) } catch (_: Exception) { null }
                     ?: return@withContext Result.failure(IllegalStateException(
@@ -631,7 +637,8 @@ object Xray {
                 stream.put("finalmask", parsedFm)
             }
             if (dialMode.isNotBlank()) {
-                stream.put("sockopt", JSONObject().put("dialMode", dialMode))
+                stream.getJSONObject("sockopt")
+                    .put("dialMode", dialMode)
             }
             if (stream.length() > 0) exitOutbound.put("streamSettings", stream)
         } else {

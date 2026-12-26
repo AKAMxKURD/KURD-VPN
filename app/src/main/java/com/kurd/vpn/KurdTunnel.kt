@@ -94,7 +94,13 @@ object KtWork {
     val busy = mutableStateOf(false)
     val status = mutableStateOf("")
     val configs = mutableStateOf<List<KtConfig>>(emptyList())
+    /** True when Cloudflare blocked the active panel project
+     *  (code 8000119): testing configs against it is useless. */
+    val panelBlocked = mutableStateOf(false)
 }
+
+class KtPanelBlockedException(message: String) :
+    IllegalStateException(message)
 
 object KtStore {
     fun panels(): List<KtPanel> {
@@ -358,6 +364,15 @@ object KtCloudflare {
         val cfCode = err?.optInt("code", 0) ?: 0
         val msg = err?.optString("message")?.ifBlank { null }
             ?: "HTTP $code"
+        if (cfCode == 8000119 ||
+            msg.contains("has been blocked", true)) {
+            throw KtPanelBlockedException(
+                "پنل توسط کلادفلر بسته شده است (کد 8000119). " +
+                    "این پنل دیگر کار نمی‌کند و تست کانفیگ " +
+                    "رویش بی‌فایده است. یک پنل تازه بساز: " +
+                    "با حساب یا توکن تازه «ساخت پنل» را بزن؛ " +
+                    "چند پنل می‌توانی داشته باشی.")
+        }
         val hint = when {
             cfCode == 10000 || code == 401 || code == 403 ->
                 " یعنی توکن مجوز لازم را ندارد یا کامل کپی نشده؛" +
@@ -469,6 +484,7 @@ object KtCloudflare {
                 stage = "ساخت پروژه Pages")
         } catch (e: Exception) {
             // Already exists (redeploy/repair) is fine.
+            if (e is KtPanelBlockedException) throw e
             if (!e.message.orEmpty().contains("already", true) &&
                 !e.message.orEmpty().contains("8000002") &&
                 existing == null) throw e
@@ -705,6 +721,24 @@ private fun ktTunnelCheck(port: Int, timeoutMs: Int): Boolean =
         code == 204
     } catch (_: Exception) { false }
 
+/** Quick ECH DoH reachability check (3s). Phone log
+ *  2026-12-26: dns.alidns.com did not answer, Xray then failed
+ *  every ECH dial with "malformed ECHConfigList" and each ECH
+ *  method burned ~50s. Skip ECH methods fast when DoH is dead. */
+suspend fun ktEchDohReachable(): Boolean =
+    withContext(Dispatchers.IO) {
+        try {
+            val conn = URL("https://dns.alidns.com/resolve" +
+                "?name=cloudflare-ech.com&type=HTTPS")
+                .openConnection() as HttpURLConnection
+            conn.connectTimeout = 3_000; conn.readTimeout = 3_000
+            conn.setRequestProperty("Accept", "application/dns-json")
+            val code = conn.responseCode
+            conn.disconnect()
+            code == 200
+        } catch (_: Exception) { false }
+    }
+
 /** Prove exit country THROUGH each candidate config (throwaway
  *  Xray, own SOCKS per config). Returns link -> (ping, country). */
 suspend fun ktProbe(
@@ -858,6 +892,7 @@ fun KurdTunnelBody(goHome: () -> Unit) {
     }
     var busy by KtWork.busy
     var status by KtWork.status
+    var panelBlocked by KtWork.panelBlocked
     var token by remember { mutableStateOf("") }
     var panelName by remember { mutableStateOf("") }
     var showPanelSettings by remember { mutableStateOf(false) }
@@ -981,6 +1016,7 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                             Prefs.setStr("kurd_tunnel_active_panel",
                                 panel.id)
                             token = ""; panelName = ""
+                            panelBlocked = false
                             status = "پنل ساخته شد ✅ ${panel.domain}"
                             refresh()
                         } catch (e: Exception) {
@@ -1056,6 +1092,7 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                                     t, active.name, active) {
                                     status = it
                                 }
+                                panelBlocked = false
                                 status = "پنل تعمیر و دوباره ساخته شد ✅"
                             } catch (e: Exception) {
                                 status = "تعمیر پنل نشد: ${e.message}"
@@ -1107,6 +1144,36 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                 Text(tr("ساخت اشتراک و کانفیگ",
                     "Subscription and configs", "بەشداری و کانفیگ"),
                     fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                if (panelBlocked) {
+                    Text(tr(
+                        "⛔ این پنل توسط کلادفلر بسته شده و دیگر " +
+                            "کار نمی‌کند. تست کانفیگ رویش " +
+                            "بی‌فایده است. پنل تازه بساز: با " +
+                            "حساب یا توکن تازه، در بخش «پنل‌ها» " +
+                            "بالای همین صفحه «ساخت پنل» را بزن؛ " +
+                            "چند پنل می‌توانی داشته باشی.",
+                        "⛔ Cloudflare blocked this panel. Build " +
+                            "a new panel with a new account/token " +
+                            "in the Panels section above.",
+                        "⛔ ئەم پانێڵە داخراوە؛ پانێڵێکی نوێ " +
+                            "دروست بکە."),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Button(onClick = {
+                        try {
+                            ctx.startActivity(Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse(KtCloudflare.tokenUrl())))
+                        } catch (_: Throwable) {
+                            toast(ctx, "مرورگر باز نشد")
+                        }
+                    }, modifier = Modifier.fillMaxWidth()
+                        .height(50.dp)) {
+                        Text(tr("ساخت پنل تازه — اول توکن تازه بساز",
+                            "New panel — create a new token first",
+                            "پانێڵی نوێ"))
+                    }
+                }
                 OutlinedTextField(subName, { subName = it },
                     Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(tr("اسم اشتراک",
@@ -1180,6 +1247,13 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                                         active) { status = it }
                                     LogStore.net("KURD TUNNEL: پنل " +
                                         "با کد تازه به‌روز شد")
+                                } catch (e: KtPanelBlockedException) {
+                                    panelBlocked = true
+                                    LogStore.error("NET",
+                                        "KURD TUNNEL: پنل توسط " +
+                                        "کلادفلر بسته شده؛ تست " +
+                                        "ادامه پیدا نمی‌کند")
+                                    throw e
                                 } catch (e: Exception) {
                                     LogStore.error("NET",
                                         "KURD TUNNEL به‌روز کردن " +
@@ -1202,8 +1276,17 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                             // Methods in order; the method that
                             // worked last time goes first.
                             val savedId = Prefs.str("kt_method")
-                            val methods = KtMethods.sortedBy {
+                            var methods = KtMethods.sortedBy {
                                 if (it.id == savedId) 0 else 1
+                            }
+                            if (!ktEchDohReachable()) {
+                                methods = methods.filter {
+                                    !it.extra.contains("ech=1")
+                                }
+                                LogStore.net("KURD TUNNEL: " +
+                                    "سرویس پنهان‌کردن اسم سایت " +
+                                    "جواب نداد؛ روش‌هایش رد شدند " +
+                                    "تا وقت تلف نشود")
                             }
                             for (method in methods) {
                                 if (made.size >= count) break
