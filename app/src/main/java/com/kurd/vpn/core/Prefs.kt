@@ -424,6 +424,31 @@ object Catalog {
     val psiphonRegions: Set<String> =
         countries.map { it.first }.filter { it.isNotBlank() }.toSet()
 
+    // v6.11.0 Tor exit countries: ONLY countries with real Tor exit
+    // relays in meaningful numbers (exit capacity is concentrated in
+    // DE/NL/US/FR/GB/CA/CH/SE...). Turkey has effectively no exits
+    // and Japan only a couple, so they are NOT offered — promising
+    // them would be a fake country. Selection runs on classic tor
+    // with ExitNodes {cc} + StrictNodes 1 (TorClassic), and the real
+    // exit IP/country is proven before CONNECTED like Psiphon.
+    val torCountries = listOf(
+        "" to "auto", "DE" to "Germany", "NL" to "Netherlands",
+        "US" to "United States", "FR" to "France",
+        "GB" to "United Kingdom", "CA" to "Canada",
+        "CH" to "Switzerland", "SE" to "Sweden", "AT" to "Austria",
+        "FI" to "Finland", "NO" to "Norway", "DK" to "Denmark",
+        "BE" to "Belgium", "PL" to "Poland", "CZ" to "Czechia",
+        "RO" to "Romania", "ES" to "Spain", "IT" to "Italy",
+        "IE" to "Ireland", "LU" to "Luxembourg", "IS" to "Iceland",
+        "EE" to "Estonia", "LV" to "Latvia", "LT" to "Lithuania",
+        "PT" to "Portugal", "HU" to "Hungary", "SK" to "Slovakia",
+        "SI" to "Slovenia", "HR" to "Croatia", "BG" to "Bulgaria",
+        "AU" to "Australia", "SG" to "Singapore",
+    )
+    /** Valid Tor ExitNodes country codes (everything except auto). */
+    val torExitRegions: Set<String> =
+        torCountries.map { it.first }.filter { it.isNotBlank() }.toSet()
+
     val aiServices = listOf(
         "ChatGPT", "Claude", "Gemini", "Google Flow (Veo)", "Perplexity", "Grok",
         "DeepSeek", "Copilot / Cursor", "Midjourney", "Poe", "Character.ai",

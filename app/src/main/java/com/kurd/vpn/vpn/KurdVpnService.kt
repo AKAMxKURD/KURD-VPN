@@ -381,6 +381,9 @@ class KurdVpnService : VpnService() {
         var psiphonMode: String? = null,
         var torMode: String? = null,
         val torBridgeLines: List<String> = emptyList(),
+        // v6.11.0 chosen Tor exit country ("" = auto, aether Tor path;
+        // non-blank = classic tor with ExitNodes, see TorClassic).
+        val torCountry: String = "",
         val isPsiphon: Boolean = false,
         val isTor: Boolean = false,
         // Test budget (epoch ms end of the per-protocol cap; MAX = manual)
@@ -454,14 +457,23 @@ class KurdVpnService : VpnService() {
             if (psiMode != null && !method.psiphon) {
                 method = psiphonVariant(method.protocol)
             }
-            val countryEff = Prefs.aethonCountry.ifBlank { country }.uppercase()
+            var countryEff = Prefs.aethonCountry.ifBlank { country }.uppercase()
+            if (method.tor) {
+                val tc = Prefs.str("tor_country", "").trim().uppercase()
+                if (tc in Catalog.torExitRegions) countryEff = tc
+            }
             val scan = Prefs.aethonScan.lowercase().trim()
                 .takeIf { it in listOf("turbo", "balanced", "thorough", "verified", "ironclad") }
             LogStore.vpn("Aethon: پروتکل=${method.id} حالت=${modeRaw.ifBlank { "vpn" }}" +
                 " کشور=${countryEff.ifBlank { "auto" }} اسکن=${scan ?: "پیش‌فرض"}" +
                 " حمل‌ونقل سایفون=${transport ?: "auto"}")
+            val torCountryA = if (method.tor)
+                Prefs.str("tor_country", "").trim().uppercase()
+                    .takeIf { it in Catalog.torExitRegions } ?: ""
+                else ""
             return Opts(
                 depth = depth,
+                torCountry = torCountryA,
                 // Proxy mode here is temporary for this connection only;
                 // the global proxy_only setting is never touched.
                 proxyOnlyTemp = false,
@@ -562,6 +574,10 @@ class KurdVpnService : VpnService() {
                 Prefs.str("${def.id}_country", "").trim().uppercase()
             isPsiphon || def.kind == Kind.AI ||
                 def.id == "aether_manual" -> country.uppercase()
+            def.id in listOf("tor", "tor_wg", "tor_masque",
+                "tor_snowflake") ->
+                Prefs.str("tor_country", "").trim().uppercase()
+                    .takeIf { it in Catalog.torExitRegions } ?: ""
             else -> ""
         }
         return Opts(
@@ -572,6 +588,8 @@ class KurdVpnService : VpnService() {
             scanOverride = null,
             psiphonMode = aloneMode,
             torMode = aloneTorMode,
+            torCountry = if (def.id in listOf("tor", "tor_wg",
+                "tor_masque", "tor_snowflake")) countryEff else "",
             isPsiphon = isPsiphon,
             isTor = base?.tor == true,
             torBridgeLines = torLines,
@@ -709,7 +727,8 @@ class KurdVpnService : VpnService() {
             LogStore.error("VPN", "هشدار: $privateDnsWarn")
         }
         LogStore.vpn("شروع اتصال: ${def.fa}" +
-            (if (opts.isPsiphon && countryEff.isNotBlank())
+            (if ((opts.isPsiphon || opts.torCountry.isNotBlank()) &&
+                countryEff.isNotBlank())
                 " کشور=$countryEff" else "") +
             " پورت=$port DNS=${dnsServers.joinToString(",")}" +
             (if (depth == TestDepth.FAST) " (تست سریع: حداکثر ۱۵ ثانیه)"
@@ -1228,6 +1247,10 @@ class KurdVpnService : VpnService() {
         def.kind == Kind.AUTO && country.isNotBlank() ->
             country.uppercase()
         opts.isPsiphon && country.isNotBlank() -> country.uppercase()
+        // v6.11.0 Tor exit country: only "connected" when the real
+        // exit IP proves the chosen country; mismatch is said plainly
+        // in the log and the connect is refused, never a fake flag.
+        opts.isTor && opts.torCountry.isNotBlank() -> opts.torCountry
         // Manual Aether with a single --exit-loc country: prove it.
         def.id == "aether_manual" &&
             Prefs.str("aether_exit_loc", "").trim().uppercase()
@@ -1308,6 +1331,59 @@ class KurdVpnService : VpnService() {
         }
     } catch (_: Exception) { "other" }
 
+    /**
+     * v6.11.0 Tor with a chosen exit country: classic tor with real
+     * ExitNodes {cc} (TorClassic). Carrier rules mirror the aether
+     * cards: tor alone goes direct first and rides the WARP WireGuard
+     * carrier on the recovery attempt; tor_wg / tor_masque always ride
+     * their carrier (tor dials out through its SOCKS5); tor_snowflake
+     * uses its bridge line. The exit country is proven from the real
+     * exit IP in verifyTraffic (expectedCountry) before CONNECTED.
+     */
+    private suspend fun startTorClassic(
+        def: MethodDef, port: Int, gen: Int, forceH2: Boolean?,
+        opts: Opts, deadlineMs: Long,
+    ): Result<Unit> {
+        val cancelled = { gen != generation.get() }
+        val proto = opts.aetherMethod?.protocol ?: def.aetherId
+        val carrierId = when {
+            def.id == "tor_snowflake" -> ""
+            def.id == "tor_masque" || proto == "tor_masque" -> "masque"
+            def.id == "tor_wg" || proto == "tor_wg" -> "wg"
+            def.id == "aethon_config" && opts.aetherMethod?.tor == true ->
+                if (proto == "masque") "masque" else "wg"
+            // tor alone: direct first, WARP carrier on recovery.
+            opts.attempt >= 2 -> "wg"
+            else -> ""
+        }
+        var upstream = 0
+        if (carrierId.isNotBlank()) {
+            upstream = port + 7
+            VpnState.setActiveEngine(EngineId.AETHER.name)
+            LogStore.net("تور با کشور ${opts.torCountry}: اول حامل " +
+                "$carrierId وصل می‌شود، بعد تور از داخل آن")
+            val carrier = Aether.start(this,
+                catalogMethodOr(carrierId, "wg"), "", upstream,
+                forceH2 = forceH2, deadlineMs = deadlineMs,
+                cancelled = cancelled)
+            if (carrier.isFailure) {
+                return Result.failure(IllegalStateException(
+                    "حامل وارپ برای تور وصل نشد: " +
+                        (carrier.exceptionOrNull()?.message ?: "")))
+            }
+        }
+        VpnState.setActiveEngine(EngineId.TOR.name)
+        val bridges = if (def.id == "aethon_config") {
+            val lines = Prefs.str("tor_bridge_lines", "").lines()
+                .map { it.trim() }.filter { it.isNotEmpty() }
+            lines
+        } else opts.torBridgeLines
+        return com.kurd.vpn.core.TorClassic.start(this, port,
+            opts.torCountry, bridgeLines = bridges,
+            upstreamSocksPort = upstream, cancelled = cancelled,
+            deadlineMs = deadlineMs)
+    }
+
     private suspend fun startCore(
         def: MethodDef, country: String, port: Int, gen: Int,
         forceH2: Boolean?, opts: Opts, dnsServers: List<String>,
@@ -1355,6 +1431,10 @@ class KurdVpnService : VpnService() {
         // v6 ids route by id first, whatever kind the catalog assigns.
         when (def.id) {
             "aethon_config" -> {
+                if (opts.torCountry.isNotBlank()) {
+                    return startTorClassic(def, port, gen, forceH2,
+                        opts, aetherDeadline)
+                }
                 VpnState.setActiveEngine(EngineId.AETHER.name)
                 val method = opts.aetherMethod ?: Catalog.method("masque")
                 return Aether.start(this, method, country, port,
@@ -1362,6 +1442,22 @@ class KurdVpnService : VpnService() {
                     cancelled = cancelled, scanOverride = opts.scanOverride,
                     psiphonTransportOverride = opts.psiphonTransport,
                     psiphonModeOverride = opts.psiphonMode)
+            }
+            "tor", "tor_wg", "tor_masque", "tor_snowflake" -> {
+                if (opts.torCountry.isNotBlank()) {
+                    return startTorClassic(def, port, gen, forceH2,
+                        opts, aetherDeadline)
+                }
+                // No country chosen: proven aether Tor path, unchanged.
+                VpnState.setActiveEngine(EngineId.AETHER.name)
+                return Aether.start(this,
+                    catalogMethodOr(def.aetherId, "masque"),
+                    country, port, forceH2 = forceH2,
+                    deadlineMs = aetherDeadline, cancelled = cancelled,
+                    scanOverride = opts.scanOverride,
+                    psiphonModeOverride = opts.psiphonMode,
+                    torModeOverride = opts.torMode,
+                    torBridgeLines = opts.torBridgeLines)
             }
             "dns_changer" -> {
                 VpnState.setActiveEngine(EngineId.XRAY.name)
@@ -2768,6 +2864,8 @@ class KurdVpnService : VpnService() {
             return listOf(port)
         }
         if (def.id == "wayout") return listOf(port, port + 10, port + 11)
+        // Classic tor + WARP carrier upstream SOCKS.
+        if (opts.torCountry.isNotBlank()) return listOf(port, port + 7)
         return when (def.kind) {
             Kind.POOL, Kind.AUTO -> listOf(port, port + 1)
             Kind.AETHER, Kind.AI, Kind.GAME -> {

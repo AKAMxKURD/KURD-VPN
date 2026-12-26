@@ -46,6 +46,9 @@ enum class EngineId(val fa: String, val libName: String) {
     // v6.6.0: geph5-client (MPL-2.0) + Lantern Radiance (GPL-3.0).
     GEPH("Geph", "libgeph.so"),
     LANTERN("Lantern", "liblanternd.so"),
+    // v6.11.0: classic tor (Guardian Project tor-android) for real
+    // ExitNodes exit-country selection; see TorClassic.
+    TOR("Tor", "libtor.so"),
     // v6.7.0: native SoftEther (govpn) + TrustTunnel (sing-trusttunnel).
 }
 
@@ -98,7 +101,7 @@ object CoreProcesses {
         "libaether.so", "libxray.so", "libsingbox.so",
         "libpsiphon-tunnel-core.so", "liblyrebird.so",
         "libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so",
-        "libgeph.so", "liblanternd.so",
+        "libgeph.so", "liblanternd.so", "libtor.so",
     )
 
     /** v6.8.5 root cause (WayOut, akma's phone): killOrphans killed
@@ -1392,7 +1395,7 @@ object Engines {
     val all: List<Engine> = listOf(
         AetherEngine, XrayEngine, SingBoxEngine,
         BrookEngine, CottenDnsEngine, DnsttEngine, AwgEngine,
-        GephEngine, LanternEngine,
+        GephEngine, LanternEngine, TorClassic,
             )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
 
@@ -1417,6 +1420,9 @@ object Engines {
         def.engine == "awg" || def.id == "amneziawg" -> EngineId.AWG
         def.engine == "geph" || def.id == "geph" -> EngineId.GEPH
         def.engine == "lantern" || def.id == "lantern" -> EngineId.LANTERN
+        def.id in listOf("tor", "tor_wg", "tor_masque",
+            "tor_snowflake") &&
+            Prefs.str("tor_country", "").isNotBlank() -> EngineId.TOR
         def.engine == "singbox" -> EngineId.SINGBOX
         def.engine == "xray" -> EngineId.XRAY
         def.engine == "aether" -> EngineId.AETHER

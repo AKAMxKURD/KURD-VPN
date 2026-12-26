@@ -170,6 +170,7 @@ private val CountryFa = mapOf(
     "LV" to "لتونی", "NL" to "هلند", "NO" to "نروژ", "PL" to "لهستان",
     "PT" to "پرتغال", "RO" to "رومانی", "RS" to "صربستان", "RU" to "روسیه",
     "SE" to "سوئد", "SG" to "سنگاپور", "SK" to "اسلواکی", "TR" to "ترکیه",
+    "LU" to "لوکزامبورگ", "IS" to "ایسلند", "SI" to "اسلوونی",
     "US" to "آمریکا",
 )
 
@@ -997,6 +998,9 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                 }) { Text(tr("ذخیرهٔ خط پل", "Save bridge lines",
                     "پاشەکەوتکردنی هێڵی پرد")) }
             }
+            if (def.id in listOf("tor", "tor_wg", "tor_masque")) {
+                TorCountryCards()
+            }
             if (masqueCarrier) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -1185,6 +1189,87 @@ fun CountryChoiceCards(prefKey: String) {
     }
 }
 
+
+/**
+ * v6.11.0 Tor exit-country choices: big stacked cards like the other
+ * protocols, ping-test button on top, ONLY countries with real Tor
+ * exits. Turkey/Japan are shown honestly as having no real exit and
+ * are not selectable. Writes pref "tor_country"; the engine runs
+ * classic tor with ExitNodes {cc} + StrictNodes and the real exit
+ * IP/country is proven before CONNECTED (never a fake flag).
+ */
+@Composable
+fun TorCountryCards() {
+    val ctx = LocalContext.current
+    val selected = prefStr("tor_country", "")
+    val countryState by UiTaskController.countryState.collectAsState()
+    val testing = countryState.running
+    Text(tr("کشور خروج تور", "Tor exit country", "وڵاتی دەرچوونی تۆر"),
+        fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+    Button(enabled = !testing, onClick = {
+        UiTaskController.startCountryPing()
+    }, modifier = Modifier.fillMaxWidth().height(52.dp)
+        .shadow(6.dp, RoundedCornerShape(16.dp), clip = false),
+        shape = RoundedCornerShape(16.dp)) {
+        Text(
+            if (testing) tr("در حال تست پینگ کشورها…",
+                "Pinging countries…", "پینگکردنی وڵاتەکان…")
+            else tr("تست پینگ همهٔ کشورها",
+                "Ping all countries", "پینگی هەموو وڵاتەکان"),
+            fontSize = 15.sp)
+    }
+    Text(tr("فقط کشورهایی که خروجی واقعی تور دارند. کشور انتخابی با " +
+        "آی‌پی واقعی بعد از اتصال اثبات می‌شود؛ اگر خروجی آن کشور " +
+        "نباشد اتصال قبول نمی‌شود و پرچم الکی نشان داده نمی‌شود. " +
+        "«خودکار» سریع‌تر وصل می‌شود.",
+        "Only countries with real Tor exits. The chosen country is " +
+            "proven from the real exit IP after connecting; no exit " +
+            "there means no connect and no fake flag. Auto connects faster.",
+        "تەنیا وڵاتەکان کە دەرچوونی ڕاستەقینەی تۆریان هەیە."),
+        fontSize = 12.5.sp,
+        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+    Catalog.torCountries.forEach { (code, name) ->
+        val ping = when {
+            code.isBlank() -> null
+            countryState.pings.containsKey(code) ->
+                countryState.pings[code]
+            Prefs.all().containsKey("country_ping_$code") ->
+                Prefs.long("country_ping_$code", 0L)
+            else -> null
+        }
+        BigChoiceCard(
+            title = "${flagEmoji(code)}  " + when {
+                code.isBlank() -> L("auto")
+                L.lang == "en" -> name
+                else -> countryFaName(code)
+            },
+            subtitle = if (code.isBlank()) tr(
+                "خود تور بهترین خروجی را انتخاب می‌کند",
+                "Tor picks the best exit itself",
+                "تۆر خۆی باشترین دەرچوون هەڵدەبژێرێت") else "",
+            glyph = if (code.isBlank()) "🌐" else code,
+            color = 0xFF2E7D32, selected = selected == code,
+            pingMs = ping,
+        ) { Prefs.setStr("tor_country", code) }
+    }
+    // Honest non-options: no real Tor exit to promise.
+    listOf("TR", "JP").forEach { code ->
+        BigChoiceCard(
+            title = "${flagEmoji(code)}  " + countryFaName(code),
+            subtitle = tr("خروجی واقعی تور ندارد؛ وعده داده نمی‌شود",
+                "No real Tor exit; not promised",
+                "دەرچوونی ڕاستەقینەی تۆری نییە"),
+            glyph = code, color = 0xFF616161, selected = false,
+        ) {
+            toast(ctx, tr(
+                "تور در ${countryFaName(code)} خروجی واقعی ندارد؛ " +
+                    "کشور دیگری انتخاب کن.",
+                "Tor has no real exit in $code; pick another country.",
+                "تۆر لەم وڵاتە دەرچوونی ڕاستەقینەی نییە."))
+        }
+    }
+}
+
 /**
  * Aethon-style configuration section: protocol (incl. Psiphon/Tor
  * chains), Psiphon transport + exit country (only for Psiphon
@@ -1256,6 +1341,9 @@ fun AethonBody(onOpenMethod: ((String) -> Unit)? = null) {
         if (isPsiphon) {
             PsiphonTransportCards("aethon_psiphon_transport")
             CountryChoiceCards("aethon_country")
+        }
+        if (proto.startsWith("tor")) {
+            TorCountryCards()
         }
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2933,6 +3021,12 @@ fun TorPtBody(def: MethodDef) {
                         Uri.parse("https://bridges.torproject.org/options/")))
                 }) { Text(tr("گرفتن خط پل", "Get a bridge", "وەرگرتنی پرد")) }
             }
+        }
+    }
+    if (def.id == "tor_snowflake") {
+        Spacer(Modifier.height(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TorCountryCards()
         }
     }
 }
@@ -5144,8 +5238,9 @@ object UiTaskController {
         _countryState.update { it.copy(running = true) }
         scope.launch {
             try {
-                val codes = Catalog.countries.map { it.first }
-                    .filter { it.isNotBlank() }
+                val codes = (Catalog.countries + Catalog.torCountries)
+                    .map { it.first }.filter { it.isNotBlank() }
+                    .distinct()
                 val sem = Semaphore(16)
                 val found = withContext(Dispatchers.IO) {
                     codes.map { code ->

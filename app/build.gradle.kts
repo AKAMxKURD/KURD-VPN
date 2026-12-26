@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 49
-        versionName = "6.10.5"
+        versionCode = 50
+        versionName = "6.11.0"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -274,6 +274,49 @@ val fetchCores by tasks.registering {
             }
             println("fetchCores: geo assets = " +
                 assetDir.listFiles()?.joinToString { it.name + " " + it.length() })
+        }
+
+        // --- classic tor (Guardian Project tor-android, BSD-3-Clause) ---
+        // v6.11.0: real ExitNodes exit-country selection needs little-t
+        // tor; the aether core's arti Tor has no exit-country option.
+        // Pinned Maven Central AAR; libtor.so (arm64) + geoip/geoip6
+        // assets (country codes for ExitNodes) extracted from it.
+        run {
+            val torTmp = File(tmpDir, "tor-android.aar")
+            download(
+                "https://repo1.maven.org/maven2/info/guardianproject/" +
+                    "tor-android/0.4.9.18.1/tor-android-0.4.9.18.1.aar",
+                torTmp
+            )
+            val destDir = File(outDir, "arm64-v8a").apply { mkdirs() }
+            project.copy {
+                from(project.zipTree(torTmp))
+                into(destDir)
+                include("jni/arm64-v8a/libtor.so")
+                eachFile {
+                    setRelativePath(RelativePath(true, "libtor.so"))
+                }
+                includeEmptyDirs = false
+            }
+            requireCore(File(destDir, "libtor.so"), 3_000_000,
+                "tor arm64-v8a libtor.so")
+            val assetDir = layout.buildDirectory.dir("generated/assets")
+                .get().asFile.apply { mkdirs() }
+            project.copy {
+                from(project.zipTree(torTmp))
+                into(assetDir)
+                include("res/raw/geoip", "res/raw/geoip6")
+                eachFile {
+                    val base = relativePath.pathString
+                        .substringAfterLast("/")
+                    setRelativePath(RelativePath(true, "tor-$base"))
+                }
+                includeEmptyDirs = false
+            }
+            requireCore(File(assetDir, "tor-geoip"), 1_000_000,
+                "tor geoip asset")
+            requireCore(File(assetDir, "tor-geoip6"), 1_000_000,
+                "tor geoip6 asset")
         }
 
         // --- sing-box (official SagerNet release, GPL-3.0-or-later) ---
