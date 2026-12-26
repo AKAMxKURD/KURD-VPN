@@ -36,6 +36,10 @@ object SingBox {
     /** Set from core log when OpenVPN server rejects credentials. */
     @Volatile var openVpnAuthFailed: Boolean = false
         private set
+    /** Terminal OpenVPN endpoint error from core log: "cipher" or
+     *  "auth". Proof retries stop at once instead of burning ~20s. */
+    @Volatile var openVpnTerminalError: String? = null
+        private set
 
     fun binary(ctx: Context): File =
         File(ctx.applicationInfo.nativeLibraryDir, "libsingbox.so")
@@ -390,6 +394,17 @@ object SingBox {
     fun parseEndpointJson(text: String, protocol: String): Parsed? = try {
         val ep = JSONObject(text)
         ep.put("tag", "proxy")
+        if (ep.optString("type") == "openvpn-client") {
+            val existing = mutableListOf<String>()
+            ep.optJSONArray("data_ciphers")?.let { arr ->
+                for (i in 0 until arr.length())
+                    existing += arr.optString(i)
+            }
+            (ep.opt("data_ciphers") as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { existing += it.split(":") }
+            ep.put("data_ciphers", JSONArray(broadDataCiphers(existing)))
+        }
         val host = ep.optString("server")
         val port = ep.optInt("server_port", 0)
         if (host.isBlank()) null
@@ -417,6 +432,19 @@ object SingBox {
         if (u.isNotBlank() && p.isNotBlank()) return false
         return Regex("(?im)^\\s*auth-user-pass\\b").containsMatchIn(text) ||
             text.contains("<auth-user-pass>")
+    }
+
+    /** Broad modern data-cipher offer (sing-box data_ciphers):
+     *  profiles often pin only AES-256-CBC while the server
+     *  negotiates AES-256-GCM (akma's phone, v6.8.8) and the
+     *  handshake dies. Profile ciphers stay included. */
+    fun broadDataCiphers(profile: List<String>): List<String> {
+        val modern = listOf("AES-256-GCM", "AES-128-GCM",
+            "CHACHA20-POLY1305", "AES-192-GCM",
+            "AES-256-CBC", "AES-128-CBC")
+        val extra = profile.map { it.trim().uppercase() }
+            .filter { it.isNotEmpty() && it != "NONE" }
+        return (modern + extra).distinct()
     }
 
     /** .ovpn profile -> openvpn-client endpoint. Inline <ca>/<cert>/<key>/
@@ -491,11 +519,18 @@ object SingBox {
             val (username, password) = openVpnCredentials(text)
             if (username.isNotBlank()) ep.put("username", username)
             if (password.isNotBlank()) ep.put("password", password)
-            val ciphers = (directive("data-ciphers").firstOrNull()
-                ?: directive("cipher").firstOrNull())
-                ?.split(":")?.map { it.trim() }?.filter { it.isNotEmpty() }
-            if (!ciphers.isNullOrEmpty())
-                ep.put("data_ciphers", JSONArray(ciphers))
+            val profileCipher = directive("cipher").firstOrNull()
+                ?.trim()?.uppercase()
+            val profileDataCiphers = directive("data-ciphers")
+                .firstOrNull()?.split(":")?.map { it.trim() }
+                ?.filter { it.isNotEmpty() } ?: emptyList()
+            val dataCiphers = broadDataCiphers(
+                profileDataCiphers + listOfNotNull(profileCipher))
+            ep.put("data_ciphers", JSONArray(dataCiphers))
+            val fallback = directive("data-ciphers-fallback")
+                .firstOrNull()?.trim()?.uppercase() ?: profileCipher
+            if (!fallback.isNullOrBlank() && fallback != "NONE")
+                ep.put("data_ciphers_fallback", fallback)
             directive("auth").firstOrNull()?.let { ep.put("auth", it) }
             directive("tls-cipher").firstOrNull()?.let {
                 tlsObj.put("cipher", it) }
@@ -515,7 +550,9 @@ object SingBox {
                 "wrap=${wrapType.first.ifBlank { "none" }} " +
                 "authUserPass=" + Regex("(?im)^\\s*auth-user-pass\\b")
                     .containsMatchIn(text) +
-                " creds=${username.isNotBlank()} proto=$defaultProto")
+                " creds=${username.isNotBlank()} proto=$defaultProto " +
+                "cipher=${profileCipher ?: "none"} " +
+                "dataCiphers=${dataCiphers.joinToString(":")}")
             Parsed("OpenVPN", "openvpn", firstHost, firstPort, null, ep, text)
         }
     } catch (e: Exception) {
@@ -676,6 +713,7 @@ object SingBox {
         }
         stop()
         openVpnAuthFailed = false
+        openVpnTerminalError = null
         delay(60)
         lastConfigName = parsed.name
         val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }
@@ -723,8 +761,14 @@ object SingBox {
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
-                        if (line.contains("authentication failed", true))
+                        if (line.contains("authentication failed", true)) {
                             openVpnAuthFailed = true
+                            openVpnTerminalError = "auth"
+                        }
+                        if (line.contains("cipher negotiation failed", true) ||
+                            (line.contains("client terminated", true) &&
+                                line.contains("cipher", true)))
+                            openVpnTerminalError = "cipher"
                         val lvl = if (line.contains("error", true) ||
                             line.contains("fatal", true)) "error" else "info"
                         LogStore.add("NET", line.take(300), lvl)

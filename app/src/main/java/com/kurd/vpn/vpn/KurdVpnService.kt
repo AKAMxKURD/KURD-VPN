@@ -768,6 +768,11 @@ class KurdVpnService : VpnService() {
             if (gen != generation.get()) { cleanupLocked(); return }
             if (proof == null) {
                 lastError = if (def.id == "openvpn" &&
+                    SingBox.openVpnTerminalError == "cipher")
+                    "OpenVPN وصل نشد: سرور و کانفیگ روی روش رمزگذاری " +
+                        "به توافق نرسیدند. فایل کانفیگ را دوباره از " +
+                        "منبعش بگیر؛ شاید سرور عوض شده باشد."
+                else if (def.id == "openvpn" &&
                     SingBox.openVpnAuthFailed)
                     "OpenVPN وصل نشد: سرور احراز هویت را قبول نکرد. " +
                         "اگر این کانفیگ نام کاربری و رمز دارد در صفحهٔ " +
@@ -952,9 +957,13 @@ class KurdVpnService : VpnService() {
         var exit: NetTools.ExitInfo? = null
         for (attempt in 1..attempts) {
             if (gen != generation.get()) return null
-            if (def.id == "openvpn" && SingBox.openVpnAuthFailed) {
-                LogStore.error("NET",
-                    "OpenVPN: سرور نام کاربری/رمز را قبول نکرد")
+            if (def.id == "openvpn" &&
+                SingBox.openVpnTerminalError != null) {
+                LogStore.error("NET", if (
+                    SingBox.openVpnTerminalError == "cipher")
+                    "OpenVPN: مذاکرهٔ رمزگذاری با سرور شکست خورد؛ " +
+                        "تست متوقف شد"
+                    else "OpenVPN: سرور نام کاربری/رمز را قبول نکرد")
                 return null
             }
             if (opts.testMode && opts.remainingMs() < 700L) break
@@ -985,6 +994,8 @@ class KurdVpnService : VpnService() {
             }
             LogStore.error("NET",
                 "تست ترافیک/خروجی جواب نداد (تلاش $attempt از $attempts)")
+            if (def.id == "openvpn" &&
+                SingBox.openVpnTerminalError != null) return null
             if (attempt < attempts) {
                 val pause = when (opts.depth) {
                     TestDepth.FAST -> 700L
