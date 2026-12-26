@@ -454,7 +454,7 @@ fun MainScaffold(accent: Color) {
                     goHome = { detailId = ""; tab = "home" },
                     onOpenMethod = { detailId = it },
                 )
-                subPage == "log" -> LogScreen { subPage = "" }
+                subPage == "log" -> LogScreen(back = { subPage = "" })
                 subPage.startsWith("log:") -> LogScreen(
                     back = { subPage = "" },
                     methodId = subPage.removePrefix("log:"))

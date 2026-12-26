@@ -654,10 +654,10 @@ fun MethodDetailScreen(
                     def.id == "aether_manual" ->
                         AetherManualBody(openSub)
                     tab == "config" && def.hasConfig && def.hasSettings ->
-                        ProtocolConfigBody(def, openSub)
+                        ProtocolConfigBody(def, openSub, goHome)
                     def.hasSettings ->
                         ProtocolSettingsBody(def, accent, openSub, onOpenMethod, goHome)
-                    def.hasConfig -> ProtocolConfigBody(def, openSub)
+                    def.hasConfig -> ProtocolConfigBody(def, openSub, goHome)
                     else -> GlassPanel(Modifier.fillMaxWidth()) {
                         Text(def.guideFa.ifBlank { def.descFa },
                             fontSize = 14.sp)
@@ -681,7 +681,8 @@ fun MethodDetailScreen(
 
 /** Config side of a protocol (only reached when hasConfig=true). */
 @Composable
-fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
+fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
+    goHome: () -> Unit = {}) {
     when {
         def.id == "kurd_tunnel" -> KurdTunnelBody(goHome)
         def.id == "lantern" -> LanternBody(openSub)
