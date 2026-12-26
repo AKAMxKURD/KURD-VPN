@@ -197,62 +197,124 @@ private val KtCfIps: List<String> = run {
 }
 
 /** Panel worker (own code): VLESS over WebSocket, TCP only.
- *  Secret path + per-subscription UUID checked; UDP refused. */
+ *  Secret path checked; UDP refused.
+ *  v6.10.0 root-cause fix: the chosen country in the path was
+ *  never used, so egress was whatever Cloudflare colo answered
+ *  (nearest, not the chosen country) and DE/US could never
+ *  prove. Reference panels route egress through a relay node
+ *  in the chosen country (ProxyIP); we do the same with our own
+ *  code: for TLS destinations the payload is sent via the
+ *  country relay, which forwards by SNI and the exit IP is the
+ *  relay's country. Direct is only a fallback when the relay
+ *  cannot be reached at all, and for plain (non-TLS) traffic
+ *  where a relay cannot read an SNI. */
 private fun ktWorkerJs(secret: String): String = """
 import { connect } from 'cloudflare:sockets';
 const SECRET = '${secret}';
+const RELAYS = (cc) => [
+  'proxyip.' + cc.toLowerCase() + '.cmliussss.net',
+  'proxyip.cmliussss.net',
+];
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith('/kurd/' + SECRET + '/'))
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts[0] !== 'kurd' || parts[1] !== SECRET)
       return new Response('KURD TUNNEL', { status: 200 });
     if (request.headers.get('Upgrade') !== 'websocket')
       return new Response('ok', { status: 200 });
+    const country = (parts[2] || '').toUpperCase();
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();
-    let remote = null, writer = null, headerDone = false, buf = [];
-    const closeAll = () => { try { server.close(); } catch(e) {}
-      try { if (writer) writer.close(); } catch(e) {} };
-    server.addEventListener('message', async (ev) => {
-      try {
-        const data = new Uint8Array(ev.data);
-        if (!headerDone) {
-          buf.push(data);
-          const all = concat(buf);
-          if (all.length < 24) return;
-          const uuidLen = 16;
-          let i = 1 + uuidLen;
-          const optLen = all[i]; i += 1 + optLen;
-          const cmd = all[i]; i += 1;
-          if (cmd !== 1) { closeAll(); return; } // TCP only, no UDP
-          const port = (all[i] << 8) | all[i + 1]; i += 2;
-          const atyp = all[i]; i += 1;
-          let host = '';
-          if (atyp === 1) { host = all.slice(i, i + 4).join('.'); i += 4; }
-          else if (atyp === 2) { const l = all[i]; i += 1;
-            host = new TextDecoder().decode(all.slice(i, i + l)); i += l; }
-          else if (atyp === 3) { const p = [];
-            for (let k = 0; k < 8; k++)
-              p.push(((all[i + 2*k] << 8) | all[i + 2*k + 1]).toString(16));
-            host = p.join(':'); i += 16; }
-          else { closeAll(); return; }
-          headerDone = true;
-          remote = connect({ hostname: host, port: port });
-          writer = remote.writable.getWriter();
-          server.send(new Uint8Array([all[0], 0]));
-          const rest = all.slice(i);
-          if (rest.length) await writer.write(rest);
-          buf = [];
-          remote.readable.pipeTo(new WritableStream({
-            write(chunk) { server.send(chunk); },
-            close() { closeAll(); }, abort() { closeAll(); }
-          })).catch(() => closeAll());
-        } else if (writer) {
-          await writer.write(data);
-        }
-      } catch (e) { closeAll(); }
+    let remote = null, writer = null, headerDone = false;
+    let buf = [], queue = Promise.resolve(), closed = false;
+    const closeAll = () => {
+      if (closed) return; closed = true;
+      try { server.close(); } catch(e) {}
+      try { if (writer) writer.close(); } catch(e) {}
+      try { if (remote) remote.close(); } catch(e) {}
+    };
+    const openRemote = async (host, port, first) => {
+      // Country relay first for TLS traffic: exit IP must be
+      // the chosen country, not the nearest Cloudflare colo.
+      const tries = [];
+      if (country && port === 443)
+        for (const r of RELAYS(country)) tries.push([r, 443]);
+      tries.push([host, port]);
+      let lastErr = null;
+      for (const [h, p] of tries) {
+        try {
+          const sock = connect({ hostname: h, port: p });
+          const w = sock.writable.getWriter();
+          if (first && first.length) await w.write(first);
+          return [sock, w];
+        } catch (e) { lastErr = e; }
+      }
+      throw lastErr || new Error('connect failed');
+    };
+    const handle = async (data) => {
+      if (closed) return;
+      if (headerDone) { if (writer) await writer.write(data); return; }
+      buf.push(data);
+      const all = concat(buf);
+      // Wait for the FULL VLESS header, not just 24 bytes:
+      // a long domain header split across frames was parsed
+      // truncated before and the tunnel died silently.
+      if (all.length < 18) return;
+      let i = 1 + 16;
+      const optLen = all[i]; i += 1 + optLen;
+      if (all.length < i + 4) return;
+      const cmd = all[i]; i += 1;
+      if (cmd !== 1) { closeAll(); return; }
+      const port = (all[i] << 8) | all[i + 1]; i += 2;
+      const atyp = all[i]; i += 1;
+      let host = '';
+      if (atyp === 1) {
+        if (all.length < i + 4) return;
+        host = all.slice(i, i + 4).join('.'); i += 4;
+      } else if (atyp === 2) {
+        if (all.length < i + 1) return;
+        const l = all[i]; i += 1;
+        if (all.length < i + l) return;
+        host = new TextDecoder().decode(all.slice(i, i + l)); i += l;
+      } else if (atyp === 3) {
+        if (all.length < i + 16) return;
+        const p = [];
+        for (let k = 0; k < 8; k++)
+          p.push(((all[i + 2*k] << 8) | all[i + 2*k + 1]).toString(16));
+        host = p.join(':'); i += 16;
+      } else { closeAll(); return; }
+      headerDone = true;
+      const rest = all.slice(i); buf = [];
+      const opened = await openRemote(host, port, rest);
+      remote = opened[0]; writer = opened[1];
+      server.send(new Uint8Array([all[0], 0]));
+      remote.readable.pipeTo(new WritableStream({
+        write(chunk) { if (!closed) server.send(chunk); },
+        close() { closeAll(); }, abort() { closeAll(); }
+      })).catch(() => closeAll());
+    };
+    server.addEventListener('message', (ev) => {
+      // Serialize: async handlers racing each other could write
+      // payload before the header finished opening the socket.
+      queue = queue.then(() => handle(new Uint8Array(ev.data)))
+        .catch(() => closeAll());
     });
+    // WebSocket early data (?ed=2560): first bytes ride in the
+    // Sec-WebSocket-Protocol header, base64url-encoded.
+    const early = request.headers.get('sec-websocket-protocol');
+    if (early) {
+      try {
+        const b64 = early.replace(/-/g, '+').replace(/_/g, '/');
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let k = 0; k < bin.length; k++)
+          bytes[k] = bin.charCodeAt(k);
+        queue = queue.then(() => handle(bytes))
+          .catch(() => closeAll());
+      } catch (e) {}
+    }
     server.addEventListener('close', closeAll);
     server.addEventListener('error', closeAll);
     return new Response(null, { status: 101, webSocket: client });
@@ -494,6 +556,8 @@ object KtCloudflare {
 data class KtMethod(val id: String, val label: String, val extra: String)
 val KtMethods = listOf(
     KtMethod("chrome", "معمولی (کروم)", "&fp=chrome"),
+    KtMethod("dial", "حالت مخفی دوم",
+        "&fp=unsafe&dialMode=Decoy222.auto.chatgpt.com"),
     KtMethod("frag", "تکه‌تکه کردن اتصال", "&fp=chrome&frag=1"),
     KtMethod("ech", "پنهان کردن اسم سایت", "&fp=chrome&ech=1"),
     KtMethod("echfrag", "پنهان + تکه‌تکه",
@@ -501,8 +565,6 @@ val KtMethods = listOf(
     KtMethod("frag2", "تکه‌تکه حالت دوم", "&fp=chrome&frag=2"),
     KtMethod("randfrag", "ظاهر تصادفی + تکه‌تکه",
         "&fp=randomized&frag=1"),
-    KtMethod("unsafe", "حالت مخفی دوم",
-        "&fp=unsafe&dialMode=Decoy222.auto.chatgpt.com"),
 )
 
 /** Build one VLESS link. SNI and Host are exactly the panel
@@ -512,7 +574,7 @@ fun ktLink(
     name: String, method: KtMethod, port: Int = 443,
 ): String {
     val path = URLEncoder.encode(
-        "/kurd/${panel.secret}/$country", "UTF-8")
+        "/kurd/${panel.secret}/$country?ed=2560", "UTF-8")
     return "vless://$uuid@$ip:$port?encryption=none&security=tls" +
         "&sni=${panel.domain}&type=ws&host=${panel.domain}" +
         "&path=$path${method.extra}#" +
@@ -557,42 +619,73 @@ suspend fun ktTlsScan(
 }
 
 /** Real exit IP+country THROUGH a candidate SOCKS port.
- *  First source is ip-api.com over plain HTTP: it is NOT behind
- *  Cloudflare. The old probe asked www.cloudflare.com/cdn-cgi/trace
- *  through the panel worker, i.e. the worker had to TCP-connect to
- *  a Cloudflare address — Cloudflare restricts worker connect() to
- *  Cloudflare IPs, so the probe could fail for every candidate and
- *  no country ever proved (DE, akma phone log 2026-12-26).
- *  Returns (ip, countryCode) or null. */
-private fun ktExitCheck(port: Int, timeoutMs: Int): Pair<String, String>? {
+ *  v6.10.0: several independent HTTPS sources raced in parallel
+ *  (ipapi.co is behind Cloudflare, so a panel worker cannot
+ *  connect to it directly; the country relay forwards by SNI).
+ *  Plain-HTTP ip-api.com stays as a last source. Returns
+ *  Triple(ip, country, tunnelAnswered): tunnelAnswered separates
+ *  "tunnel connected but exit check failed" from "tunnel never
+ *  connected" in the log. */
+private fun ktExitCheck(
+    port: Int, timeoutMs: Int,
+): Triple<String, String, Boolean> {
     val proxy = Proxy(Proxy.Type.SOCKS,
         InetSocketAddress("127.0.0.1", port))
+    val answered = java.util.concurrent.atomic.AtomicBoolean(false)
     fun get(url: String): String? = try {
         val conn = URL(url).openConnection(proxy) as HttpURLConnection
         conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
         conn.setRequestProperty("User-Agent", "KURD-VPN")
-        if (conn.responseCode != 200) { conn.disconnect(); null }
+        val code = conn.responseCode
+        answered.set(true)
+        if (code != 200) { conn.disconnect(); null }
         else conn.inputStream.bufferedReader().readText()
             .also { conn.disconnect() }
     } catch (_: Exception) { null }
-    get("http://ip-api.com/json/?fields=status,countryCode,query")
-        ?.let { body ->
-            try {
-                val o = JSONObject(body)
-                val cc = o.optString("countryCode").uppercase()
-                val ip = o.optString("query")
-                if (cc.length == 2 && ip.isNotBlank()) return ip to cc
-            } catch (_: Exception) { }
-        }
-    get("https://ipapi.co/json/")?.let { body ->
-        try {
+    fun parse(body: String?, ccKeys: List<String>,
+              ipKeys: List<String>): Pair<String, String>? {
+        if (body == null) return null
+        return try {
             val o = JSONObject(body)
-            val cc = o.optString("country_code").uppercase()
-            val ip = o.optString("ip")
-            if (cc.length == 2 && ip.isNotBlank()) return ip to cc
-        } catch (_: Exception) { }
+            val cc = ccKeys.firstNotNullOfOrNull {
+                o.optString(it).uppercase().takeIf { v -> v.length == 2 }
+            } ?: return null
+            val ip = ipKeys.firstNotNullOfOrNull {
+                o.optString(it).takeIf { v -> v.isNotBlank() }
+            } ?: return null
+            ip to cc
+        } catch (_: Exception) { null }
     }
-    return null
+    val sources: List<() -> Pair<String, String>?> = listOf(
+        { parse(get("https://ipwho.is/"),
+            listOf("country_code"), listOf("ip")) },
+        { parse(get("https://ipapi.co/json/"),
+            listOf("country_code"), listOf("ip")) },
+        { parse(get("https://api.country.is/"),
+            listOf("country"), listOf("ip")) },
+        { parse(get(
+            "http://ip-api.com/json/?fields=status,countryCode,query"),
+            listOf("countryCode"), listOf("query")) },
+    )
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+    try {
+        val futures = sources.map { src ->
+            pool.submit<Pair<String, String>?> { src() }
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs + 2_000
+        while (System.currentTimeMillis() < deadline) {
+            for (f in futures) {
+                if (f.isDone) {
+                    val r = try { f.get() } catch (_: Exception) { null }
+                    if (r != null)
+                        return Triple(r.first, r.second, true)
+                }
+            }
+            if (futures.all { it.isDone }) break
+            Thread.sleep(120)
+        }
+    } finally { pool.shutdownNow() }
+    return Triple("", "", answered.get())
 }
 
 /** Prove exit country THROUGH each candidate config (throwaway
@@ -657,7 +750,7 @@ suspend fun ktProbe(
                 async(Dispatchers.IO) {
                     val t0 = System.currentTimeMillis()
                     val exit = ktExitCheck(base + i, 7_000)
-                    if (exit != null) {
+                    if (exit.second.isNotBlank()) {
                         synchronized(out) {
                             out[link] =
                                 (System.currentTimeMillis() - t0) to
@@ -665,6 +758,9 @@ suspend fun ktProbe(
                         }
                         LogStore.net("KURD TUNNEL تست کشور: خروجی " +
                             "واقعی ${exit.second} · آی‌پی ${exit.first}")
+                    } else if (exit.third) {
+                        LogStore.net("KURD TUNNEL تست کشور: تونل " +
+                            "وصل شد ولی چک خروجی جواب نداد")
                     }
                 }
             }.awaitAll()
@@ -1031,6 +1127,30 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                             // prove; no fake country is saved.
                             // Clean-IP scan first: real TLS
                             // handshake with the panel SNI.
+                            // Auto-redeploy first: an existing
+                            // panel may still run old worker code
+                            // (country was ignored before v6.10.0).
+                            val savedToken = SecretStore.get(
+                                "kt_token_${active.id}")
+                            if (savedToken.isNotBlank()) {
+                                status = "پنل با کد تازه به‌روز " +
+                                    "می‌شود…"
+                                try {
+                                    KtCloudflare.buildPanel(
+                                        savedToken, active.name,
+                                        active) { status = it }
+                                    LogStore.net("KURD TUNNEL: پنل " +
+                                        "با کد تازه به‌روز شد")
+                                } catch (e: Exception) {
+                                    LogStore.error("NET",
+                                        "KURD TUNNEL به‌روز کردن " +
+                                        "پنل نشد: ${e.message}")
+                                }
+                            } else {
+                                LogStore.net("KURD TUNNEL: توکن " +
+                                    "پنل ذخیره نشده؛ پنل به‌روز " +
+                                    "نشد")
+                            }
                             status = "اسکن آی‌پی تمیز…"
                             val scanned = ktTlsScan(
                                 KtCfIps.shuffled(Random.Default)
@@ -1046,7 +1166,6 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                             val methods = KtMethods.sortedBy {
                                 if (it.id == savedId) 0 else 1
                             }
-                            var ipOffset = 0
                             for (method in methods) {
                                 if (made.size >= count) break
                                 val take = maxOf(count * 6, 18)
@@ -1055,10 +1174,13 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                                 LogStore.net("KURD TUNNEL روش " +
                                     "«${method.label}» امتحان " +
                                     "می‌شود")
+                                // Proven scan IPs first, reused
+                                // for every method (v6.10.0: the
+                                // offset used to spend them on
+                                // the first method only).
                                 val candIps = (0 until take).map {
-                                    ips[(ipOffset + it) % ips.size]
+                                    ips[it % ips.size]
                                 }
-                                ipOffset += take
                                 val cand = candIps.mapIndexed { i, ip ->
                                     ktLink(active, uuid, country,
                                         ip,
@@ -1096,10 +1218,9 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                                         // to fill the count.
                                         val moreIps =
                                             (0 until take).map {
-                                                ips[(ipOffset + it) %
+                                                ips[(take + it) %
                                                     ips.size]
                                             }
-                                        ipOffset += take
                                         val more =
                                             moreIps.mapIndexed { i, ip ->
                                                 ktLink(active, uuid,

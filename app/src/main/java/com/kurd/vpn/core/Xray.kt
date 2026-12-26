@@ -165,12 +165,19 @@ object Xray {
         }
         // Fragment (v6.9.9): split the TLS ClientHello so DPI
         // cannot read the SNI. frag=1 tlshello, frag=2 packets 1-1.
+        // dialMode (v6.10.0): was present in the link but never
+        // applied here, so the Unsafe/dialMode method did nothing.
+        // Reference panels enable dialMode by default on pages.dev;
+        // apply it in sockopt, merged with fragment when both set.
+        val sockopt = JSONObject()
         when (p["frag"]) {
-            "1", "2" -> ss.put("sockopt", JSONObject()
-                .put("dialerProxy",
-                    if (p["frag"] == "2") "fragment2" else "fragment")
-                .put("tcpNoDelay", true))
+            "1", "2" -> sockopt.put("dialerProxy",
+                if (p["frag"] == "2") "fragment2" else "fragment")
+                .put("tcpNoDelay", true)
         }
+        if (!p["dialMode"].isNullOrBlank())
+            sockopt.put("dialMode", p["dialMode"])
+        if (sockopt.length() > 0) ss.put("sockopt", sockopt)
         return ss
     }
 
