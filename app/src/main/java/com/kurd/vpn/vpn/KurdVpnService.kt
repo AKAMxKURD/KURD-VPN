@@ -954,37 +954,21 @@ class KurdVpnService : VpnService() {
             (!opts.testMode || opts.remainingMs() > 8_000L)
 
     private fun recoveryH2(def: MethodDef, opts: Opts, forceH2: Boolean?): Boolean? {
-        // Psiphon/Tor alone failed direct: attempt 2 rides the proven
-        // WireGuard carrier instead of repeating the same failure.
-        if (opts.psiphonMode == "only") opts.psiphonMode = "chain"
-        if (opts.torMode == "only") opts.torMode = "chain"
-        // v6.11.1: attempt 2 is a different proven route, not a repeat.
-        // MASQUE-family failure -> WireGuard; WireGuard failure ->
-        // MASQUE over HTTP/2; chains keep their exit (Psiphon/Tor
-        // country proof is unchanged) and only swap the carrier.
-        opts.fallbackAetherId = when (def.id) {
-            "masque", "wiw", "gool", "mim" -> "wg"
-            "wg" -> "masque"
-            "psiphon_masque" -> "psiphon_wg"
-            "tor_masque" -> "tor_wg"
-            else -> opts.fallbackAetherId
-        }
+        // v6.11.6: attempt 2 is the SAME route with the other MASQUE
+        // transport (H2 <-> H3), not a different protocol. Changing
+        // route hid which method actually works and could turn a
+        // working MASQUE into a blocked WireGuard (and vice versa).
         if (!opts.testMode && isAetherFamily(def) &&
             opts.scanOverride == null) {
-            // Fresh, deeper endpoint scan on the manual retry.
             opts.scanOverride = "thorough"
         }
-        return when {
-            opts.fallbackAetherId == "masque" -> true
-            isMasqueFamily(def, opts) && forceH2 != true &&
-                !Prefs.bool("masque_h2", true) -> true
-            else -> forceH2
-        }
+        val cur = forceH2 ?: Prefs.bool("masque_h2", true)
+        return !cur
     }
 
     private fun recoveryNote(forceH2: Boolean?): String =
-        if (forceH2 == true) "افت خودکار ماسک از HTTP/3 به HTTP/2"
-        else "راه جایگزین اثبات‌شده و اسکن تازه"
+        if (forceH2 == true) "همان مسیر با HTTP/2 و اسکن تازه"
+        else "همان مسیر با HTTP/3 و اسکن تازه"
 
     /**
      * Proof before CONNECTED/PROXY: HTTPS with checked status, exit
@@ -1062,7 +1046,7 @@ class KurdVpnService : VpnService() {
                     (opts.remainingMs() - 500L).coerceAtLeast(0L)).toInt()
                     else tMs
                 if (tExit > 0) exit = NetTools.exitInfoFull(port, tExit)
-                if (exit != null || directLike) break
+                if (exit != null || directLike || attempt >= 2) break
             }
             LogStore.error("NET",
                 "تست ترافیک/خروجی جواب نداد (تلاش $attempt از $attempts)")
@@ -1081,9 +1065,14 @@ class KurdVpnService : VpnService() {
         }
         if (ping < 0) return null
         VpnState.setPing(ping)
-        if (exit == null && !directLike) {
+        val expected0 = expectedCountry(def, opts, country)
+        val countryRequired = expected0 != null || def.kind == Kind.AI ||
+            def.kind == Kind.GAME
+        if (exit == null && !directLike && countryRequired) {
             // Trace failed: the second source can still prove the exit
-            // country (IP unknown). Both empty = no exit proof.
+            // country (IP unknown). Only mandatory when a country was
+            // actually requested (or AI/Game); otherwise real traffic
+            // through the tunnel is the proof and exit stays unknown.
             val second = if (!opts.testMode || opts.remainingMs() > 1_000L)
                 NetTools.exitCountrySecond(port,
                     if (opts.testMode) minOf(timeoutMs.toLong(),
@@ -1094,9 +1083,13 @@ class KurdVpnService : VpnService() {
                 LogStore.net("منبع اول خروجی جواب نداد؛ کشور خروجی از منبع دوم: $second")
             }
         }
-        if (exit == null && !directLike) {
-            LogStore.error("NET", "آی‌پی خروجی از داخل اتصال گرفته نشد")
+        if (exit == null && !directLike && countryRequired) {
+            LogStore.error("NET",
+                "ترافیک از تونل رد شد، ولی کشور انتخابی اثبات نشد؛ اتصال تأیید نمی‌شود")
             return null
+        }
+        if (exit == null && !directLike) {
+            LogStore.net("ترافیک واقعی از تونل رد شد؛ کشور خروجی نامشخص ماند")
         }
         if (exit != null) {
             LogStore.net("خروجی واقعی: ${exit.ip.ifBlank { "نامشخص" }} · کشور ${exit.loc}" +
@@ -1120,7 +1113,9 @@ class KurdVpnService : VpnService() {
                 minOf(timeoutMs.toLong(),
                     (opts.remainingMs() - 1_000L).coerceAtLeast(0L)).toInt()
                 else timeoutMs
-            var second = if (secondTimeout > 0)
+            var second = if (secondTimeout > 0 &&
+                (def.kind == Kind.AI || def.kind == Kind.GAME ||
+                    exit.loc != expected))
                 NetTools.exitCountrySecond(port, secondTimeout) else ""
             if (second.isBlank() && def.kind == Kind.AI &&
                 (!opts.testMode || opts.remainingMs() > 6_000L)) {

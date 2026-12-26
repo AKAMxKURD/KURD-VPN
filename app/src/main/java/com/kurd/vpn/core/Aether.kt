@@ -223,7 +223,8 @@ object Aether {
         args += listOf("--ip", when (Prefs.str("ip_version", "v4")) {
             "v6" -> "v6"; "both" -> "both"; else -> "v4"
         })
-        args += "--no-quick-reconnect"
+        args += if (scanVariant || handshakeVia != null || gameMode)
+            "--no-quick-reconnect" else "--quick-reconnect"
         // Handshake-via is HTTP/3 only (official aether v2.5.0).
         val h2 = if (handshakeVia != null) false else forceH2 ?: if (manual) {
             Prefs.str("aether_manual_transport",

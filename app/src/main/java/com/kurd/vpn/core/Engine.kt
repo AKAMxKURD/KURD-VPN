@@ -113,15 +113,21 @@ object CoreProcesses {
      *  registered pid or its descendants (Psiphon/Tor helpers). */
     private val protectedPids =
         java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private val liveProcs: MutableSet<Process> =
+        java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(
+                java.util.WeakHashMap<Process, Boolean>()))
 
     fun protect(p: Process?) {
         if (p == null) return
+        synchronized(liveProcs) { liveProcs += p }
         val pid = pidOf(p)
         if (pid > 0) protectedPids += pid
     }
 
     fun unprotect(p: Process?) {
         if (p == null) return
+        synchronized(liveProcs) { liveProcs -= p }
         val pid = pidOf(p)
         if (pid > 0) protectedPids -= pid
     }
@@ -234,6 +240,16 @@ object CoreProcesses {
      * many were killed. Bounded wait (~600ms) for them to disappear.
      */
     fun killOrphans(): Int {
+        // If a live core's pid cannot be read, the sweep cannot tell
+        // it from an orphan; skip the sweep rather than kill it.
+        val unknown = synchronized(liveProcs) {
+            liveProcs.count { it.isAlive && pidOf(it) <= 0 }
+        }
+        if (unknown > 0) {
+            LogStore.error("NET",
+                "pid هسته زنده خوانده نشد؛ جاروب هسته‌های یتیم رد شد تا هسته زنده کشته نشود")
+            return 0
+        }
         val myUid = android.os.Process.myUid()
         val myPid = android.os.Process.myPid()
         // Prune registrations whose process is gone (pid reuse guard:
