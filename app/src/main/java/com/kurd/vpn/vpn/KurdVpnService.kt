@@ -208,6 +208,8 @@ class KurdVpnService : VpnService() {
             if (def.kind != Kind.INFO && def.kind != Kind.TOOL) {
                 VpnState.set(ConnState.CONNECTING, "در حال اتصال…")
                 VpnState.setActiveMethod(methodId)
+        LogStore.currentMethod = methodId
+                LogStore.currentMethod = methodId
             }
         } catch (_: Throwable) {}
         connectJob = scope.launch {
@@ -1217,6 +1219,11 @@ class KurdVpnService : VpnService() {
         opts.psiphonMode == "reverse" -> null
         def.id == "geph" && country.isNotBlank() -> country.uppercase()
         def.id == "wayout" && country.isNotBlank() -> country.uppercase()
+        // v6.9.0 KURD TUNNEL: only "connected" when the real exit
+        // is the country the selected config was built for.
+        def.id == "kurd_tunnel" ->
+            Prefs.str("kurd_tunnel_country", "").trim().uppercase()
+                .takeIf { it.matches(Regex("^[A-Z]{2}$")) }
         def.kind == Kind.GAME -> opts.gameExpected
         def.kind == Kind.AUTO && country.isNotBlank() ->
             country.uppercase()
@@ -1381,6 +1388,22 @@ class KurdVpnService : VpnService() {
                 VpnState.setActiveEngine(EngineId.LANTERN.name)
                 return com.kurd.vpn.core.LanternEngine.start(
                     this, port, cancelled, coreDeadline)
+            }
+            "kurd_tunnel" -> {
+                val text = Prefs.str("config_kurd_tunnel", "")
+                if (text.isBlank()) return Result.failure(
+                    IllegalStateException(
+                        "اول در KURD TUNNEL پنل بساز و یک کانفیگ انتخاب کن، بعد اتصال را بزن."))
+                val parsed = Xray.parseAny(text)
+                    ?: return Result.failure(IllegalStateException(
+                        "کانفیگ KURD TUNNEL خوانده نشد؛ یکی دیگر را انتخاب کن."))
+                VpnState.setActiveEngine(EngineId.XRAY.name)
+                LogStore.net("KURD TUNNEL: اتصال با کانفیگ انتخاب‌شده؛ " +
+                    "کشور فقط با خروجی واقعی قبول می‌شود. آی‌پی ثابت " +
+                    "نیست و UDP/بازی/تماس روی این روش کار نمی‌کند.")
+                return Xray.start(this, parsed, port, cancelled,
+                    dnsOverride = dnsOverride,
+                    deadlineMs = coreDeadline)
             }
             "wayout" -> return startWayout(
                 port, gen, opts, dnsOverride)

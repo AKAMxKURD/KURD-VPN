@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.kurd.vpn.core.LogStore
+import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.Updater
 import com.kurd.vpn.ui.L
@@ -158,7 +159,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
     val customHex = prefStr("accent_custom", "#E53935")
     val language = prefStr("language", "fa")
     val splitOn = prefBool("split_enabled", false)
-    val cfToken = prefStr("cf_token", "")
     val cfEmail = prefStr("cf_email", "")
 
     fun toggle(id: String) { open = if (open == id) "" else id }
@@ -435,40 +435,8 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                 }
             }
         }
-        item(key = "cf") {
-            SectionCard(tr("حساب کلادفلر", "Cloudflare account", "هەژماری کلادفلێر"),
-                if (cfToken.isNotBlank() && cfEmail.isNotBlank())
-                    tr("تنظیم شده ✅", "Set ✅", "ڕێکخراوە ✅")
-                else tr("تنظیم نشده", "Not set", "ڕێکنەخراوە"),
-                open == "cf", { toggle("cf") }) {
-                Text(tr("حساب کلادفلرت را فقط یک‌بار همین‌جا وارد کن. هر " +
-                    "پروتکلی که به حسابت نیاز داشته باشد، خودش از همین‌جا " +
-                    "برمی‌دارد؛ لازم نیست برای هر پروتکل جدا واردش کنی. " +
-                    "این مشخصات فقط روی گوشی خودت می‌ماند و جایی فرستاده نمی‌شود.",
-                    "Enter your Cloudflare account only once, here. Every " +
-                        "protocol that needs it takes it from here, so you " +
-                        "never type it again per protocol. It stays on your " +
-                        "phone and is sent nowhere else.",
-                    "هەژماری کلادفلێرەکەت تەنیا یەک جار لێرە بنووسە؛ هەر " +
-                        "پڕۆتۆکۆڵێک پێویستی پێی بێت خۆی لێرە وەری دەگرێت. " +
-                        "تەنیا لەسەر مۆبایلەکەت دەمێنێتەوە."),
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
-                TextLine(tr("ایمیل کلادفلر", "Cloudflare email",
-                    "ئیمەیڵی کلادفلێر"), "cf_email", "")
-                TextLine(tr("توکن API", "API token", "تۆکنی API"), "cf_token", "")
-                TextLine(tr("شناسهٔ حساب (Account ID، اگر لازم بود)",
-                    "Account ID (if needed)", "ناسنامەی هەژمار (ئەگەر پێویست بوو)"),
-                    "cf_account_id", "")
-                Text(tr("توکن را از سایت کلادفلر، بخش API Tokens بگیر. " +
-                    "مثل رمز حسابت نگهش دار و به کسی نده.",
-                    "Get the token from Cloudflare's API Tokens page. " +
-                        "Guard it like your password.",
-                    "تۆکنەکە لە ماڵپەڕی کلادفلێر وەربگرە و وەک وشەی نهێنی بیپارێزە."),
-                    fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
-            }
-        }
+        // v6.9.0 (akma): Cloudflare account section removed from app
+        // settings; KURD TUNNEL keeps its own panels/tokens.
         item(key = "log") {
             SectionCard(tr("گزارش زنده (Log)", "Live log", "لۆگی زیندوو"),
                 "${LogStore.count()}", open == "log", { toggle("log") }) {
@@ -515,20 +483,24 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
 }
 
 @Composable
-fun LogScreen(back: () -> Unit) {
+fun LogScreen(back: () -> Unit, methodId: String = "") {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { LogStore.flush() }
     val lines by LogStore.flow.collectAsState()
     var filter by remember { mutableStateOf("ALL") }
-    val shown = remember(lines, filter) {
+    val shown = remember(lines, filter, methodId) {
         lines.filter {
-            filter == "ALL" || it.tag == filter ||
-                (filter == "ERROR" && it.level == "error")
+            (methodId.isBlank() || it.method == methodId) &&
+                (filter == "ALL" || it.tag == filter ||
+                    (filter == "ERROR" && it.level == "error"))
         }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        ScreenHeader(L("log"), back)
+        ScreenHeader(
+            if (methodId.isBlank()) L("log")
+            else tr("لاگ ", "Log: ", "لۆگی ") +
+                methodName(Methods.byId(methodId)), back)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("ALL" to tr("همه", "All", "هەموو"),
                 "ERROR" to tr("خطاها", "Errors", "هەڵەکان"), "APP" to "APP",
@@ -549,7 +521,7 @@ fun LogScreen(back: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 scope.launch(Dispatchers.IO) {
-                    val text = LogStore.dump(filter)
+                    val text = LogStore.dump(filter, methodId)
                     withContext(Dispatchers.Main) {
                         val cm = ctx.getSystemService(ClipboardManager::class.java)
                         cm.setPrimaryClip(ClipData.newPlainText("kurd-log", text))
@@ -557,12 +529,15 @@ fun LogScreen(back: () -> Unit) {
                     }
                 }
             }) { Text(L("copy")) }
-            Button(onClick = { LogStore.clear() }) { Text(L("clear")) }
+            Button(onClick = {
+                if (methodId.isBlank()) LogStore.clear()
+                else LogStore.clearMethod(methodId)
+            }) { Text(L("clear")) }
             Button(onClick = {
                 scope.launch(Dispatchers.IO) {
                     try {
                         val file = File(ctx.cacheDir, "kurd-vpn-log.txt")
-                        file.writeText(LogStore.dump(filter))
+                        file.writeText(LogStore.dump(filter, methodId))
                         val uri = FileProvider.getUriForFile(
                             ctx, ctx.packageName + ".files", file)
                         val intent = Intent(Intent.ACTION_SEND).apply {

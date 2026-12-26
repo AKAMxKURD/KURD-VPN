@@ -8,7 +8,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
-data class LogLine(val id: Long, val time: String, val tag: String, val level: String, val text: String)
+data class LogLine(val id: Long, val time: String, val tag: String, val level: String, val text: String, val method: String = "")
 
 /**
  * In-memory log. v2 lag fix: cap 500 lines (was 2000) and publish at most
@@ -23,13 +23,17 @@ object LogStore {
     private val seq = AtomicLong(0)
     @Volatile private var lastPublish = 0L
     @Volatile private var dirty = false
+    /** v6.9.0: protocol whose log new lines belong to (set by the
+     *  service/UI when a protocol starts/tests). Per-protocol logs
+     *  never mix; app lines keep method="". */
+    @Volatile var currentMethod: String = ""
 
     @Synchronized
     fun add(tag: String, text: String, level: String = "info") {
         val now = fmt.format(Date())
         text.lineSequence().filter { it.isNotBlank() }.forEach { line ->
             if (lines.size >= MAX) lines.removeFirst()
-            lines.addLast(LogLine(seq.incrementAndGet(), now, tag, level, line.take(400)))
+            lines.addLast(LogLine(seq.incrementAndGet(), now, tag, level, line.take(400), currentMethod))
         }
         dirty = true
         val t = System.currentTimeMillis()
@@ -53,9 +57,24 @@ object LogStore {
     @Synchronized
     fun clear() { lines.clear(); dirty = false; _flow.value = emptyList() }
 
+    /** v6.9.0: protocol logs auto-clear when the app is exited;
+     *  app-level lines stay for the Settings log. */
     @Synchronized
-    fun dump(filter: String = "ALL"): String =
-        lines.filter { filter == "ALL" || it.tag == filter || (filter == "ERROR" && it.level == "error") }
+    fun clearProtocolLogs() {
+        lines.removeAll { it.method.isNotBlank() }
+        dirty = false; _flow.value = lines.toList()
+    }
+
+    @Synchronized
+    fun clearMethod(method: String) {
+        lines.removeAll { it.method == method }
+        dirty = false; _flow.value = lines.toList()
+    }
+
+    @Synchronized
+    fun dump(filter: String = "ALL", method: String = ""): String =
+        lines.filter { (method.isBlank() || it.method == method) &&
+            (filter == "ALL" || it.tag == filter || (filter == "ERROR" && it.level == "error")) }
             .joinToString("\n") { "${it.time} [${it.tag}] ${it.text}" }
 
     @Synchronized

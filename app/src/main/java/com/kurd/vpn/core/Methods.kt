@@ -286,6 +286,17 @@ object Methods {
             "wayout", engine = "wayout",
             guideFa = "فقط روشنش کن؛ ورود با وارپ و خروجی با کانفیگ سالم خودش انجام می‌شود. اگر کشور انتخاب کنی فقط خروجی همان کشور قبول می‌شود. صاحب سرور کانفیگ ناشناس است؛ برای کار حساس استفاده نکن.",
             group = "wayout", hasConfig = false, hasSettings = true, countries = true),
+        // v6.9.0 (akma): KURD TUNNEL — own Cloudflare Pages panel
+        // built in-app with the user's own token (never sent to a
+        // bot), VLESS configs per chosen country, country proven
+        // from the real exit before a config is saved/connected.
+        MethodDef("kurd_tunnel", "KURD TUNNEL", "KURD TUNNEL", "KT",
+            0xFFFF6D00, Kind.XRAY,
+            "پنل خودت روی کلادفلر Pages داخل همین برنامه ساخته می‌شود؛ کشور را انتخاب می‌کنی و کانفیگ VLESS با آی‌پی همان کشور ساخته می‌شود. آی‌پی ثابت نیست، کشور با خروجی واقعی اثبات می‌شود. بازی و تماس صوتی (UDP) روی این روش کار نمی‌کند و سقف رایگان کلادفلر روزی ۱۰۰ هزار درخواست است.",
+            "kurd_tunnel", engine = "xray",
+            guideFa = "۱) در تنظیماتش ساخت پنل را بزن و وارد کلادفلر شو. ۲) توکن را بساز و کپی کن. ۳) برگرد، توکن را بچسبان و ساخت پنل را بزن. ۴) ساخت اشتراک، اسم، کشور و تعداد را انتخاب کن. ۵) کانفیگ ساخته‌شده را انتخاب کن و از خانه وصل شو.",
+            group = "kurd_tunnel", hasConfig = false,
+            hasSettings = true, countries = true),
         MethodDef("clean_ip", "اسکن IP تمیز", "Clean IP Scan", "IP", 0xFFCE3B42, Kind.TOOL,
             "آی‌پی‌های تمیز کلادفلر را روی اینترنت خودت واقعی اسکن و رتبه‌بندی می‌کند (پینگ و سالم‌بودن) تا بهترین را در کانفیگ‌ها و Aether استفاده کنی؛ خودش تونل نیست و به‌تنهایی وصل نمی‌کند.", "clean_ip",
             guideFa = "اسکن را بزن و صبر کن تمام شود؛ آی‌پی‌های سالم با پینگ کمتر را بردار و در کانفیگ یا ساخت کانفیگ Aether بگذار.",
@@ -355,7 +366,7 @@ object Methods {
         "amneziawg", "openvpn", "wireguard_own",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
-        "proton", "windscribe",
+        "proton", "windscribe", "kurd_tunnel" -> Readiness.ACCOUNT
         // v6.6.0: real geph5 engine in app; own account secret needed.
         "geph" -> Readiness.READY
         // No engine for the named brand/protocol in the app (v6.2.2):

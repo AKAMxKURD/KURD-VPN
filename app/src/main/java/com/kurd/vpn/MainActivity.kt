@@ -76,6 +76,7 @@ import androidx.core.content.ContextCompat
 import com.kurd.vpn.core.ConnState
 import com.kurd.vpn.core.CrashStore
 import com.kurd.vpn.core.Kind
+import com.kurd.vpn.core.LogStore
 import com.kurd.vpn.core.MethodDef
 import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.Prefs
@@ -92,6 +93,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
         ConnectionController.init(this)
+        // v6.9.0 (akma): first-ever entry defaults to auto-connect
+        // (quick = finds the best method itself) and asks once for
+        // unrestricted battery so the phone does not kill the VPN.
+        if (!Prefs.bool("first_entry_done", false)) {
+            Prefs.setBool("first_entry_done", true)
+            if (Prefs.str("selected_method", "").isBlank())
+                Prefs.setSelectedMethod("quick")
+            Prefs.setBool("auto_connect", true)
+            Prefs.setBool("battery_ask_pending", true)
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -108,6 +119,12 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Throwable) { /* update check never crashes */ }
             }
         }
+    }
+
+    override fun onDestroy() {
+        // v6.9.0: protocol logs auto-clear on app exit.
+        if (isFinishing) LogStore.clearProtocolLogs()
+        super.onDestroy()
     }
 }
 
@@ -192,10 +209,60 @@ fun KurdApp() {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (!prefBool("welcomed", false)) WelcomeScreen()
                 else MainScaffold(accent)
+                BatteryDialog()
                 CrashDialog()
             }
         }
     }
+}
+
+/** v6.9.0: one-time unrestricted-battery request on first entry. */
+@Composable
+fun BatteryDialog() {
+    val ctx = LocalContext.current
+    var show by remember {
+        mutableStateOf(Prefs.bool("battery_ask_pending", false))
+    }
+    if (!show) return
+    val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+    if (pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true) {
+        Prefs.setBool("battery_ask_pending", false); return
+    }
+    AlertDialog(
+        onDismissRequest = {
+            Prefs.setBool("battery_ask_pending", false); show = false
+        },
+        title = { Text(tr("باتری نامحدود", "Unrestricted battery",
+            "پاتری بێ سنوور")) },
+        text = { Text(tr(
+            "برای اینکه گوشی وسط کار فیلترشکن را نخواباند و قطع نشود، " +
+                "باتری برنامه را روی «نامحدود / بدون محدودیت» بگذار.",
+            "Set the app battery to Unrestricted so the phone does " +
+                "not kill the VPN mid-connection.",
+            "پاتریی بەرنامەکە بێ سنوور بکە تا پەیوەندی نەبڕێت.")) },
+        confirmButton = {
+            TextButton(onClick = {
+                Prefs.setBool("battery_ask_pending", false); show = false
+                try {
+                    ctx.startActivity(Intent(
+                        android.provider.Settings
+                            .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:" + ctx.packageName)))
+                } catch (_: Throwable) {
+                    try {
+                        ctx.startActivity(Intent(android.provider.Settings
+                            .ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    } catch (_: Throwable) { /* honest no-op */ }
+                }
+            }) { Text(tr("نامحدودش کن", "Make unrestricted",
+                "بێ سنووری بکە")) }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                Prefs.setBool("battery_ask_pending", false); show = false
+            }) { Text(tr("بعداً", "Later", "دواتر")) }
+        },
+    )
 }
 
 /**
@@ -388,6 +455,9 @@ fun MainScaffold(accent: Color) {
                     onOpenMethod = { detailId = it },
                 )
                 subPage == "log" -> LogScreen { subPage = "" }
+                subPage.startsWith("log:") -> LogScreen(
+                    back = { subPage = "" },
+                    methodId = subPage.removePrefix("log:"))
                 subPage == "split" -> SplitScreen { subPage = "" }
                 subPage == "aether" -> AetherConfigBuilderScreen(
                     back = { subPage = "" },

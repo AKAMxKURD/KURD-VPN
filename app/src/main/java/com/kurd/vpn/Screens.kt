@@ -344,6 +344,7 @@ fun connectedLabel(methodId: String): String {
         "amneziawg", "openvpn" ->
             Prefs.str("config_${methodId}_selected_name", "")
         "dns_changer" -> Prefs.str("dns_selected_name", "")
+        "kurd_tunnel" -> Prefs.str("kurd_tunnel_selected_name", "")
         "free" -> {
             val txt = Prefs.str("config_free_selected", "")
             Xray.parseAny(txt)?.name ?: SingBox.parseAny(txt)?.name ?: ""
@@ -655,7 +656,7 @@ fun MethodDetailScreen(
                     tab == "config" && def.hasConfig && def.hasSettings ->
                         ProtocolConfigBody(def, openSub)
                     def.hasSettings ->
-                        ProtocolSettingsBody(def, accent, openSub, onOpenMethod)
+                        ProtocolSettingsBody(def, accent, openSub, onOpenMethod, goHome)
                     def.hasConfig -> ProtocolConfigBody(def, openSub)
                     else -> GlassPanel(Modifier.fillMaxWidth()) {
                         Text(def.guideFa.ifBlank { def.descFa },
@@ -665,7 +666,7 @@ fun MethodDetailScreen(
             }
         }
         item(key = "adv") {
-            GlassPanel(Modifier.fillMaxWidth(), onClick = { openSub("log") }) {
+            GlassPanel(Modifier.fillMaxWidth(), onClick = { openSub("log:" + def.id) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("گزارش اتصال", "Connection log", "ڕاپۆرتی پەیوەندی"),
                         Modifier.weight(1f), fontSize = 16.sp,
@@ -682,6 +683,7 @@ fun MethodDetailScreen(
 @Composable
 fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
     when {
+        def.id == "kurd_tunnel" -> KurdTunnelBody(goHome)
         def.id == "lantern" -> LanternBody(openSub)
         def.id == "wayout" -> WayoutBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
@@ -709,11 +711,123 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit) {
     }
 }
 
+/**
+ * v6.9.0 «خودکار» (akma): in settings of every protocol whose
+ * method/engine/settings can change. Each candidate is REALLY
+ * connected/tested on the user's own network (same path as a
+ * manual connect, traffic proof inside the service); the fastest
+ * proven one is saved and applied. Manual choice stays. Nothing
+ * is guessed: if none proves, the old setting is restored.
+ */
+@Composable
+fun AutoSettingsButton(def: MethodDef) {
+    val candidates: List<Pair<String, String>> = when {
+        def.id == "ai" -> listOf(
+            "psiphon_wg" to "سایفون + وایرگارد",
+            "psiphon_wgmasque" to "سایفون + وایرگارد روی ماسک",
+            "psiphon_masque" to "سایفون + ماسک")
+        def.id == "game" -> listOf(
+            "handshake" to "کشور مستقیم", "wg" to "وایرگارد",
+            "masque" to "ماسک", "wiw" to "وارپ در وارپ")
+        def.id == "wayout" -> listOf(
+            "auto" to "خودکار", "wg" to "وایرگارد",
+            "h2" to "HTTP/2", "h3" to "HTTP/3")
+        def.id == "geph" -> listOf(
+            "" to "خودکار", "CA" to "کانادا", "LT" to "لیتوانی",
+            "NL" to "هلند", "PL" to "لهستان")
+        def.id.startsWith("psiphon") -> listOf(
+            "auto" to "حمل‌ونقل خودکار", "cdn" to "CDN",
+            "direct" to "مستقیم")
+        def.kind == Kind.AETHER -> listOf(
+            "balanced" to "اسکن متعادل", "turbo" to "اسکن توربو",
+            "thorough" to "اسکن کامل")
+        else -> emptyList()
+    }
+    if (candidates.isEmpty()) return
+    val prefKey = when (def.id) {
+        "ai" -> "ai_method"; "game" -> "game_method"
+        "wayout" -> "wayout_carrier"; "geph" -> "geph_country"
+        else -> if (def.id.startsWith("psiphon"))
+            "psiphon_transport" else "scan_mode"
+    }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember(def.id) { mutableStateOf(false) }
+    var result by remember(def.id) {
+        mutableStateOf(Prefs.str("auto_best_${def.id}", ""))
+    }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                if (busy) return@Button
+                busy = true
+                scope.launch {
+                    val old = Prefs.str(prefKey, "")
+                    var best: Pair<String, Long>? = null
+                    for ((value, label) in candidates) {
+                        result = tr("در حال تست واقعی: ",
+                            "Real-testing: ", "تاقیکردنەوە: ") + label
+                        Prefs.setStr(prefKey, value)
+                        LogStore.currentMethod = def.id
+                        val r = runOneTest(
+                            { m, c, t, d ->
+                                ConnectionController.start(m, c, t, d)
+                            }, def, testTimeoutMs(def), "fast") { false }
+                        if (r.startsWith("✅")) {
+                            val ping = savedPingMs(def.id)
+                                ?.takeIf { it > 0 } ?: 9_999L
+                            if (best == null || ping < best!!.second)
+                                best = value to ping
+                        }
+                    }
+                    if (best != null) {
+                        Prefs.setStr(prefKey, best!!.first)
+                        val label = candidates.first {
+                            it.first == best!!.first }.second
+                        result = "✅ " + tr(
+                            "بهترین تنظیم برای اینترنت تو: ",
+                            "Best for your network: ",
+                            "باشترین بۆ ئینتەرنێتەکەت: ") + label +
+                            if (best!!.second < 9_999L)
+                                " · ${best!!.second}ms" else ""
+                        Prefs.setStr("auto_best_${def.id}", result)
+                    } else {
+                        Prefs.setStr(prefKey, old)
+                        result = "❌ " + tr(
+                            "هیچ تنظیمی روی اینترنت تو ثابت نشد؛ " +
+                                "تنظیم قبلی برگشت.",
+                            "No setting proved on your network; " +
+                                "previous setting restored.",
+                            "هیچ ڕێکخستنێک سەلمێنرا.")
+                    }
+                    busy = false
+                }
+            }, modifier = Modifier.fillMaxWidth().height(50.dp),
+                enabled = !busy) {
+                Text(if (busy) tr("⏳ در حال تست واقعی…",
+                    "⏳ Real-testing…", "⏳ تاقیکردنەوە…")
+                else tr("✨ خودکار — بهترین تنظیم برای اینترنت من",
+                    "✨ Auto — best setting for my network",
+                    "✨ خۆکار — باشترین ڕێکخستن"),
+                    fontSize = 15.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            if (result.isNotBlank()) Text(result, fontSize = 13.sp)
+            Text(tr("هر گزینه واقعاً وصل و تست می‌شود؛ انتخاب دستی هم سر جایش می‌ماند.",
+                "Every option is really connected and tested; manual choice stays.",
+                "هەر هەڵبژاردنێک بەڕاستی تاقی دەکرێتەوە."),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.6f))
+        }
+    }
+}
+
 /** Settings side: only this protocol's own relevant settings. */
 @Composable
 fun ProtocolSettingsBody(
     def: MethodDef, accent: Color, openSub: (String) -> Unit,
     onOpenMethod: ((String) -> Unit)? = null,
+    goHome: () -> Unit = {},
 ) {
     val country = prefStr(
         if (def.id == "aethon_config") "aethon_country" else "country", "")
@@ -729,6 +843,7 @@ fun ProtocolSettingsBody(
             splitOn,
         ) { openSub("split") }
     }
+    AutoSettingsButton(def)
     // Country picker only where countries=true. Aethon keeps its own
     // country field inside its settings (it depends on its protocol).
     if (def.countries && def.id.startsWith("psiphon")) {
@@ -3101,7 +3216,7 @@ private fun finalMaskValid(raw: String): Boolean {
     return try { JSONObject(v); true } catch (_: Exception) { false }
 }
 
-private fun copyText(ctx: Context, text: String) {
+internal fun copyText(ctx: Context, text: String) {
     val cm = ctx.getSystemService(ClipboardManager::class.java)
     cm.setPrimaryClip(ClipData.newPlainText("kurd-aether", text))
     toast(ctx, tr("کپی شد ✅", "Copied ✅", "کۆپی کرا ✅"))
@@ -5280,6 +5395,61 @@ private val AetherGroupDef = MethodDef(
     hasSettings = true,
 )
 
+/** v6.9.0 small search/filter buttons on Protocols (akma). */
+@Composable
+fun ProtocolSearchFilters(
+    query: String, onQuery: (String) -> Unit,
+    filter: String, onFilter: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(query, onQuery, Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text(tr("🔍 سرچ پروتکل…",
+                "🔍 Search protocols…", "🔍 گەڕان…")) })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                "all" to tr("همه", "All", "هەموو"),
+                "ready" to tr("بدون کانفیگ و حساب",
+                    "No config/account", "بەبێ کانفیگ و هەژمار"),
+                "config" to tr("کانفیگ می‌خواهند",
+                    "Need config", "کانفیگ دەوێت"),
+                "account" to tr("ساخت حساب می‌خواهند",
+                    "Need account", "هەژمار دەوێت"),
+                "country" to tr("کشور انتخابی",
+                    "Country choice", "هەڵبژاردنی وڵات"),
+                "ipsame" to tr("آی‌پی عوض نمی‌شود",
+                    "IP unchanged", "IP ناگۆڕێت"),
+            ).forEach { (id, label) ->
+                ModeChip(label, filter == id) { onFilter(id) }
+            }
+        }
+    }
+}
+
+fun protocolMatches(
+    m: MethodDef?, aetherMembers: List<MethodDef>,
+    query: String, filter: String,
+): Boolean {
+    fun one(d: MethodDef): Boolean {
+        val q = query.trim().lowercase()
+        if (q.isNotEmpty() && q !in d.fa.lowercase() &&
+            q !in d.en.lowercase() && q !in d.id.lowercase())
+            return false
+        return when (filter) {
+            "ready" -> Methods.readiness(d.id) == Readiness.READY
+            "config" -> d.hasConfig ||
+                Methods.readiness(d.id) == Readiness.CONFIG
+            "account" -> d.id in listOf("proton", "windscribe",
+                "kurd_tunnel", "geph")
+            "country" -> d.countries
+            "ipsame" -> Methods.readiness(d.id) == Readiness.IP_SAME
+            else -> true
+        }
+    }
+    return if (m == null) aetherMembers.any { one(it) } else one(m)
+}
+
 @Composable
 fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit) {
     val ctx = LocalContext.current
@@ -5293,6 +5463,8 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     val testState by UiTaskController.testState.collectAsState()
     val testing = testState.running
     var guideFor by remember { mutableStateOf<MethodDef?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("all") }
     var openGroup by remember { mutableStateOf(false) }
     var detailId by remember { mutableStateOf("") }
     var showCleanIp by remember { mutableStateOf(false) }
@@ -5433,42 +5605,11 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                 }
             }
             items(aetherMembers, key = { it.id }) { m -> methodCard(m) }
-            item(key = "ready_head") {
-                Spacer(Modifier.height(6.dp))
-                Text(L("ready_configs"), fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-            item(key = "ready_card") {
-                ProtocolCard(
-                    aethon,
-                    selected = VpnState.activeMethod.collectAsState()
-                        .value == "aethon_config",
-                    pingMs = savedPingMs(aethon.id),
-                    testingThis = testing &&
-                        testState.testingId == aethon.id,
-                    testEnabled = !testing,
-                    subtitle = tr("برای اتصال با همین پیکربندی بزن",
-                        "Tap to connect with this config",
-                        "بۆ پەیوەندی بەم پێکهاتەیە دەست لێبدە"),
-                    onTest = { UiTaskController.startSingleTest(aethon) },
-                    onGuide = { guideFor = aethon },
-                    onSettings = { detailId = aethon.id },
-                ) {
-                    if (testing) {
-                        toast(ctx, tr(
-                            "تست در حال اجراست؛ اول آن را متوقف کن.",
-                            "A test is running; stop it first.",
-                            "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە."))
-                    } else {
-                        ConnectionController.start(
-                            "aethon_config",
-                            Prefs.str("aethon_country", ""))
-                        goHome()
-                    }
-                }
-            }
-            item(key = "ready_body") { AethonBody { detailId = it } }
+            // v6.9.0 (akma, third time): ONE list only. The ready-
+            // configs section below used to repeat every Aether
+            // protocol (MASQUE, Psiphon+MASQUE, Tor+MASQUE, ...)
+            // a second time. It is gone; smart (اتصال هوشمند) is
+            // already in the single list above.
             item(key = "gfoot") { Spacer(Modifier.height(24.dp)) }
         }
         return
@@ -5538,7 +5679,10 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                 }
             }
             Spacer(Modifier.height(10.dp))
-            ConnectedClock()
+            // v6.9.0: connection clock lives on Home only; here small
+            // search/filter buttons instead (akma).
+            ProtocolSearchFilters(searchQuery, { searchQuery = it },
+                filter, { filter = it })
             Spacer(Modifier.height(10.dp))
             if (!testing) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -5596,7 +5740,9 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                         .copy(alpha = 0.8f))
             }
         }
-        items(rows, key = { it.first }) { (key, m) ->
+        items(rows.filter { (key, m) ->
+            protocolMatches(m, aetherMembers, searchQuery, filter)
+        }, key = { it.first }) { (key, m) ->
             if (m == null) {
                 val selectedMember = aetherMembers.firstOrNull {
                     it.id == selectedId

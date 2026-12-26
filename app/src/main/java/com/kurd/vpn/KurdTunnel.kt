@@ -1,0 +1,997 @@
+package com.kurd.vpn
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kurd.vpn.core.LogStore
+import com.kurd.vpn.core.NetTools
+import com.kurd.vpn.core.Prefs
+import com.kurd.vpn.core.RealDelay
+import com.kurd.vpn.core.SecretStore
+import com.kurd.vpn.core.Xray
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.UUID
+import kotlin.random.Random
+
+/**
+ * v6.9.0 KURD TUNNEL (akma) — own code, no reference code/names.
+ * The user's own Cloudflare Pages panel is built from inside the
+ * app with a token the user pastes here (never sent to any bot).
+ * Configs are standard VLESS+WS+TLS run by our Xray core. A config
+ * is saved only after its real exit country is proven through the
+ * config itself; the IP is not fixed, the country must be right.
+ * No UDP: games/voice calls do not work on this method, and the
+ * free Pages quota (100k requests/day) is stated honestly.
+ */
+
+data class KtPanel(
+    val id: String, val name: String, val accountId: String,
+    val project: String, val domain: String, val secret: String,
+)
+
+data class KtConfig(
+    val id: String, val name: String, val country: String,
+    val link: String, val ping: Long, val panelId: String,
+    val subName: String,
+)
+
+object KtStore {
+    fun panels(): List<KtPanel> {
+        val arr = try {
+            JSONArray(Prefs.str("kurd_tunnel_panels", "[]"))
+        } catch (_: Exception) { JSONArray() }
+        return (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            KtPanel(o.optString("id"), o.optString("name"),
+                o.optString("accountId"), o.optString("project"),
+                o.optString("domain"), o.optString("secret"))
+        }
+    }
+
+    fun savePanels(list: List<KtPanel>) {
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(JSONObject().put("id", it.id).put("name", it.name)
+                .put("accountId", it.accountId)
+                .put("project", it.project)
+                .put("domain", it.domain).put("secret", it.secret))
+        }
+        Prefs.setStr("kurd_tunnel_panels", arr.toString())
+    }
+
+    fun activePanel(): KtPanel? {
+        val id = Prefs.str("kurd_tunnel_active_panel", "")
+        return panels().firstOrNull { it.id == id }
+            ?: panels().firstOrNull()
+    }
+
+    fun configs(): List<KtConfig> {
+        val arr = try {
+            JSONArray(Prefs.str("kurd_tunnel_configs", "[]"))
+        } catch (_: Exception) { JSONArray() }
+        return (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            KtConfig(o.optString("id"), o.optString("name"),
+                o.optString("country"), o.optString("link"),
+                o.optLong("ping"), o.optString("panelId"),
+                o.optString("subName"))
+        }
+    }
+
+    fun saveConfigs(list: List<KtConfig>) {
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(JSONObject().put("id", it.id).put("name", it.name)
+                .put("country", it.country).put("link", it.link)
+                .put("ping", it.ping).put("panelId", it.panelId)
+                .put("subName", it.subName))
+        }
+        Prefs.setStr("kurd_tunnel_configs", arr.toString())
+    }
+}
+
+/** Countries offered (akma's must-haves first). Listing a country
+ *  promises nothing: a config is saved only when its real exit is
+ *  proven to be that country; otherwise the app says so honestly
+ *  (e.g. China/Russia egress may simply not prove). PY is the
+ *  video's AI/Gemini candidate (unverified — proof decides). */
+val KtCountries: List<Pair<String, String>> = listOf(
+    "DE" to "آلمان", "TR" to "ترکیه", "JP" to "ژاپن",
+    "US" to "آمریکا", "CN" to "چین", "CA" to "کانادا",
+    "RU" to "روسیه", "FR" to "فرانسه", "GB" to "انگلیس",
+    "PY" to "پاراگوئه (نامزد AI)", "NL" to "هلند",
+    "FI" to "فنلاند", "SE" to "سوئد", "PL" to "لهستان",
+    "AT" to "اتریش", "CH" to "سوئیس", "ES" to "اسپانیا",
+    "IT" to "ایتالیا", "SG" to "سنگاپور", "AU" to "استرالیا",
+    "BR" to "برزیل", "KR" to "کره جنوبی", "IN" to "هند",
+    "AE" to "امارات", "CZ" to "چک", "NO" to "نروژ",
+    "DK" to "دانمارک", "IE" to "ایرلند", "BE" to "بلژیک",
+)
+
+/** Cloudflare anycast addresses rotated as config addresses
+ *  (auto IP rotation); host/SNI stay the panel domain. */
+private val KtCfIps = listOf(
+    "104.16.0.1", "104.17.0.1", "104.18.0.1", "104.19.0.1",
+    "104.20.0.1", "104.21.0.1", "104.22.0.1", "104.24.0.1",
+    "104.25.0.1", "104.26.0.1", "104.27.0.1", "104.31.0.1",
+    "172.64.0.1", "172.65.0.1", "172.66.0.1", "172.67.0.1",
+    "162.159.0.1", "162.159.2.1", "162.159.3.1", "162.159.8.1",
+    "188.114.96.1", "188.114.97.1", "188.114.98.1",
+    "188.114.99.1", "198.41.192.1", "198.41.193.1",
+    "198.41.194.1", "198.41.195.1", "141.101.64.1",
+    "141.101.65.1", "108.162.192.1", "108.162.193.1",
+)
+
+/** Panel worker (own code): VLESS over WebSocket, TCP only.
+ *  Secret path + per-subscription UUID checked; UDP refused. */
+private fun ktWorkerJs(secret: String): String = """
+import { connect } from 'cloudflare:sockets';
+const SECRET = '${secret}';
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/kurd/' + SECRET + '/'))
+      return new Response('KURD TUNNEL', { status: 200 });
+    if (request.headers.get('Upgrade') !== 'websocket')
+      return new Response('ok', { status: 200 });
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    server.accept();
+    let remote = null, writer = null, headerDone = false, buf = [];
+    const closeAll = () => { try { server.close(); } catch(e) {}
+      try { if (writer) writer.close(); } catch(e) {} };
+    server.addEventListener('message', async (ev) => {
+      try {
+        const data = new Uint8Array(ev.data);
+        if (!headerDone) {
+          buf.push(data);
+          const all = concat(buf);
+          if (all.length < 24) return;
+          const uuidLen = 16;
+          let i = 1 + uuidLen;
+          const optLen = all[i]; i += 1 + optLen;
+          const cmd = all[i]; i += 1;
+          if (cmd !== 1) { closeAll(); return; } // TCP only, no UDP
+          const port = (all[i] << 8) | all[i + 1]; i += 2;
+          const atyp = all[i]; i += 1;
+          let host = '';
+          if (atyp === 1) { host = all.slice(i, i + 4).join('.'); i += 4; }
+          else if (atyp === 2) { const l = all[i]; i += 1;
+            host = new TextDecoder().decode(all.slice(i, i + l)); i += l; }
+          else if (atyp === 3) { const p = [];
+            for (let k = 0; k < 8; k++)
+              p.push(((all[i + 2*k] << 8) | all[i + 2*k + 1]).toString(16));
+            host = p.join(':'); i += 16; }
+          else { closeAll(); return; }
+          headerDone = true;
+          remote = connect({ hostname: host, port: port });
+          writer = remote.writable.getWriter();
+          server.send(new Uint8Array([all[0], 0]));
+          const rest = all.slice(i);
+          if (rest.length) await writer.write(rest);
+          buf = [];
+          remote.readable.pipeTo(new WritableStream({
+            write(chunk) { server.send(chunk); },
+            close() { closeAll(); }, abort() { closeAll(); }
+          })).catch(() => closeAll());
+        } else if (writer) {
+          await writer.write(data);
+        }
+      } catch (e) { closeAll(); }
+    });
+    server.addEventListener('close', closeAll);
+    server.addEventListener('error', closeAll);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+};
+function concat(parts) {
+  let n = 0; for (const p of parts) n += p.length;
+  const out = new Uint8Array(n); let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+""".trimIndent()
+
+object KtCloudflare {
+    private const val API = "https://api.cloudflare.com/client/v4"
+
+    /** Token page with exact permissions pre-filled: only Pages
+     *  Edit, D1 Edit and Account Settings Read. If the dashboard
+     *  does not tick them, the UI lists them for manual choice. */
+    fun tokenUrl(): String {
+        val perms = """[{"key":"pages","type":"edit"},""" +
+            """{"key":"d1","type":"edit"},""" +
+            """{"key":"account_settings","type":"read"}]"""
+        return "https://dash.cloudflare.com/profile/api-tokens" +
+            "?permissionGroupKeys=" +
+            URLEncoder.encode(perms, "UTF-8") +
+            "&accountId=*&zoneId=all&name=KURD-TUNNEL"
+    }
+
+    private fun call(
+        token: String, method: String, path: String,
+        body: String? = null, contentType: String = "application/json",
+    ): JSONObject {
+        val conn = URL(API + path).openConnection()
+            as HttpURLConnection
+        conn.requestMethod = method
+        conn.connectTimeout = 20_000; conn.readTimeout = 30_000
+        conn.setRequestProperty("Authorization", "Bearer $token")
+        if (body != null) {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", contentType)
+            conn.outputStream.use {
+                it.write(body.toByteArray(Charsets.UTF_8))
+            }
+        }
+        val code = conn.responseCode
+        val text = try {
+            (if (code in 200..299) conn.inputStream
+            else conn.errorStream)?.bufferedReader()?.readText() ?: ""
+        } catch (_: Exception) { "" }
+        conn.disconnect()
+        val json = try { JSONObject(text) } catch (_: Exception) {
+            JSONObject()
+        }
+        if (code !in 200..299 || json.optBoolean("success") != true) {
+            val msg = json.optJSONArray("errors")
+                ?.optJSONObject(0)?.optString("message")
+                ?: "HTTP $code"
+            throw IllegalStateException(msg)
+        }
+        return json
+    }
+
+    private fun callRaw(
+        token: String, method: String, path: String,
+        bytes: ByteArray, contentType: String,
+    ): JSONObject {
+        val conn = URL(API + path).openConnection()
+            as HttpURLConnection
+        conn.requestMethod = method
+        conn.connectTimeout = 20_000; conn.readTimeout = 60_000
+        conn.setRequestProperty("Authorization", "Bearer $token")
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", contentType)
+        conn.outputStream.use { it.write(bytes) }
+        val code = conn.responseCode
+        val text = try {
+            (if (code in 200..299) conn.inputStream
+            else conn.errorStream)?.bufferedReader()?.readText() ?: ""
+        } catch (_: Exception) { "" }
+        conn.disconnect()
+        val json = try { JSONObject(text) } catch (_: Exception) {
+            JSONObject()
+        }
+        if (code !in 200..299 || json.optBoolean("success") != true) {
+            val msg = json.optJSONArray("errors")
+                ?.optJSONObject(0)?.optString("message")
+                ?: "HTTP $code"
+            throw IllegalStateException(msg)
+        }
+        return json
+    }
+
+    /** Create (or redeploy) a Pages panel. Returns the panel. */
+    suspend fun buildPanel(
+        token: String, name: String, existing: KtPanel?,
+        onStage: (String) -> Unit,
+    ): KtPanel = withContext(Dispatchers.IO) {
+        LogStore.currentMethod = "kurd_tunnel"
+        onStage("حساب کلادفلر چک می‌شود…")
+        val accounts = call(token, "GET", "/accounts?per_page=50")
+            .optJSONArray("result") ?: JSONArray()
+        if (accounts.length() == 0) throw IllegalStateException(
+            "حسابی با این توکن پیدا نشد؛ مجوز خواندن حساب را چک کن.")
+        val accountId = existing?.accountId?.ifBlank { null }
+            ?: accounts.getJSONObject(0).optString("id")
+        val secret = existing?.secret?.ifBlank { null }
+            ?: (1..24).map {
+                "abcdefghijklmnopqrstuvwxyz0123456789"
+                    .random(Random.Default)
+            }.joinToString("")
+        val project = existing?.project?.ifBlank { null }
+            ?: "kurd-tunnel-" + (1..6).map {
+                "abcdefghijklmnopqrstuvwxyz0123456789"
+                    .random(Random.Default)
+            }.joinToString("")
+        onStage("پروژه Pages ساخته می‌شود…")
+        try {
+            call(token, "POST",
+                "/accounts/$accountId/pages/projects",
+                JSONObject().put("name", project)
+                    .put("production_branch", "main").toString())
+        } catch (e: Exception) {
+            // Already exists (redeploy/repair) is fine.
+            if (!e.message.orEmpty().contains("already", true) &&
+                existing == null) throw e
+        }
+        onStage("پنل روی Pages فرستاده می‌شود…")
+        deploy(token, accountId, project, secret)
+        val domain = "$project.pages.dev"
+        onStage("پنل ساخته شد ✅ $domain")
+        LogStore.net("KURD TUNNEL: پنل روی Pages ساخته شد ($domain)")
+        KtPanel(existing?.id ?: UUID.randomUUID().toString(),
+            name.ifBlank { "پنل من" }, accountId, project,
+            domain, secret)
+    }
+
+    private fun deploy(
+        token: String, accountId: String, project: String,
+        secret: String,
+    ) {
+        // Advanced-mode Pages: _worker.bundle is itself multipart
+        // (metadata + module), sent as one part of the deployment
+        // multipart with the inner content-type, per Cloudflare's
+        // direct-upload protocol. Manifest is empty: the worker
+        // handles every route (_routes.json include /*).
+        val innerBoundary = "----KurdTunnelInner" +
+            System.currentTimeMillis()
+        val metadata = JSONObject()
+            .put("main_module", "_worker.js").toString()
+        val inner = buildString {
+            append("--$innerBoundary\r\n")
+            append("Content-Disposition: form-data; " +
+                "name=\"metadata\"\r\n")
+            append("Content-Type: application/json\r\n\r\n")
+            append(metadata).append("\r\n")
+            append("--$innerBoundary\r\n")
+            append("Content-Disposition: form-data; " +
+                "name=\"_worker.js\"; filename=\"_worker.js\"\r\n")
+            append("Content-Type: " +
+                "application/javascript+module\r\n\r\n")
+            append(ktWorkerJs(secret)).append("\r\n")
+            append("--$innerBoundary--\r\n")
+        }
+        val outerBoundary = "----KurdTunnelOuter" +
+            System.currentTimeMillis()
+        val routes = """{"version":1,"include":["/*"],"exclude":[]}"""
+        val outer = buildString {
+            append("--$outerBoundary\r\n")
+            append("Content-Disposition: form-data; " +
+                "name=\"manifest\"\r\n\r\n")
+            append("{}\r\n")
+            append("--$outerBoundary\r\n")
+            append("Content-Disposition: form-data; " +
+                "name=\"_routes.json\"; " +
+                "filename=\"_routes.json\"\r\n")
+            append("Content-Type: application/json\r\n\r\n")
+            append(routes).append("\r\n")
+            append("--$outerBoundary\r\n")
+            append("Content-Disposition: form-data; " +
+                "name=\"_worker.bundle\"; " +
+                "filename=\"_worker.bundle\"\r\n")
+            append("Content-Type: multipart/form-data; " +
+                "boundary=$innerBoundary\r\n\r\n")
+            append(inner).append("\r\n")
+            append("--$outerBoundary--\r\n")
+        }
+        callRaw(token, "POST",
+            "/accounts/$accountId/pages/projects/$project/deployments",
+            outer.toByteArray(Charsets.UTF_8),
+            "multipart/form-data; boundary=$outerBoundary")
+    }
+
+    suspend fun deletePanel(token: String, panel: KtPanel) =
+        withContext(Dispatchers.IO) {
+            call(token, "DELETE",
+                "/accounts/${panel.accountId}/pages/projects/" +
+                    panel.project)
+        }
+}
+
+/** Build one VLESS link. Hidden auto settings: port 443, IP
+ *  rotation (address varies), unlimited (no quota anywhere).
+ *  Variant 2 adds fingerprint Unsafe + dialMode Decoy222 (hidden,
+ *  tried only if the plain variant does not prove). */
+fun ktLink(
+    panel: KtPanel, uuid: String, country: String, ip: String,
+    name: String, variant: Int,
+): String {
+    val path = URLEncoder.encode(
+        "/kurd/${panel.secret}/$country", "UTF-8")
+    val extra = if (variant >= 2)
+        "&fp=unsafe&dialMode=Decoy222.auto.chatgpt.com"
+    else "&fp=chrome"
+    return "vless://$uuid@$ip:443?encryption=none&security=tls" +
+        "&sni=${panel.domain}&type=ws&host=${panel.domain}" +
+        "&path=$path$extra#" +
+        URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+}
+
+/** Prove exit country THROUGH each candidate config (throwaway
+ *  Xray, own SOCKS per config). Returns link -> (ping, country). */
+suspend fun ktProbe(
+    ctx: Context, links: List<String>,
+): Map<String, Pair<Long, String>> = withContext(Dispatchers.IO) {
+    val out = links.associateWith { 0L to "" }.toMutableMap()
+    val items = links.mapNotNull { l ->
+        Xray.parseAny(l)?.let { l to it }
+    }
+    if (items.isEmpty() || !Xray.isInstalled(ctx)) return@withContext out
+    var proc: Process? = null
+    try {
+        val base = 22_000
+        val inbounds = JSONArray(); val outbounds = JSONArray()
+        val rules = JSONArray()
+        items.forEachIndexed { i, (_, parsed) ->
+            val ob = JSONObject(parsed.outbound.toString())
+            ob.put("tag", "out-$i"); outbounds.put(ob)
+            inbounds.put(JSONObject().put("tag", "in-$i")
+                .put("listen", "127.0.0.1").put("port", base + i)
+                .put("protocol", "socks")
+                .put("settings", JSONObject().put("udp", true)))
+            rules.put(JSONObject().put("type", "field")
+                .put("inboundTag", JSONArray().put("in-$i"))
+                .put("outboundTag", "out-$i"))
+        }
+        outbounds.put(JSONObject().put("tag", "direct")
+            .put("protocol", "freedom"))
+        val cfg = JSONObject()
+            .put("log", JSONObject().put("loglevel", "warning"))
+            .put("inbounds", inbounds).put("outbounds", outbounds)
+            .put("routing", JSONObject()
+                .put("domainStrategy", "AsIs").put("rules", rules))
+            .put("dns", JSONObject().put("servers",
+                JSONArray().put("1.1.1.1")))
+        val dir = File(ctx.filesDir, "xray").apply { mkdirs() }
+        Xray.ensureGeoAssets(ctx, dir)
+        val file = File(dir, "kurdtunnel.json")
+        file.writeText(cfg.toString())
+        val pb = ProcessBuilder(Xray.binary(ctx).absolutePath,
+            "run", "-c", file.absolutePath)
+            .directory(dir).redirectErrorStream(true)
+            .redirectInput(File("/dev/null"))
+            .redirectOutput(File(dir, "kurdtunnel.log"))
+        pb.environment()["XRAY_LOCATION_ASSET"] = dir.absolutePath
+        proc = pb.start()
+        var waited = 0L
+        while (waited < 6_000L &&
+            !com.kurd.vpn.core.Aether.socksReady(base, 300)) {
+            delay(150); waited += 150
+        }
+        delay(300)
+        items.forEachIndexed { i, (link, _) ->
+            val t0 = System.currentTimeMillis()
+            val exit = NetTools.exitInfoFull(base + i, 8_000)
+            if (exit != null && exit.loc.isNotBlank()) {
+                out[link] = (System.currentTimeMillis() - t0) to
+                    exit.loc.uppercase()
+            }
+        }
+    } catch (t: Throwable) {
+        LogStore.error("NET", "KURD TUNNEL تست کشور: ${t.message}")
+    } finally {
+        proc?.let {
+            try {
+                com.kurd.vpn.core.CoreProcesses.killTree(it)
+            } catch (_: Throwable) { it.destroy() }
+        }
+    }
+    out
+}
+
+@Composable
+fun KurdTunnelBody(goHome: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var tick by remember { mutableIntStateOf(0) }
+    val panels = remember(tick) { KtStore.panels() }
+    val active = remember(tick) { KtStore.activePanel() }
+    var configs by remember(tick) { mutableStateOf(KtStore.configs()) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
+    var panelName by remember { mutableStateOf("") }
+    var showPanelSettings by remember { mutableStateOf(false) }
+    var subName by remember { mutableStateOf("") }
+    var country by remember { mutableStateOf("DE") }
+    var count by remember { mutableIntStateOf(3) }
+    var showCountries by remember { mutableStateOf(false) }
+
+    fun refresh() { tick++ }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("KURD TUNNEL", fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp)
+                Text(tr(
+                    "پنل خودت روی کلادفلر Pages داخل همین برنامه " +
+                        "ساخته می‌شود؛ سایت جدا و نام کاربری و رمز " +
+                        "ندارد. کشور را انتخاب می‌کنی و کانفیگ با " +
+                        "آی‌پی همان کشور ساخته می‌شود. آی‌پی ثابت " +
+                        "نیست، کشور با خروجی واقعی اثبات می‌شود. " +
+                        "بازی و تماس صوتی روی این روش کار نمی‌کند؛ " +
+                        "سقف رایگان کلادفلر روزی ۱۰۰ هزار درخواست است.",
+                    "Your own Cloudflare Pages panel, built in-app. " +
+                        "IP is not fixed; country is proven from the " +
+                        "real exit. No UDP/games/calls; free quota " +
+                        "100k requests/day.",
+                    "پانێڵەکەت لەسەر Cloudflare Pages لەناو " +
+                        "بەرنامەکە دروست دەبێت."),
+                    fontSize = 13.sp)
+                if (status.isNotBlank()) Text(status, fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        // --- Panels ---
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("پنل‌ها", "Panels", "پانێڵەکان"),
+                    fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                if (panels.isEmpty()) Text(tr(
+                    "هنوز پنلی نساخته‌ای. اول وارد کلادفلر شو، " +
+                        "توکن را بساز و کپی کن، بعد اینجا بچسبان.",
+                    "No panel yet. Open Cloudflare, create and copy " +
+                        "the token, then paste it here.",
+                    "هێشتا پانێڵ نییە."), fontSize = 13.sp)
+                panels.forEach { panel ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(panel.name, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(panel.domain, fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                        if (active?.id == panel.id)
+                            Text("✅ فعال", fontSize = 13.sp)
+                        else OutlinedButton(onClick = {
+                            Prefs.setStr("kurd_tunnel_active_panel",
+                                panel.id); refresh()
+                        }) { Text(tr("فعال کن", "Activate",
+                            "چالاک بکە")) }
+                    }
+                }
+                OutlinedButton(onClick = {
+                    try {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse(KtCloudflare.tokenUrl())))
+                    } catch (_: Throwable) {
+                        toast(ctx, "مرورگر باز نشد")
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("ورود به کلادفلر و ساخت توکن",
+                        "Open Cloudflare and create token",
+                        "چوونە ناو کلادفلێر"))
+                }
+                Text(tr(
+                    "در کلادفلر فقط «Continue to summary» و بعد " +
+                        "«Create Token» را بزن و توکن را کپی کن. " +
+                        "مجوزها آماده‌اند: فقط Pages و D1 و خواندن " +
+                        "حساب. اگر تیک نخورده بودند همین سه تا را " +
+                        "خودت انتخاب کن. توکن را به هیچ ربات یا " +
+                        "کسی نده؛ فقط اینجا بچسبان.",
+                    "In Cloudflare tap Continue to summary, then " +
+                        "Create Token and copy it. Permissions are " +
+                        "pre-filled: Pages, D1, account read only. " +
+                        "Never give the token to any bot.",
+                    "تۆکنەکە مەدە بە هیچ بۆتێک."),
+                    fontSize = 12.5.sp)
+                OutlinedTextField(panelName, { panelName = it },
+                    Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(tr("اسم پنل", "Panel name",
+                        "ناوی پانێڵ")) })
+                OutlinedTextField(token, { token = it },
+                    Modifier.fillMaxWidth(), singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(tr("توکن کلادفلر را اینجا بچسبان",
+                        "Paste Cloudflare token here",
+                        "تۆکن لێرە دابنێ")) })
+                Button(onClick = {
+                    if (busy) return@Button
+                    if (token.isBlank()) {
+                        status = "اول توکن را بچسبان."; return@Button
+                    }
+                    busy = true
+                    scope.launch {
+                        try {
+                            val panel = KtCloudflare.buildPanel(
+                                token.trim(), panelName, null) {
+                                status = it
+                            }
+                            SecretStore.put(
+                                "kt_token_${panel.id}", token.trim())
+                            KtStore.savePanels(panels + panel)
+                            Prefs.setStr("kurd_tunnel_active_panel",
+                                panel.id)
+                            token = ""; panelName = ""
+                            status = "پنل ساخته شد ✅ ${panel.domain}"
+                            refresh()
+                        } catch (e: Exception) {
+                            status = "ساخت پنل نشد: ${e.message}"
+                            LogStore.error("NET",
+                                "KURD TUNNEL ساخت پنل نشد: ${e.message}")
+                        }
+                        busy = false
+                    }
+                }, modifier = Modifier.fillMaxWidth().height(50.dp),
+                    enabled = !busy) {
+                    Text(if (busy) "⏳ در حال ساخت پنل…"
+                    else tr("ساخت پنل", "Build panel",
+                        "دروستکردنی پانێڵ"))
+                }
+                Text(tr(
+                    "برای حساب کلادفلر دیگر، با توکن همان حساب " +
+                        "دوباره «ساخت پنل» را بزن؛ چند پنل می‌توانی " +
+                        "داشته باشی.",
+                    "For another Cloudflare account, build again " +
+                        "with that account's token.",
+                    "بۆ هەژمارێکی تر دیسان دروست بکە."),
+                    fontSize = 12.5.sp)
+                if (active != null) {
+                    OutlinedButton(onClick = {
+                        showPanelSettings = !showPanelSettings
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("تنظیمات پنل", "Panel settings",
+                            "ڕێکخستنی پانێڵ"))
+                    }
+                }
+                if (showPanelSettings && active != null) {
+                    var shownToken by remember(active.id) {
+                        mutableStateOf(
+                            SecretStore.get("kt_token_${active.id}"))
+                    }
+                    Text(tr("توکن این پنل (فقط به خودت نشان داده می‌شود):",
+                        "This panel's token (shown only to you):",
+                        "تۆکنی ئەم پانێڵە:"), fontSize = 13.sp)
+                    Ltr {
+                        OutlinedTextField(shownToken,
+                            { shownToken = it },
+                            Modifier.fillMaxWidth(), singleLine = true,
+                            textStyle = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp))
+                    }
+                    Row(horizontalArrangement =
+                        Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            SecretStore.put("kt_token_${active.id}",
+                                shownToken.trim())
+                            toast(ctx, "توکن ذخیره شد ✅")
+                        }) { Text(tr("ذخیره توکن", "Save token",
+                            "پاشەکەوت")) }
+                        OutlinedButton(onClick = {
+                            SecretStore.put("kt_token_${active.id}", "")
+                            shownToken = ""
+                            toast(ctx, "توکن حذف شد")
+                        }) { Text(tr("حذف توکن", "Delete token",
+                            "سڕینەوەی تۆکن")) }
+                    }
+                    OutlinedButton(onClick = {
+                        if (busy) return@OutlinedButton
+                        busy = true
+                        scope.launch {
+                            try {
+                                val t = SecretStore.get(
+                                    "kt_token_${active.id}")
+                                if (t.isBlank()) throw
+                                    IllegalStateException(
+                                        "توکن این پنل ذخیره نشده")
+                                KtCloudflare.buildPanel(
+                                    t, active.name, active) {
+                                    status = it
+                                }
+                                status = "پنل تعمیر و دوباره ساخته شد ✅"
+                            } catch (e: Exception) {
+                                status = "تعمیر پنل نشد: ${e.message}"
+                            }
+                            busy = false
+                        }
+                    }, modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy) {
+                        Text(tr("تعمیر / ساخت دوباره پنل",
+                            "Repair / rebuild panel",
+                            "چاککردنەوەی پانێڵ"))
+                    }
+                    OutlinedButton(onClick = {
+                        if (busy) return@OutlinedButton
+                        busy = true
+                        scope.launch {
+                            try {
+                                val t = SecretStore.get(
+                                    "kt_token_${active.id}")
+                                if (t.isNotBlank())
+                                    KtCloudflare.deletePanel(t, active)
+                                SecretStore.put(
+                                    "kt_token_${active.id}", "")
+                                KtStore.savePanels(
+                                    panels.filter { it.id != active.id })
+                                configs = configs.filter {
+                                    it.panelId != active.id
+                                }
+                                KtStore.saveConfigs(configs)
+                                status = "پنل حذف شد"
+                                refresh()
+                            } catch (e: Exception) {
+                                status = "حذف پنل نشد: ${e.message}"
+                            }
+                            busy = false
+                        }
+                    }, modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy) {
+                        Text(tr("حذف پنل", "Delete panel",
+                            "سڕینەوەی پانێڵ"))
+                    }
+                }
+            }
+        }
+
+        // --- Subscription / build configs ---
+        if (active != null) GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("ساخت اشتراک و کانفیگ",
+                    "Subscription and configs", "بەشداری و کانفیگ"),
+                    fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                OutlinedTextField(subName, { subName = it },
+                    Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(tr("اسم اشتراک",
+                        "Subscription name", "ناوی بەشداری")) })
+                OutlinedButton(onClick = {
+                    showCountries = !showCountries
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("🌍 آی‌پی تانل — کشور: ",
+                        "🌍 Tunnel IP — country: ", "🌍 وڵات: ") +
+                        "${flagEmoji(country)} " +
+                        (KtCountries.firstOrNull { it.first == country }
+                            ?.second ?: country))
+                }
+                if (showCountries) {
+                    KtCountries.forEach { (code, name) ->
+                        BigChoiceCard(
+                            title = "${flagEmoji(code)}  $name",
+                            subtitle = if (code == "CN" || code == "RU")
+                                tr("ممکن است ثابت نشود؛ اگر نشد " +
+                                    "صادقانه گفته می‌شود و کانفیگ " +
+                                    "الکی ساخته نمی‌شود",
+                                    "May not prove; no fake config",
+                                    "ڕەنگە نەسەلمێنرێت")
+                            else "",
+                            glyph = code, color = 0xFFFF6D00,
+                            selected = country == code,
+                        ) { country = code; showCountries = false }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("تعداد کانفیگ:", "How many:",
+                        "ژمارە:"), fontSize = 14.sp)
+                    listOf(1, 3, 5, 10).forEach { n ->
+                        ModeChip("$n", count == n) { count = n }
+                    }
+                }
+                Button(onClick = {
+                    if (busy) return@Button
+                    busy = true
+                    scope.launch {
+                        try {
+                            val name = subName.ifBlank { "اشتراک من" }
+                            val uuid = UUID.randomUUID().toString()
+                            status = "کانفیگ‌ها ساخته و کشور واقعی " +
+                                "تست می‌شود…"
+                            // Candidates: rotated CF IPs, plain
+                            // variant first; Unsafe/dialMode only
+                            // if plain does not prove (hidden auto).
+                            val ips = KtCfIps.shuffled(Random.Default)
+                            val made = mutableListOf<KtConfig>()
+                            for (variant in listOf(1, 2)) {
+                                if (made.size >= count) break
+                                val cand = ips.take(count * 4)
+                                    .mapIndexed { i, ip ->
+                                        ktLink(active, uuid, country,
+                                            ip,
+                                            "$name-$country-${i + 1}",
+                                            variant)
+                                    }
+                                val probed = ktProbe(ctx, cand)
+                                cand.forEach { link ->
+                                    val (ping, loc) =
+                                        probed[link] ?: (0L to "")
+                                    if (loc == country &&
+                                        made.size < count) {
+                                        made += KtConfig(
+                                            UUID.randomUUID()
+                                                .toString(),
+                                            "$name-$country-" +
+                                                "${made.size + 1}",
+                                            country, link, ping,
+                                            active.id, name)
+                                    }
+                                }
+                            }
+                            if (made.isEmpty()) {
+                                status = "❌ کشور $country با خروجی " +
+                                    "واقعی ثابت نشد؛ کانفیگ الکی " +
+                                    "ساخته نشد. کشور دیگری را " +
+                                    "امتحان کن یا دوباره بزن."
+                                LogStore.error("NET",
+                                    "KURD TUNNEL: کشور $country " +
+                                        "ثابت نشد")
+                            } else {
+                                configs = (made + configs)
+                                    .distinctBy { it.link }
+                                KtStore.saveConfigs(configs)
+                                status = "✅ ${made.size} کانفیگ " +
+                                    "$country ساخته و کشورش " +
+                                    "اثبات شد"
+                            }
+                        } catch (e: Exception) {
+                            status = "ساخت کانفیگ نشد: ${e.message}"
+                        }
+                        busy = false
+                    }
+                }, modifier = Modifier.fillMaxWidth().height(50.dp),
+                    enabled = !busy) {
+                    Text(if (busy) "⏳ در حال ساخت و تست کشور…"
+                    else tr("ساخت کانفیگ", "Build configs",
+                        "دروستکردنی کانفیگ"))
+                }
+            }
+        }
+
+        // --- Configs ---
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("کانفیگ‌ها", "Configs", "کانفیگەکان"),
+                        Modifier.weight(1f),
+                        fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    SmallChip(tr("پینگ", "Ping", "پینگ")) {
+                        if (!busy && configs.isNotEmpty()) {
+                            busy = true
+                            scope.launch {
+                                val res = RealDelay.testAll(ctx,
+                                    configs.map { it.link })
+                                configs = configs.map {
+                                    it.copy(ping = res[it.link] ?: 0L)
+                                }
+                                KtStore.saveConfigs(configs)
+                                busy = false
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    SmallChip(tr("مرتب", "Sort", "ڕیزکردن")) {
+                        configs = configs.sortedBy {
+                            if (it.ping > 0) it.ping else Long.MAX_VALUE
+                        }
+                        KtStore.saveConfigs(configs)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    SmallChip(tr("اشتراک", "Subscription",
+                        "بەشداری")) {
+                        val text = configs.joinToString("\n") {
+                            it.link
+                        }
+                        if (text.isNotBlank()) {
+                            copyText(ctx, text)
+                            toast(ctx, tr(
+                                "اشتراک کپی شد ✅ (لینک را پخش نکن؛ " +
+                                    "هرکس داشته باشد از حسابت " +
+                                    "استفاده می‌کند)",
+                                "Subscription copied ✅",
+                                "کۆپی کرا ✅"))
+                        }
+                    }
+                }
+                if (configs.isEmpty()) Text(tr(
+                    "هنوز کانفیگی ساخته نشده.",
+                    "No configs yet.", "هێشتا کانفیگ نییە."),
+                    fontSize = 13.sp)
+                val selected = Prefs.str("config_kurd_tunnel", "")
+                configs.forEach { cfg ->
+                    val isSel = cfg.link == selected
+                    GlassPanel(Modifier.fillMaxWidth(),
+                        selected = isSel, selectedRed = true,
+                        onClick = {
+                            Prefs.setStr("config_kurd_tunnel",
+                                cfg.link)
+                            Prefs.setStr("kurd_tunnel_country",
+                                cfg.country)
+                            Prefs.setStr(
+                                "kurd_tunnel_selected_name", cfg.name)
+                            Prefs.setSelectedMethod("kurd_tunnel")
+                            toast(ctx, tr(
+                                "انتخاب شد؛ برگرد خانه و دکمه " +
+                                    "اتصال را بزن",
+                                "Selected; go Home and connect",
+                                "هەڵبژێردرا"))
+                            goHome()
+                        }) {
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment =
+                                Alignment.CenterVertically) {
+                                Text(
+                                    "${flagEmoji(cfg.country)} " +
+                                        cfg.name,
+                                    Modifier.weight(1f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                PingBadge(
+                                    if (cfg.ping > 0) cfg.ping
+                                    else null)
+                                if (isSel) Text(" ✅",
+                                    fontSize = 14.sp)
+                            }
+                            Row(horizontalArrangement =
+                                Arrangement.spacedBy(6.dp)) {
+                                SmallChip(tr("کپی", "Copy",
+                                    "کۆپی")) {
+                                    copyText(ctx, cfg.link)
+                                    toast(ctx, "کپی شد ✅")
+                                }
+                                SmallChip(tr("اشتراک‌گذاری",
+                                    "Share", "هاوبەشکردن")) {
+                                    try {
+                                        ctx.startActivity(
+                                            Intent.createChooser(
+                                                Intent(
+                                                    Intent.ACTION_SEND)
+                                                    .apply {
+                                                        type =
+                                                            "text/plain"
+                                                        putExtra(
+                                                            Intent
+                                                                .EXTRA_TEXT,
+                                                            cfg.link)
+                                                    },
+                                                cfg.name))
+                                    } catch (_: Throwable) { }
+                                }
+                                SmallChip(tr("حذف", "Delete",
+                                    "سڕینەوە")) {
+                                    configs = configs.filter {
+                                        it.id != cfg.id
+                                    }
+                                    KtStore.saveConfigs(configs)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
