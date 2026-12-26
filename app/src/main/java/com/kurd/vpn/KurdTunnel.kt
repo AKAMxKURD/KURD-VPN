@@ -600,6 +600,20 @@ suspend fun ktProbe(
         }
         val seen = out.values.map { it.second }
             .filter { it.isNotBlank() }
+        if (seen.isEmpty()) {
+            // Why did nothing answer? Show Xray's own last error
+            // lines (secret path redacted) so the log separates
+            // "tunnel never connected" from "exit check failed".
+            try {
+                val tail = File(dir, "kurdtunnel.log").readLines()
+                    .filter { it.isNotBlank() }.takeLast(4)
+                tail.forEach { line ->
+                    LogStore.error("NET", "KURD TUNNEL هسته: " +
+                        line.replace(Regex("/kurd/[^/\s]+"),
+                            "/kurd/…").take(220))
+                }
+            } catch (_: Exception) { }
+        }
         LogStore.net("KURD TUNNEL تست کشور: از ${items.size} " +
             "کانفیگ، ${seen.size} تا جواب دادند" +
             if (seen.isEmpty()) " (هیچ‌کدام؛ تونل یا چک خروجی " +
