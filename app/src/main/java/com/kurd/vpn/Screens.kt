@@ -5396,6 +5396,7 @@ private val AetherGroupDef = MethodDef(
 )
 
 /** v6.9.0 small search/filter buttons on Protocols (akma). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProtocolSearchFilters(
     query: String, onQuery: (String) -> Unit,
