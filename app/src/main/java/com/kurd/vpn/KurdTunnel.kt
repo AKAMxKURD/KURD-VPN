@@ -369,9 +369,12 @@ object KtCloudflare {
             throw KtPanelBlockedException(
                 "پنل توسط کلادفلر بسته شده است (کد 8000119). " +
                     "این پنل دیگر کار نمی‌کند و تست کانفیگ " +
-                    "رویش بی‌فایده است. یک پنل تازه بساز: " +
-                    "با حساب یا توکن تازه «ساخت پنل» را بزن؛ " +
-                    "چند پنل می‌توانی داشته باشی.")
+                    "رویش بی‌فایده است. برای پیگیری رسمی به " +
+                    "abusereply@cloudflare.com ایمیل بزن و " +
+                    "بگو پروژه‌ات اشتباه بسته شده. یا یک پنل " +
+                    "تازه با حساب خودت بساز: با توکن تازه " +
+                    "«ساخت پنل» را بزن؛ چند پنل می‌توانی " +
+                    "داشته باشی.")
         }
         val hint = when {
             cfCode == 10000 || code == 401 || code == 403 ->
@@ -727,16 +730,40 @@ private fun ktTunnelCheck(port: Int, timeoutMs: Int): Boolean =
  *  method burned ~50s. Skip ECH methods fast when DoH is dead. */
 suspend fun ktEchDohReachable(): Boolean =
     withContext(Dispatchers.IO) {
-        try {
-            val conn = URL("https://dns.alidns.com/resolve" +
-                "?name=cloudflare-ech.com&type=HTTPS")
-                .openConnection() as HttpURLConnection
-            conn.connectTimeout = 3_000; conn.readTimeout = 3_000
-            conn.setRequestProperty("Accept", "application/dns-json")
-            val code = conn.responseCode
-            conn.disconnect()
-            code == 200
-        } catch (_: Exception) { false }
+        // Several backup DoH resolvers, each really tested
+        // with a short timeout; first answering wins and is
+        // saved for Xray's echConfigList. None answering =
+        // ECH methods are skipped, other methods continue.
+        val candidates = listOf(
+            "https://dns.alidns.com/dns-query" to
+                "https://dns.alidns.com/resolve" +
+                "?name=cloudflare-ech.com&type=HTTPS",
+            "https://doh.pub/dns-query" to
+                "https://doh.pub/resolve" +
+                "?name=cloudflare-ech.com&type=HTTPS",
+            "https://dns.quad9.net/dns-query" to
+                "https://dns.quad9.net:5053/dns-query" +
+                "?name=cloudflare-ech.com&type=HTTPS",
+        )
+        for ((doh, probe) in candidates) {
+            try {
+                val conn = URL(probe).openConnection()
+                    as HttpURLConnection
+                conn.connectTimeout = 2_500
+                conn.readTimeout = 2_500
+                conn.setRequestProperty("Accept",
+                    "application/dns-json")
+                val code = conn.responseCode
+                conn.disconnect()
+                if (code == 200) {
+                    Prefs.setStr("kt_ech_doh", doh)
+                    LogStore.net("KURD TUNNEL: سرویس " +
+                        "پنهان‌کردن اسم سایت جواب داد")
+                    return@withContext true
+                }
+            } catch (_: Exception) { }
+        }
+        false
     }
 
 /** Prove exit country THROUGH each candidate config (throwaway
@@ -817,8 +844,11 @@ suspend fun ktProbe(
                 }.awaitAll()
             }
         }
-        LogStore.net("KURD TUNNEL تست تونل: از ${items.size} " +
-            "کانفیگ، ${healthy.size} تا تونل سالم دادند")
+        LogStore.net("KURD TUNNEL تست مرحله‌ای: اتصال و " +
+            "امنیت و وب‌سوکت و اینترنت تونل با هم سنجیده " +
+            "شدند؛ از ${items.size} کانفیگ، " +
+            "${healthy.size} تا تونل سالم دادند (آی‌پی " +
+            "سالم اسکن به‌تنهایی تونل سالم نیست)")
         healthy.take(3).forEach { (i, link) ->
             val t0 = System.currentTimeMillis()
             val exit = ktExitCheck(base + i, 13_000)
@@ -842,10 +872,19 @@ suspend fun ktProbe(
             // lines (secret path redacted) so the log separates
             // "tunnel never connected" from "exit check failed".
             try {
-                val tail = File(dir, "kurdtunnel.log").readLines()
-                    .filter { it.contains("[Error]") ||
-                        it.contains("[Warning]") }
-                    .takeLast(4)
+                val lines = File(dir, "kurdtunnel.log")
+                    .readLines()
+                // Real errors first; startup warnings must
+                // not push the actual failure out of the log.
+                val tail = lines.filter {
+                    it.contains("[Error]")
+                }.takeLast(4).ifEmpty {
+                    lines.filter {
+                        it.contains("[Warning]") &&
+                            !it.contains("deprecated", true) &&
+                            !it.contains("started")
+                    }.takeLast(4)
+                }
                 tail.forEach { line ->
                     LogStore.error("NET", "KURD TUNNEL هسته: " +
                         line.replace(Regex("/kurd/[^/ ]+"),
@@ -1148,8 +1187,10 @@ fun KurdTunnelBody(goHome: () -> Unit) {
                     Text(tr(
                         "⛔ این پنل توسط کلادفلر بسته شده و دیگر " +
                             "کار نمی‌کند. تست کانفیگ رویش " +
-                            "بی‌فایده است. پنل تازه بساز: با " +
-                            "حساب یا توکن تازه، در بخش «پنل‌ها» " +
+                            "بی‌فایده است. برای پیگیری رسمی به " +
+                            "abusereply@cloudflare.com ایمیل بزن. " +
+                            "یا پنل تازه بساز: با حساب یا توکن " +
+                            "تازه، در بخش «پنل‌ها» " +
                             "بالای همین صفحه «ساخت پنل» را بزن؛ " +
                             "چند پنل می‌توانی داشته باشی.",
                         "⛔ Cloudflare blocked this panel. Build " +

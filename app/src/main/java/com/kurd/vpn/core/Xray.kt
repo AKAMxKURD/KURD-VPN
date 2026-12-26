@@ -153,8 +153,9 @@ object Xray {
                 // KurdTunnel pre-checks the DoH and skips ECH
                 // methods fast when it does not answer.
                 if (p["ech"] == "1") t.put("echConfigList",
-                    "cloudflare-ech.com+" +
-                        "https://dns.alidns.com/dns-query")
+                    "cloudflare-ech.com+" + Prefs.str(
+                        "kt_ech_doh",
+                        "https://dns.alidns.com/dns-query"))
                 ss.put("tlsSettings", t)
             }
             "reality" -> {
