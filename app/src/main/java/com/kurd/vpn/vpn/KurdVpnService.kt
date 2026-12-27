@@ -788,14 +788,21 @@ class KurdVpnService : VpnService() {
         // (manual and DEEP test; FAST test is a single attempt).
         var forceH2: Boolean? = null
         var lastError = "اتصال برقرار نشد. لاگ را ببین."
-        // v6.11.10: tor/snowflake/mim/psiphon+masque/tor+masque get ONE
+        // v6.11.10: tor/snowflake/mim/psiphon+masque/tor+masque get a
         // long manual attempt (360s in startCore) instead of 2x180s
         // identical attempts that killed the core mid-progress on
         // akma's phone (obfs4 bridges, snowflake rendezvous, mim inner
         // edges, masque rescans all continue inside the core). Test
         // modes keep their caps and the DEEP recovery attempt.
-        val maxAttempts = if (depth == TestDepth.FAST ||
-            (depth == null && isLongWaitMethod(def, opts))) 1 else 2
+        // v6.11.11: maxAttempts was 1 for long-wait manual methods but
+        // the recovery branch still logged "تلاش دوم" and continued
+        // into a loop that had already ended — a phantom retry
+        // (psiphon+masque and snowflake logs, 2026-12-27). Now a
+        // second attempt exists but is only taken when the core
+        // exited on its own before the app deadline (e.g. core
+        // psiphon internal timeout); a full 360s app timeout is
+        // final, so snowflake/tor do not run another identical 6min.
+        val maxAttempts = if (depth == TestDepth.FAST) 1 else 2
         opts.maxAttempts = maxAttempts
         for (attempt in 1..maxAttempts) {
             opts.attempt = attempt
@@ -805,12 +812,13 @@ class KurdVpnService : VpnService() {
             }
             if (gen != generation.get()) { cleanupLocked(); return }
             LogStore.vpn("مرحله ۱: شروع هسته…" +
-                if (attempt == 2) " (تلاش دوم)" else "")
+                if (attempt == 2) " (تلاش دوم — هسته دوباره شروع می‌شود)" else "")
             val core = startCore(def, countryEff, port, gen, forceH2, opts, dnsServers)
             if (gen != generation.get()) { cleanupLocked(); return }
             if (core.isFailure) {
                 lastError = core.exceptionOrNull()?.message ?: "هسته خطا داد"
-                if (attempt == 1 && canRecover(def, opts)) {
+                if (attempt == 1 && canRecover(def, opts) &&
+                    !isFinalLongTimeout(def, opts, lastError)) {
                     forceH2 = recoveryH2(def, opts, forceH2)
                     LogStore.error("VPN", "$lastError — تلاش دوم: ${recoveryNote(def, opts, forceH2)}")
                     cleanupLocked(joinTimeoutMs = if (testMode)
@@ -840,7 +848,8 @@ class KurdVpnService : VpnService() {
                         "OpenVPN بنویس؛ اگر ندارد، فایل کانفیگ را دوباره " +
                         "از منبعش بگیر، شاید منقضی شده باشد."
                 else "ترافیک، خروجی یا DNS از اتصال اثبات نشد؛ «متصل» اعلام نمی‌شود. لاگ را ببین."
-                if (attempt == 1 && canRecover(def, opts)) {
+                if (attempt == 1 && canRecover(def, opts) &&
+                    !isFinalLongTimeout(def, opts, lastError)) {
                     forceH2 = recoveryH2(def, opts, forceH2)
                     LogStore.error("VPN", "تلاش دوم: ${recoveryNote(def, opts, forceH2)}")
                     cleanupLocked(joinTimeoutMs = if (testMode)
@@ -972,7 +981,25 @@ class KurdVpnService : VpnService() {
         return def.id in ids || opts.aetherMethod?.id in ids
     }
 
+    /** Long-wait manual attempt that used the whole app deadline:
+     *  retrying would just repeat the same 360s (snowflake/tor), so
+     *  it is final. A core that exited on its own earlier (message
+     *  "متوقف شد (کد …)") may retry once for real. */
+    private fun isFinalLongTimeout(
+        def: MethodDef, opts: Opts, error: String,
+    ): Boolean = !opts.testMode && isLongWaitMethod(def, opts) &&
+        ("در این زمان" in error)
+
+    /** Only-mode tor/psiphon have no WARP transport to flip H2/H3. */
+    private fun isOnlyMode(def: MethodDef, opts: Opts): Boolean =
+        def.id in listOf("tor", "tor_snowflake", "psiphon") ||
+            opts.aetherMethod?.id in listOf("tor", "tor_snowflake", "psiphon")
+
     private fun recoveryH2(def: MethodDef, opts: Opts, forceH2: Boolean?): Boolean? {
+        // v6.11.11: tor-only/snowflake/psiphon-only retry is the same
+        // core path again — no H2/H3 flip and no scan change, and the
+        // log note must not claim HTTP/3 (snowflake log did).
+        if (isOnlyMode(def, opts)) return forceH2
         // v6.11.10: MASQUE family retry stays on H2 with a fresh
         // balanced rescan. H3/QUIC never found a gateway on akma's
         // network (every H3 retry in the v6.11.9 logs failed), so
@@ -995,7 +1022,8 @@ class KurdVpnService : VpnService() {
     }
 
     private fun recoveryNote(def: MethodDef, opts: Opts, forceH2: Boolean?): String =
-        if (isMasqueFamily(def, opts) && forceH2 == true)
+        if (isOnlyMode(def, opts)) "همان مسیر، هسته از اول شروع می‌شود"
+        else if (isMasqueFamily(def, opts) && forceH2 == true)
             "همان مسیر با HTTP/2 و اسکن تازهٔ balanced"
         else if (forceH2 == true) "همان مسیر با HTTP/2 و اسکن تازه"
         else "همان مسیر با HTTP/3 و اسکن تازه"
