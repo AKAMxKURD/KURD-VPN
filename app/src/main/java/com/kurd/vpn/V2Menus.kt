@@ -716,7 +716,7 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     listOf("system" to tr("پیش‌فرض سیستم", "System",
                         "سیستەم"), "dark" to tr("تیره", "Dark", "تاریک"),
                         "light" to tr("روشن", "Light", "ڕووناک")),
-                    "system", dead = true, bump)
+                    "system", dead = true, tick = bump)
 
                 SectionTitle(tr("تنظیمات VPN", "VPN settings",
                     "ڕێکخستنی VPN"))
@@ -757,10 +757,10 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                         "Does VPN bypass LAN?", "VPN لە LAN دەڕوات؟"),
                     listOf("bypass" to tr("دور زده شود", "Bypass",
                         "تێپەڕین"), "route" to tr("از VPN برود",
-                        "Route via VPN", "لە VPNەوە")), "bypass", dead = true, bump)
+                        "Route via VPN", "لە VPNەوە")), "bypass", dead = true, tick = bump)
                 TextRow(scope, "interface_addr",
                     tr("آدرس واسط VPN", "VPN interface address",
-                        "ناونیشانی VPN"), "x.10.10.14", dead = true, bump)
+                        "ناونیشانی VPN"), "x.10.10.14", dead = true, tick = bump)
                 TextRow(scope, "mtu",
                     tr("VPN MTU (پیش‌فرض 1500)", "VPN MTU", "VPN MTU"),
                     "1500", bump)
@@ -832,7 +832,7 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                         "SOCKS5 UDP"), true, tick = bump)
                 TextRow(scope, "aether_listen",
                     tr("پورت شنود Aether", "Aether listen port",
-                        "پۆرتی Aether"), "10819", dead = true, bump)
+                        "پۆرتی Aether"), "10819", dead = true, tick = bump)
                 TextRow(scope, "remote_dns",
                     tr("DNS راه دور (UDP/TCP/HTTPS/QUIC، اختیاری)",
                         "Remote DNS (optional)", "DNSی دوور"),
@@ -863,10 +863,10 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                         "Outbound domain resolve", "چارەسەری دۆمەین"),
                     listOf("none" to tr("نام‌گشایی نشود", "Do not resolve",
                         "چارەسەر مەکە"), "resolve" to tr("نام‌گشایی شود",
-                        "Resolve", "چارەسەر بکە")), "none", dead = true, bump)
+                        "Resolve", "چارەسەر بکە")), "none", dead = true, tick = bump)
                 TextRow(scope, "port_hopping",
                     "Port Hopping Interval (seconds or min-max)",
-                    "30", dead = true, bump)
+                    "30", dead = true, tick = bump)
                 ChoiceRow(scope, "engine",
                     tr("موتور", "Engine", "مۆتۆر"),
                     listOf("" to tr("خودکار", "Auto", "خۆکار"),
@@ -913,20 +913,20 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     "Observatory settings", "چاودێری پەیوەندی"))
                 TextRow(scope, "obs_least_ping",
                     tr("فاصله leastPing", "leastPing interval",
-                        "مەودای leastPing"), "3m", dead = true, bump)
+                        "مەودای leastPing"), "3m", dead = true, tick = bump)
                 TextRow(scope, "obs_least_load",
                     tr("فاصله leastLoad", "leastLoad interval",
-                        "مەودای leastLoad"), "5m", dead = true, bump)
+                        "مەودای leastLoad"), "5m", dead = true, tick = bump)
                 ChoiceRow(scope, "obs_method",
                     tr("روش HTTP برای leastLoad", "leastLoad HTTP method",
                         "شێوازی HTTP"),
-                    listOf("HEAD" to "HEAD", "GET" to "GET"), "HEAD", dead = true, bump)
+                    listOf("HEAD" to "HEAD", "GET" to "GET"), "HEAD", dead = true, tick = bump)
                 TextRow(scope, "obs_sampling",
                     tr("نمونه‌برداری leastLoad", "leastLoad sampling",
-                        "نموونەگرتن"), "2", dead = true, bump)
+                        "نموونەگرتن"), "2", dead = true, tick = bump)
                 TextRow(scope, "obs_timeout",
                     tr("مهلت زمانی leastLoad", "leastLoad timeout",
-                        "کاتی leastLoad"), "30s", dead = true, bump)
+                        "کاتی leastLoad"), "30s", dead = true, tick = bump)
 
                 SectionTitle(tr("تنظیمات پیشرفته", "Advanced settings",
                     "ڕێکخستنی پێشکەوتوو"))
@@ -942,7 +942,7 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     tr("حالت", "Mode", "دۆخ"),
                     listOf("vpn" to "VPN",
                         "proxy" to tr("پروکسی", "Proxy", "پڕۆکسی")),
-                    "vpn", dead = true, bump)
+                    "vpn", dead = true, tick = bump)
                 SwitchRow(scope, "root_mode",
                     tr("فعال‌سازی حالت Root (کاربران Root)",
                         "Root mode (root users)", "دۆخی Root"),
