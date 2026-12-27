@@ -50,18 +50,25 @@ import javax.net.ssl.HttpsURLConnection
  *    separate folder and only replaces keys atomically on success.
  */
 object Aether {
-    /** Current official Snowflake builtin bridge line (Tor Browser
-     *  pt_config, 2025-10 update). Editable per-protocol in settings. */
+    /** Current official Snowflake builtin bridge lines (Tor snowflake
+     *  client example, updated 2026-12-16; the old netlify/vuejs broker
+     *  front stopped answering on akma's phone, v6.11.7 log). Both lines
+     *  are passed; a custom line in settings overrides them. */
+    val SNOWFLAKE_BRIDGES = listOf(
+        "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,cdn.kde.org,www.phpmyadmin.net ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+        "snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,cdn.kde.org,www.phpmyadmin.net ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+    )
     const val SNOWFLAKE_BRIDGE =
         "snowflake 192.0.2.3:80 " +
         "2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
         "fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
-        "url=https://voluble-torrone-fc39bf.netlify.app/ " +
-        "fronts=vuejs.org " +
+        "url=https://1098762253.rsc.cdn77.org/ " +
+        "fronts=app.datapacket.com,cdn.kde.org,www.phpmyadmin.net " +
         "ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478," +
         "stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478," +
-        "stun:stun.nextcloud.com:3478,stun:stun.bethesda.net:3478," +
-        "stun:stun.nextcloud.com:443 utls-imitate=hellorandomizedalpn"
+        "stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478," +
+        "stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 " +
+        "utls-imitate=hellorandomizedalpn"
 
     @Volatile private var process: Process? = null
     @Volatile private var scanProcess: Process? = null
@@ -141,12 +148,22 @@ object Aether {
         return args
     }
 
-    private fun fragmentArgs(prefix: String): List<String> {
-        if (!Prefs.bool("${prefix}fragment", Prefs.bool("fragment_hello", false))) {
-            return emptyList()
-        }
+    private fun fragmentArgs(
+        prefix: String, defaultOn: Boolean = false,
+    ): List<String> {
+        // v6.11.8: MASQUE/H2 fragments by default (akma's v6.11.7 logs:
+        // every MASQUE gateway scan died with the whole ClientHello and
+        // www.cloudflare.com SNI in cleartext). An explicit user switch
+        // (either key ever written) still wins over the default.
+        val explicit = Prefs.has("${prefix}fragment") ||
+            Prefs.has("fragment_hello")
+        val on = if (explicit)
+            Prefs.bool("${prefix}fragment", Prefs.bool("fragment_hello", false))
+        else defaultOn
+        if (!on) return emptyList()
         val args = mutableListOf("--fragment")
         val size = Prefs.str("${prefix}fragment_size", "").trim()
+            .ifBlank { "8-16" }
         val delayV = Prefs.str("${prefix}fragment_delay", "").trim()
         if (size.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-size", size)
         if (delayV.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-delay", delayV)
@@ -185,6 +202,10 @@ object Aether {
      * Build the real aether command line.
      * Port map (P = main, hev-facing): chain exit (Psiphon/Tor) takes P,
      * the WARP hop P+1, a second chain P+2, P+3 is the manual exit hop.
+     * ONLY modes are the opposite (v6.11.8, akma's v6.11.7 logs): the
+     * core's --bind is the main SOCKS ("127.0.0.1:10809 leaves through
+     * psiphon/tor") and --psiphon-bind/--tor-bind are not the listener
+     * the app must wait on, so --bind takes P and the only-bind P+1.
      * No two listeners ever share a port.
      */
     fun buildArgs(
@@ -214,6 +235,14 @@ object Aether {
             handshakeVia != null -> "balanced"
             gameMode -> "balanced"
             scanOverride in scanModes -> scanOverride!!
+            // v6.11.8: turbo MASQUE scan = 2100 candidates x 7 ports in
+            // 45s (v6.11.7 log) and found no gateway on akma's network;
+            // that burst itself looks like scanning to the filter. Cap
+            // the MASQUE family at balanced on the first attempt (the
+            // recovery attempt already retries thorough). Manual mode
+            // and an explicit scanOverride keep the user's choice.
+            masqueFamily(method.protocol) && !manual &&
+                Prefs.scanMode == "turbo" -> "balanced"
             Prefs.scanMode in scanModes -> Prefs.scanMode
             else -> "balanced"
         }
@@ -240,21 +269,28 @@ object Aether {
             val sni = Prefs.str("aether_masque_sni", "www.cloudflare.com").trim()
                 .ifBlank { "www.cloudflare.com" }
             val names = sni.split(",").map { it.trim() }.filter { hostLike(it) }
-            if (wayoutProfile) {
-                // WayOut/PattNG proven entry profile (own code): rotating
-                // SNI list, never www.cloudflare.com first (blocked).
+            val customSni = manual && names.isNotEmpty() &&
+                sni != "www.cloudflare.com"
+            if (customSni) {
+                args += listOf("--masque-sni", names.joinToString(","))
+            } else {
+                // v6.11.8: the whole MASQUE family now uses the WayOut
+                // entry profile (own code): rotating SNI list, never
+                // www.cloudflare.com first (the v6.11.7 scans all died
+                // with that name leading, ECH off, no fragment).
                 val idx = (System.currentTimeMillis() / 60000 % 4).toInt()
                 val pool = listOf("cdn.cloudflare.com","cloudflare-ech.com",
                     "www.cloudflare.net","one.one.one.one")
                 args += listOf("--masque-sni",
                     (pool.drop(idx)+pool.take(idx)).joinToString(","))
-                args += fingerprintArgs("chrome120")
-            } else if (manual && names.isNotEmpty() && sni != "www.cloudflare.com") {
-                args += listOf("--masque-sni", names.joinToString(","))
+                // Manual mode adds its own chosen fingerprint below;
+                // sending both would duplicate the TLS flags.
+                if (!manual) args += fingerprintArgs("chrome120")
             }
             if (h2) {
                 args += "--h2"
-                if (!wayoutProfile) args += fragmentArgs("aether_")
+                if (!wayoutProfile) args += fragmentArgs("aether_",
+                    defaultOn = true)
             } else if (wayoutProfile) {
                 // Real STUN opener on the MASQUE flow itself (aether
                 // --opener), not a side socket. No --h3 flag: H3 is
@@ -262,9 +298,16 @@ object Aether {
                 args += listOf("--opener", "stun")
             } else {
                 args += "--h3"
+                // v6.11.8: H3 retry gets the STUN opener by default
+                // (same proven WayOut entry trick); an explicit user
+                // opener choice (stun/quic-v2/off) is respected.
+                // Handshake-via game path is left exactly as it was.
                 val opener = Prefs.str("aether_opener", "auto")
-                if (opener in listOf("stun", "quic-v2", "off")) {
-                    args += listOf("--opener", opener)
+                when {
+                    opener in listOf("stun", "quic-v2", "off") ->
+                        args += listOf("--opener", opener)
+                    handshakeVia == null ->
+                        args += listOf("--opener", "stun")
                 }
             }
             if (manual) {
@@ -344,17 +387,22 @@ object Aether {
         var psiPort = -1
         var torPort = -1
         var mainTaken = false
-        if (psiMode in listOf("chain", "only")) { psiPort = port; mainTaken = true }
-        if (torMode in listOf("chain", "only")) {
-            if (!mainTaken) { torPort = port; mainTaken = true } else torPort = next++
-        }
+        // Chain (phone-proven, unchanged): chain exit on P, WARP hop
+        // next. Only (v6.11.8): core --bind is the main SOCKS, so it
+        // keeps P and the only-bind takes the next free port.
+        if (psiMode == "chain") { psiPort = port; mainTaken = true }
+        else if (psiMode == "only") psiPort = next++
+        if (torMode == "chain") {
+            if (!mainTaken) { torPort = port; mainTaken = true }
+            else torPort = next++
+        } else if (torMode == "only") torPort = next++
         val corePort = if (mainTaken) next++ else port
         if (psiMode == "reverse") psiPort = 0
         if (torMode == "reverse") torPort = if (scanVariant) freePort() else next++
         if (scanVariant) {
             args += listOf("--bind", "127.0.0.1:0")
         } else {
-            val coreHost = if (mainTaken) "127.0.0.1" else bindHost
+            val coreHost = if (corePort == port) bindHost else "127.0.0.1"
             args += listOf("--bind", "$coreHost:$corePort")
         }
         if (psiMode != "off") {
@@ -534,6 +582,11 @@ object Aether {
 
     private fun pumpLog(p: Process, collect: MutableList<String>? = null) {
         Thread {
+            // Snowflake broker spam (v6.11.7 log: hundreds of identical
+            // offer/broker-failure lines) is collapsed in the visible
+            // log: first line, then a count every 25. The collected
+            // lines (scan/register parsing) stay complete.
+            val spamCounts = mutableMapOf<String, Int>()
             try {
                 p.inputStream.bufferedReader().forEachLine { line ->
                     if (line.contains("psiphon is ready", true)) psiphonReady = true
@@ -541,6 +594,24 @@ object Aether {
                         it += line
                         while (it.size > 2_000) it.removeAt(0)
                     } }
+                    val spamKey = when {
+                        line.contains("[pt liblyrebird.so] broker failure") ->
+                            "broker"
+                        line.contains("[pt liblyrebird.so] offer created") ->
+                            "offer"
+                        else -> null
+                    }
+                    if (spamKey != null) {
+                        val n = (spamCounts[spamKey] ?: 0) + 1
+                        spamCounts[spamKey] = n
+                        if (n > 1 && n % 25 != 0) return@forEachLine
+                        if (n > 1) {
+                            LogStore.add("NET",
+                                "… snowflake $spamKey ×$n (خط‌های تکراری خلاصه شدند)",
+                                "info")
+                            return@forEachLine
+                        }
+                    }
                     val lvl = if (line.contains("error", true) ||
                         line.contains("fail", true)) "error" else "info"
                     LogStore.add("NET", line, lvl)

@@ -242,6 +242,9 @@ object Prefs {
         if (f.value != v) f.value = v
     }
 
+    /** True when the user (or a migration) ever wrote this key. */
+    fun has(key: String): Boolean = try { sp.contains(key) }
+        catch (_: Exception) { false }
     fun bool(key: String, def: Boolean = false): Boolean =
         try { sp.getBoolean(key, def) } catch (_: ClassCastException) { def }
     fun int(key: String, def: Int = 0): Int =

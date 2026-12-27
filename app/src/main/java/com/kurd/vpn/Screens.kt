@@ -951,7 +951,7 @@ fun ModeChip(text: String, on: Boolean, onClick: () -> Unit) {
 fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
     val scan = prefStr("scan_mode", "balanced")
     val transport = prefStr("psiphon_transport", "auto")
-    val fragment = prefBool("fragment_hello", false)
+    val fragment = prefBool("fragment_hello", true)
     val h2 = prefBool("masque_h2", true)
     val isPsiphon = def.id.startsWith("psiphon")
     val masqueCarrier = def.id in listOf(
@@ -3794,7 +3794,7 @@ fun AetherBuilderFields(
         prefStr("aether_api_host", ""),
         prefStr("aether_final_mask", ""),
         prefBool("aether_ech", false).toString(),
-        prefBool("aether_fragment", false).toString(),
+        prefBool("aether_fragment", true).toString(),
         prefBool("aether_psiphon_server_entries", true).toString(),
         prefBool("aether_tor_relays", false).toString()).joinToString("|")
     val command = remember(tick) {
@@ -3990,9 +3990,9 @@ fun AetherBuilderFields(
                             "Fragment ClientHello", "پارچەکردنی ClientHello"),
                         tr("فقط روی HTTP/2", "HTTP/2 only",
                             "تەنیا لەسەر HTTP/2"),
-                        prefBool("aether_fragment", false),
+                        prefBool("aether_fragment", true),
                     ) { Prefs.setBool("aether_fragment", it) }
-                    if (prefBool("aether_fragment", false)) {
+                    if (prefBool("aether_fragment", true)) {
                         PattTextField(tr("اندازهٔ تکه", "Fragment size",
                             "قەبارەی پارچە"), "aether_fragment_size")
                         PattTextField(tr("تأخیر تکه", "Fragment delay",

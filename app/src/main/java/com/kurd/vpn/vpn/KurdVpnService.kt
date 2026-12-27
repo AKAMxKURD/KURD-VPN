@@ -547,9 +547,13 @@ class KurdVpnService : VpnService() {
         // Tor PT bridge lines (v6.7.0): snowflake default/custom,
         // webtunnel user line, general tor family custom lines.
         val torLines = when (def.id) {
-            "tor_snowflake" -> listOf(
-                Prefs.str("tor_snowflake_bridge", "").trim()
-                    .ifBlank { Aether.SNOWFLAKE_BRIDGE })
+            "tor_snowflake" -> {
+                // Custom line(s) override; default is BOTH current
+                // official builtin lines (v6.11.8).
+                val custom = Prefs.str("tor_snowflake_bridge", "").lines()
+                    .map { it.trim() }.filter { it.isNotEmpty() }
+                custom.ifEmpty { Aether.SNOWFLAKE_BRIDGES }
+            }
             "tor_webtunnel" -> Prefs.str("tor_webtunnel_bridge", "")
                 .lines().map { it.trim() }.filter { it.isNotEmpty() }
             "tor", "tor_wg", "tor_masque" ->
@@ -2943,13 +2947,19 @@ class KurdVpnService : VpnService() {
                 val torMode = when {
                     def.id == "aether_manual" ->
                         manualChainMode("aether_manual_tor")
+                    opts.torMode != null -> opts.torMode
                     opts.isTor -> "chain"
                     else -> "off"
                 }
-                if (psiMode in listOf("chain", "only")) mainTaken = true
-                if (torMode in listOf("chain", "only")) {
+                // Mirror Aether.buildArgs (v6.11.8): chain exit takes
+                // the main port and the WARP hop the next; ONLY modes
+                // keep the core --bind on main and their psiphon/tor
+                // bind on the next port, which must also be free.
+                if (psiMode == "chain") mainTaken = true
+                else if (psiMode == "only") ports += next++
+                if (torMode == "chain") {
                     if (mainTaken) ports += next++ else mainTaken = true
-                }
+                } else if (torMode == "only") ports += next++
                 if (mainTaken) ports += next++ // WARP hop
                 if (torMode == "reverse") ports += next++
                 if (def.id == "aether_manual" ||
