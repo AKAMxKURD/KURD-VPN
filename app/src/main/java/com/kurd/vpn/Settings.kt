@@ -179,6 +179,71 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
             Text("KURD VPN ${BuildConfig.VERSION_NAME}",
                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
         }
+        item(key = "update") {
+            // v6.11.11 (akma): one clear update button at the top of
+            // Settings — tap checks GitHub Releases, and if a newer
+            // version exists it downloads and opens the installer
+            // by itself. No web page, no token in the app.
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("بروزرسانی برنامه", "Update app",
+                        "نوێکردنەوەی بەرنامە"),
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("نسخهٔ فعلی: ${BuildConfig.VERSION_NAME}",
+                        "Current version: ${BuildConfig.VERSION_NAME}",
+                        "وەشانی ئێستا: ${BuildConfig.VERSION_NAME}"),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                    if (updateStatus.isNotBlank())
+                        Text(updateStatus, fontSize = 13.5.sp)
+                    Button(
+                        onClick = {
+                            if (downloading >= 0) return@Button
+                            updateStatus = tr("در حال بررسی…",
+                                "Checking…", "دەپشکنرێت…")
+                            scope.launch {
+                                val r = Updater.check()
+                                val info = r.getOrNull()
+                                when {
+                                    r.isFailure -> updateStatus =
+                                        "${r.exceptionOrNull()?.message}"
+                                    info == null -> updateStatus =
+                                        tr("برنامه به‌روز است ✅",
+                                            "App is up to date ✅",
+                                            "بەرنامە نوێیە ✅")
+                                    else -> {
+                                        updateStatus = tr(
+                                            "نسخهٔ جدید ${info.versionName} — در حال دانلود…",
+                                            "New version ${info.versionName} — downloading…",
+                                            "وەشانی نوێ ${info.versionName} — دادەگیرێت…")
+                                        downloading = 0
+                                        val d = Updater.downloadAndInstall(
+                                            ctx, info.apkUrl) {
+                                            downloading = it
+                                        }
+                                        downloading = -1
+                                        updateStatus = if (d.isFailure)
+                                            "${d.exceptionOrNull()?.message}"
+                                        else tr("دانلود شد؛ نصب را تأیید کن",
+                                            "Downloaded; confirm the install",
+                                            "داگیرا؛ دامەزراندن پشتڕاست بکەرەوە")
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (downloading >= 0)
+                            tr("در حال دانلود… ٪$downloading",
+                                "Downloading… $downloading%",
+                                "دادەگیرێت… ٪$downloading")
+                        else tr("بروزرسانی برنامه", "Update app",
+                            "نوێکردنەوەی بەرنامە"))
+                    }
+                }
+            }
+        }
         item(key = "theme") {
             SectionCard(tr("تم و ظاهر برنامه", "Theme & appearance", "ڕووکار"),
                 themeName(themeId), open == "theme", { toggle("theme") }) {
@@ -269,42 +334,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                     tr("نسخهٔ جدید که بیاید اعلان می‌آید",
                         "You get a notification when a new version arrives",
                         "کاتێک وەشانی نوێ دێت ئاگادار دەکرێیتەوە"))
-                if (updateStatus.isNotBlank()) Text(updateStatus, fontSize = 13.5.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        updateStatus = tr("در حال بررسی…", "Checking…", "دەپشکنرێت…")
-                        scope.launch {
-                            val r = Updater.check()
-                            updateStatus = when {
-                                r.isFailure -> tr("نشد: ", "Failed: ", "نەبوو: ") +
-                                    "${r.exceptionOrNull()?.message}"
-                                r.getOrNull() != null ->
-                                    tr("نسخهٔ جدید: ", "New version: ", "وەشانی نوێ: ") +
-                                        r.getOrNull()!!.versionName
-                                else -> L("up_to_date")
-                            }
-                        }
-                    }) { Text(L("check_update")) }
-                    val apkUrl = Prefs.str("update_apk_url", "")
-                    if (apkUrl.isNotBlank()) {
-                        Button(onClick = {
-                            scope.launch {
-                                downloading = 0
-                                val r = Updater.downloadAndInstall(ctx, apkUrl) {
-                                    downloading = it
-                                }
-                                downloading = -1
-                                if (r.isFailure) toast(ctx,
-                                    tr("دانلود نشد: ", "Download failed: ",
-                                        "داگرتن نەبوو: ") +
-                                        "${r.exceptionOrNull()?.message}")
-                            }
-                        }) {
-                            Text(if (downloading >= 0) "٪$downloading"
-                            else L("download_install"))
-                        }
-                    }
-                }
                 SwitchLine(tr("رفرش خودکار آی‌پی بعد از اتصال",
                     "Auto-refresh IP after connecting",
                     "نوێکردنەوەی خۆکاری IP دوای پەیوەندی"),
