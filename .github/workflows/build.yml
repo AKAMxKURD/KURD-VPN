@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 jobs:
   build:
+    permissions: { contents: write }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -11,11 +12,17 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
-      - name: Generate wrapper
+      - name: Generate wrapper (repo ships without binary wrapper jar)
         run: gradle wrapper --gradle-version 8.11.1
-      - name: Build debug APK
+      - name: Build debug APK (installable, free)
         run: ./gradlew assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: kurd-vpn-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish release APK
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk kurd-vpn-$V.apk
+          gh release create v$V kurd-vpn-$V.apk --title "KURD VPN $V" --notes "نسخه $V" || gh release upload v$V kurd-vpn-$V.apk --clobber
