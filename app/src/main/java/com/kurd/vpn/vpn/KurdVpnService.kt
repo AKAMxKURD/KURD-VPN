@@ -785,8 +785,8 @@ class KurdVpnService : VpnService() {
         // refresh failure is logged inside ensureForeground and must
         // never kill a working connection attempt.
         ensureForeground("در حال اتصال · ${def.fa}")
-        var neededPorts = neededPorts(def, opts, port)
-        if (!waitPortsFree(neededPorts,
+        var portsNeeded = neededPorts(def, opts, port)
+        if (!waitPortsFree(portsNeeded,
                 if (testMode) minOf(2_500L, opts.remainingMs() / 4)
                     .coerceAtLeast(0L) else 5_000L)) {
             failLocked(gen, "پورت $port آزاد نشد؛ یک برنامهٔ دیگر یا اتصال قبلی آن را گرفته است.")
@@ -829,12 +829,12 @@ class KurdVpnService : VpnService() {
                     !isFinalLongTimeout(def, opts, lastError)) {
                     applyOnlyModeFallback(def, opts)
                     clearCachedPeer(opts)
-                    neededPorts = neededPorts(def, opts, port)
+                    portsNeeded = neededPorts(def, opts, port)
                     forceH2 = recoveryH2(def, opts, forceH2)
                     LogStore.error("VPN", "$lastError — تلاش دوم: ${recoveryNote(def, opts, forceH2)}")
                     cleanupLocked(joinTimeoutMs = if (testMode)
                         (opts.remainingMs() / 5).coerceIn(0L, 2_000L) else 2_000L)
-                    if (!waitPortsFree(neededPorts,
+                    if (!waitPortsFree(portsNeeded,
                             if (testMode) minOf(2_000L, opts.remainingMs() / 4)
                                 .coerceAtLeast(0L) else 5_000L)) break
                     continue
@@ -863,12 +863,12 @@ class KurdVpnService : VpnService() {
                     !isFinalLongTimeout(def, opts, lastError)) {
                     applyOnlyModeFallback(def, opts)
                     clearCachedPeer(opts)
-                    neededPorts = neededPorts(def, opts, port)
+                    portsNeeded = neededPorts(def, opts, port)
                     forceH2 = recoveryH2(def, opts, forceH2)
                     LogStore.error("VPN", "تلاش دوم: ${recoveryNote(def, opts, forceH2)}")
                     cleanupLocked(joinTimeoutMs = if (testMode)
                         (opts.remainingMs() / 5).coerceIn(0L, 2_000L) else 2_000L)
-                    if (!waitPortsFree(neededPorts,
+                    if (!waitPortsFree(portsNeeded,
                             if (testMode) minOf(2_000L, opts.remainingMs() / 4)
                                 .coerceAtLeast(0L) else 5_000L)) break
                     continue
