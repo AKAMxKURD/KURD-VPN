@@ -52,8 +52,6 @@ object V2Settings {
         when (name) {
             "engine" -> Prefs.setStr("engine_$scope", v)
             "log_level" -> Prefs.setStr("log_level", v)
-            // v6.11.12: v2 language really changes the app language.
-            "language" -> Prefs.setStr("language", v)
         }
     }
     fun int(scope: String, name: String, def: Int): Int =
@@ -323,3 +321,4 @@ object V2Settings {
         }
     }
 }
+

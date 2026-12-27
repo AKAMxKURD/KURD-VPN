@@ -398,14 +398,10 @@ object Xray {
             V2Settings.bool(scope, "route_only", false)
         val dnsOnly = dnsOverride.isNotBlank()
         val dns = if (dnsOnly) validDns(dnsOverride) else generalDns()
-        // v6.11.12: v2 "local DNS" off = no DNS hijack rule; app DNS
-        // then travels through the proxy like other UDP.
-        val localDns = scope.isBlank() ||
-            V2Settings.bool(scope, "local_dns", true)
         val rules = JSONArray()
-        if (localDns) rules.put(JSONObject().put("type", "field")
-            .put("inboundTag", JSONArray().put("dns-in"))
-            .put("outboundTag", "proxy"))
+            .put(JSONObject().put("type", "field")
+                .put("inboundTag", JSONArray().put("dns-in"))
+                .put("outboundTag", "proxy"))
         val extra = V2Settings.xrayRules()
         for (i in 0 until extra.length()) rules.put(extra.getJSONObject(i))
         // Mux (v6.4.0 settings): real mux block on the proxy outbound.
@@ -457,30 +453,6 @@ object Xray {
         }
         dnsServers.put(JSONObject().put("address", dns).put("port", 53))
         if (!dnsOnly && dns != "1.1.1.1") dnsServers.put("1.1.1.1")
-        // v6.11.12: v2 direct DNS (only when user wrote it) resolves
-        // Iranian domains; DNS host mappings go into dns.hosts.
-        if (!dnsOnly && scope.isNotBlank() &&
-            Prefs.all().containsKey(V2Settings.key(scope, "direct_dns"))) {
-            val directDns = V2Settings.str(scope, "direct_dns", "").trim()
-            if (directDns.isNotBlank() && directDns != "localhost" &&
-                directDns.matches(Regex("^[A-Za-z0-9._\\-:/]+$"))) {
-                dnsServers.put(JSONObject().put("address", directDns)
-                    .put("domains", JSONArray().put("domain:ir")
-                        .put("geosite:category-ir")))
-            }
-        }
-        val dnsHosts = JSONObject()
-        if (scope.isNotBlank()) {
-            V2Settings.str(scope, "dns_hosts", "").split(",")
-                .map { it.trim() }.filter { it.contains(":") }
-                .forEach { pair ->
-                    val host = pair.substringBefore(":").trim()
-                    val addr = pair.substringAfter(":").trim()
-                    if (host.matches(Regex("^[A-Za-z0-9._\\-]+$")) &&
-                        addr.matches(Regex("^[0-9.]+$")))
-                        dnsHosts.put(host, addr)
-                }
-        }
         return JSONObject()
             .put("log", JSONObject().put("loglevel", logLevel))
             .put("inbounds", JSONArray().put(JSONObject()
@@ -519,7 +491,6 @@ object Xray {
             .put("routing", JSONObject().put("domainStrategy", strategy)
                 .put("rules", rules))
             .put("dns", JSONObject().put("tag", "dns-in")
-                .apply { if (dnsHosts.length() > 0) put("hosts", dnsHosts) }
                 .put("servers", dnsServers)
                 .put("queryStrategy",
                     if (scope.isNotBlank() &&
@@ -1150,3 +1121,4 @@ object Pool {
         }
     }
 }
+
