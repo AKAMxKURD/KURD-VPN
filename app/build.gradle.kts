@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 61
-        versionName = "6.11.11"
+        versionCode = 62
+        versionName = "6.11.12"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -161,6 +161,25 @@ val fetchCores by tasks.registering {
             }
             throw IllegalStateException("download failed after 3 attempts: $url", lastError)
         }
+        // v6.11.12: pinned SHA-256 for downloaded cores (official
+        // GitHub release asset digests / Xray .dgst), same pattern as
+        // sing-box below. A mismatch fails the build, never ships.
+        fun verifySha256(file: File, expected: String, what: String) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            val actual = digest.digest()
+                .joinToString("") { "%02x".format(it) }
+            if (actual != expected) throw IllegalStateException(
+                "fetchCores: $what SHA-256 mismatch: $actual != $expected")
+            println("fetchCores: $what SHA-256 OK")
+        }
         fun requireCore(file: File, minBytes: Long, what: String) {
             if (!file.isFile || file.length() < minBytes) {
                 throw IllegalStateException(
@@ -181,6 +200,9 @@ val fetchCores by tasks.registering {
             val asset = "aether-android-$arch.tar.gz"
             val tmp = File(tmpDir, asset)
             download("https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/$asset", tmp)
+            verifySha256(tmp,
+                "24e5ada7cab528da4c876c6686c3b67f3500a70e4a146139f18a620800c12c5f",
+                "aether $asset")
             val destDir = File(outDir, abi).apply { mkdirs() }
             project.copy {
                 from(project.tarTree(project.resources.gzip(tmp)))
@@ -216,6 +238,9 @@ val fetchCores by tasks.registering {
             "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar",
             hevTmp
         )
+        verifySha256(hevTmp,
+            "1bbdf035cf1185bcff63a3c8396b4949cff8cf385023d3f4d16dff786902ad34",
+            "hev-socks5-tunnel.aar")
         project.copy {
             from(project.zipTree(hevTmp))
             into(outDir)
@@ -241,6 +266,9 @@ val fetchCores by tasks.registering {
         for ((abi, asset) in xrayAssets) {
             val tmp = File(tmpDir, asset)
             download("https://github.com/XTLS/Xray-core/releases/download/v26.11.9/$asset", tmp)
+            verifySha256(tmp,
+                "edcefc25b9b3195b11e18624c8269a969d6aabc39c6298a9a5ab29de15d46f3b",
+                "xray $asset")
             val destDir = File(outDir, abi).apply { mkdirs() }
             project.copy {
                 from(project.zipTree(tmp))

@@ -220,7 +220,6 @@ class KurdVpnService : VpnService() {
                 VpnState.set(ConnState.CONNECTING, "در حال اتصال…")
                 VpnState.setActiveMethod(methodId)
         LogStore.currentMethod = methodId
-                LogStore.currentMethod = methodId
             }
         } catch (_: Throwable) {}
         connectJob = scope.launch {
@@ -423,6 +422,10 @@ class KurdVpnService : VpnService() {
         // (masque<->wg, psiphon_masque->psiphon_wg, tor_masque carrier
         // ->wg) instead of repeating the exact failed attempt.
         var fallbackAetherId: String? = null,
+        // v6.11.12: cached gateway tried on attempt 1 (pure
+        // masque/wg/gool manual only); cleared before attempt 2.
+        var cachedPeer: String? = null,
+        var cachedPeerKind: String = "",
     ) {
         val testMode: Boolean get() = depth != null
         fun remainingMs(): Long =
@@ -662,6 +665,11 @@ class KurdVpnService : VpnService() {
         }
         isDnsOnlyMethod(def) ->
             listOf(Prefs.dnsSanctionServer.takeIf { validIp(it) } ?: "178.22.122.100")
+        // v6.11.12: v2kurd/free "VPN DNS" setting is real now.
+        def.id in listOf("v2kurd", "free") -> {
+            val v = V2Settings.str(def.id, "vpn_dns", "").trim()
+            if (validIpAny(v)) listOf(v) else listOf(Xray.generalDns())
+        }
         else -> listOf(Xray.generalDns())
     }
 
@@ -777,7 +785,7 @@ class KurdVpnService : VpnService() {
         // refresh failure is logged inside ensureForeground and must
         // never kill a working connection attempt.
         ensureForeground("در حال اتصال · ${def.fa}")
-        val neededPorts = neededPorts(def, opts, port)
+        var neededPorts = neededPorts(def, opts, port)
         if (!waitPortsFree(neededPorts,
                 if (testMode) minOf(2_500L, opts.remainingMs() / 4)
                     .coerceAtLeast(0L) else 5_000L)) {
@@ -819,6 +827,9 @@ class KurdVpnService : VpnService() {
                 lastError = core.exceptionOrNull()?.message ?: "هسته خطا داد"
                 if (attempt == 1 && canRecover(def, opts) &&
                     !isFinalLongTimeout(def, opts, lastError)) {
+                    applyOnlyModeFallback(def, opts)
+                    clearCachedPeer(opts)
+                    neededPorts = neededPorts(def, opts, port)
                     forceH2 = recoveryH2(def, opts, forceH2)
                     LogStore.error("VPN", "$lastError — تلاش دوم: ${recoveryNote(def, opts, forceH2)}")
                     cleanupLocked(joinTimeoutMs = if (testMode)
@@ -850,6 +861,9 @@ class KurdVpnService : VpnService() {
                 else "ترافیک، خروجی یا DNS از اتصال اثبات نشد؛ «متصل» اعلام نمی‌شود. لاگ را ببین."
                 if (attempt == 1 && canRecover(def, opts) &&
                     !isFinalLongTimeout(def, opts, lastError)) {
+                    applyOnlyModeFallback(def, opts)
+                    clearCachedPeer(opts)
+                    neededPorts = neededPorts(def, opts, port)
                     forceH2 = recoveryH2(def, opts, forceH2)
                     LogStore.error("VPN", "تلاش دوم: ${recoveryNote(def, opts, forceH2)}")
                     cleanupLocked(joinTimeoutMs = if (testMode)
@@ -930,6 +944,12 @@ class KurdVpnService : VpnService() {
                 "متصل · ${def.fa}", proof, proxy = false, depth = depth)
             return
         }
+        if (def.id == "tor_snowflake") {
+            lastError += " بروکر اسنوفلیک جواب می‌دهد و همتا پیدا " +
+                "می‌شود، ولی کانال دادهٔ WebRTC (DataChannel) روی این " +
+                "اینترنت باز نمی‌شود؛ این محدودیت شبکه است، نه خرابی " +
+                "برنامه. «تور» یا «تور + ماسک» را بزن."
+        }
         failLocked(gen, lastError)
     }
 
@@ -988,7 +1008,41 @@ class KurdVpnService : VpnService() {
     private fun isFinalLongTimeout(
         def: MethodDef, opts: Opts, error: String,
     ): Boolean = !opts.testMode && isLongWaitMethod(def, opts) &&
-        ("در این زمان" in error)
+        ("در این زمان" in error) &&
+        // v6.11.12: psiphon-only/tor-only attempt 2 is a DIFFERENT
+        // route (chain via WireGuard), so a full attempt-1 timeout
+        // still earns the fallback. Snowflake stays final.
+        !(def.id == "tor" && opts.torMode == "only") &&
+        !(def.id == "psiphon" && opts.psiphonMode == "only")
+
+    /**
+     * v6.11.12 (Gemini review, verified): fallbackAetherId was never
+     * assigned, so psiphon-only/tor-only retry repeated the same
+     * only mode. Now attempt 2 really falls back to the proven
+     * WireGuard chain, as Methods text always promised.
+     */
+    private fun applyOnlyModeFallback(def: MethodDef, opts: Opts) {
+        when {
+            def.id == "psiphon" && opts.psiphonMode == "only" -> {
+                opts.psiphonMode = "chain"
+                opts.fallbackAetherId = "psiphon_wg"
+                LogStore.net("سایفون تنها وصل نشد؛ تلاش دوم: سایفون + وایرگارد")
+            }
+            def.id == "tor" && opts.torMode == "only" -> {
+                opts.torMode = "chain"
+                opts.fallbackAetherId = "tor_wg"
+                LogStore.net("تور تنها وصل نشد؛ تلاش دوم: تور + وایرگارد")
+            }
+        }
+    }
+
+    private fun clearCachedPeer(opts: Opts) {
+        if (opts.cachedPeer != null && opts.cachedPeerKind.isNotBlank()) {
+            Aether.clearCachedGateway(opts.cachedPeerKind, networkKey())
+            LogStore.net("دروازهٔ ذخیره‌شده جواب نداد و پاک شد؛ اسکن کامل انجام می‌شود")
+        }
+        opts.cachedPeer = null
+    }
 
     /** Only-mode tor/psiphon have no WARP transport to flip H2/H3. */
     private fun isOnlyMode(def: MethodDef, opts: Opts): Boolean =
@@ -1022,7 +1076,11 @@ class KurdVpnService : VpnService() {
     }
 
     private fun recoveryNote(def: MethodDef, opts: Opts, forceH2: Boolean?): String =
-        if (isOnlyMode(def, opts)) "همان مسیر، هسته از اول شروع می‌شود"
+        if (opts.fallbackAetherId == "psiphon_wg")
+            "سایفون از داخل وایرگارد (راه جایگزین)"
+        else if (opts.fallbackAetherId == "tor_wg")
+            "تور از داخل وایرگارد (راه جایگزین)"
+        else if (isOnlyMode(def, opts)) "همان مسیر، هسته از اول شروع می‌شود"
         else if (isMasqueFamily(def, opts) && forceH2 == true)
             "همان مسیر با HTTP/2 و اسکن تازهٔ balanced"
         else if (forceH2 == true) "همان مسیر با HTTP/2 و اسکن تازه"
@@ -1168,9 +1226,17 @@ class KurdVpnService : VpnService() {
             LogStore.net("خروجی این روش مستقیم است و آی‌پی خروجی گرفته نشد؛ " +
                 "اثبات با ترافیک واقعی و DNS انجام می‌شود.")
         }
-        if (def.id == "geph" && exit != null && exit.loc.length == 2 && ping > 0) {
-            Prefs.setLong("geph_lat_${exit.loc}", ping)
-            Prefs.setLong("geph_lat_at_${exit.loc}", System.currentTimeMillis())
+        if (exit != null && exit.loc.length == 2 && ping > 0) {
+            // v6.11.12: real tunnel ping per proven exit country —
+            // the only country ping the UI may show (no anycast fake).
+            Prefs.setLong("country_real_ping_${exit.loc}", ping)
+            Prefs.setLong("country_real_ping_at_${exit.loc}",
+                System.currentTimeMillis())
+            if (def.id == "geph") {
+                Prefs.setLong("geph_lat_${exit.loc}", ping)
+                Prefs.setLong("geph_lat_at_${exit.loc}",
+                    System.currentTimeMillis())
+            }
         }
         val expected = expectedCountry(def, opts, country)
         if (expected != null && exit != null) {
@@ -1246,9 +1312,10 @@ class KurdVpnService : VpnService() {
         if (opts.testMode) dnsTimeout = minOf(dnsTimeout.toLong(),
             (opts.remainingMs() / 2).coerceAtLeast(0L)).toInt()
         if (dnsTimeout <= 0) return null
-        // Tor chains carry app DNS over TCP (hev udp:tcp); probing
-        // UDP first only burned the full timeout on akma's phone.
-        val udpMs = if (opts.isTor) -1L else
+        // Tor/Psiphon chains carry app DNS over TCP (hev udp:tcp);
+        // probing UDP first only burned the full timeout (v6.11.12:
+        // psiphon is TCP-only too, same as tor).
+        val udpMs = if (opts.isTor || opts.isPsiphon) -1L else
             NetTools.dnsUdpThroughSocks(port, dnsServer, domain, dnsTimeout)
         var hevUdpTcp = opts.isPsiphon || opts.isTor || def.kind == Kind.AI
         val dnsMs: Long
@@ -1412,7 +1479,8 @@ class KurdVpnService : VpnService() {
         // Vibration only on real VPN on/off — never during test-all.
         if (!testMode) vibrateOnce()
         ensureForeground(
-            if (proxy) notif else "$notif · ↓ 0 B/s ↑ 0 B/s")
+            if (proxy || !Prefs.speedNotification) notif
+            else "$notif · ↓ 0 B/s ↑ 0 B/s")
         LogStore.vpn(if (proxy)
             "نتیجه: پروکسی محلی فعال شد (بدون کلید VPN؛ برنامه‌ها از آن رد نمی‌شوند)"
         else "نتیجه: وصل شد ✅ پینگ ${proof.ping} ms")
@@ -1530,8 +1598,44 @@ class KurdVpnService : VpnService() {
             return Result.failure(IllegalStateException(
                 "در سقف زمانی تست (${opts.depth!!.capMs / 1000} ثانیه) وصل نشد."))
         }
-        val aetherDeadline = if (opts.testMode) sliceMs
-            else if (isLongWaitMethod(def, opts)) 360_000L else 180_000L
+        // v6.11.12: only-mode attempt 1 is capped (tor 150s,
+        // psiphon 120s) so the WireGuard-chain fallback (attempt 2)
+        // is reached in reasonable time instead of after 6 minutes.
+        // Attempt 2 (chain) keeps the normal long deadline.
+        val onlyAttempt1 = !opts.testMode && opts.attempt == 1 &&
+            ((def.id == "tor" && opts.torMode == "only") ||
+                (def.id == "psiphon" && opts.psiphonMode == "only"))
+        // v6.11.12 gateway cache: pure masque/wg/gool manual attempt 1
+        // tries the last gateway this network selected, 25s cap.
+        // Chains/manual/smart/game/ai/test keep proven behaviour.
+        val pureProto = opts.aetherMethod?.protocol
+            ?: catalogMethodOr(def.aetherId, "masque").protocol
+        val pureKind = when (pureProto) {
+            "masque", "wgmasque", "gool" -> "masque"
+            "wg" -> "wg"
+            else -> ""
+        }
+        val cacheEligible = !opts.testMode && opts.attempt == 1 &&
+            pureKind.isNotBlank() &&
+            def.id in listOf("masque", "wg", "gool", "aethon_config") &&
+            opts.psiphonMode == null && opts.torMode == null &&
+            !(opts.aetherMethod?.psiphon == true) &&
+            !(opts.aetherMethod?.tor == true)
+        if (cacheEligible) {
+            opts.cachedPeerKind = pureKind
+            opts.cachedPeer = Aether.cachedGateway(pureKind, networkKey())
+            if (opts.cachedPeer != null) LogStore.net(
+                "اتصال سریع: اول دروازهٔ ذخیره‌شدهٔ این شبکه امتحان می‌شود " +
+                    "(${opts.cachedPeer})؛ نشد اسکن کامل انجام می‌شود")
+        }
+        val aetherDeadline = when {
+            opts.testMode -> sliceMs
+            opts.cachedPeer != null -> 25_000L
+            onlyAttempt1 && def.id == "tor" -> 150_000L
+            onlyAttempt1 -> 120_000L
+            isLongWaitMethod(def, opts) -> 360_000L
+            else -> 180_000L
+        }
         // v6.11.1: 30s was too short for config/DNS-tunnel cores on a
         // weak filtered network; manual connects get 60s. Test caps
         // still bound test mode.
@@ -1564,6 +1668,7 @@ class KurdVpnService : VpnService() {
                 val method = opts.aetherMethod ?: Catalog.method("masque")
                 return Aether.start(this, method, country, port,
                     forceH2 = forceH2, deadlineMs = aetherDeadline,
+                    peerOverride = opts.cachedPeer,
                     cancelled = cancelled, scanOverride = opts.scanOverride,
                     psiphonTransportOverride = opts.psiphonTransport,
                     psiphonModeOverride = opts.psiphonMode)
@@ -1707,6 +1812,7 @@ class KurdVpnService : VpnService() {
                     Aether.start(this, catalogMethodOr(routeId, "masque"),
                         country, port, forceH2 = forceH2,
                         deadlineMs = aetherDeadline, cancelled = cancelled,
+                        peerOverride = opts.cachedPeer,
                         scanOverride = opts.scanOverride,
                         psiphonModeOverride = opts.psiphonMode,
                         torModeOverride = opts.torMode,
@@ -2621,7 +2727,13 @@ class KurdVpnService : VpnService() {
             var tick = 0
             while (gen == generation.get() &&
                 VpnState.state.value in listOf(ConnState.CONNECTED, ConnState.PROXY)) {
-                delay(10_000)
+                // v6.11.12: 30s live ping (60s screen off) instead of
+                // a full HTTPS handshake every 10s (battery/weak line).
+                val interactive = try {
+                    getSystemService(android.os.PowerManager::class.java)
+                        .isInteractive
+                } catch (_: Throwable) { true }
+                delay(if (interactive) 30_000 else 60_000)
                 tick++
                 if (gen != generation.get()) return@launch
                 val ping = NetTools.pingThroughSocks(port)
@@ -2650,7 +2762,7 @@ class KurdVpnService : VpnService() {
                         return@launch
                     }
                 } else failures = 0
-                if (Prefs.bool("auto_ip_refresh", true) && tick % 6 == 0) {
+                if (Prefs.bool("auto_ip_refresh", true) && tick % 2 == 0) {
                     val info = NetTools.exitInfoFull(port)
                     if (info != null && gen == generation.get() &&
                         VpnState.state.value in
@@ -2742,6 +2854,15 @@ class KurdVpnService : VpnService() {
 
     /** Measured safe MTU: underlying link MTU minus tunnel overhead. */
     private fun effectiveMtu(game: Boolean): Int {
+        // v6.11.12: v2kurd/free MTU setting (only when the user
+        // actually wrote it; the untouched 1500 default keeps auto).
+        val scope = V2Settings.activeScope
+        if (scope.isNotBlank() &&
+            Prefs.all().containsKey(V2Settings.key(scope, "mtu"))) {
+            val m = V2Settings.str(scope, "mtu", "").trim()
+                .toIntOrNull()?.coerceIn(576, 1500)
+            if (m != null) return m
+        }
         if (game) return minOf(Prefs.mtu, 1280)
         if (!Prefs.bool("mtu_auto", true)) return Prefs.mtu
         val linkMtu = try {
@@ -2758,12 +2879,17 @@ class KurdVpnService : VpnService() {
         game: Boolean, dnsServers: List<String>, allowIpv6Dns: Boolean,
         ipv6Tun: Boolean = true,
     ): ParcelFileDescriptor? {
-        // AI chain is TCP-only (Psiphon): no IPv6 TUN, so apps fall
-        // back to IPv4/TCP instead of QUIC-over-IPv6 blackholing.
-        val ipv6 = ipv6Tun && Prefs.bool("ipv6", true)
-        if (!ipv6Tun) LogStore.net(
-            "AI: IPv6 تونل خاموش است (زنجیره TCP است؛ QUIC/UDP 443 " +
-                "از hev udp:tcp می‌رود و مرورگر به TCP برمی‌گردد)")
+        // v6.11.12 IPv6 leak block: the IPv6 address + ::/0 route are
+        // ALWAYS added to the TUN. When IPv6 tunnelling is off (AI
+        // TCP-only chain, global switch, or v2 switch), hev gets no
+        // ipv6 config and those packets drop inside the TUN instead
+        // of leaking out of the physical interface. Apps fall back
+        // to IPv4 (Happy Eyeballs); QUIC/UDP 443 rides hev udp:tcp.
+        val scope = V2Settings.activeScope
+        val ipv6 = ipv6Tun && Prefs.bool("ipv6", true) &&
+            (scope.isBlank() || V2Settings.bool(scope, "ipv6", true))
+        if (!ipv6) LogStore.net(
+            "IPv6 داخل تونل بسته است (نشت نمی‌کند؛ برنامه‌ها روی IPv4 می‌روند)")
         val builder = Builder()
             .setSession("KURD VPN")
             .setMtu(effectiveMtu(game))
@@ -2776,14 +2902,14 @@ class KurdVpnService : VpnService() {
         for (dns in dnsServers) {
             try { builder.addDnsServer(dns) } catch (_: Exception) {}
         }
-        if (ipv6) {
-            try {
-                builder.addAddress("fd00:1:fd00:1:fd00:1:fd00:1", 128)
-                builder.addRoute("::", 0)
-                if (allowIpv6Dns) builder.addDnsServer("2606:4700:4700::1111")
-            } catch (_: Exception) {}
-        } else {
-            LogStore.vpn("IPv6 خاموش است؛ اگر شبکه IPv6 داشته باشد ممکن است نشت کند")
+        try {
+            builder.addAddress("fd00:1:fd00:1:fd00:1:fd00:1", 128)
+            builder.addRoute("::", 0)
+            if (ipv6 && allowIpv6Dns)
+                builder.addDnsServer("2606:4700:4700::1111")
+        } catch (e: Exception) {
+            LogStore.error("VPN",
+                "مسیر IPv6 تونل ساخته نشد: ${e.message}")
         }
         // v6.8.6 game (akma): only the game app through the tunnel,
         // everything else direct, for lower game ping.
@@ -2830,8 +2956,23 @@ class KurdVpnService : VpnService() {
 
     private fun writeHevConfig(port: Int, game: Boolean, udpTcp: Boolean,
         ipv6Tun: Boolean = true): File {
-        val tcpTimeout = if (game) 60 else 300
-        val ipv6 = ipv6Tun && Prefs.bool("ipv6", true)
+        val scope = V2Settings.activeScope
+        val hevTimeouts = if (scope.isNotBlank())
+            V2Settings.str(scope, "hev_timeout", "300,60")
+                .split(",").map { it.trim().toIntOrNull() }
+            else emptyList()
+        val tcpTimeout = if (game) 60
+            else hevTimeouts.getOrNull(0)?.coerceIn(10, 3600) ?: 300
+        val udpTimeout = hevTimeouts.getOrNull(1)?.coerceIn(10, 3600) ?: 60
+        val hevLog = if (scope.isNotBlank())
+            V2Settings.str(scope, "hev_log", "warn")
+                .takeIf { it in listOf("warn", "info", "debug", "error") }
+                ?: "warn"
+            else "warn"
+        // No ipv6 line when blocked: hev drops IPv6 packets that the
+        // TUN route captured (see establishTun), nothing leaks.
+        val ipv6 = ipv6Tun && Prefs.bool("ipv6", true) &&
+            (scope.isBlank() || V2Settings.bool(scope, "ipv6", true))
         // udp:tcp when the chain is TCP-only (Psiphon/Tor/AI) or when
         // real UDP DNS did not answer but DNS-over-TCP was proven: app
         // UDP (incl. DNS) is then carried inside TCP to the SOCKS.
@@ -2849,8 +2990,8 @@ class KurdVpnService : VpnService() {
             appendLine("misc:")
             appendLine("  task-stack-size: 86016")
             appendLine("  tcp-read-write-timeout: ${tcpTimeout}000")
-            appendLine("  udp-read-write-timeout: 60000")
-            appendLine("  log-level: warn")
+            appendLine("  udp-read-write-timeout: ${udpTimeout}000")
+            appendLine("  log-level: $hevLog")
         }
         return File(filesDir, "hev.yml").apply { writeText(yaml) }
     }
@@ -2953,9 +3094,14 @@ class KurdVpnService : VpnService() {
                         Prefs.setLong("usage_total_down", totalDown)
                         Prefs.setLong("usage_total_up", totalUp)
                     }
-                    // Speed lives in the notification (not the header),
-                    // updated every ~2s while connected (v6.1: always).
-                    if (sinceWrite % 2 == 0) {
+                    // Speed in the notification only when the user
+                    // switch is on (v6.11.12: speed_notification was
+                    // dead — the notification updated regardless).
+                    val showSpeed = Prefs.speedNotification &&
+                        (V2Settings.activeScope.isBlank() ||
+                            V2Settings.bool(V2Settings.activeScope,
+                                "ui_speed", true))
+                    if (showSpeed && sinceWrite % 2 == 0) {
                         try {
                             val nm = getSystemService(NotificationManager::class.java)
                             nm.notify(NOTIF_ID, buildNotification(

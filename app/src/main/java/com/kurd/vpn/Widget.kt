@@ -3,6 +3,7 @@ package com.kurd.vpn
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -49,7 +50,8 @@ class KurdWidget : AppWidgetProvider() {
     override fun onReceive(ctx: Context, intent: Intent) {
         super.onReceive(ctx, intent)
         startObserving(ctx)
-        if (intent.action == ACTION_TOGGLE) toggle(ctx)
+        // v6.11.12: taps go to KurdWidgetToggle (exported=false);
+        // this exported receiver only handles APPWIDGET_UPDATE.
     }
 
     companion object {
@@ -124,7 +126,7 @@ class KurdWidget : AppWidgetProvider() {
             views.setTextColor(R.id.widget_status, color)
             val toggle = PendingIntent.getBroadcast(
                 ctx, 0,
-                Intent(ctx, KurdWidget::class.java).setAction(ACTION_TOGGLE),
+                Intent(ctx, KurdWidgetToggle::class.java).setAction(ACTION_TOGGLE),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_root, toggle)
@@ -241,5 +243,15 @@ class KurdTile : TileService() {
         if (Build.VERSION.SDK_INT >= 29) tile.subtitle = status
         tile.contentDescription = "KURD VPN · $status"
         tile.updateTile()
+    }
+}
+
+/** Widget tap receiver: exported=false in the manifest, so only this
+ *  app's own PendingIntent can toggle the VPN (v6.11.12). */
+class KurdWidgetToggle : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action == KurdWidget.ACTION_TOGGLE) {
+            KurdWidget.toggle(ctx)
+        }
     }
 }

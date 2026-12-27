@@ -219,7 +219,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                                             "وەشانی نوێ ${info.versionName} — دادەگیرێت…")
                                         downloading = 0
                                         val d = Updater.downloadAndInstall(
-                                            ctx, info.apkUrl) {
+                                            ctx, info) {
                                             downloading = it
                                         }
                                         downloading = -1
@@ -314,7 +314,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                 }
                 SwitchLine(tr("نمایش سرعت در اعلان", "Show speed in notification",
                     "خێرایی لە ئاگادارکردنەوەدا پیشان بدە"),
-                    "speed_notification", false,
+                    "speed_notification", true,
                     tr("سرعت دانلود و آپلود روی اعلان اتصال دیده می‌شود",
                         "Download/upload speed on the connection notification",
                         "خێرایی داگرتن و بارکردن لە ئاگادارکردنەوەکەدا دەبینرێت"))
@@ -483,24 +483,20 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                     color = accent)
                 Text(tr("هسته‌های متن‌باز: aether و Xray و sing-box و " +
                     "hev-socks5-tunnel و Geph و Lantern Radiance و " +
-                    "SoftEther بومی (govpn) و TrustTunnel از سورس " +
-                    "رسمی خودشان ساخته شده‌اند. مجوزها: sing-box و " +
-                    "Radiance و TrustTunnel ‏GPL-3.0، ‏Geph ‏MPL-2.0، " +
-                    "govpn ‏MIT. سورس: " +
+                    "Tor از سورس یا نسخهٔ رسمی خودشان ساخته " +
+                    "شده‌اند. مجوزها: sing-box و Radiance ‏GPL-3.0، " +
+                    "‏Geph ‏MPL-2.0. سورس: " +
                     "github.com/SagerNet/sing-box و " +
                     "github.com/getlantern/radiance و " +
-                    "github.com/geph-official/geph5 و " +
-                    "github.com/bclswl0827/govpn و " +
-                    "github.com/xchacha20-poly1305/sing-trusttunnel",
+                    "github.com/geph-official/geph5",
                     "Open-source cores: aether, Xray, sing-box, " +
-                        "hev-socks5-tunnel, Geph and Lantern Radiance " +
-                        "built from their official source. Licenses: " +
-                        "sing-box and Radiance GPL-3.0, Geph MPL-2.0. " +
-                        "Source: github.com/SagerNet/sing-box, " +
+                        "hev-socks5-tunnel, Geph, Lantern Radiance " +
+                        "and Tor, built from their official source " +
+                        "or releases. Licenses: sing-box and " +
+                        "Radiance GPL-3.0, Geph MPL-2.0. Source: " +
+                        "github.com/SagerNet/sing-box, " +
                         "github.com/getlantern/radiance, " +
-                        "github.com/geph-official/geph5 و " +
-                    "github.com/bclswl0827/govpn و " +
-                    "github.com/xchacha20-poly1305/sing-trusttunnel",
+                        "github.com/geph-official/geph5",
                     "ناوکە کراوەکان: aether و Xray و sing-box لە بڵاوکراوەی " +
                         "فەرمی خۆیان وەرگیراون."),
                     fontSize = 12.sp,

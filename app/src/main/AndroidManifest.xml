@@ -42,10 +42,13 @@
         <receiver android:name=".KurdWidget" android:exported="true" android:label="KURD VPN" android:icon="@drawable/ic_stat_k">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.kurd.vpn.WIDGET_TOGGLE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
         </receiver>
+        <!-- v6.11.12: widget tap target is NOT exported; other apps
+             cannot toggle the VPN. The widget PendingIntent is an
+             explicit intent created by this app, so taps still work. -->
+        <receiver android:name=".KurdWidgetToggle" android:exported="false" />
         <service
             android:name=".KurdTile"
             android:exported="true"

@@ -331,7 +331,7 @@ object Prefs {
     val dnsServer: String get() = str("dns_server", "1.1.1.1").ifBlank { "1.1.1.1" }
     val mtu: Int get() = int("mtu", 1400).coerceIn(576, 1500)
     /** Show live speed in the notification (replaces header traffic). */
-    val speedNotification: Boolean get() = bool("speed_notification", false)
+    val speedNotification: Boolean get() = bool("speed_notification", true)
     // Cloudflare account, entered ONCE in Settings; every protocol that
     // needs it reads these same keys (cf_token / cf_email / cf_account_id).
     val cfToken: String get() = str("cf_token", "")

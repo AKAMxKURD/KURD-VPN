@@ -55,8 +55,8 @@ object Aether {
      *  front stopped answering on akma's phone, v6.11.7 log). Both lines
      *  are passed; a custom line in settings overrides them. */
     val SNOWFLAKE_BRIDGES = listOf(
-        "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,cdn.kde.org,www.phpmyadmin.net ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
-        "snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,cdn.kde.org,www.phpmyadmin.net ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+        "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,cdn.kde.org,www.phpmyadmin.net ice=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,stun:stun.nextcloud.com:443,stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+        "snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,cdn.kde.org,www.phpmyadmin.net ice=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,stun:stun.nextcloud.com:443,stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
     )
     const val SNOWFLAKE_BRIDGE =
         "snowflake 192.0.2.3:80 " +
@@ -64,7 +64,7 @@ object Aether {
         "fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 " +
         "url=https://1098762253.rsc.cdn77.org/ " +
         "fronts=app.datapacket.com,cdn.kde.org,www.phpmyadmin.net " +
-        "ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478," +
+        "ice=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,stun:stun.nextcloud.com:443,stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478," +
         "stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478," +
         "stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478," +
         "stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 " +
@@ -91,6 +91,56 @@ object Aether {
     private fun workDir(ctx: Context): File = File(ctx.filesDir, "aether").apply { mkdirs() }
     private fun renewalDir(ctx: Context): File =
         File(ctx.filesDir, "aether-renewal").apply { mkdirs() }
+
+    /** wifi / cell / other — same key the service uses for mae_best. */
+    fun networkKey(ctx: Context): String = try {
+        val cm = ctx.getSystemService(
+            android.net.ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        when {
+            caps == null -> "none"
+            caps.hasTransport(
+                android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(
+                android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
+            else -> "other"
+        }
+    } catch (_: Throwable) { "other" }
+
+    @Volatile private var spawnNetworkKey: String = "other"
+
+    /**
+     * v6.11.12 gateway cache: the last gateway/endpoint the core
+     * itself selected on this network type, saved from its log lines
+     * in pumpLog. Manual connect tries it first with a short deadline
+     * (--peer); on failure the cache is cleared and the full balanced
+     * scan runs as attempt 2, so a dead cached gateway (they died
+     * quickly on akma's network) costs ~25s, never the whole connect.
+     * kind = "masque" or "wg". Fresh for 12h.
+     */
+    fun cachedGateway(kind: String, net: String): String? {
+        val ep = Prefs.str("last_gw_${kind}_$net", "").trim()
+        val age = System.currentTimeMillis() -
+            Prefs.long("last_gw_${kind}_${net}_at", 0L)
+        return if (ep.isNotBlank() && ipPort(ep) &&
+            age in 0L..(12L * 3600_000L)) ep else null
+    }
+
+    fun clearCachedGateway(kind: String, net: String) {
+        Prefs.setStr("last_gw_${kind}_$net", "")
+        Prefs.setLong("last_gw_${kind}_${net}_at", 0L)
+    }
+
+    private fun saveGateway(kind: String, ep: String) {
+        if (!ipPort(ep)) return
+        val net = spawnNetworkKey
+        if (Prefs.str("last_gw_${kind}_$net", "") != ep) {
+            LogStore.net("دروازهٔ سالم برای اتصال سریع بعدی ذخیره شد ($kind/$net): $ep")
+        }
+        Prefs.setStr("last_gw_${kind}_$net", ep)
+        Prefs.setLong("last_gw_${kind}_${net}_at",
+            System.currentTimeMillis())
+    }
 
     /** Log helper presence so a missing helper is visible, not guessed. */
     fun logHelpers(ctx: Context) {
@@ -599,6 +649,13 @@ object Aether {
         env["AETHER_NATIVE_LIB_DIR"] = ctx.applicationInfo.nativeLibraryDir
         env["AETHER_PSIPHON_BIN"] = psiphonBin(ctx).absolutePath
         env["AETHER_TOR_PT"] = torPt(ctx).absolutePath
+        // v6.11.12: persistent arti (Tor) cache/data so bootstrap
+        // does not restart from zero on every connect. Never wiped.
+        val artiCache = File(dir, "arti-cache").apply { mkdirs() }
+        val artiData = File(dir, "arti-data").apply { mkdirs() }
+        env["XDG_CACHE_HOME"] = artiCache.absolutePath
+        env["XDG_DATA_HOME"] = artiData.absolutePath
+        spawnNetworkKey = networkKey(ctx)
         env["AETHER_CONFIG"] = File(dir, "aether.toml").absolutePath
         env["AETHER_WG_CONFIG"] = File(dir, "aether-wg.toml").absolutePath
         env["AETHER_MASQUE_CONFIG"] = File(dir, "aether-masque.toml").absolutePath
@@ -615,6 +672,14 @@ object Aether {
             try {
                 p.inputStream.bufferedReader().forEachLine { line ->
                     if (line.contains("psiphon is ready", true)) psiphonReady = true
+                    // v6.11.12: remember the gateway the core selected
+                    // (exact log formats parseScanLine already uses).
+                    Regex("""selected MASQUE gateway\s+(\S+)""")
+                        .find(line)?.let { saveGateway("masque", it.groupValues[1]) }
+                    Regex("""gool ready: masque\s+(\S+) carries wireguard""")
+                        .find(line)?.let { saveGateway("masque", it.groupValues[1]) }
+                    Regex("""selected WireGuard endpoint\s+(\S+)""")
+                        .find(line)?.let { saveGateway("wg", it.groupValues[1]) }
                     collect?.let { synchronized(it) {
                         it += line
                         while (it.size > 2_000) it.removeAt(0)
@@ -1484,43 +1549,32 @@ object NetTools {
         true to "${gemini.second} · ${api.second}"
     }
 
-    /** Test host per country (that country's Google domain). Covers
-     *  akma's full list; used only for the honest country-row ping. */
-    fun countryTestHost(code: String): String = when (code.uppercase()) {
-        "AU" -> "www.google.com.au"
-        "BR" -> "www.google.com.br"
-        "GB" -> "www.google.co.uk"
-        "ID" -> "www.google.co.id"
-        "IN" -> "www.google.co.in"
-        "JP" -> "www.google.co.jp"
-        "SG" -> "www.google.com.sg"
-        "TR" -> "www.google.com.tr"
-        "US", "IR", "CN" -> "www.google.com"
-        else -> "www.google.${code.lowercase()}"
-    }
-
     /**
-     * Real ping of one country from the user's own internet (direct TCP
-     * connect to that country's test host, port 443; -1 = no answer).
-     * This is NOT the tunnel ping — that is only known after connecting
-     * and is what the protocol card shows. UI: call countryPings(codes)
-     * for the list above the country picker; results are ms or -1.
+     * v6.11.12 honest country ping: the old version TCP-pinged
+     * www.google.<cc> — Google anycast answers from the nearest edge,
+     * so the number was NOT that country's ping (Gemini review, right).
+     * Now the only country ping shown is the real tunnel ping measured
+     * after an actual connect whose proven exit was that country
+     * (stored by KurdVpnService.verifyTraffic as country_real_ping_<cc>).
+     * No measurement yet = -1, and the UI shows —, never a fake number.
      */
     suspend fun countryPingMs(code: String, timeoutMs: Int = 3_000): Long =
         withContext(Dispatchers.IO) {
             if (code.isBlank()) -1L
-            else Pool.tcpPing(countryTestHost(code), 443, timeoutMs)
+            else {
+                val ms = Prefs.long("country_real_ping_${code.uppercase()}", -1L)
+                val age = System.currentTimeMillis() -
+                    Prefs.long("country_real_ping_at_${code.uppercase()}", 0L)
+                if (ms > 0 && age in 0L..(7L * 24 * 3600_000L)) ms else -1L
+            }
         }
 
-    /** Bounded-parallel country pings (max 8 sockets at once). */
+    /** Stored real country pings (see above); -1 = never measured. */
     suspend fun countryPings(
         codes: List<String>, timeoutMs: Int = 3_000,
     ): Map<String, Long> = coroutineScope {
-        val sem = Semaphore(4)
         codes.filter { it.isNotBlank() }.map { code ->
-            async(Dispatchers.IO) {
-                sem.withPermit { code to countryPingMs(code, timeoutMs) }
-            }
+            async(Dispatchers.IO) { code to countryPingMs(code, timeoutMs) }
         }.awaitAll().toMap()
     }
 

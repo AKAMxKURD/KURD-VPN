@@ -626,8 +626,11 @@ object SingBox {
             else Xray.generalDns()
         val sniffing = scope.isBlank() ||
             V2Settings.bool(scope, "sniffing", true)
+        // v6.11.12: v2 "local DNS" off = no hijack-dns rule.
         val rules = JSONArray()
-            .put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
+        if (scope.isBlank() || V2Settings.bool(scope, "local_dns", true))
+            rules.put(JSONObject().put("protocol", "dns")
+                .put("action", "hijack-dns"))
         if (sniffing) rules.put(JSONObject().put("action", "sniff"))
         val extra = V2Settings.singRules()
         for (i in 0 until extra.length()) rules.put(extra.getJSONObject(i))
