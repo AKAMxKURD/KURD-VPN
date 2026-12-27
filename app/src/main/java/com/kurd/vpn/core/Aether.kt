@@ -289,10 +289,12 @@ object Aether {
                 // list (www.cloudflare.com first, all Cloudflare
                 // names) found no gateway in every v6.11.7 scan;
                 // chatgpt.com is the documented manual-config default
-                // in our own reference notes, chess.com second. A
+                // in our own reference notes; on akma's phone the
+                // gateway that answered used www.chess.com, so chess
+                // goes first (v6.11.10), chatgpt.com second. A
                 // custom manual SNI above still wins. ECH stays off:
                 // the MASQUE endpoint does not accept it.
-                args += listOf("--masque-sni", "chatgpt.com,www.chess.com")
+                args += listOf("--masque-sni", "www.chess.com,chatgpt.com")
                 // Manual mode adds its own chosen fingerprint below;
                 // sending both would duplicate the TLS flags.
                 if (!manual) args += fingerprintArgs("chrome120")

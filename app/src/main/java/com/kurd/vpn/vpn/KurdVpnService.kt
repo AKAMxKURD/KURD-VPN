@@ -48,6 +48,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -787,7 +788,14 @@ class KurdVpnService : VpnService() {
         // (manual and DEEP test; FAST test is a single attempt).
         var forceH2: Boolean? = null
         var lastError = "اتصال برقرار نشد. لاگ را ببین."
-        val maxAttempts = if (depth == TestDepth.FAST) 1 else 2
+        // v6.11.10: tor/snowflake/mim/psiphon+masque/tor+masque get ONE
+        // long manual attempt (360s in startCore) instead of 2x180s
+        // identical attempts that killed the core mid-progress on
+        // akma's phone (obfs4 bridges, snowflake rendezvous, mim inner
+        // edges, masque rescans all continue inside the core). Test
+        // modes keep their caps and the DEEP recovery attempt.
+        val maxAttempts = if (depth == TestDepth.FAST ||
+            (depth == null && isLongWaitMethod(def, opts))) 1 else 2
         opts.maxAttempts = maxAttempts
         for (attempt in 1..maxAttempts) {
             opts.attempt = attempt
@@ -804,7 +812,7 @@ class KurdVpnService : VpnService() {
                 lastError = core.exceptionOrNull()?.message ?: "هسته خطا داد"
                 if (attempt == 1 && canRecover(def, opts)) {
                     forceH2 = recoveryH2(def, opts, forceH2)
-                    LogStore.error("VPN", "$lastError — تلاش دوم: ${recoveryNote(forceH2)}")
+                    LogStore.error("VPN", "$lastError — تلاش دوم: ${recoveryNote(def, opts, forceH2)}")
                     cleanupLocked(joinTimeoutMs = if (testMode)
                         (opts.remainingMs() / 5).coerceIn(0L, 2_000L) else 2_000L)
                     if (!waitPortsFree(neededPorts,
@@ -834,7 +842,7 @@ class KurdVpnService : VpnService() {
                 else "ترافیک، خروجی یا DNS از اتصال اثبات نشد؛ «متصل» اعلام نمی‌شود. لاگ را ببین."
                 if (attempt == 1 && canRecover(def, opts)) {
                     forceH2 = recoveryH2(def, opts, forceH2)
-                    LogStore.error("VPN", "تلاش دوم: ${recoveryNote(forceH2)}")
+                    LogStore.error("VPN", "تلاش دوم: ${recoveryNote(def, opts, forceH2)}")
                     cleanupLocked(joinTimeoutMs = if (testMode)
                         (opts.remainingMs() / 5).coerceIn(0L, 2_000L) else 2_000L)
                     if (!waitPortsFree(neededPorts,
@@ -957,11 +965,27 @@ class KurdVpnService : VpnService() {
                 "lantern", "geph", "wayout", "free")) &&
             (!opts.testMode || opts.remainingMs() > 8_000L)
 
+    /** Methods whose core keeps making progress past 180s. */
+    private fun isLongWaitMethod(def: MethodDef, opts: Opts): Boolean {
+        val ids = listOf("tor", "tor_snowflake", "mim",
+            "psiphon_masque", "tor_masque")
+        return def.id in ids || opts.aetherMethod?.id in ids
+    }
+
     private fun recoveryH2(def: MethodDef, opts: Opts, forceH2: Boolean?): Boolean? {
-        // v6.11.6: attempt 2 is the SAME route with the other MASQUE
-        // transport (H2 <-> H3), not a different protocol. Changing
-        // route hid which method actually works and could turn a
-        // working MASQUE into a blocked WireGuard (and vice versa).
+        // v6.11.10: MASQUE family retry stays on H2 with a fresh
+        // balanced rescan. H3/QUIC never found a gateway on akma's
+        // network (every H3 retry in the v6.11.9 logs failed), so
+        // flipping to H3 just burned the second attempt. H3 remains
+        // only when the user explicitly turned masque_h2 off in
+        // settings or chose it in manual mode (manual proto is not
+        // classified masque-family here, so its choice is untouched).
+        if (isMasqueFamily(def, opts) && Prefs.bool("masque_h2", true)) {
+            if (!opts.testMode) opts.scanOverride = "balanced"
+            return true
+        }
+        // Non-MASQUE (e.g. WireGuard) recovery unchanged: same route,
+        // other transport, thorough scan.
         if (!opts.testMode && isAetherFamily(def) &&
             opts.scanOverride == null) {
             opts.scanOverride = "thorough"
@@ -970,8 +994,10 @@ class KurdVpnService : VpnService() {
         return !cur
     }
 
-    private fun recoveryNote(forceH2: Boolean?): String =
-        if (forceH2 == true) "همان مسیر با HTTP/2 و اسکن تازه"
+    private fun recoveryNote(def: MethodDef, opts: Opts, forceH2: Boolean?): String =
+        if (isMasqueFamily(def, opts) && forceH2 == true)
+            "همان مسیر با HTTP/2 و اسکن تازهٔ balanced"
+        else if (forceH2 == true) "همان مسیر با HTTP/2 و اسکن تازه"
         else "همان مسیر با HTTP/3 و اسکن تازه"
 
     /**
@@ -998,7 +1024,7 @@ class KurdVpnService : VpnService() {
         val attempts = when {
             opts.depth == TestDepth.FAST -> 4
             opts.depth == TestDepth.DEEP -> if (slow) 5 else 4
-            opts.isTor -> 10
+            opts.isTor -> 6
             slow -> 8
             else -> 4
         }
@@ -1033,7 +1059,23 @@ class KurdVpnService : VpnService() {
                 minOf(timeoutMs.toLong(), opts.remainingMs() - 500L).toInt()
                 else timeoutMs
             if (tMs <= 0) break
-            ping = NetTools.pingThroughSocks(port, timeoutMs = tMs)
+            // v6.11.10: ping and exit probes run in parallel (tor
+            // verify took ~84s sequentially on akma's phone). Same
+            // proof rules; only the waiting overlaps.
+            val tExitPar = if (opts.testMode) minOf(tMs.toLong(),
+                (opts.remainingMs() - 500L).coerceAtLeast(0L)).toInt()
+                else tMs
+            coroutineScope {
+                val pingD = async(Dispatchers.IO) {
+                    NetTools.pingThroughSocks(port, timeoutMs = tMs)
+                }
+                val exitD = async(Dispatchers.IO) {
+                    if (!directLike && tExitPar > 0)
+                        NetTools.exitInfoFull(port, tExitPar) else null
+                }
+                ping = pingD.await()
+                if (exit == null) exit = exitD.await()
+            }
             if (ping < 0 && directLike) {
                 for (url in listOf("https://dl.google.com/generate_204",
                         "https://www.google.com/")) {
@@ -1046,10 +1088,6 @@ class KurdVpnService : VpnService() {
                 }
             }
             if (ping >= 0) {
-                val tExit = if (opts.testMode) minOf(tMs.toLong(),
-                    (opts.remainingMs() - 500L).coerceAtLeast(0L)).toInt()
-                    else tMs
-                if (tExit > 0) exit = NetTools.exitInfoFull(port, tExit)
                 if (exit != null || directLike || attempt >= 2) break
             }
             LogStore.error("NET",
@@ -1060,7 +1098,7 @@ class KurdVpnService : VpnService() {
                 val pause = when (opts.depth) {
                     TestDepth.FAST -> 700L
                     TestDepth.DEEP -> 1_200L
-                    null -> if (slow) 4_000L else 800L
+                    null -> if (slow) 1_500L else 800L
                 }
                 delay(if (opts.testMode)
                     minOf(pause, (opts.remainingMs() - 700L).coerceAtLeast(0L))
@@ -1180,7 +1218,10 @@ class KurdVpnService : VpnService() {
         if (opts.testMode) dnsTimeout = minOf(dnsTimeout.toLong(),
             (opts.remainingMs() / 2).coerceAtLeast(0L)).toInt()
         if (dnsTimeout <= 0) return null
-        val udpMs = NetTools.dnsUdpThroughSocks(port, dnsServer, domain, dnsTimeout)
+        // Tor chains carry app DNS over TCP (hev udp:tcp); probing
+        // UDP first only burned the full timeout on akma's phone.
+        val udpMs = if (opts.isTor) -1L else
+            NetTools.dnsUdpThroughSocks(port, dnsServer, domain, dnsTimeout)
         var hevUdpTcp = opts.isPsiphon || opts.isTor || def.kind == Kind.AI
         val dnsMs: Long
         if (udpMs >= 0) {
@@ -1461,7 +1502,8 @@ class KurdVpnService : VpnService() {
             return Result.failure(IllegalStateException(
                 "در سقف زمانی تست (${opts.depth!!.capMs / 1000} ثانیه) وصل نشد."))
         }
-        val aetherDeadline = if (opts.testMode) sliceMs else 180_000L
+        val aetherDeadline = if (opts.testMode) sliceMs
+            else if (isLongWaitMethod(def, opts)) 360_000L else 180_000L
         // v6.11.1: 30s was too short for config/DNS-tunnel cores on a
         // weak filtered network; manual connects get 60s. Test caps
         // still bound test mode.
