@@ -2951,15 +2951,14 @@ class KurdVpnService : VpnService() {
                     opts.isTor -> "chain"
                     else -> "off"
                 }
-                // Mirror Aether.buildArgs (v6.11.8): chain exit takes
-                // the main port and the WARP hop the next; ONLY modes
-                // keep the core --bind on main and their psiphon/tor
-                // bind on the next port, which must also be free.
+                // Mirror Aether.buildArgs: chain exit takes the main
+                // port and the WARP hop the next; ONLY modes bind
+                // only the core --bind on main (no psiphon/tor bind
+                // flag is sent), so no extra port is needed.
                 if (psiMode == "chain") mainTaken = true
-                else if (psiMode == "only") ports += next++
                 if (torMode == "chain") {
                     if (mainTaken) ports += next++ else mainTaken = true
-                } else if (torMode == "only") ports += next++
+                }
                 if (mainTaken) ports += next++ // WARP hop
                 if (torMode == "reverse") ports += next++
                 if (def.id == "aether_manual" ||

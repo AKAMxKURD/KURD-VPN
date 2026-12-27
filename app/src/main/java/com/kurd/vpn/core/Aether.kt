@@ -165,6 +165,7 @@ object Aether {
         val size = Prefs.str("${prefix}fragment_size", "").trim()
             .ifBlank { "8-16" }
         val delayV = Prefs.str("${prefix}fragment_delay", "").trim()
+            .ifBlank { if (defaultOn) "2-10" else "" }
         if (size.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-size", size)
         if (delayV.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-delay", delayV)
         return args
@@ -202,10 +203,10 @@ object Aether {
      * Build the real aether command line.
      * Port map (P = main, hev-facing): chain exit (Psiphon/Tor) takes P,
      * the WARP hop P+1, a second chain P+2, P+3 is the manual exit hop.
-     * ONLY modes are the opposite (v6.11.8, akma's v6.11.7 logs): the
-     * core's --bind is the main SOCKS ("127.0.0.1:10809 leaves through
-     * psiphon/tor") and --psiphon-bind/--tor-bind are not the listener
-     * the app must wait on, so --bind takes P and the only-bind P+1.
+     * ONLY modes are the opposite (akma's v6.11.7 logs): the core's
+     * --bind is the main SOCKS ("127.0.0.1:10809 leaves through
+     * psiphon/tor"); --psiphon-bind/--tor-bind belong to chain/reverse
+     * only and are omitted entirely in only mode, --bind takes P.
      * No two listeners ever share a port.
      */
     fun buildArgs(
@@ -262,8 +263,9 @@ object Aether {
         val noize = Prefs.str("aether_noize", "auto")
         // v5.1: normal methods stay minimal like the proven wg+psiphon path;
         // extra TLS/noize/SNI flags only in manual mode (they broke MASQUE).
-        if (manual && noize in listOf("off", "light", "firewall", "balanced", "gfw", "aggressive")) {
-            if (!(masqueFamily(method.protocol) && h2)) args += listOf("--noize", noize)
+        if (manual && !masqueFamily(method.protocol) &&
+            noize in listOf("off", "light", "firewall", "balanced", "gfw", "aggressive")) {
+            args += listOf("--noize", noize)
         }
         if (masqueFamily(method.protocol)) {
             val sni = Prefs.str("aether_masque_sni", "www.cloudflare.com").trim()
@@ -273,19 +275,37 @@ object Aether {
                 sni != "www.cloudflare.com"
             if (customSni) {
                 args += listOf("--masque-sni", names.joinToString(","))
-            } else {
-                // v6.11.8: the whole MASQUE family now uses the WayOut
-                // entry profile (own code): rotating SNI list, never
-                // www.cloudflare.com first (the v6.11.7 scans all died
-                // with that name leading, ECH off, no fragment).
+            } else if (wayoutProfile) {
+                // WayOut entry profile unchanged (proven): rotating
+                // Cloudflare SNI pool, never www.cloudflare.com first.
                 val idx = (System.currentTimeMillis() / 60000 % 4).toInt()
                 val pool = listOf("cdn.cloudflare.com","cloudflare-ech.com",
                     "www.cloudflare.net","one.one.one.one")
                 args += listOf("--masque-sni",
                     (pool.drop(idx)+pool.take(idx)).joinToString(","))
+                args += fingerprintArgs("chrome120")
+            } else {
+                // v6.11.9: non-Cloudflare SNI list. The core's auto
+                // list (www.cloudflare.com first, all Cloudflare
+                // names) found no gateway in every v6.11.7 scan;
+                // chatgpt.com is the documented manual-config default
+                // in our own reference notes, chess.com second. A
+                // custom manual SNI above still wins. ECH stays off:
+                // the MASQUE endpoint does not accept it.
+                args += listOf("--masque-sni", "chatgpt.com,www.chess.com")
                 // Manual mode adds its own chosen fingerprint below;
                 // sending both would duplicate the TLS flags.
                 if (!manual) args += fingerprintArgs("chrome120")
+            }
+            if (!wayoutProfile && handshakeVia == null) {
+                // v6.11.9: default firewall noize already failed on
+                // akma's network; gfw is the documented next step, on
+                // both the H2 first attempt and the H3 retry. A manual
+                // explicit noize choice still wins.
+                val chosenNoize = if (manual && noize in
+                    listOf("off", "light", "firewall", "balanced",
+                        "gfw", "aggressive")) noize else "gfw"
+                args += listOf("--noize", chosenNoize)
             }
             if (h2) {
                 args += "--h2"
@@ -388,14 +408,13 @@ object Aether {
         var torPort = -1
         var mainTaken = false
         // Chain (phone-proven, unchanged): chain exit on P, WARP hop
-        // next. Only (v6.11.8): core --bind is the main SOCKS, so it
-        // keeps P and the only-bind takes the next free port.
+        // next. Only: core --bind is the main SOCKS on P and no
+        // psiphon/tor bind flag is sent at all.
         if (psiMode == "chain") { psiPort = port; mainTaken = true }
-        else if (psiMode == "only") psiPort = next++
         if (torMode == "chain") {
             if (!mainTaken) { torPort = port; mainTaken = true }
             else torPort = next++
-        } else if (torMode == "only") torPort = next++
+        }
         val corePort = if (mainTaken) next++ else port
         if (psiMode == "reverse") psiPort = 0
         if (torMode == "reverse") torPort = if (scanVariant) freePort() else next++
@@ -411,8 +430,10 @@ object Aether {
                 "only" -> "--psiphon-only"
                 else -> "--psiphon"
             }
-            val psiHost = if (psiPort == port) bindHost else "127.0.0.1"
-            args += listOf("--psiphon-bind", "$psiHost:$psiPort")
+            if (psiMode != "only") {
+                val psiHost = if (psiPort == port) bindHost else "127.0.0.1"
+                args += listOf("--psiphon-bind", "$psiHost:$psiPort")
+            }
             // Country selection is real only here, and only for regions
             // Psiphon actually offers; anything else is not sent (the
             // service rejects it honestly before connecting).
@@ -449,7 +470,9 @@ object Aether {
                 "only" -> "--tor-only"
                 else -> "--tor"
             }
-            args += listOf("--tor-bind", "127.0.0.1:$torPort")
+            if (torMode != "only") {
+                args += listOf("--tor-bind", "127.0.0.1:$torPort")
+            }
             if (torBridgeLines.isNotEmpty()) {
                 // Tor+Snowflake / Tor+WebTunnel cards (v6.7.0): the
                 // exact bridge line(s) for that transport.
