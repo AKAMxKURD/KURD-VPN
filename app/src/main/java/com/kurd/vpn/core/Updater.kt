@@ -35,6 +35,13 @@ object Updater {
             conn.connectTimeout = 12000; conn.readTimeout = 12000
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("User-Agent", "KURD-VPN")
+            if (conn.responseCode == 404) {
+                // No GitHub release published yet: honest "none",
+                // never a fake update.
+                conn.disconnect()
+                return@withContext Result.failure(IllegalStateException(
+                    "هنوز نسخه‌ای برای بروزرسانی منتشر نشده است."))
+            }
             if (conn.responseCode != 200) {
                 return@withContext Result.failure(IllegalStateException("HTTP ${conn.responseCode}"))
             }
@@ -116,6 +123,19 @@ object Updater {
                     }
                 }
                 conn.disconnect()
+                if (!ctx.packageManager.canRequestPackageInstalls()) {
+                    // No install permission yet: open the system page
+                    // for this app instead of crashing / silently
+                    // failing; user grants once and taps update again.
+                    val settings = Intent(
+                        android.provider.Settings
+                            .ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + ctx.packageName),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(settings)
+                    return@withContext Result.failure(IllegalStateException(
+                        "اجازهٔ نصب برنامه را بده، بعد دوباره «بروزرسانی برنامه» را بزن."))
+                }
                 val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", out)
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, "application/vnd.android.package-archive")
