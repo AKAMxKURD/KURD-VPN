@@ -908,7 +908,8 @@ object NetTools {
     private fun pingOne(port: Int, url: String, timeoutMs: Int): Long = try {
         val t0 = System.currentTimeMillis()
         if (port > 0) {
-            val body = Pool.httpGetViaSocks(url, timeoutMs, port)
+            val body = Pool.httpGetViaSocks(url, timeoutMs, port,
+                probe = true)
             if (body != null) System.currentTimeMillis() - t0 else -1L
         } else {
         val conn = URL(url).openConnection(proxyFor(port)) as HttpsURLConnection

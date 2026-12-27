@@ -974,7 +974,8 @@ object Pool {
      *  address type), SNI and hostname verification. Follows up to
      *  3 redirects; body capped at 2 MB. Own implementation. */
     fun httpGetViaSocks(url: String, timeoutMs: Int,
-                                proxyPort: Int, depth: Int = 0): String? {
+                                proxyPort: Int, depth: Int = 0,
+                                probe: Boolean = false): String? {
         val u = URL(url)
         val host = u.host
         val port = if (u.port > 0) u.port else 443
@@ -1068,11 +1069,22 @@ object Pool {
                 location != null && depth < 3) {
                 val next = URL(u, location).toString()
                 return httpGetViaSocks(next, remain(), proxyPort,
-                    depth + 1)
+                    depth + 1, probe)
             }
+            // v6.11.7 root cause (akma's phone log, v6.11.6):
+            // WireGuard was up (exit IR/GYD) but every traffic
+            // probe was rejected because generate_204 answers
+            // HTTP 204 by design and only 200 counted as success.
+            // 204 = success with an empty body, for probes and
+            // fetches alike. A 403 from one probe endpoint (e.g.
+            // cp.cloudflare.com) fails only that endpoint;
+            // pingThroughSocks still tries the others, so it is
+            // not a full traffic-test failure when they answer.
+            if (code == 204) return ""
             if (code != 200) {
-                LogStore.error("NET",
-                    "لیست کانفیگ از $host: جواب HTTP $code")
+                LogStore.error("NET", if (probe)
+                    "تست ترافیک از داخل تونل به $host: جواب HTTP $code"
+                    else "لیست کانفیگ از $host: جواب HTTP $code")
                 return null
             }
             val cap = 2_000_000
