@@ -94,6 +94,7 @@ import com.kurd.vpn.core.Readiness
 import com.kurd.vpn.core.SecretStore
 import com.kurd.vpn.core.SingBox
 import com.kurd.vpn.core.VpnState
+import com.kurd.vpn.core.WarpAwg
 import com.kurd.vpn.core.Xray
 import com.kurd.vpn.ui.L
 import kotlinx.coroutines.CoroutineScope
@@ -1791,6 +1792,9 @@ fun SavedConfigBody(def: MethodDef) {
         }
     }
     val testState by UiTaskController.testState.collectAsState()
+    // v6.11.18 (akma): auto WARP config for AmneziaWG.
+    var autoBusy by remember(def.id) { mutableStateOf(false) }
+    var autoMsg by remember(def.id) { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1951,6 +1955,60 @@ fun SavedConfigBody(def: MethodDef) {
                     OutlinedButton(onClick = { showBuilder = true }) {
                         Text(tr("ساخت کانفیگ", "Build config",
                             "دروستکردنی کانفیگ"))
+                    }
+                }
+                if (def.id == "amneziawg") {
+                    Button(enabled = !autoBusy, onClick = {
+                        autoBusy = true
+                        autoMsg = tr("در حال ساخت کانفیگ خودکار WARP…",
+                            "Creating automatic WARP config…",
+                            "دروستکردنی کانفیگی خۆکاری WARP…")
+                        scope.launch {
+                            try {
+                                val (nm, cfg) = WarpAwg.createConfig()
+                                val cur = try {
+                                    val arr = org.json.JSONArray(
+                                        Prefs.str(
+                                            "saved_configs_${def.id}",
+                                            "[]"))
+                                    (0 until arr.length()).mapNotNull { i ->
+                                        val o = arr.optJSONObject(i)
+                                            ?: return@mapNotNull null
+                                        val n = o.optString("name")
+                                        val c = o.optString("text")
+                                        if (n.isNotBlank() &&
+                                            c.isNotBlank()) n to c
+                                        else null
+                                    }
+                                } catch (_: Throwable) { saved }
+                                persist(cur.filter { it.first != nm } +
+                                    (nm to cfg))
+                                Prefs.setStr("config_${def.id}", cfg)
+                                Prefs.setStr(
+                                    "config_${def.id}_selected_name", nm)
+                                name = ""; text = ""
+                                markCleared(true); tick++
+                                autoMsg = tr(
+                                    "کانفیگ خودکار ساخته و انتخاب شد ✅ حالا برگرد صفحهٔ اصلی و وصل شو",
+                                    "Automatic config created & selected ✅ Go Home and connect",
+                                    "کانفیگی خۆکار دروست و هەڵبژێردرا ✅ بگەڕێوە سەرەکی و پەیوەست ببە")
+                            } catch (t: Throwable) {
+                                autoMsg = tr("نشد: ", "Failed: ",
+                                    "نەبوو: ") +
+                                    (t.message ?: t.javaClass.simpleName)
+                            } finally {
+                                autoBusy = false
+                            }
+                        }
+                    }) {
+                        Text(if (autoBusy) tr("در حال ساخت…",
+                            "Creating…", "دروستکردن…")
+                        else tr("ساخت کانفیگ خودکار",
+                            "Create automatic config",
+                            "دروستکردنی کانفیگی خۆکار"))
+                    }
+                    if (autoMsg.isNotBlank()) {
+                        Text(autoMsg, fontSize = 13.sp)
                     }
                 }
                 if (testState.progress.isNotBlank()) {
