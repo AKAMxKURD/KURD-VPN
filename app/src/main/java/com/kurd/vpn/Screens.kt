@@ -330,8 +330,7 @@ fun GuideDialog(def: MethodDef, onClose: () -> Unit) {
         },
         text = {
             Text(
-                def.guideFa.ifBlank { def.descFa } +
-                    guideExtra(def.id),
+                def.guideFa.ifBlank { def.descFa },
                 fontSize = 14.5.sp,
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             )
@@ -342,33 +341,6 @@ fun GuideDialog(def: MethodDef, onClose: () -> Unit) {
             }
         },
     )
-}
-
-
-/** v6.11.19 (akma): explanatory texts that used to sit above/below
- *  the buttons inside protocol pages now live ONLY in the small
- *  guide button. Nothing is lost; the pages are tidy. */
-fun guideExtra(id: String): String = when (id) {
-    "lantern" -> "\n\nحساب و کانفیگ نمی‌خواهد؛ کشور خروجی را خودش " +
-        "انتخاب می‌کند و در نسخهٔ رایگان انتخاب کشور نیست. اولین " +
-        "اتصال ممکن است چند دقیقه طول بکشد."
-    "ai" -> "\n\nفقط وقتی «متصل» می‌شود که خروجی آمریکا با آی‌پی " +
-        "واقعی اثبات شود. بازشدن Gemini جدا در لاگ گفته می‌شود؛ اگر " +
-        "خروجی آمریکا درست بود ولی Gemini باز نشد، مشکل از تمیزی " +
-        "آی‌پی یا کش برنامهٔ Gemini است، نه از تونل."
-    "game" -> "\n\nروش پیشنهادی: شروع اتصال از سایفون کشور انتخابی، " +
-        "بعد مستقیم و UDP با پینگ پایین؛ کشور با خروجی واقعی اثبات " +
-        "می‌شود و ایران قبول نمی‌شود. Hysteria2/TUIC از کانفیگ‌های " +
-        "رایگان فقط با خروجی اثبات‌شدهٔ ترکیه/آلمان و UDP واقعی قبول " +
-        "می‌شود؛ اسکن وارپ هم کشور را فقط با خروجی واقعی می‌گوید و " +
-        "جعل نمی‌شود."
-    "wayout" -> "\n\nاول وارد می‌شود (خودکار: وایرگارد وارپ، بعد " +
-        "ماسک)، لیست کانفیگ را از داخل همان تونل می‌گیرد و خروجی " +
-        "سالم را پشتش می‌نشاند؛ خروجی مستقیم وصل نمی‌شود."
-    "proton", "windscribe" -> "\n\nورود به حساب داخل برنامه انجام " +
-        "نمی‌شود تا رمزت دست هیچ برنامه‌ای نیفتد؛ فایل وایرگارد را " +
-        "در بخش «کانفیگ‌ها» بچسبان."
-    else -> ""
 }
 
 /**
@@ -552,8 +524,6 @@ fun MethodDetailScreen(
     val active by VpnState.activeMethod.collectAsState()
     val detail by VpnState.detail.collectAsState()
     val isThis = active == def.id
-    // Lines produced from this page belong to this protocol's log.
-    LaunchedEffect(def.id) { LogStore.currentMethod = def.id }
     var showGuide by remember(def.id) { mutableStateOf(false) }
     var showCountries by remember(def.id) { mutableStateOf(false) }
     // Test runs in the app-level controller: leaving this page mid-test
@@ -714,7 +684,10 @@ fun MethodDetailScreen(
                     def.hasSettings ->
                         ProtocolSettingsBody(def, accent, openSub, onOpenMethod, goHome)
                     def.hasConfig -> ProtocolConfigBody(def, openSub, goHome)
-                    else -> Unit
+                    else -> GlassPanel(Modifier.fillMaxWidth()) {
+                        Text(def.guideFa.ifBlank { def.descFa },
+                            fontSize = 14.sp)
+                    }
                 }
             }
         }
@@ -962,7 +935,11 @@ fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
     if (def.hasConfig && def.id != "aether_manual") {
         ProtocolConfigBody(def, openSub)
     }
-    // No settings/config: explanation lives in the guide button.
+    if (!def.hasSettings && !def.hasConfig) {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
+        }
+    }
 }
 
 @Composable
@@ -1085,6 +1062,9 @@ fun AutoBody(def: MethodDef) {
     val ctx = LocalContext.current
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("چطور کار می‌کند", "How it works", "چۆن کار دەکات"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
             if (def.id == "quick") {
                 val country = prefStr("quick_country", "")
                 Text(tr("کشور خروجی", "Exit country", "وڵاتی دەرچوون"),
@@ -2466,6 +2446,9 @@ fun DirectBody(def: MethodDef) {
     val fragment = prefBool("sni_fragment", true)
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("چطور کار می‌کند", "How it works", "چۆن کار دەکات"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
             if (def.id == "iran_config") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -2519,6 +2502,7 @@ fun InfoBody(def: MethodDef, openSub: (String) -> Unit) {
     }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
             if (def.id in listOf("whitedns", "cottendns", "slipnet",
                     "openvpn")) {
                 OutlinedTextField(note, { note = it },
@@ -2688,6 +2672,9 @@ fun ToolsBody(openSub: (String) -> Unit) {
                     "تاقیکردنەوەی DNSەکان"))
             }
             SpeedTestCard()
+            OutlinedButton(onClick = { openSub("log") }) {
+                Text(tr("گزارش زنده", "Live log", "ڕاپۆرتی زیندوو"))
+            }
         }
     }
 }
@@ -2705,6 +2692,10 @@ fun AiBody(accent: Color) {
                     "psiphon_masque" to "سایفون + ماسک (آمریکا)"),
                 route,
             ) { Prefs.setStr("ai_method", it) }
+            Text(tr("فقط وقتی «متصل» می‌شود که خروجی آمریکا با آی‌پی واقعی اثبات شود. بازشدن Gemini جدا در لاگ گفته می‌شود؛ اگر خروجی آمریکا درست بود ولی Gemini باز نشد، مشکل از تمیزی آی‌پی یا کش برنامهٔ Gemini است، نه از تونل.",
+                "Connected only with a proven US exit. Gemini reachability is reported separately in the log; US exit + Gemini blocked means IP reputation or app cache, not the tunnel.",
+                "تەنیا بە دەرچوونی ئەمریکای سەلمێنراو پەیوەست دەبێت."),
+                fontSize = 13.sp)
         }
     }
 }
@@ -2785,6 +2776,10 @@ fun GameBody() {
                         "تۆمارکردنی بەرنامەی یاری"))
                 }
             }
+            Text(tr("روش پیشنهادی: شروع اتصال از سایفون کشور انتخابی، بعد مستقیم و UDP با پینگ پایین؛ کشور با خروجی واقعی اثبات می‌شود و ایران قبول نمی‌شود. Hysteria2/TUIC از کانفیگ‌های رایگان فقط با خروجی اثبات‌شدهٔ ترکیه/آلمان و UDP واقعی قبول می‌شود؛ اسکن وارپ هم کشور را فقط با خروجی واقعی می‌گوید و جعل نمی‌شود.",
+                "Psiphon has no Turkey exit and Turkey is never faked; Germany is its nearest gaming exit. The chosen country is proven from the real exit; IR/unknown is refused. Game UDP does not pass Psiphon; warp routes suit PUBG better.",
+                "سایفۆن دەرچوونی تورکیای نییە و جەعل ناکرێت."),
+                fontSize = 13.sp)
         }
     }
 }
@@ -2797,6 +2792,13 @@ fun LanternBody(openSub: (String) -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("تنظیمات لنترن", "Lantern settings", "ڕێکخستنی لانتێرن"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("حساب و کانفیگ نمی‌خواهد؛ کشور خروجی را خودش انتخاب می‌کند و در نسخهٔ رایگان انتخاب کشور نیست. اولین اتصال ممکن است چند دقیقه طول بکشد.",
+                "No account or config; it picks the exit country itself and the free tier has no country choice. First connect can take minutes.",
+                "هەژمار و کانفیگ ناوێت؛ وڵاتی دەرچوون خۆی هەڵدەبژێرێت."),
+                fontSize = 14.sp)
+            OutlinedButton(onClick = { openSub("log") }) {
+                Text(tr("دیدن لاگ لنترن", "View Lantern log", "بینینی لۆگی لانتێرن"))
+            }
             val ctx = LocalContext.current
             OutlinedButton(onClick = {
                 // Stale anonymous identity from earlier broken builds
@@ -2829,6 +2831,10 @@ fun WayoutBody() {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("تنظیمات WayOut", "WayOut settings", "ڕێکخستنی WayOut"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("اول وارد می‌شود (خودکار: وایرگارد وارپ، بعد ماسک)، لیست کانفیگ را از داخل همان تونل می‌گیرد و خروجی سالم را پشتش می‌نشاند؛ خروجی مستقیم وصل نمی‌شود.",
+                "Enters first (auto: WireGuard WARP, then MASQUE), fetches the config list through that tunnel and chains a proven exit behind it; the exit is never dialed directly.",
+                "سەرەتا بە WARP MASQUE دەچێتە ژوورەوە."),
+                fontSize = 13.sp)
             Text(tr("حامل ورود", "Entry carrier", "هەڵگری چوونەژوورەوە"),
                 fontSize = 14.sp)
             ChoiceChips(
@@ -3164,12 +3170,17 @@ fun AccountBody(def: MethodDef) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("حساب و فایل رسمی", "Account & official file", "هەژمار و فایلی فەرمی"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
             if (url.isNotBlank()) OutlinedButton(onClick = {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             }) {
                 Text(tr("باز کردن صفحهٔ رسمی ", "Open official page: ", "کردنەوەی پەڕەی فەرمی ") +
                     methodName(def))
             }
+            Text(tr("ورود به حساب داخل برنامه انجام نمی‌شود تا رمزت دست هیچ برنامه‌ای نیفتد؛ فایل وایرگارد را در بخش «کانفیگ‌ها» بچسبان.",
+                "No in-app login, so your password never touches an app; paste the WireGuard file in Configs.",
+                "چوونەژوورەوە لەناو بەرنامەکەدا نییە."),
+                fontSize = 13.sp)
         }
     }
 }
@@ -3188,6 +3199,11 @@ fun ServerSpecBody(def: MethodDef) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("موتور: ", "Engine: ", "مۆتۆر: ") + engineName,
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(def.guideFa.ifBlank { def.descFa }, fontSize = 14.sp)
+            Text(tr("مشخصات سرور در بخش «کانفیگ‌ها» وارد می‌شود؛ کشور خروجی همان کشور سرور توست و بعد از اتصال با خروجی واقعی نشان داده می‌شود.",
+                "Server fields go in Configs; exit country is your server's, shown from the real exit after connecting.",
+                "زانیارییەکانی ڕاژە لە کانفیگەکاندایە."),
+                fontSize = 13.sp)
         }
     }
 }
@@ -5610,9 +5626,6 @@ val AethonReadyDef = MethodDef(
 private val AetherGroupDef = MethodDef(
     "aether_group", "Aether", "Aether", "Æ", 0xFFFF6D00, Kind.AETHER,
     "همهٔ روش‌های Aether", "aether", group = "aether",
-    guideFa = "همهٔ روش‌های Aether اینجاست: ماسک، وایرگارد، سایفون، " +
-        "تور و ترکیب‌هایشان. هر کدام کارت خودش را دارد؛ تست، راهنما " +
-        "و تنظیمات هر روش روی همان کارت است.",
     hasSettings = true,
 )
 
@@ -5749,8 +5762,7 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
             m, selected = m.id == selectedId,
             pingMs = if (m.id == "clean_ip") {
                 if (cleanBestIp.isNotBlank())
-                    Prefs.long("clean_ip_best_ping", 0L)
-                        .takeIf { it > 0 } else null
+                    Prefs.long("clean_ip_best_ping", 0L) else null
             } else savedPingMs(m.id),
             testingThis = testing && testState.testingId == m.id,
             testEnabled = !testing,
@@ -5851,15 +5863,16 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                             "پەیوەندی خۆکار"),
                             fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(tr("بهترین روش برای اینترنت تو را پیدا و وصل می‌کند.",
+                            "Finds and connects the best method for your " +
+                                "network.",
+                            "باشترین شێواز بۆ ئینتەرنێتەکەت دەدۆزێتەوە و " +
+                                "پەیوەست دەبێت."),
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.65f))
                     }
-                    Switch(autoConnect, sw@{ on ->
-                        if (on && testing) {
-                            toast(ctx, tr(
-                                "تست در حال اجراست؛ اول آن را متوقف کن.",
-                                "A test is running; stop it first.",
-                                "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە."))
-                            return@sw
-                        }
+                    Switch(autoConnect, { on ->
                         Prefs.setBool("auto_connect", on)
                         if (!on) {
                             UiTaskController.cancelTest()
@@ -5984,7 +5997,6 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                     onTest = {
                         UiTaskController.startGroupTest(aetherMembers)
                     },
-                    onGuide = { guideFor = AetherGroupDef },
                 ) { openGroup = true }
             } else {
                 methodCard(m)
@@ -6106,7 +6118,6 @@ fun GroupCard(
     testing: Boolean,
     testEnabled: Boolean = true,
     onTest: () -> Unit,
-    onGuide: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val pings = members.mapNotNull { savedPingMs(it.id) }
@@ -6142,8 +6153,6 @@ fun GroupCard(
                 PingBadge(bestPing, testing)
                 SmallChip(if (testing) "…" else L("test"),
                     enabled = testEnabled && !testing) { onTest() }
-                if (onGuide != null)
-                    SmallChip("؟ " + L("guide")) { onGuide() }
                 SmallChip(tr("باز کردن ›", "Open ›", "کردنەوە ›")) {
                     onClick()
                 }
