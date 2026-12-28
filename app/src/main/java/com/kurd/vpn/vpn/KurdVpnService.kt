@@ -2099,19 +2099,11 @@ class KurdVpnService : VpnService() {
             val probeMs = if (opts.testMode) minOf(2_500L,
                 (opts.remainingMs() - 4_000L).coerceAtLeast(0L)).toInt()
                 else 10_000
-            // v6.11.19 speed: ping/DNS/exit probes run in PARALLEL
-            // (was up to 3x probeMs sequential per candidate).
-            val (ping, dns, exit): Triple<Long, Long, NetTools.ExitInfo?> =
-                if (probeMs > 0) coroutineScope {
-                val pD = async(Dispatchers.IO) {
-                    NetTools.pingThroughSocks(port, timeoutMs = probeMs) }
-                val dD = async(Dispatchers.IO) {
-                    NetTools.dnsThroughSocks(port, Xray.generalDns(),
-                        domain = "www.google.com", timeoutMs = probeMs) }
-                val eD = async(Dispatchers.IO) {
-                    NetTools.exitInfoFull(port, probeMs) }
-                Triple(pD.await(), dD.await(), eD.await())
-            } else Triple(-1L, -1L, null)
+            val ping = if (probeMs > 0) NetTools.pingThroughSocks(port, timeoutMs = probeMs) else -1L
+            val dns = if (ping >= 0) NetTools.dnsThroughSocks(
+                port, Xray.generalDns(), domain = "www.google.com",
+                timeoutMs = probeMs) else -1L
+            val exit = if (ping >= 0) NetTools.exitInfoFull(port, probeMs) else null
             val proven = ping >= 0 && dns >= 0 && exit != null
             if (!proven) {
                 LogStore.error("NET", "هوشمند: ${cand.label} اثبات نشد")
