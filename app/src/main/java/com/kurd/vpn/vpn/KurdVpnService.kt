@@ -2619,35 +2619,6 @@ class KurdVpnService : VpnService() {
                 LogStore.error("NET", it.message ?: "fetch failed") }
         }
         if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
-        // v6.11.19 speed: manual quick/scout first retries the last
-        // config that really carried traffic (config_pool_best),
-        // before fetching/testing the whole pool. Failure falls
-        // through to the normal pool path unchanged.
-        if (!opts.testMode && methodId in listOf("quick", "scout", "free")) {
-            val lastBestLink = Prefs.str("config_pool_best", "")
-            val parsedBest = lastBestLink.takeIf { it.isNotBlank() }
-                ?.let { Xray.parseAny(it) }
-            if (parsedBest != null) {
-                LogStore.net("اول کانفیگ سالم دفعهٔ قبل امتحان می‌شود…")
-                VpnState.setActiveEngine(EngineId.XRAY.name)
-                val r = Xray.start(this, parsedBest, port, cancelled,
-                    dnsOverride = dnsOverride, deadlineMs = coreDeadline)
-                if (r.isSuccess &&
-                    NetTools.pingThroughSocks(port, timeoutMs = 8_000) >= 0 &&
-                    (wantCountry == null ||
-                        NetTools.exitInfoFull(port, 8_000)?.loc ==
-                            wantCountry)) {
-                    LogStore.net("کانفیگ دفعهٔ قبل وصل شد ✅")
-                    return Result.success(Unit)
-                }
-                LogStore.error("NET",
-                    "کانفیگ دفعهٔ قبل جواب نداد؛ تست بقیهٔ کانفیگ‌ها")
-                Xray.stop()
-                if (!waitPortsFree(listOf(port), 3_000L))
-                    return Result.failure(IllegalStateException(
-                        "پورت آزاد نشد؛ دوباره اتصال را بزن."))
-            }
-        }
         val remembered = Prefs.str("mae_best_${networkKey()}", "")
         if (methodId == "mae" && remembered.isNotBlank() &&
             remembered != methodId && defFor(remembered).kind == Kind.AETHER &&
