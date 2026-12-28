@@ -453,6 +453,27 @@ object Xray {
         }
         dnsServers.put(JSONObject().put("address", dns).put("port", 53))
         if (!dnsOnly && dns != "1.1.1.1") dnsServers.put("1.1.1.1")
+        // v6.11.16: direct DNS + host mappings + FakeDNS really wired
+        // (were dead switches). All default off/empty = proven path.
+        val directDns = if (scope.isBlank() || dnsOnly) ""
+            else V2Settings.str(scope, "direct_dns", "").trim()
+        if (directDns.isNotBlank() && directDns != "localhost") {
+            dnsServers.put(JSONObject().put("address", directDns)
+                .put("domains", JSONArray().put("domain:ir")
+                    .put("geosite:category-ir")))
+        }
+        val dnsHosts = JSONObject()
+        if (scope.isNotBlank() && !dnsOnly) {
+            V2Settings.str(scope, "dns_hosts", "").split(",")
+                .map { it.trim() }.filter { it.contains(":") }
+                .forEach { part ->
+                    val d = part.substringBefore(":").trim()
+                    val a = part.substringAfter(":").trim()
+                    if (d.isNotBlank() && a.isNotBlank()) dnsHosts.put(d, a)
+                }
+        }
+        val fakeDns = scope.isNotBlank() && !dnsOnly &&
+            V2Settings.bool(scope, "fakedns", false)
         return JSONObject()
             .put("log", JSONObject().put("loglevel", logLevel))
             .put("inbounds", JSONArray().put(JSONObject()
@@ -462,7 +483,8 @@ object Xray {
                 .put("protocol", "socks")
                 .put("settings", socksSettings)
                 .put("sniffing", JSONObject().put("enabled", sniffing)
-                    .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
+                    .put("destOverride", JSONArray().put("http").put("tls").put("quic")
+                        .apply { if (fakeDns) put("fakedns") })
                     .put("routeOnly", routeOnly))))
             .put("outbounds", JSONArray().put(ob)
                 .apply {
@@ -492,6 +514,12 @@ object Xray {
                 .put("rules", rules))
             .put("dns", JSONObject().put("tag", "dns-in")
                 .put("servers", dnsServers)
+                .apply {
+                    if (dnsHosts.length() > 0) put("hosts", dnsHosts)
+                    if (fakeDns) put("fakedns", JSONArray().put(
+                        JSONObject().put("ipPool", "198.18.0.0/15")
+                            .put("poolSize", 10000)))
+                }
                 .put("queryStrategy",
                     if (scope.isNotBlank() &&
                         V2Settings.bool(scope, "prefer_ipv6", false))
