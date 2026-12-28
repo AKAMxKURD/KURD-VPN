@@ -287,6 +287,19 @@ fun PingBadge(pingMs: Long?, testing: Boolean = false) {
     }
 }
 
+/** v6.11.16 honest country ping: only the real tunnel ping stored
+ *  after a connect whose proven exit was this country (7 days).
+ *  Never measured = null = UI shows —, never a fake number. The old
+ *  google.<cc> anycast TCP ping is gone. */
+fun realCountryPingMs(code: String): Long? {
+    if (code.isBlank()) return null
+    val cc = code.uppercase()
+    val ms = Prefs.long("country_real_ping_$cc", -1L)
+    val age = System.currentTimeMillis() -
+        Prefs.long("country_real_ping_at_$cc", 0L)
+    return if (ms > 0 && age in 0L..(7L * 24 * 3600_000L)) ms else null
+}
+
 /** Saved real ping of a method: >0 ok, 0 failed/skipped, null untested. */
 fun savedPingMs(methodId: String): Long? {
     val raw = Prefs.str("test_result_$methodId", "")
@@ -1173,9 +1186,7 @@ fun CountryChoiceCards(prefKey: String) {
     Text(tr("کشور خروجی", "Exit country", "وڵاتی دەرچوون"),
         fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
     Catalog.countries.forEach { (code, name) ->
-        val ping = if (code.isNotBlank() &&
-            Prefs.all().containsKey("country_ping_$code"))
-            Prefs.long("country_ping_$code", 0L) else null
+        val ping = realCountryPingMs(code)
         BigChoiceCard(
             title = "${flagEmoji(code)}  " + when {
                 code.isBlank() -> L("auto")
@@ -1229,14 +1240,7 @@ fun TorCountryCards() {
         fontSize = 12.5.sp,
         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
     Catalog.torCountries.forEach { (code, name) ->
-        val ping = when {
-            code.isBlank() -> null
-            countryState.pings.containsKey(code) ->
-                countryState.pings[code]
-            Prefs.all().containsKey("country_ping_$code") ->
-                Prefs.long("country_ping_$code", 0L)
-            else -> null
-        }
+        val ping = realCountryPingMs(code)
         BigChoiceCard(
             title = "${flagEmoji(code)}  " + when {
                 code.isBlank() -> L("auto")
@@ -2844,7 +2848,9 @@ fun GephBody() {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var regBusy by remember { mutableStateOf(false) }
     var regMsg by remember { mutableStateOf("") }
-    val hasKey = Prefs.str("config_geph", "").isNotBlank()
+    val hasKey = SecretStore.get("config_geph").isNotBlank()
+    var showKeyConfirm by remember { mutableStateOf(false) }
+    var shownKey by remember { mutableStateOf("") }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("حساب رایگان گف", "Free Geph account", "هەژماری خۆڕایی گەف"),
@@ -2875,7 +2881,66 @@ fun GephBody() {
                 }
             }
             if (regMsg.isNotBlank()) Text(regMsg, fontSize = 13.sp)
+            if (hasKey) {
+                // v6.11.16: account-key backup. Confirm first, then
+                // show + copy. Key is never logged.
+                OutlinedButton(onClick = { showKeyConfirm = true },
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("نمایش / کپی کلید حساب من (بکاپ)",
+                        "Show / copy my account key (backup)",
+                        "پیشاندان / کۆپیکردنی کلیلی هەژمارەکەم"))
+                }
+                Text(tr("کلید را جایی امن نگه دار؛ با آن حسابت برمی‌گردد. به کسی نده.",
+                    "Keep the key somewhere safe; it restores your account. Do not share it.",
+                    "کلیلەکە لە شوێنێکی سەلامەت هەڵبگرە؛ بە کەسی مەدە."),
+                    fontSize = 12.sp)
+            }
         }
+    }
+    if (showKeyConfirm) {
+        AlertDialog(onDismissRequest = { showKeyConfirm = false },
+            title = { Text(tr("کلید حسابت نشان داده شود؟",
+                "Show your account key?", "کلیلی هەژمارەکەت پیشان بدرێت؟")) },
+            text = { Text(tr("هر کس این کلید را داشته باشد حساب تو را دارد. فقط وقتی تنهایی بزن.",
+                "Anyone with this key has your account. Only tap when alone.",
+                "هەرکەس ئەم کلیلەی هەبێت هەژمارەکەتی هەیە.")) },
+            confirmButton = {
+                Button(onClick = {
+                    shownKey = SecretStore.get("config_geph").trim()
+                    showKeyConfirm = false
+                }) { Text(tr("نشان بده", "Show", "پیشان بدە")) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showKeyConfirm = false }) {
+                    Text(tr("نه", "No", "نەخێر"))
+                }
+            })
+    }
+    if (shownKey.isNotBlank()) {
+        AlertDialog(onDismissRequest = { shownKey = "" },
+            title = { Text(tr("کلید حساب گف", "Geph account key",
+                "کلیلی هەژماری گەف")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Ltr { Text(shownKey, fontSize = 13.sp) }
+                    Text(tr("کپی کن و جایی امن نگه دار؛ بعد این پنجره را ببند.",
+                        "Copy it and keep it safe, then close this.",
+                        "کۆپی بکە و لە شوێنێکی سەلامەت هەڵی بگرە."),
+                        fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    copyText(ctx, shownKey)
+                    toast(ctx, tr("کلید کپی شد ✅", "Key copied",
+                        "کلیلەکە کۆپی کرا"))
+                }) { Text(tr("کپی کلید", "Copy key", "کۆپیکردنی کلیل")) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { shownKey = "" }) {
+                    Text(tr("بستن", "Close", "داخستن"))
+                }
+            })
     }
     val country = prefStr("geph_country", "")
     // v6.8.3: chips = genuinely free countries from the broker
@@ -5250,26 +5315,15 @@ object UiTaskController {
         _countryState.update { it.copy(running = true) }
         scope.launch {
             try {
+                // v6.11.16: no fake anycast ping. Refresh from stored
+                // real tunnel pings only; unmeasured stays absent (—).
                 val codes = (Catalog.countries + Catalog.torCountries)
                     .map { it.first }.filter { it.isNotBlank() }
                     .distinct()
-                val sem = Semaphore(3) // country ping: max 3 at once
-                val found = withContext(Dispatchers.IO) {
-                    codes.map { code ->
-                        async {
-                            sem.withPermit {
-                                val ms = Pool.tcpPing(
-                                    countryTestHost(code), 443, 3_000)
-                                code to if (ms >= 0) ms else 0L
-                            }
-                        }
-                    }.awaitAll()
-                }
-                found.forEach { (code, ms) ->
-                    Prefs.setLong("country_ping_$code", ms)
-                }
-                _countryState.value =
-                    CountryState(pings = found.toMap())
+                val found = codes.mapNotNull { code ->
+                    realCountryPingMs(code)?.let { code to it }
+                }.toMap()
+                _countryState.value = CountryState(pings = found)
             } catch (_: Throwable) {
             } finally {
                 _countryState.update { it.copy(running = false) }
@@ -6244,9 +6298,7 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
     val pings = remember(countryState.pings) {
         if (countryState.pings.isNotEmpty()) countryState.pings
         else Catalog.countries.mapNotNull { (code, _) ->
-            if (code.isNotBlank() &&
-                Prefs.all().containsKey("country_ping_$code"))
-                code to Prefs.long("country_ping_$code", 0L) else null
+            realCountryPingMs(code)?.let { code to it }
         }.toMap()
     }
     LazyColumn(
@@ -6268,12 +6320,12 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
                     fontSize = 15.sp)
             }
             Spacer(Modifier.height(6.dp))
-            Text(tr("پینگ واقعی به سرور تست همان کشور است؛ پینگ واقعی " +
-                "سایفون فقط بعد از اتصال معلوم می‌شود.",
-                "Real ping to that country's test server; the real " +
-                    "Psiphon ping is only known after connecting.",
-                "پینگی ڕاستەقینە بۆ ڕاژەی تاقیکردنەوەی هەمان وڵاتە؛ " +
-                    "پینگی ڕاستەقینەی سایفۆن تەنیا دوای پەیوەندی دەزانرێت."),
+            Text(tr("پینگ هر کشور فقط بعد از اتصال واقعی با خروجی همان " +
+                "کشور اندازه گرفته و نشان داده می‌شود؛ کشوری که هنوز " +
+                "وصل نشده «—» دارد، عدد الکی ندارد.",
+                "A country's ping is shown only after a real connect " +
+                    "with that exit; unmeasured countries show —.",
+                "پینگی وڵات تەنیا دوای پەیوەندی ڕاستەقینە دەزانرێت."),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onBackground
                     .copy(alpha = 0.6f))
@@ -6308,16 +6360,3 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
     }
 }
 
-/** Real per-country test host (that country's Google domain, port 443). */
-private fun countryTestHost(code: String): String = when (code.uppercase()) {
-    "AU" -> "www.google.com.au"
-    "BR" -> "www.google.com.br"
-    "GB" -> "www.google.co.uk"
-    "ID" -> "www.google.co.id"
-    "IN" -> "www.google.co.in"
-    "JP" -> "www.google.co.jp"
-    "SG" -> "www.google.com.sg"
-    "TR" -> "www.google.com.tr"
-    "US", "IR" -> "www.google.com"
-    else -> "www.google.${code.lowercase()}"
-}
