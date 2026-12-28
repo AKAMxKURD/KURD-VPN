@@ -11,6 +11,8 @@ class KurdVpnApp : Application() {
         // First, so even an early crash leaves its exact error behind.
         CrashStore.install(this)
         Prefs.init(this)
+        // Fresh process = previous exit: logs start empty (akma).
+        LogStore.clear()
         LogStore.app("KURD VPN ${BuildConfig.VERSION_NAME} شروع شد")
     }
 }
