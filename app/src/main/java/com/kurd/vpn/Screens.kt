@@ -2870,9 +2870,13 @@ fun GephBody() {
                                 regMsg = "در حال ساخت حساب… $pct٪"
                             }
                             regBusy = false
-                            regMsg = if (r.isSuccess)
-                                "✅ حساب ساخته شد؛ حالا اتصال را بزن."
-                            else "❌ " + (r.exceptionOrNull()?.message ?: "نشد")
+                            if (r.isSuccess) {
+                                // v6.11.17: show the new key right
+                                // here so he can back it up at once.
+                                shownKey = SecretStore.get("config_geph").trim()
+                                regMsg = "✅ حساب ساخته شد؛ کلیدت پایین آمده، کپی کن و جایی امن نگه دار. بعد اتصال را بزن."
+                            } else regMsg = "❌ " +
+                                (r.exceptionOrNull()?.message ?: "نشد")
                         }
                     }
                 }, enabled = !regBusy, modifier = Modifier.fillMaxWidth()) {
@@ -2882,8 +2886,10 @@ fun GephBody() {
             }
             if (regMsg.isNotBlank()) Text(regMsg, fontSize = 13.sp)
             if (hasKey) {
-                // v6.11.16: account-key backup. Confirm first, then
-                // show + copy. Key is never logged.
+                // v6.11.17: account-key backup shown INLINE in this
+                // panel after confirm (the second-dialog flow did not
+                // appear on the user's phone). Same store the engine
+                // reads: SecretStore "config_geph". Never logged.
                 OutlinedButton(onClick = { showKeyConfirm = true },
                     modifier = Modifier.fillMaxWidth()) {
                     Text(tr("نمایش / کپی کلید حساب من (بکاپ)",
@@ -2894,6 +2900,25 @@ fun GephBody() {
                     "Keep the key somewhere safe; it restores your account. Do not share it.",
                     "کلیلەکە لە شوێنێکی سەلامەت هەڵبگرە؛ بە کەسی مەدە."),
                     fontSize = 12.sp)
+                if (shownKey.isNotBlank()) {
+                    Ltr {
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(shownKey, fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            copyText(ctx, shownKey)
+                            toast(ctx, tr("کلید کپی شد ✅", "Key copied",
+                                "کلیلەکە کۆپی کرا"))
+                        }) { Text(tr("کپی کلید", "Copy key",
+                            "کۆپیکردنی کلیل")) }
+                        OutlinedButton(onClick = { shownKey = "" }) {
+                            Text(tr("پنهان کن", "Hide", "بیشارەوە"))
+                        }
+                    }
+                }
             }
         }
     }
@@ -2908,37 +2933,15 @@ fun GephBody() {
                 Button(onClick = {
                     shownKey = SecretStore.get("config_geph").trim()
                     showKeyConfirm = false
+                    if (shownKey.isBlank()) regMsg = tr(
+                        "کلیدی در گوشی پیدا نشد؛ حسابت پاک نشده. اول یک بار گف را وصل کن، بعد دوباره این دکمه را بزن.",
+                        "No key found on this phone; your account is not deleted. Connect Geph once, then tap this again.",
+                        "کلیل لەم مۆبایلە نەدۆزرایەوە.")
                 }) { Text(tr("نشان بده", "Show", "پیشان بدە")) }
             },
             dismissButton = {
                 OutlinedButton(onClick = { showKeyConfirm = false }) {
                     Text(tr("نه", "No", "نەخێر"))
-                }
-            })
-    }
-    if (shownKey.isNotBlank()) {
-        AlertDialog(onDismissRequest = { shownKey = "" },
-            title = { Text(tr("کلید حساب گف", "Geph account key",
-                "کلیلی هەژماری گەف")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Ltr { Text(shownKey, fontSize = 13.sp) }
-                    Text(tr("کپی کن و جایی امن نگه دار؛ بعد این پنجره را ببند.",
-                        "Copy it and keep it safe, then close this.",
-                        "کۆپی بکە و لە شوێنێکی سەلامەت هەڵی بگرە."),
-                        fontSize = 12.sp)
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    copyText(ctx, shownKey)
-                    toast(ctx, tr("کلید کپی شد ✅", "Key copied",
-                        "کلیلەکە کۆپی کرا"))
-                }) { Text(tr("کپی کلید", "Copy key", "کۆپیکردنی کلیل")) }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { shownKey = "" }) {
-                    Text(tr("بستن", "Close", "داخستن"))
                 }
             })
     }
