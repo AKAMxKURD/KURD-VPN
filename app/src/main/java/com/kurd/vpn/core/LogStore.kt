@@ -72,8 +72,20 @@ object LogStore {
     }
 
     @Synchronized
-    fun dump(filter: String = "ALL", method: String = ""): String =
-        lines.filter { (method.isBlank() || it.method == method) &&
+    fun clearApp() {
+        lines.removeAll { it.method.isBlank() }
+        dirty = false; _flow.value = lines.toList()
+    }
+
+    @Synchronized
+    fun appCount(): Int = lines.count { it.method.isBlank() }
+
+    @Synchronized
+    fun dump(filter: String = "ALL", method: String = "",
+             appOnly: Boolean = false): String =
+        lines.filter {
+            (if (appOnly) it.method.isBlank()
+             else method.isBlank() || it.method == method) &&
             (filter == "ALL" || it.tag == filter || (filter == "ERROR" && it.level == "error")) }
             .joinToString("\n") { "${it.time} [${it.tag}] ${it.text}" }
 
