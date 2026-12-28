@@ -80,7 +80,7 @@ import com.kurd.vpn.core.LogStore
 import com.kurd.vpn.core.MethodDef
 import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.Prefs
-import com.kurd.vpn.core.Updater
+import com.kurd.vpn.core.UpdateManager
 import com.kurd.vpn.core.VpnState
 import com.kurd.vpn.ui.L
 import com.kurd.vpn.vpn.KurdVpnService
@@ -111,19 +111,15 @@ class MainActivity : ComponentActivity() {
         }
         setContent { KurdApp() }
         if (Prefs.bool("auto_update_check", true)) {
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    Updater.check().getOrNull()?.let {
-                        Updater.notifyUpdate(this@MainActivity, it)
-                    }
-                } catch (_: Throwable) { /* update check never crashes */ }
-            }
+            // Quiet: the Settings update card appears only when a
+            // newer release really exists (v6.11.19).
+            UpdateManager.checkQuiet(this)
         }
     }
 
     override fun onDestroy() {
-        // v6.9.0: protocol logs auto-clear on app exit.
-        if (isFinishing) LogStore.clearProtocolLogs()
+        // v6.11.19 (akma): ALL logs auto-clear on app exit.
+        if (isFinishing) LogStore.clear()
         super.onDestroy()
     }
 }
@@ -631,6 +627,7 @@ fun HomeScreen(
                 }
             }
         }
+        item(key = "speedtest") { SpeedTestButton() }
         item(key = "orb") {
             Orb(
                 accent,
@@ -718,7 +715,6 @@ fun HomeScreen(
         }
         item(key = "clock") { ConnectedClock() }
         item(key = "stats") { LiveStats() }
-        item(key = "speedtest") { SpeedTestButton() }
         item(key = "foot") { Spacer(Modifier.height(24.dp)) }
     }
 }
