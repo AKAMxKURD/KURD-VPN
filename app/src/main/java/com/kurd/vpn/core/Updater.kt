@@ -1,7 +1,11 @@
 package com.kurd.vpn.core
 
 import android.app.NotificationChannel
+import android.app.Notification
 import android.app.NotificationManager
+import android.app.Service
+import android.content.pm.ServiceInfo
+import android.os.IBinder
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -11,7 +15,13 @@ import androidx.core.content.FileProvider
 import com.kurd.vpn.BuildConfig
 import com.kurd.vpn.MainActivity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -162,9 +172,9 @@ object Updater {
      * installer — only after the install permission, the trusted-URL,
      * SHA-256 and signing-certificate checks all pass.
      */
-    suspend fun downloadAndInstall(
+    suspend fun downloadOnly(
         ctx: Context, info: Info, onProgress: (Int) -> Unit,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<File> = withContext(Dispatchers.IO) {
         try {
             if (!isTrustedDownloadUrl(info.apkUrl)) {
                 return@withContext Result.failure(IllegalStateException(
@@ -235,18 +245,170 @@ object Updater {
             if (!tmp.renameTo(out)) {
                 tmp.copyTo(out, overwrite = true); tmp.delete()
             }
-            val uri = FileProvider.getUriForFile(
-                ctx, ctx.packageName + ".files", out)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri,
-                    "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            ctx.startActivity(intent)
-            Result.success(Unit)
+            Result.success(out)
         } catch (e: CancellationException) { throw e
         } catch (t: Throwable) { Result.failure(
             IllegalStateException("دانلود به‌روزرسانی خطا داد: ${t.message}")) }
+    }
+
+    /** Open the system installer for an already-verified APK file. */
+    fun installIntent(ctx: Context, file: File): Intent {
+        val uri = FileProvider.getUriForFile(
+            ctx, ctx.packageName + ".files", file)
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri,
+                "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    suspend fun downloadAndInstall(
+        ctx: Context, info: Info, onProgress: (Int) -> Unit,
+    ): Result<Unit> = downloadOnly(ctx, info, onProgress).map { file ->
+        ctx.startActivity(installIntent(ctx, file))
+    }
+}
+
+/**
+ * v6.11.19 (akma): update state lives at app level, never in a
+ * composition. The Settings card shows ONLY when a newer release
+ * really exists (or a download is running/finished); navigating
+ * Home/Protocols or leaving the app never cancels the download —
+ * it runs in [UpdateDownloadService], a foreground service with a
+ * progress notification, and finishing posts a tap-to-install
+ * notification. SHA-256 + signing-cert + trusted-URL checks in
+ * [Updater.downloadOnly] are unchanged.
+ */
+object UpdateManager {
+    data class UiState(
+        val checking: Boolean = false,
+        val info: Updater.Info? = null,
+        val downloading: Int = -1,
+        val status: String = "",
+        val readyPath: String = "",
+    )
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var lastCheckAt = 0L
+
+    /** Quiet check on app/Settings open. No update = card stays hidden. */
+    fun checkQuiet(ctx: Context, force: Boolean = false) {
+        val st = _state.value
+        if (st.checking || st.downloading >= 0 || st.readyPath.isNotBlank())
+            return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastCheckAt < 10 * 60_000L) return
+        lastCheckAt = now
+        _state.value = st.copy(checking = true)
+        scope.launch {
+            val info = Updater.check().getOrNull()
+            _state.value = _state.value.copy(
+                checking = false, info = info,
+                status = if (info != null)
+                    "نسخهٔ جدید ${info.versionName} آماده است" else "")
+            if (info != null) Updater.notifyUpdate(ctx, info)
+        }
+    }
+
+    fun startDownload(ctx: Context) {
+        val info = _state.value.info ?: return
+        if (_state.value.downloading >= 0) return
+        _state.value = _state.value.copy(downloading = 0,
+            status = "در حال دانلود نسخهٔ ${info.versionName}…")
+        val intent = Intent(ctx, UpdateDownloadService::class.java)
+            .putExtra("versionName", info.versionName)
+            .putExtra("apkUrl", info.apkUrl)
+            .putExtra("sha256", info.sha256)
+            .putExtra("versionCode", info.versionCode)
+            .putExtra("notes", info.notes)
+        try {
+            ctx.startForegroundService(intent)
+        } catch (t: Throwable) {
+            _state.value = _state.value.copy(downloading = -1,
+                status = "شروع دانلود نشد: ${t.message}")
+        }
+    }
+
+    internal fun onProgress(pct: Int) {
+        _state.value = _state.value.copy(downloading = pct)
+    }
+
+    internal fun onDone(file: File) {
+        _state.value = _state.value.copy(downloading = -1,
+            readyPath = file.absolutePath,
+            status = "دانلود شد ✅ برای نصب بزن")
+    }
+
+    internal fun onError(message: String) {
+        _state.value = _state.value.copy(downloading = -1,
+            status = message)
+    }
+}
+
+/** Foreground service so the update download survives leaving the
+ *  app (akma). Progress + tap-to-install via notification. */
+class UpdateDownloadService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(
+        intent: Intent?, flags: Int, startId: Int,
+    ): Int {
+        val info = Updater.Info(
+            intent?.getIntExtra("versionCode", 0) ?: 0,
+            intent?.getStringExtra("versionName") ?: "",
+            intent?.getStringExtra("apkUrl") ?: "",
+            intent?.getStringExtra("notes") ?: "",
+            intent?.getStringExtra("sha256") ?: "")
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(
+            "updates", "به‌روزرسانی",
+            NotificationManager.IMPORTANCE_DEFAULT))
+        fun note(text: String, pct: Int, tap: PendingIntent? = null) =
+            Notification.Builder(this, "updates")
+                .setContentTitle("بروزرسانی KURD VPN ${info.versionName}")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setOngoing(pct in 0..99)
+                .apply {
+                    if (pct in 0..100) setProgress(100, pct, false)
+                    if (tap != null) setContentIntent(tap)
+                }.build()
+        val fg = note("در حال دانلود…", 0)
+        if (Build.VERSION.SDK_INT >= 29) startForeground(
+            7002, fg, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else startForeground(7002, fg)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            var lastPct = -1
+            val result = Updater.downloadOnly(
+                this@UpdateDownloadService, info) { pct ->
+                UpdateManager.onProgress(pct)
+                if (pct != lastPct) {
+                    lastPct = pct
+                    nm.notify(7002, note("در حال دانلود… ٪$pct", pct))
+                }
+            }
+            result.fold(
+                onSuccess = { file ->
+                    UpdateManager.onDone(file)
+                    val tap = PendingIntent.getActivity(
+                        this@UpdateDownloadService, 7003,
+                        Updater.installIntent(
+                            this@UpdateDownloadService, file),
+                        PendingIntent.FLAG_UPDATE_CURRENT or
+                            PendingIntent.FLAG_IMMUTABLE)
+                    nm.notify(7002, note(
+                        "دانلود شد ✅ برای نصب بزن", 100, tap))
+                },
+                onFailure = { e ->
+                    val msg = e.message ?: "دانلود خطا داد"
+                    UpdateManager.onError(msg)
+                    nm.notify(7002, note(msg, -1))
+                })
+            stopForeground(STOP_FOREGROUND_DETACH)
+            stopSelf()
+        }
+        return START_NOT_STICKY
     }
 }
