@@ -2101,7 +2101,8 @@ class KurdVpnService : VpnService() {
                 else 10_000
             // v6.11.19 speed: ping/DNS/exit probes run in PARALLEL
             // (was up to 3x probeMs sequential per candidate).
-            val (ping, dns, exit) = if (probeMs > 0) coroutineScope {
+            val (ping, dns, exit): Triple<Long, Int, NetTools.ExitInfo?> =
+                if (probeMs > 0) coroutineScope {
                 val pD = async(Dispatchers.IO) {
                     NetTools.pingThroughSocks(port, timeoutMs = probeMs) }
                 val dD = async(Dispatchers.IO) {

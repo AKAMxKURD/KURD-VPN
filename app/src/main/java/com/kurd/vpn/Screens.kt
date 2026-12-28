@@ -5852,13 +5852,13 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                             fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Switch(autoConnect, { on ->
+                    Switch(autoConnect, sw@{ on ->
                         if (on && testing) {
                             toast(ctx, tr(
                                 "تست در حال اجراست؛ اول آن را متوقف کن.",
                                 "A test is running; stop it first.",
                                 "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە."))
-                            return@Switch
+                            return@sw
                         }
                         Prefs.setBool("auto_connect", on)
                         if (!on) {
