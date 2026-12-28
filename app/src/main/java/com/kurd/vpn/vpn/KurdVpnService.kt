@@ -2061,10 +2061,17 @@ class KurdVpnService : VpnService() {
             Cand("ماسک HTTP/2", "masque", true),
             Cand("وایرگارد روی ماسک HTTP/2", "wgmasque", true),
         )
+        // v6.11.19 speed: the candidate that last proved itself on
+        // this network goes FIRST (same idea as the MASQUE gateway
+        // cache); proven order otherwise unchanged.
+        val lastGood = Prefs.str("smart_last_good", "")
+        val ordered = allCandidates.sortedByDescending {
+            it.methodId == lastGood
+        }
         val candidates = when (opts.depth) {
-            TestDepth.FAST -> allCandidates.take(2)
-            TestDepth.DEEP -> allCandidates.take(3)
-            null -> allCandidates
+            TestDepth.FAST -> ordered.take(2)
+            TestDepth.DEEP -> ordered.take(3)
+            null -> ordered
         }
         // Each candidate gets an equal slice of what is left of the cap
         // (minus proof reserve), so smart can never blow the test budget.
@@ -2092,11 +2099,19 @@ class KurdVpnService : VpnService() {
             val probeMs = if (opts.testMode) minOf(2_500L,
                 (opts.remainingMs() - 4_000L).coerceAtLeast(0L)).toInt()
                 else 10_000
-            val ping = if (probeMs > 0) NetTools.pingThroughSocks(port, timeoutMs = probeMs) else -1L
-            val dns = if (ping >= 0) NetTools.dnsThroughSocks(
-                port, Xray.generalDns(), domain = "www.google.com",
-                timeoutMs = probeMs) else -1
-            val exit = if (ping >= 0) NetTools.exitInfoFull(port, probeMs) else null
+            // v6.11.19 speed: ping/DNS/exit probes run in PARALLEL
+            // (was up to 3x probeMs sequential per candidate).
+            val (ping, dns, exit): Triple<Long, Long, NetTools.ExitInfo?> =
+                if (probeMs > 0) coroutineScope {
+                val pD = async(Dispatchers.IO) {
+                    NetTools.pingThroughSocks(port, timeoutMs = probeMs) }
+                val dD = async(Dispatchers.IO) {
+                    NetTools.dnsThroughSocks(port, Xray.generalDns(),
+                        domain = "www.google.com", timeoutMs = probeMs) }
+                val eD = async(Dispatchers.IO) {
+                    NetTools.exitInfoFull(port, probeMs) }
+                Triple(pD.await(), dD.await(), eD.await())
+            } else Triple(-1L, -1L, null)
             val proven = ping >= 0 && dns >= 0 && exit != null
             if (!proven) {
                 LogStore.error("NET", "هوشمند: ${cand.label} اثبات نشد")
@@ -2114,6 +2129,8 @@ class KurdVpnService : VpnService() {
             if (score < 900) {
                 // Keep THIS proven core up; restarting the "best" one
                 // could fail and lose a working connection.
+                if (!opts.testMode)
+                    Prefs.setStr("smart_last_good", cand.methodId)
                 LogStore.net("هوشمند: ${cand.label} انتخاب شد ✅")
                 return Result.success(Unit)
             }
@@ -2124,6 +2141,8 @@ class KurdVpnService : VpnService() {
         }
         val best = bestMethod ?: return Result.failure(IllegalStateException(
             "اتصال هوشمند: هیچ راهی اثبات نشد. ماسک یا سایفون را دستی امتحان کن و لاگ را ببین."))
+        if (!opts.testMode && bestMethod != null)
+            Prefs.setStr("smart_last_good", bestMethod!!.methodId)
         LogStore.net("هوشمند: بهترین راه $bestLabel بود؛ وصل می‌شود")
         val bestDeadline = if (opts.testMode)
             opts.remainingMs() - 5_000L else 180_000L
@@ -2600,6 +2619,35 @@ class KurdVpnService : VpnService() {
                 LogStore.error("NET", it.message ?: "fetch failed") }
         }
         if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
+        // v6.11.19 speed: manual quick/scout first retries the last
+        // config that really carried traffic (config_pool_best),
+        // before fetching/testing the whole pool. Failure falls
+        // through to the normal pool path unchanged.
+        if (!opts.testMode && methodId in listOf("quick", "scout", "free")) {
+            val lastBestLink = Prefs.str("config_pool_best", "")
+            val parsedBest = lastBestLink.takeIf { it.isNotBlank() }
+                ?.let { Xray.parseAny(it) }
+            if (parsedBest != null) {
+                LogStore.net("اول کانفیگ سالم دفعهٔ قبل امتحان می‌شود…")
+                VpnState.setActiveEngine(EngineId.XRAY.name)
+                val r = Xray.start(this, parsedBest, port, cancelled,
+                    dnsOverride = dnsOverride, deadlineMs = coreDeadline)
+                if (r.isSuccess &&
+                    NetTools.pingThroughSocks(port, timeoutMs = 8_000) >= 0 &&
+                    (wantCountry == null ||
+                        NetTools.exitInfoFull(port, 8_000)?.loc ==
+                            wantCountry)) {
+                    LogStore.net("کانفیگ دفعهٔ قبل وصل شد ✅")
+                    return Result.success(Unit)
+                }
+                LogStore.error("NET",
+                    "کانفیگ دفعهٔ قبل جواب نداد؛ تست بقیهٔ کانفیگ‌ها")
+                Xray.stop()
+                if (!waitPortsFree(listOf(port), 3_000L))
+                    return Result.failure(IllegalStateException(
+                        "پورت آزاد نشد؛ دوباره اتصال را بزن."))
+            }
+        }
         val remembered = Prefs.str("mae_best_${networkKey()}", "")
         if (methodId == "mae" && remembered.isNotBlank() &&
             remembered != methodId && defFor(remembered).kind == Kind.AETHER &&
