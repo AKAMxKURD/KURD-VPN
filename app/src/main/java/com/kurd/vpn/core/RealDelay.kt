@@ -150,6 +150,7 @@ object RealDelay {
                 .redirectOutput(File(dir, "delaytest.log"))
             pb.environment()["XRAY_LOCATION_ASSET"] = dir.absolutePath
             proc = pb.start()
+            CoreProcesses.protect(proc)
             if (!waitSocks(BASE_PORT, 6_000)) return out
             delay(250)
             val results = probeAll(items.indices.map { BASE_PORT + it })
@@ -157,7 +158,7 @@ object RealDelay {
         } catch (t: Throwable) {
             LogStore.error("NET", "تست واقعی پینگ Xray: ${t.message}")
         } finally {
-            proc?.let { CoreProcesses.killTree(it) }
+            proc?.let { CoreProcesses.unprotect(it); CoreProcesses.killTree(it) }
         }
         return out
     }
@@ -228,6 +229,7 @@ object RealDelay {
                 .directory(dir).redirectErrorStream(true)
                 .redirectInput(File("/dev/null"))
                 .redirectOutput(File(dir, "delaytest.log")).start()
+            CoreProcesses.protect(proc)
             if (!waitSocks(BASE_PORT + 100, 6_000)) return out
             delay(250)
             val results = probeAll(items.indices.map { BASE_PORT + 100 + it })
@@ -235,7 +237,7 @@ object RealDelay {
         } catch (t: Throwable) {
             LogStore.error("NET", "تست واقعی پینگ sing-box: ${t.message}")
         } finally {
-            proc?.let { CoreProcesses.killTree(it) }
+            proc?.let { CoreProcesses.unprotect(it); CoreProcesses.killTree(it) }
         }
         return out
     }
