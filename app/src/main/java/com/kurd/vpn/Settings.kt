@@ -50,6 +50,7 @@ import androidx.core.content.FileProvider
 import com.kurd.vpn.core.LogStore
 import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.Prefs
+import com.kurd.vpn.core.UpdateManager
 import com.kurd.vpn.core.Updater
 import com.kurd.vpn.ui.L
 import kotlinx.coroutines.Dispatchers
@@ -152,8 +153,11 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf("") }
-    var updateStatus by remember { mutableStateOf("") }
-    var downloading by remember { mutableStateOf(-1) }
+    // v6.11.19: update state is app-level (UpdateManager); this
+    // screen only reads it. Card appears ONLY when a newer release
+    // really exists or a download is running/finished.
+    val update by UpdateManager.state.collectAsState()
+    LaunchedEffect(Unit) { UpdateManager.checkQuiet(ctx) }
 
     val themeId = effectiveTheme(prefStr("accent", "red"))
     val customHex = prefStr("accent_custom", "#E53935")
@@ -179,11 +183,9 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
             Text("KURD VPN ${BuildConfig.VERSION_NAME}",
                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
         }
+        if (update.info != null || update.downloading >= 0 ||
+            update.readyPath.isNotBlank()) {
         item(key = "update") {
-            // v6.11.11 (akma): one clear update button at the top of
-            // Settings — tap checks GitHub Releases, and if a newer
-            // version exists it downloads and opens the installer
-            // by itself. No web page, no token in the app.
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr("بروزرسانی برنامه", "Update app",
@@ -195,54 +197,35 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurface
                             .copy(alpha = 0.65f))
-                    if (updateStatus.isNotBlank())
-                        Text(updateStatus, fontSize = 13.5.sp)
+                    if (update.status.isNotBlank())
+                        Text(update.status, fontSize = 13.5.sp)
                     Button(
                         onClick = {
-                            if (downloading >= 0) return@Button
-                            updateStatus = tr("در حال بررسی…",
-                                "Checking…", "دەپشکنرێت…")
-                            scope.launch {
-                                val r = Updater.check()
-                                val info = r.getOrNull()
-                                when {
-                                    r.isFailure -> updateStatus =
-                                        "${r.exceptionOrNull()?.message}"
-                                    info == null -> updateStatus =
-                                        tr("برنامه به‌روز است ✅",
-                                            "App is up to date ✅",
-                                            "بەرنامە نوێیە ✅")
-                                    else -> {
-                                        updateStatus = tr(
-                                            "نسخهٔ جدید ${info.versionName} — در حال دانلود…",
-                                            "New version ${info.versionName} — downloading…",
-                                            "وەشانی نوێ ${info.versionName} — دادەگیرێت…")
-                                        downloading = 0
-                                        val d = Updater.downloadAndInstall(
-                                            ctx, info) {
-                                            downloading = it
-                                        }
-                                        downloading = -1
-                                        updateStatus = if (d.isFailure)
-                                            "${d.exceptionOrNull()?.message}"
-                                        else tr("دانلود شد؛ نصب را تأیید کن",
-                                            "Downloaded; confirm the install",
-                                            "داگیرا؛ دامەزراندن پشتڕاست بکەرەوە")
-                                    }
-                                }
+                            when {
+                                update.downloading >= 0 -> Unit
+                                update.readyPath.isNotBlank() ->
+                                    ctx.startActivity(Updater.installIntent(
+                                        ctx, File(update.readyPath)))
+                                else -> UpdateManager.startDownload(ctx)
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(if (downloading >= 0)
-                            tr("در حال دانلود… ٪$downloading",
-                                "Downloading… $downloading%",
-                                "دادەگیرێت… ٪$downloading")
-                        else tr("بروزرسانی برنامه", "Update app",
-                            "نوێکردنەوەی بەرنامە"))
+                        Text(when {
+                            update.downloading >= 0 -> tr(
+                                "در حال دانلود… ٪${update.downloading}",
+                                "Downloading… ${update.downloading}%",
+                                "دادەگیرێت… ٪${update.downloading}")
+                            update.readyPath.isNotBlank() -> tr(
+                                "نصب بروزرسانی", "Install update",
+                                "دامەزراندنی نوێکردنەوە")
+                            else -> tr("بروزرسانی برنامه", "Update app",
+                                "نوێکردنەوەی بەرنامە")
+                        })
                     }
                 }
             }
+        }
         }
         item(key = "theme") {
             SectionCard(tr("تم و ظاهر برنامه", "Theme & appearance", "ڕووکار"),
@@ -468,7 +451,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
         // settings; KURD TUNNEL keeps its own panels/tokens.
         item(key = "log") {
             SectionCard(tr("گزارش زنده (Log)", "Live log", "لۆگی زیندوو"),
-                "${LogStore.count()}", open == "log", { toggle("log") }) {
+                "${LogStore.appCount()}", open == "log", { toggle("log") }) {
                 OutlinedButton(onClick = { openSub("log") }) {
                     Text(tr("باز کردن گزارش", "Open log", "کردنەوەی لۆگ"))
                 }
@@ -516,7 +499,10 @@ fun LogScreen(back: () -> Unit, methodId: String = "") {
     var filter by remember { mutableStateOf("ALL") }
     val shown = remember(lines, filter, methodId) {
         lines.filter {
-            (methodId.isBlank() || it.method == methodId) &&
+            // v6.11.19: Settings log = app log only (method="");
+            // a protocol log shows only that protocol's lines.
+            (if (methodId.isBlank()) it.method.isBlank()
+             else it.method == methodId) &&
                 (filter == "ALL" || it.tag == filter ||
                     (filter == "ERROR" && it.level == "error"))
         }
@@ -546,7 +532,7 @@ fun LogScreen(back: () -> Unit, methodId: String = "") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 scope.launch(Dispatchers.IO) {
-                    val text = LogStore.dump(filter, methodId)
+                    val text = LogStore.dump(filter, methodId, appOnly = methodId.isBlank())
                     withContext(Dispatchers.Main) {
                         val cm = ctx.getSystemService(ClipboardManager::class.java)
                         cm.setPrimaryClip(ClipData.newPlainText("kurd-log", text))
@@ -555,14 +541,14 @@ fun LogScreen(back: () -> Unit, methodId: String = "") {
                 }
             }) { Text(L("copy")) }
             Button(onClick = {
-                if (methodId.isBlank()) LogStore.clear()
+                if (methodId.isBlank()) LogStore.clearApp()
                 else LogStore.clearMethod(methodId)
             }) { Text(L("clear")) }
             Button(onClick = {
                 scope.launch(Dispatchers.IO) {
                     try {
                         val file = File(ctx.cacheDir, "kurd-vpn-log.txt")
-                        file.writeText(LogStore.dump(filter, methodId))
+                        file.writeText(LogStore.dump(filter, methodId, appOnly = methodId.isBlank()))
                         val uri = FileProvider.getUriForFile(
                             ctx, ctx.packageName + ".files", file)
                         val intent = Intent(Intent.ACTION_SEND).apply {
