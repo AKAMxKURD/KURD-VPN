@@ -343,14 +343,12 @@ object KtCloudflare {
      *  is created without Pages access (Authentication error
      *  10000 on panel build, akma phone log 2026-12-26). */
     fun tokenUrl(): String {
-        // akma: every permission the panel path can need,
-        // pre-ticked, so he only taps Continue/Create.
+        // v6.11.19 least privilege: only what panel create/update/
+        // delete + account listing need. Workers/D1/KV edit and
+        // user_details were excessive and are gone; memberships
+        // stays read-only so /accounts can list his account.
         val perms = """[{"key":"page","type":"edit"},""" +
-            """{"key":"workers_scripts","type":"edit"},""" +
-            """{"key":"d1","type":"edit"},""" +
-            """{"key":"workers_kv_storage","type":"edit"},""" +
             """{"key":"account_settings","type":"read"},""" +
-            """{"key":"user_details","type":"read"},""" +
             """{"key":"memberships","type":"read"}]"""
         return "https://dash.cloudflare.com/profile/api-tokens" +
             "?permissionGroupKeys=" +
@@ -368,13 +366,12 @@ object KtCloudflare {
             msg.contains("has been blocked", true)) {
             throw KtPanelBlockedException(
                 "پنل توسط کلادفلر بسته شده است (کد 8000119). " +
-                    "این پنل دیگر کار نمی‌کند و تست کانفیگ " +
-                    "رویش بی‌فایده است. برای پیگیری رسمی به " +
-                    "abusereply@cloudflare.com ایمیل بزن و " +
-                    "بگو پروژه‌ات اشتباه بسته شده. یا یک پنل " +
-                    "تازه با حساب خودت بساز: با توکن تازه " +
-                    "«ساخت پنل» را بزن؛ چند پنل می‌توانی " +
-                    "داشته باشی.")
+                    "سایت پنل ممکن است هنوز باز شود ولی آپدیتش " +
+                    "بسته است و تست کانفیگ رویش بی‌فایده است. " +
+                    "قوانین کلادفلر استفادهٔ پروکسی/VPN از Pages " +
+                    "را ممنوع کرده؛ تنها راه رسمی پیگیری از " +
+                    "abusereply@cloudflare.com است. حساب یا پنل " +
+                    "جایگزین برای دور زدن ساخته نمی‌شود.")
         }
         val hint = when {
             cfCode == 10000 || code == 401 || code == 403 ->
@@ -674,17 +671,19 @@ private fun ktExitCheck(
             ip to cc
         } catch (_: Exception) { null }
     }
-    // ip-api.com first (not behind Cloudflare); ipapi.co is
-    // behind Cloudflare and rate-limits parallel checks, so it
-    // is not used. Fallbacks stay independent HTTPS sources.
+    // v6.11.19 fix (Gemini was right): plain-HTTP ip-api.com went
+    // out on port 80, which BYPASSES the panel's port-443 country
+    // relay — the checked exit was the nearest Cloudflare colo,
+    // never the chosen country. HTTPS sources only (port 443 =
+    // through the relay). ipapi.co stays out (behind Cloudflare,
+    // rate-limits parallel checks).
     val sources: List<() -> Pair<String, String>?> = listOf(
-        { parse(get(
-            "http://ip-api.com/json/?fields=status,countryCode,query"),
-            listOf("countryCode"), listOf("query")) },
         { parse(get("https://ipwho.is/"),
             listOf("country_code"), listOf("ip")) },
         { parse(get("https://api.country.is/"),
             listOf("country"), listOf("ip")) },
+        { parse(get("https://ipapi.co/json/"),
+            listOf("country_code"), listOf("ip")) },
     )
     val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
     try {
