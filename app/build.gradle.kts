@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 93
-        versionName = "6.13.19"
+        versionCode = 94
+        versionName = "6.13.20"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -843,15 +843,35 @@ gradle.buildFinished {
 tasks.configureEach {
     doLast { println("::notice title=TASKDONE::" + name) }
 }
-logging.addStandardErrorListener { msg: String ->
-    val m = msg.trim()
-    if (m.startsWith("e: ") || m.contains("error:"))
-        println("::error title=KOTLINERR::" +
-            m.replace("\n", " ").take(900))
-}
-logging.addStandardOutputListener { msg: String ->
-    val m = msg.trim()
-    if (m.startsWith("e: "))
-        println("::error title=KOTLINERR::" +
-            m.replace("\n", " ").take(900))
+gradle.buildFinished {
+    if (failure != null) {
+        val roots = listOf(
+            layout.buildDirectory.get().asFile,
+            File(System.getProperty("user.home"), ".gradle/daemon"),
+            File(System.getProperty("user.home"), ".kotlin"),
+        )
+        var shown = 0
+        roots.forEach { root ->
+            if (root.exists()) root.walkTopDown()
+                .filter { it.isFile && it.length() in 1..5_000_000 &&
+                    (it.extension == "log" || it.extension == "txt") }
+                .forEach { f ->
+                    try {
+                        f.readLines().forEach { line ->
+                            val m = line.trim()
+                            if (shown < 20 &&
+                                (m.startsWith("e: ") ||
+                                 m.contains(".kt:") &&
+                                 m.contains("error")))
+                            {
+                                println("::error title=KOTLINERR::" +
+                                    m.take(900))
+                                shown++
+                            }
+                        }
+                    } catch (_: Exception) { }
+                }
+        }
+        println("::notice title=ERRSCAN::shown=" + shown)
+    }
 }
