@@ -213,11 +213,58 @@ fun KurdApp() {
             LocalLayoutDirection provides if (L.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
         ) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                if (!prefBool("welcomed", false)) WelcomeScreen()
+                var splash by remember { mutableStateOf(true) }
+                LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(900)
+                    splash = false
+                }
+                if (splash) SplashScreen()
+                else if (!prefBool("welcomed", false)) WelcomeScreen()
                 else MainScaffold(accent)
                 BatteryDialog()
                 CrashDialog()
             }
+        }
+    }
+}
+
+/** Fast splash: eagle icon scales in with red glow, under 1 second. */
+@Composable
+fun SplashScreen() {
+    val ctx = LocalContext.current
+    val bmp = remember {
+        try {
+            ctx.assets.open("icon.png").use {
+                android.graphics.BitmapFactory.decodeStream(it)
+            }
+        } catch (_: Throwable) { null }
+    }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        if (shown) 1f else 0.7f,
+        androidx.compose.animation.core.tween(450),
+        label = "splash")
+    Box(
+        Modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (bmp != null) {
+                androidx.compose.foundation.Image(
+                    bmp.asImageBitmap(), contentDescription = null,
+                    modifier = Modifier.size(150.dp)
+                        .graphicsLayer { scaleX = scale; scaleY = scale }
+                        .shadow(30.dp, RoundedCornerShape(36.dp),
+                            clip = false,
+                            spotColor = Color(0xFFE53935))
+                        .clip(RoundedCornerShape(36.dp)))
+            }
+            Text("KURD VPN", fontSize = 28.sp,
+                fontWeight = FontWeight.Bold, color = Color.White)
+            Text("هەر بژی کورد", fontSize = 16.sp,
+                color = Color(0xFFFF5252))
         }
     }
 }
@@ -855,8 +902,6 @@ fun HomeScreen(
         }
         item(key = "homestatus") { HomeStatusCard(def.id) }
         item(key = "routemap") { RouteMapCard() }
-        item(key = "clock") { ConnectedClock() }
-        item(key = "stats") { LiveStats() }
         item(key = "foot") { Spacer(Modifier.height(24.dp)) }
     }
 }
@@ -1237,9 +1282,22 @@ fun HomeStatusCard(defId: String) {
     val active by VpnState.activeMethod.collectAsState()
     val ip by VpnState.exitIp.collectAsState()
     val cc by VpnState.exitCountry.collectAsState()
+    val city by VpnState.exitCity.collectAsState()
+    var ipHidden by remember { mutableStateOf(false) }
     val connected = state == ConnState.CONNECTED ||
         state == ConnState.PROXY
-    val ping = savedPingMs(if (active.isNotBlank()) active else defId)
+    val livePing by VpnState.ping.collectAsState()
+    val speed by VpnState.speed.collectAsState()
+    val since by VpnState.connectedSince.collectAsState()
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(connected, since) {
+        while (connected && since > 0L) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    val ping = if (connected && livePing > 0) livePing.toInt()
+        else savedPingMs(if (active.isNotBlank()) active else defId)
     val bars = when {
         !connected || ping <= 0 -> 0
         ping < 150 -> 4
@@ -1248,21 +1306,28 @@ fun HomeStatusCard(defId: String) {
         else -> 1
     }
     GlassCard(Modifier.fillMaxWidth()) {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (connected && cc.isNotBlank()) flagEmoji(cc)
                 else "🌐", fontSize = 30.sp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (connected && cc.isNotBlank())
-                        countryFaName(cc)
-                    else tr("وصل نیست", "Not connected",
-                        "پەیوەست نییە"),
+                    when {
+                        connected && cc.isNotBlank() ->
+                            countryFaName(cc) +
+                                if (city.isNotBlank()) " · $city" else ""
+                        connected -> tr("کشور نامشخص",
+                            "Country unknown", "وڵات نادیارە")
+                        else -> tr("وصل نیست", "Not connected",
+                            "پەیوەست نییە")
+                    },
                     fontSize = 17.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     buildString {
-                        if (connected && ip.isNotBlank()) append(ip)
+                        if (connected && ip.isNotBlank())
+                            append(if (ipHidden) "•••.•••.•••.•••" else ip)
                         if (ping > 0) {
                             if (isNotEmpty()) append("  •  ")
                             append("Ping $ping ms")
@@ -1275,7 +1340,11 @@ fun HomeStatusCard(defId: String) {
                     fontSize = 13.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurface
-                        .copy(alpha = 0.7f))
+                        .copy(alpha = 0.7f),
+                    modifier = Modifier.clickable {
+                        if (connected && ip.isNotBlank())
+                            ipHidden = !ipHidden
+                    })
             }
             Row(verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1289,8 +1358,43 @@ fun HomeStatusCard(defId: String) {
                 }
             }
         }
+        // Connected protocol + live speed + duration + quality.
+        Row(Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly) {
+            StatCell(tr("پروتکل متصل", "Connected protocol",
+                    "پڕۆتۆکۆڵی پەیوەست"),
+                if (connected && active.isNotBlank())
+                    connectedLabel(active) else "—")
+            StatCell("↓ " + tr("دانلود", "Download", "داگرتن"),
+                if (connected) fmtSpeed(speed.first) else "—",
+                ltr = true)
+            StatCell("↑ " + tr("آپلود", "Upload", "بارکردن"),
+                if (connected) fmtSpeed(speed.second) else "—",
+                ltr = true)
+        }
+        Row(Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly) {
+            val dur = if (connected && since > 0L)
+                ((nowMs - since) / 1000).coerceAtLeast(0) else -1L
+            StatCell(tr("مدت اتصال", "Duration", "ماوەی پەیوەندی"),
+                if (dur >= 0) "%d:%02d:%02d".format(
+                    dur / 3600, (dur % 3600) / 60, dur % 60)
+                else "—", ltr = true)
+            StatCell(tr("کیفیت اتصال", "Quality", "کوالێتی"),
+                when {
+                    !connected || ping <= 0 -> "—"
+                    ping < 150 -> tr("عالی 🟢", "Great 🟢", "زۆر باش 🟢")
+                    ping < 350 -> tr("خوب 🟢", "Good 🟢", "باش 🟢")
+                    ping < 700 -> tr("متوسط 🟡", "Fair 🟡", "مامناوەند 🟡")
+                    else -> tr("ضعیف 🔴", "Weak 🔴", "لاواز 🔴")
+                })
+            StatCell(tr("پینگ", "Ping", "پینگ"),
+                if (ping > 0) "$ping ms" else "—", ltr = true)
+        }
+      }
     }
 }
+
 
 @Composable
 fun RouteMapCard() {

@@ -1185,7 +1185,11 @@ object NetTools {
                     }
                 }
                 if (!body.isNullOrBlank()) {
-                    val cc = JSONObject(body)
+                    val jo = JSONObject(body)
+                    val city = jo.optString("city", "").trim()
+                    if (city.isNotBlank())
+                        VpnState.setExitCity(city)
+                    val cc = jo
                         .optString("country_code", "").trim()
                         .uppercase()
                     if (cc.matches(Regex("^[A-Z]{2}$")))
@@ -1672,7 +1676,7 @@ object NetTools {
             try { conn?.disconnect() } catch (_: Throwable) {}
         }
         return try {
-            val capBytes = 8_000_000L
+            val capBytes = if (Prefs.bool("data_saver", false)) 2_000_000L else 8_000_000L
             val c = URL("https://speed.cloudflare.com/__down?bytes=$capBytes")
                 .openConnection(proxyFor(port)) as HttpsURLConnection
             conn = c

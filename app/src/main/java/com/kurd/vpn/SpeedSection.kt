@@ -11,6 +11,8 @@ import android.os.StatFs
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clip
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -453,6 +455,109 @@ fun sensitiveVerdict(
             "به هیچ‌کس نده.")
 }
 
+/** سیگنال‌یاب: live signal bars that react as he moves the phone.
+ *  Real measured Wi-Fi dBm or cell level only, no sound, honest
+ *  permission limits. */
+@Composable
+fun SignalFinderCard() {
+    val ctx = LocalContext.current
+    var level by remember { mutableIntStateOf(-1) }
+    var dbm by remember { mutableIntStateOf(0) }
+    var kind by remember { mutableStateOf("") }
+    var best by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            try {
+                val cm = ctx.getSystemService(
+                    ConnectivityManager::class.java)
+                val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                val wifi = caps?.hasTransport(
+                    NetworkCapabilities.TRANSPORT_WIFI) == true
+                if (wifi) {
+                    val wm = ctx.applicationContext.getSystemService(
+                        android.net.wifi.WifiManager::class.java)
+                    @Suppress("DEPRECATION")
+                    val info = wm.connectionInfo
+                    val rssi = info?.rssi ?: -127
+                    if (rssi > -127) {
+                        dbm = rssi
+                        level = android.net.wifi.WifiManager
+                            .calculateSignalLevel(rssi, 5)
+                        kind = "wifi"
+                    }
+                } else {
+                    val tm = ctx.getSystemService(
+                        android.telephony.TelephonyManager::class.java)
+                    val lv = try {
+                        tm.signalStrength?.level ?: -1
+                    } catch (_: SecurityException) { -1 }
+                    if (lv >= 0) {
+                        level = lv; dbm = 0; kind = "cell"
+                    } else kind = "none"
+                }
+                if (level > best) best = level
+            } catch (_: Throwable) { }
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("📶 سیگنال‌یاب", "📶 Signal finder",
+                    "📶 دۆزەرەوەی سیگناڵ"),
+                fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(tr("گوشی را آرام بچرخان و جابه‌جا کن؛ هرجا میله‌ها " +
+                    "بیشتر شد، سیگنال آنجا بهتر است. صدا ندارد.",
+                    "Move the phone slowly; more bars = better " +
+                    "signal there. No sound.",
+                    "مۆبایلەکە هێواش بجوڵێنە؛ هەر شوێنێک هێڵەکان " +
+                    "زیاتر بوون سیگناڵەکە باشترە."),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.7f))
+            Row(verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (i in 0..4) {
+                    val on = level >= i
+                    val h by animateFloatAsState(
+                        if (on) 18f + i * 14f else 12f + i * 8f,
+                        tween(300), label = "bar$i")
+                    Box(
+                        Modifier.width(26.dp).height(h.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (on) Brush.verticalGradient(listOf(
+                                    Color(0xFF69F0AE),
+                                    Color(0xFF00C853)))
+                                else Brush.verticalGradient(listOf(
+                                    Color.White.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.05f)))))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        when {
+                            kind == "wifi" && dbm != 0 ->
+                                "$dbm dBm · ${level + 1}/5"
+                            kind == "cell" && level >= 0 ->
+                                "${level + 1}/5"
+                            else -> tr("سیگنال خوانده نشد؛ اجازهٔ " +
+                                "تلفن/موقعیت لازم است",
+                                "Signal unreadable; permission needed",
+                                "سیگناڵ نەخوێنرایەوە")
+                        },
+                        fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    if (best >= 0) Text(
+                        tr("بهترین تا الان: ", "Best so far: ",
+                            "باشترین تا ئێستا: ") + "${best + 1}/5",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goHome) {
     val ctx = LocalContext.current
@@ -761,6 +866,7 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                 }
             }
         }
+        item(key = "signalfinder") { SignalFinderCard() }
         item(key = "conninfo") {
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

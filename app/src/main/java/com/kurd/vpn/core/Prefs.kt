@@ -526,6 +526,8 @@ object VpnState {
     val ping: StateFlow<Long> = _ping.asStateFlow()
     private val _exitCountry = MutableStateFlow("")
     val exitCountry: StateFlow<String> = _exitCountry.asStateFlow()
+    private val _exitCity = MutableStateFlow("")
+    val exitCity: StateFlow<String> = _exitCity.asStateFlow()
     /** Epoch ms when the current connection was proven; 0 when not connected. */
     private val _connectedSince = MutableStateFlow(0L)
     val connectedSince: StateFlow<Long> = _connectedSince.asStateFlow()
@@ -565,10 +567,12 @@ object VpnState {
             _history.value = emptyList()
             _exitIp.value = ""
             _exitCountry.value = ""
+            _exitCity.value = ""
         }
         if (s == ConnState.IDLE || s == ConnState.ERROR) {
             _exitIp.value = ""
             _exitCountry.value = ""
+            _exitCity.value = ""
             _speed.value = 0L to 0L
             _history.value = emptyList()
             // Session totals intentionally survive disconnect (final
@@ -588,10 +592,25 @@ object VpnState {
         val v = cc.trim().uppercase()
         _exitCountry.value = if (v.matches(Regex("""^[A-Z]{2}$"""))) v else ""
     }
+    fun setExitCity(city: String) {
+        _exitCity.value = city.trim().take(40)
+    }
     fun setConnectedSince(epochMs: Long) { _connectedSince.value = epochMs }
     fun setConnectStage(stage: String) { _connectStage.value = stage }
     fun setLastConnectSec(sec: Long) { _lastConnectSec.value = sec }
     fun setSessionTotals(downBytes: Long, upBytes: Long) {
+        // Daily usage (Settings «حجم مصرف امروز»): add only the
+        // positive delta of this session to today's totals.
+        val dDown = (downBytes - _sessionDown.value).coerceAtLeast(0L)
+        val dUp = (upBytes - _sessionUp.value).coerceAtLeast(0L)
+        if (dDown > 0 || dUp > 0) {
+            val day = java.text.SimpleDateFormat("yyyyMMdd",
+                java.util.Locale.US).format(java.util.Date())
+            if (dDown > 0) Prefs.setLong("usage_${day}_down",
+                Prefs.long("usage_${day}_down", 0L) + dDown)
+            if (dUp > 0) Prefs.setLong("usage_${day}_up",
+                Prefs.long("usage_${day}_up", 0L) + dUp)
+        }
         if (_sessionDown.value != downBytes) _sessionDown.value = downBytes
         if (_sessionUp.value != upBytes) _sessionUp.value = upBytes
     }

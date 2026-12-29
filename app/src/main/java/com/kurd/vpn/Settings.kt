@@ -342,6 +342,40 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                     tr("فقط موقع وصل‌شدن و قطع‌کردن می‌لرزد، نه جای دیگر",
                         "Only on connect and disconnect, nowhere else",
                         "تەنیا کاتی پەیوەندی و بڕین دەلەرێت"))
+                SwitchLine(tr("حالت صرفه‌جویی اینترنت",
+                    "Data saver mode", "دۆخی پاشەکەوتکردنی ئینتەرنێت"),
+                    "data_saver", false,
+                    tr("تست نت با حجم کمتر انجام می‌شود (۲ مگابایت به جای ۸) تا اینترنتت کمتر مصرف شود؛ سرعت اتصال خود فیلترشکن عوض نمی‌شود",
+                        "Net test uses less data (2 MB instead of 8); VPN speed itself is unchanged",
+                        "تاقیکردنەوەی خێرایی بە قەبارەی کەمتر دەکرێت"))
+            }
+        }
+        item(key = "usage") {
+            val day = java.text.SimpleDateFormat("yyyyMMdd",
+                java.util.Locale.US).format(java.util.Date())
+            val d = Prefs.long("usage_${day}_down", 0L)
+            val u = Prefs.long("usage_${day}_up", 0L)
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement =
+                    Arrangement.spacedBy(6.dp)) {
+                    Text(tr("حجم مصرف امروز از فیلترشکن",
+                        "Today's VPN data usage",
+                        "قەبارەی بەکارهێنانی ئەمڕۆ"),
+                        fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("↓ " + tr("دانلود: ", "Download: ",
+                            "داگرتن: ") + fmtBytes(d) +
+                        "    ↑ " + tr("آپلود: ", "Upload: ",
+                            "بارکردن: ") + fmtBytes(u),
+                        fontSize = 14.sp)
+                    Text(tr("فقط ترافیکی که از داخل فیلترشکن رد شده؛ " +
+                            "از امروز شروع به شمردن می‌کند.",
+                            "Only traffic through the VPN; counting " +
+                            "starts today.",
+                            "تەنیا ئەو هاتوچۆیەی بە VPNدا ڕۆیشتووە."),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                }
             }
         }
         item(key = "conn") {
@@ -580,14 +614,12 @@ fun QrShareSection() {
         val selected = Prefs.selectedMethod
         val own = Prefs.str("config_$selected", "").trim()
             .lines().firstOrNull { it.contains("://") }
-        if (!own.isNullOrBlank()) return
-            tr("کانفیگ پروتکل انتخاب‌شده", "Selected protocol config",
+        if (!own.isNullOrBlank()) return tr("کانفیگ پروتکل انتخاب‌شده", "Selected protocol config",
                 "کانفیگی پرۆتۆکۆڵی هەڵبژێردراو") to own
         for (id in listOf("free", "v2kurd", "wayout")) {
             val line = Prefs.str("config_$id", "").trim()
                 .lines().firstOrNull { it.contains("://") }
-            if (!line.isNullOrBlank()) return
-                tr("کانفیگ ذخیره‌شده", "Saved config",
+            if (!line.isNullOrBlank()) return tr("کانفیگ ذخیره‌شده", "Saved config",
                     "کانفیگی هەڵگیراو") to line
         }
         return null
@@ -688,6 +720,7 @@ fun LogScreen(back: () -> Unit, methodId: String = "") {
     LaunchedEffect(Unit) { LogStore.flush() }
     val lines by LogStore.flow.collectAsState()
     var filter by remember { mutableStateOf("ALL") }
+    var showSimple by remember { mutableStateOf(false) }
     val shown = remember(lines, filter, methodId) {
         lines.filter {
             // v6.11.19: Settings log = app log only (method="");
@@ -731,6 +764,10 @@ fun LogScreen(back: () -> Unit, methodId: String = "") {
                     }
                 }
             }) { Text(L("copy")) }
+            Button(onClick = { showSimple = true }) {
+                Text(tr("توضیح ساده", "Simple explanation",
+                    "ڕوونکردنەوەی سادە"))
+            }
             Button(onClick = {
                 if (methodId.isBlank()) LogStore.clearApp()
                 else LogStore.clearMethod(methodId)
@@ -755,6 +792,40 @@ fun LogScreen(back: () -> Unit, methodId: String = "") {
                     }
                 }
             }) { Text(L("export")) }
+        }
+        if (showSimple) {
+            val logText = shown.joinToString("\n") { it.text }
+            val findings = com.kurd.vpn.core.Diagnose.fromLog(
+                logText,
+                if (methodId.isBlank()) "برنامه"
+                else methodName(Methods.byId(methodId)))
+            AlertDialog(
+                onDismissRequest = { showSimple = false },
+                title = { Text(tr("توضیح سادهٔ لاگ",
+                    "Log in simple words", "لۆگ بە زمانی سادە")) },
+                text = {
+                    Column(verticalArrangement =
+                        Arrangement.spacedBy(8.dp)) {
+                        if (findings.isEmpty()) Text(tr(
+                            "در این لاگ مشکل مشخصی دیده نمی‌شود؛ " +
+                                "اگر وصل نشدی، لاگ همان پروتکل را " +
+                                "باز کن و دوباره «توضیح ساده» را بزن.",
+                            "No clear problem in this log.",
+                            "کێشەیەکی ڕوون لەم لۆگەدا نییە."),
+                            fontSize = 14.sp)
+                        findings.forEach { f ->
+                            Text("علت: " + f.cause, fontSize = 14.sp)
+                            Text("راه حل: " + f.fix, fontSize = 14.sp,
+                                color = Color(0xFF69F0AE))
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = { showSimple = false }) {
+                        Text(tr("بستن", "Close", "داخستن"))
+                    }
+                },
+            )
         }
         Spacer(Modifier.height(10.dp))
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
