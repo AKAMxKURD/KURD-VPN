@@ -62,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -342,7 +343,21 @@ fun WelcomeScreen() {
     ) {
         item(key = "head") {
             Spacer(Modifier.height(36.dp))
-            Text("☀️", fontSize = 48.sp)
+            val ctx2 = LocalContext.current
+            val logo = remember {
+                runCatching {
+                    ctx2.assets.open("icon.png").use {
+                        android.graphics.BitmapFactory.decodeStream(it)
+                    }?.asImageBitmap()
+                }.getOrNull()
+            }
+            if (logo != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = logo, contentDescription = "KURD VPN",
+                    modifier = Modifier.size(120.dp)
+                        .clip(RoundedCornerShape(28.dp)))
+            } else Text("K", fontSize = 48.sp,
+                fontWeight = FontWeight.Bold, color = Color(0xFFE53935))
             Text(L("welcome"), fontSize = 26.sp, fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center)
             Text(L("welcome_sub"), textAlign = TextAlign.Center,

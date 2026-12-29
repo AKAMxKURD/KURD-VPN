@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 82
-        versionName = "6.13.8"
+        versionCode = 83
+        versionName = "6.13.9"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -90,6 +90,11 @@ val generateLauncherIcon by tasks.registering {
             dir.mkdirs()
             dir.resolve("ic_launcher_img.png").writeBytes(bytes)
         }
+        // Same eagle emblem inside the app (welcome screen logo).
+        val assetsDir = layout.buildDirectory
+            .dir("generated/assets").get().asFile
+        assetsDir.mkdirs()
+        assetsDir.resolve("icon.png").writeBytes(bytes)
     }
 }
 tasks.named("preBuild") { dependsOn(generateLauncherIcon) }
