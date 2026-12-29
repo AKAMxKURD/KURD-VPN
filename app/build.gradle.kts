@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 94
-        versionName = "6.13.20"
+        versionCode = 95
+        versionName = "6.13.21"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -54,7 +54,7 @@ android {
     }
     buildTypes {
         release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); signingConfig = signingConfigs.getByName("kurd") }
-        debug { isMinifyEnabled = false; isShrinkResources = false; isDebuggable = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); signingConfig = signingConfigs.getByName("kurd") }
+        debug { isMinifyEnabled = true; isShrinkResources = true; isDebuggable = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); signingConfig = signingConfigs.getByName("kurd") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -826,52 +826,3 @@ tasks.named("preBuild") { dependsOn(fetchCores) }
 tasks.matching { it.name.startsWith("merge") && it.name.contains("JniLib") }
     .configureEach { dependsOn(fetchCores) }
 
-// CI diagnosis: surface the real failure as a GitHub annotation.
-gradle.buildFinished {
-    val f = failure
-    if (f != null) {
-        var msg = f.message ?: f.toString()
-        var cause = f.cause
-        while (cause != null) {
-            msg += " | CAUSE: " + (cause.message ?: cause.toString())
-            cause = cause.cause
-        }
-        println("::error title=BUILDFAIL::" +
-            msg.replace("\n", " ").take(900))
-    }
-}
-tasks.configureEach {
-    doLast { println("::notice title=TASKDONE::" + name) }
-}
-gradle.buildFinished {
-    if (failure != null) {
-        val roots = listOf(
-            layout.buildDirectory.get().asFile,
-            File(System.getProperty("user.home"), ".gradle/daemon"),
-            File(System.getProperty("user.home"), ".kotlin"),
-        )
-        var shown = 0
-        roots.forEach { root ->
-            if (root.exists()) root.walkTopDown()
-                .filter { it.isFile && it.length() in 1..5_000_000 &&
-                    (it.extension == "log" || it.extension == "txt") }
-                .forEach { f ->
-                    try {
-                        f.readLines().forEach { line ->
-                            val m = line.trim()
-                            if (shown < 20 &&
-                                (m.startsWith("e: ") ||
-                                 m.contains(".kt:") &&
-                                 m.contains("error")))
-                            {
-                                println("::error title=KOTLINERR::" +
-                                    m.take(900))
-                                shown++
-                            }
-                        }
-                    } catch (_: Exception) { }
-                }
-        }
-        println("::notice title=ERRSCAN::shown=" + shown)
-    }
-}

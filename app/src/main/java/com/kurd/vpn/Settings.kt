@@ -745,6 +745,7 @@ fun QrShareSection() {
     }
 }
 
+@Composable
 fun LogScreen(back: () -> Unit, methodId: String = "") {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
