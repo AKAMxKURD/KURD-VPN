@@ -3032,6 +3032,10 @@ class KurdVpnService : VpnService() {
             "IPv6 داخل تونل بسته است (نشت نمی‌کند؛ برنامه‌ها روی IPv4 می‌روند)")
         val builder = Builder()
             .setSession("KURD VPN")
+            .setMtu(effectiveMtu(game))
+            .addAddress("172.19.0.1", 30)
+            .addRoute("0.0.0.0", 0)
+            .setBlocking(false)
         // v6.13.0 (akma): hotspot/USB sharing without root. With
         // the toggle on, the VPN declares its underlying networks
         // so Android 12+ tethering (which follows the system
@@ -3082,10 +3086,6 @@ class KurdVpnService : VpnService() {
             }
             return fd
         }
-            .setMtu(effectiveMtu(game))
-            .addAddress("172.19.0.1", 30)
-            .addRoute("0.0.0.0", 0)
-            .setBlocking(false)
         // ONLY the chosen DNS server(s) on the TUN. The Cloudflare IPv6
         // DNS is added only for general methods — never for sanction/
         // changer/AI, where it would bypass the chosen resolver.
