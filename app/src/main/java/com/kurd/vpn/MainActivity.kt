@@ -251,14 +251,14 @@ fun SplashScreen() {
         Column(horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("KURD ", fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                Text("KURD ", fontSize = 36.sp, fontWeight = FontWeight.Bold,
                     color = Color.White)
-                Text("VPN", fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                Text("VPN", fontSize = 36.sp, fontWeight = FontWeight.Bold,
                     color = Color(0xFFE53935))
             }
-            Text("هەر بژی کورد", fontSize = 16.sp,
+            Text("هەر بژی کورد", fontSize = 18.sp,
                 color = Color.White.copy(alpha = 0.85f))
-            Canvas(Modifier.fillMaxWidth(0.86f).height(150.dp)) {
+            Canvas(Modifier.fillMaxWidth(0.92f).height(196.dp)) {
                 val w = size.width; val h = size.height
                 val lineY = h * 0.86f
                 val startX = w * 0.05f; val endX = w * 0.86f
@@ -320,74 +320,133 @@ fun SplashScreen() {
                 drawCircle(Color(0xFFFF8A80), 2.6f,
                     androidx.compose.ui.geometry.Offset(rx + 40f, ry - 8f)) // nose
                 // ---- red eagle, white head, swooping ----
+                // Detailed drawn eagle: layered feathered wings
+                // with finger feathers, fanned tail, white head
+                // with brow, hooked yellow beak, talons with claws.
                 val swoop = (t / 0.5f).coerceIn(0f, 1f)
-                val ex = w * 0.08f + (rx - w * 0.08f) * swoop * 0.82f
-                val ey = h * 0.10f + (lineY - 78f - h * 0.10f) * swoop +
+                val ex = w * 0.10f + (rx - w * 0.10f) * swoop * 0.80f
+                val ey = h * 0.16f + (lineY - 96f - h * 0.16f) * swoop +
                     kotlin.math.sin(t * 18f) * 3f
-                val flap = kotlin.math.sin(t * 34f) * 12f
-                val red = Color(0xFFC62828); val darkRed = Color(0xFF8E1414)
-                // far wing
-                val wingFar = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(ex - 6f, ey)
-                    quadraticBezierTo(ex - 34f, ey - 26f - flap, ex - 62f, ey - 30f - flap)
-                    quadraticBezierTo(ex - 40f, ey - 8f, ex - 30f, ey + 2f)
-                    quadraticBezierTo(ex - 44f, ey + 2f, ex - 52f, ey + 8f)
-                    quadraticBezierTo(ex - 28f, ey + 12f, ex - 8f, ey + 10f)
-                    close()
+                val flap = kotlin.math.sin(t * 30f) * 16f
+                val red = Color(0xFFC62828)
+                val darkRed = Color(0xFF7F1010)
+                val bright = Color(0xFFE53935)
+                fun feather(x0: Float, y0: Float, x1: Float, y1: Float,
+                            x2: Float, y2: Float, c: Color) {
+                    val p = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(x0, y0)
+                        quadraticBezierTo((x0 + x1) / 2f, y1 - 7f, x1, y1)
+                        quadraticBezierTo((x1 + x2) / 2f, y2 + 7f, x2, y2)
+                        close()
+                    }
+                    drawPath(p, c)
                 }
-                drawPath(wingFar, darkRed)
-                // tail feathers
-                val tail = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(ex - 18f, ey + 8f)
-                    lineTo(ex - 44f, ey + 22f); lineTo(ex - 30f, ey + 24f)
-                    lineTo(ex - 40f, ey + 32f); lineTo(ex - 16f, ey + 22f)
-                    close()
+                // far wing: 5 long primary feathers fanning back-up
+                for (i in 0..4) {
+                    val f = i / 4f
+                    feather(ex - 4f, ey - 2f,
+                        ex - 58f - 34f * (1f - f),
+                        ey - 44f - flap - 26f * f,
+                        ex - 34f - 20f * (1f - f), ey + 2f + 8f * f,
+                        if (i % 2 == 0) darkRed else red)
                 }
-                drawPath(tail, darkRed)
-                // body
+                // fanned tail feathers
+                for (i in 0..4) {
+                    val f = i / 4f
+                    feather(ex - 20f, ey + 10f,
+                        ex - 62f, ey + 18f + 26f * f,
+                        ex - 26f, ey + 24f + 6f * f,
+                        if (i % 2 == 0) red else darkRed)
+                }
+                // body with chest shading
                 val ebody = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(ex - 22f, ey + 4f)
-                    quadraticBezierTo(ex - 6f, ey - 14f, ex + 16f, ey - 10f)
-                    quadraticBezierTo(ex + 30f, ey - 4f, ex + 26f, ey + 8f)
-                    quadraticBezierTo(ex + 10f, ey + 20f, ex - 8f, ey + 16f)
-                    quadraticBezierTo(ex - 22f, ey + 12f, ex - 22f, ey + 4f)
+                    moveTo(ex - 30f, ey + 2f)
+                    quadraticBezierTo(ex - 14f, ey - 20f, ex + 14f, ey - 16f)
+                    quadraticBezierTo(ex + 36f, ey - 12f, ex + 38f, ey + 4f)
+                    quadraticBezierTo(ex + 30f, ey + 24f, ex + 2f, ey + 28f)
+                    quadraticBezierTo(ex - 24f, ey + 26f, ex - 30f, ey + 2f)
                     close()
                 }
                 drawPath(ebody, red)
-                // near wing with feather notches
-                val wingNear = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(ex - 2f, ey - 4f)
-                    quadraticBezierTo(ex - 20f, ey - 38f - flap, ex - 52f, ey - 48f - flap)
-                    quadraticBezierTo(ex - 34f, ey - 22f, ex - 30f, ey - 12f)
-                    quadraticBezierTo(ex - 44f, ey - 14f, ex - 54f, ey - 8f)
-                    quadraticBezierTo(ex - 34f, ey + 2f, ex - 24f, ey + 4f)
-                    quadraticBezierTo(ex - 34f, ey + 8f, ex - 38f, ey + 14f)
-                    quadraticBezierTo(ex - 18f, ey + 14f, ex - 4f, ey + 8f)
+                val chest = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(ex + 6f, ey - 12f)
+                    quadraticBezierTo(ex + 32f, ey - 8f, ex + 34f, ey + 6f)
+                    quadraticBezierTo(ex + 26f, ey + 22f, ex + 6f, ey + 24f)
+                    quadraticBezierTo(ex + 16f, ey + 4f, ex + 6f, ey - 12f)
                     close()
                 }
-                drawPath(wingNear, Color(0xFFE53935))
-                // white head + hooked yellow beak + eye
-                drawCircle(Color.White, 12f,
-                    androidx.compose.ui.geometry.Offset(ex + 28f, ey - 8f))
+                drawPath(chest, bright)
+                // near wing: covert layer + 6 primaries
+                for (i in 0..5) {
+                    val f = i / 5f
+                    feather(ex - 2f, ey - 8f,
+                        ex - 52f - 44f * (1f - f),
+                        ey - 66f - flap - 30f * (1f - f),
+                        ex - 30f - 24f * (1f - f), ey - 2f + 12f * f,
+                        if (i % 2 == 0) bright else red)
+                }
+                val covert = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(ex + 8f, ey - 12f)
+                    quadraticBezierTo(ex - 22f, ey - 44f - flap,
+                        ex - 58f, ey - 52f - flap)
+                    quadraticBezierTo(ex - 34f, ey - 20f, ex - 16f, ey - 6f)
+                    quadraticBezierTo(ex - 2f, ey + 4f, ex + 10f, ey + 2f)
+                    close()
+                }
+                drawPath(covert, Color(0xFFFF5252).copy(alpha = 0.85f))
+                // white head: skull, fierce brow, hooked beak
+                val head = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(ex + 22f, ey - 22f)
+                    quadraticBezierTo(ex + 38f, ey - 30f, ex + 48f, ey - 20f)
+                    quadraticBezierTo(ex + 54f, ey - 10f, ex + 48f, ey + 2f)
+                    quadraticBezierTo(ex + 38f, ey + 10f, ex + 26f, ey + 4f)
+                    quadraticBezierTo(ex + 18f, ey - 8f, ex + 22f, ey - 22f)
+                    close()
+                }
+                drawPath(head, Color.White)
+                // neck feathers (white spikes into red body)
+                for (i in 0..2) {
+                    feather(ex + 26f - i * 7f, ey + 2f,
+                        ex + 16f - i * 8f, ey + 18f + i * 3f,
+                        ex + 30f - i * 7f, ey + 8f, Color.White)
+                }
                 val beak = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(ex + 36f, ey - 14f)
-                    quadraticBezierTo(ex + 50f, ey - 10f, ex + 48f, ey - 2f)
-                    quadraticBezierTo(ex + 44f, ey + 4f, ex + 38f, ey + 2f)
-                    quadraticBezierTo(ex + 42f, ey - 4f, ex + 34f, ey - 6f)
+                    moveTo(ex + 46f, ey - 20f)
+                    quadraticBezierTo(ex + 64f, ey - 18f, ex + 66f, ey - 8f)
+                    quadraticBezierTo(ex + 64f, ey + 2f, ex + 56f, ey + 6f)
+                    quadraticBezierTo(ex + 58f, ey - 2f, ex + 52f, ey - 4f)
+                    quadraticBezierTo(ex + 46f, ey - 8f, ex + 44f, ey - 14f)
                     close()
                 }
                 drawPath(beak, Color(0xFFFFC107))
-                drawCircle(Color(0xFF212121), 3f,
-                    androidx.compose.ui.geometry.Offset(ex + 32f, ey - 10f))
-                // talons reaching down
-                drawLine(Color(0xFFFFC107),
-                    androidx.compose.ui.geometry.Offset(ex + 8f, ey + 16f),
-                    androidx.compose.ui.geometry.Offset(ex + 14f, ey + 28f),
-                    strokeWidth = 4f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                drawLine(Color(0xFFFFC107),
-                    androidx.compose.ui.geometry.Offset(ex - 2f, ey + 16f),
-                    androidx.compose.ui.geometry.Offset(ex + 2f, ey + 28f),
-                    strokeWidth = 4f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(Color(0xFF8E1414),
+                    androidx.compose.ui.geometry.Offset(ex + 34f, ey - 20f),
+                    androidx.compose.ui.geometry.Offset(ex + 48f, ey - 15f),
+                    strokeWidth = 5f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawCircle(Color(0xFF212121), 4f,
+                    androidx.compose.ui.geometry.Offset(ex + 42f, ey - 14f))
+                drawCircle(Color.White, 1.6f,
+                    androidx.compose.ui.geometry.Offset(ex + 43.5f, ey - 15.5f))
+                // legs + talons with claws reaching for the rabbit
+                for (dx in listOf(16f, 0f)) {
+                    drawLine(Color(0xFFFFC107),
+                        androidx.compose.ui.geometry.Offset(ex + dx, ey + 24f),
+                        androidx.compose.ui.geometry.Offset(ex + dx + 10f, ey + 42f),
+                        strokeWidth = 6f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    for (c in 0..2) {
+                        val a = -0.5f + c * 0.5f
+                        drawLine(Color(0xFF212121),
+                            androidx.compose.ui.geometry.Offset(
+                                ex + dx + 10f, ey + 42f),
+                            androidx.compose.ui.geometry.Offset(
+                                ex + dx + 10f + kotlin.math.sin(a) * 14f,
+                                ey + 42f + kotlin.math.cos(a) * 14f),
+                            strokeWidth = 3.5f,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    }
+                }
             }
             Text("$pct%", fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 color = Color(0xFFFF5252))
@@ -492,7 +551,7 @@ fun CrashDialog() {
     )
 }
 
-private val CardShape = RoundedCornerShape(26.dp)
+private val CardShape = RoundedCornerShape(30.dp)
 
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -504,17 +563,17 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
                 spotColor = Color(0xFFE53935).copy(alpha = 0.28f))
             .clip(CardShape)
             .background(Brush.verticalGradient(listOf(
-                Color(0xFF1D1D21), Color(0xFF111114),
+                Color(0xFF1B1719), Color(0xFF100E10),
                 Color(0xFF08080A))))
             .background(Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = 0.15f),
-                Color.White.copy(alpha = 0.03f),
+                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.02f),
                 Color.Transparent)))
             .border(1.dp, Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = 0.38f),
-                rim.copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.22f),
+                rim.copy(alpha = 0.5f),
                 Color.White.copy(alpha = 0.04f))), CardShape)
-            .padding(16.dp)
+            .padding(20.dp)
     ) { content() }
 }
 
@@ -727,21 +786,21 @@ fun MainScaffold(accent: Color) {
         // خانه، پروتکل‌ها، تست نت، تنظیمات.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Box(Modifier.fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)) {
+                .padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Row(
                     Modifier.fillMaxWidth()
                         .shadow(26.dp, RoundedCornerShape(32.dp),
                             clip = false)
                         .clip(RoundedCornerShape(32.dp))
                         .background(Brush.verticalGradient(listOf(
-                            Color(0xFF2B0A0A), Color(0xFF0D0D10),
-                            Color(0xFF1A0505))))
+                            Color(0xFF1B1719), Color(0xFF0D0C0E),
+                            Color(0xFF120607))))
                         .border(1.dp, Brush.verticalGradient(listOf(
                             Color.White.copy(alpha = 0.28f),
                             Color(0xFFE53935).copy(alpha = 0.55f),
                             Color.White.copy(alpha = 0.06f))),
                             RoundedCornerShape(32.dp))
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -789,15 +848,15 @@ fun DockItem(
         modifier
             .clip(RoundedCornerShape(24.dp))
             .clickable { onClick() }
-            .padding(horizontal = 4.dp, vertical = 9.dp),
+            .padding(horizontal = 4.dp, vertical = 11.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(icon, fontSize = 21.sp,
+        Text(icon, fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
             color = if (selected) Color(0xFFFF5252)
             else MaterialTheme.colorScheme.onBackground
                 .copy(alpha = 0.55f))
-        Text(label, fontSize = 11.5.sp, maxLines = 1,
+        Text(label, fontSize = 13.sp, maxLines = 1,
             softWrap = false,
             fontWeight = if (selected) FontWeight.Bold
                 else FontWeight.Normal,
@@ -880,7 +939,7 @@ fun HomeScreen(
     LazyColumn(
         state = SectionScroll.home,
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         item(key = "head") {
@@ -926,8 +985,6 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onBackground
                         .copy(alpha = 0.85f),
                     maxLines = 1, softWrap = false)
-                Spacer(Modifier.height(6.dp))
-                StatusLine()
             }
         }
         item(key = "orb") {
@@ -944,52 +1001,6 @@ fun HomeScreen(
         }
         item(key = "connecttimer") { ConnectTimer() }
         // تست نت از داک پایین؛ خانه خلوت می‌ماند.
-        item(key = "selected") {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        MethodGlyph(def, 46)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(if (L.lang == "en") def.en else def.fa,
-                                fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                when {
-                                    // v6.8.6 (akma): Home shows the name
-                                    // of the connected config/method.
-                                    state == ConnState.CONNECTED &&
-                                        active.isNotBlank() ->
-                                        tr("متصل: ", "Connected: ",
-                                            "پەیوەستە: ") +
-                                            connectedLabel(active)
-                                    def.id == "aether_manual" &&
-                                        selectedCfgName.isNotBlank() ->
-                                        selectedCfgName
-                                    isThis && state == ConnState.CONNECTING ->
-                                        L("connecting")
-                                    else -> tr("پروتکل انتخاب‌شده", "Selected protocol",
-                                        "پڕۆتۆکۆڵی هەڵبژێردراو")
-                                },
-                                fontSize = 12.5.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurface
-                                    .copy(alpha = 0.65f))
-                        }
-                        if (busy) Text("●", color = Color(0xFF2ECC71),
-                            fontSize = 16.sp)
-                    }
-                    // One button only: «تنظیمات» opens this protocol's own
-                    // page (settings/configs) — for EVERY protocol. The
-                    // big K above is the connect button.
-                    OutlinedButton(onClick = { openDetail(def.id) },
-                        modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                        Text(L("settings"),
-                            fontSize = 15.sp, maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        }
         // v6.3.0: Psiphon transport + exit country live on Home when a
         // Psiphon protocol is selected, as big full-width stacked cards
         // (not the small chips). Both write the prefs the engine reads
@@ -1017,7 +1028,7 @@ fun HomeScreen(
                 }
             }
         }
-        item(key = "homestatus") { HomeStatusCard(def.id) }
+        item(key = "homestatus") { HomeStatusCard(def.id) { openDetail(def.id) } }
         item(key = "routemap") { RouteMapCard() }
         item(key = "foot") { Spacer(Modifier.height(24.dp)) }
     }
@@ -1319,16 +1330,16 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
             label = "pulse",
         )
     } else null
-    Box(Modifier.size(248.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
+    Box(Modifier.size(286.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
         // warm halo behind the button (static radial gradient, no blur)
-        Box(Modifier.size(248.dp).clip(CircleShape).background(
+        Box(Modifier.size(286.dp).clip(CircleShape).background(
             Brush.radialGradient(listOf(
                 accent.copy(alpha = 0.30f), Color.Transparent))))
-        Box(Modifier.size(244.dp).clip(CircleShape)
+        Box(Modifier.size(282.dp).clip(CircleShape)
             .border(1.dp, accent.copy(alpha = 0.35f), CircleShape))
         Box(
-            Modifier.size(232.dp)
-                .shadow(34.dp, CircleShape, clip = false,
+            Modifier.size(252.dp)
+                .shadow(40.dp, CircleShape, clip = false,
                     spotColor = accent.copy(alpha = 0.9f))
                 .graphicsLayer {
                     val sc = pulseState?.value ?: 1f
@@ -1344,13 +1355,13 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             // glass highlight, top
-            Box(Modifier.size(232.dp).clip(CircleShape).background(
+            Box(Modifier.size(252.dp).clip(CircleShape).background(
                 Brush.radialGradient(
                     colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent),
                     center = androidx.compose.ui.geometry.Offset(360f, 120f),
                     radius = 300f)))
             // glowing arc along the bottom
-            Canvas(Modifier.size(204.dp)) {
+            Canvas(Modifier.size(224.dp)) {
                 drawArc(
                     color = stateColor.copy(alpha = 0.85f),
                     startAngle = 25f, sweepAngle = 130f, useCenter = false,
@@ -1360,8 +1371,8 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("K", fontSize = 104.sp, fontWeight = FontWeight.Bold,
-                    lineHeight = 104.sp, color = Color.White)
+                Text("K", fontSize = 122.sp, fontWeight = FontWeight.Bold,
+                    lineHeight = 122.sp, color = Color.White)
                 Text(label, fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp)
             }
@@ -1396,9 +1407,12 @@ private val CountryXY = mapOf(
  *  polygons, lon/lat) so the route map shows Iran and the
  *  destination country itself, not only an arc. */
 private val CountryShapes = mapOf(
-    "IR" to listOf(44f to 39f, 48f to 39f, 54f to 38f, 61f to 36f,
-        63f to 30f, 61f to 25f, 57f to 27f, 52f to 26f, 48f to 30f,
-        44f to 33f),
+    "IR" to listOf(44f to 39.5f, 46f to 39f, 48.5f to 38.5f,
+        50f to 37.5f, 54f to 38f, 56f to 38f, 58f to 37.5f,
+        61f to 36.5f, 63f to 34f, 63f to 30f, 61.5f to 29f,
+        61f to 25.5f, 59f to 26.5f, 57f to 27f, 55f to 26.5f,
+        52f to 26f, 50f to 27f, 49f to 30f, 48f to 30f,
+        47f to 32f, 46f to 34f, 45f to 37f, 44f to 38.5f),
     "FR" to listOf(-5f to 48f, 0f to 50f, 5f to 50f, 8f to 49f,
         7f to 44f, 3f to 43f, -2f to 44f),
     "DE" to listOf(6f to 54f, 10f to 54f, 14f to 54f, 14f to 51f,
@@ -1406,9 +1420,14 @@ private val CountryShapes = mapOf(
     "NL" to listOf(3f to 51f, 6f to 53f, 7f to 53f, 6f to 51f),
     "GB" to listOf(-5f to 50f, -3f to 53f, -5f to 58f, -2f to 58f,
         0f to 53f, 1f to 51f),
-    "US" to listOf(-125f to 49f, -95f to 49f, -75f to 45f,
-        -70f to 42f, -76f to 35f, -81f to 26f, -90f to 29f,
-        -97f to 26f, -106f to 32f, -117f to 33f, -124f to 42f),
+    "US" to listOf(-124f to 48f, -117f to 49f, -104f to 49f,
+        -97f to 49f, -92f to 48f, -84f to 47f, -79f to 43f,
+        -71f to 45f, -67f to 45f, -70f to 42f, -74f to 40f,
+        -76f to 35f, -79f to 33f, -81f to 31f, -81f to 26f,
+        -82f to 28f, -84f to 30f, -89f to 29f, -94f to 29f,
+        -97f to 26f, -99f to 27f, -104f to 29f, -106f to 32f,
+        -111f to 31f, -117f to 33f, -120f to 34f, -122f to 37f,
+        -124f to 42f, -124f to 46f),
     "CA" to listOf(-141f to 70f, -110f to 68f, -85f to 66f,
         -65f to 60f, -60f to 46f, -75f to 45f, -95f to 49f,
         -125f to 49f, -132f to 56f),
@@ -1449,7 +1468,7 @@ private val CountryShapes = mapOf(
 /** ChatGPT-home style status card: flag + country / IP / ping with
  *  signal bars (bars from the real measured ping; none = dim). */
 @Composable
-fun HomeStatusCard(defId: String) {
+fun HomeStatusCard(defId: String, openSettings: () -> Unit = {}) {
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
     val ip by VpnState.exitIp.collectAsState()
@@ -1470,100 +1489,133 @@ fun HomeStatusCard(defId: String) {
     }
     val ping = if (connected && livePing > 0) livePing.toInt()
         else (savedPingMs(if (active.isNotBlank()) active else defId)?.toInt() ?: -1)
-    val bars = when {
-        !connected || ping <= 0 -> 0
-        ping < 150 -> 4
-        ping < 350 -> 3
-        ping < 700 -> 2
-        else -> 1
+    val def = Methods.byId(defId)
+    val dur = if (connected && since > 0L)
+        ((nowMs - since) / 1000).coerceAtLeast(0) else -1L
+    @Composable
+    fun Cell(label: String, value: String, modifier: Modifier = Modifier,
+             ltr: Boolean = false, onTap: (() -> Unit)? = null) {
+        Column(modifier.then(
+            if (onTap != null) Modifier.clickable { onTap() } else Modifier)) {
+            Text(label, fontSize = 13.sp, maxLines = 1, softWrap = false,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Spacer(Modifier.height(4.dp))
+            if (ltr) CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, softWrap = false)
+            } else Text(value, fontSize = 18.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+    @Composable
+    fun Divider() {
+        Box(Modifier.fillMaxWidth().height(1.dp)
+            .background(Color.White.copy(alpha = 0.09f)))
     }
     GlassCard(Modifier.fillMaxWidth()) {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (connected && cc.isNotBlank()) flagEmoji(cc)
-                else "🌐", fontSize = 30.sp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    when {
-                        connected && cc.isNotBlank() ->
-                            countryFaName(cc) +
-                                if (city.isNotBlank()) " · $city" else ""
-                        connected -> tr("کشور نامشخص",
-                            "Country unknown", "وڵات نادیارە")
-                        else -> tr("وصل نیست", "Not connected",
-                            "پەیوەست نییە")
-                    },
-                    fontSize = 17.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    buildString {
-                        if (connected && ip.isNotBlank())
-                            append(if (ipHidden) "•••.•••.•••.•••" else ip)
-                        if (ping > 0) {
-                            if (isNotEmpty()) append("  •  ")
-                            append("Ping $ping ms")
-                        }
-                        if (isEmpty()) append(tr(
-                            "بعد از اتصال، کشور و آی‌پی اینجا میاد",
-                            "Country and IP appear after connecting",
-                            "دوای پەیوەندی، وڵات و IP لێرە دەردەکەوێت"))
-                    },
-                    fontSize = 13.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface
-                        .copy(alpha = 0.7f),
-                    modifier = Modifier.clickable {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Sample home: protocol | country+flag in one card.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable { openSettings() },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    MethodGlyph(def, 52)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(tr("پروتکل", "Protocol", "پڕۆتۆکۆڵ"),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.6f))
+                        Text(
+                            if (connected && active.isNotBlank())
+                                connectedLabel(active)
+                            else if (L.lang == "en") def.en else def.fa,
+                            fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("⚙ " + L("settings"), fontSize = 12.sp,
+                            color = Color(0xFFFF5252))
+                    }
+                }
+                Box(Modifier.width(1.dp).height(56.dp)
+                    .background(Color.White.copy(alpha = 0.12f)))
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(tr("کشور", "Country", "وڵات"), fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.6f))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when {
+                                connected && cc.isNotBlank() ->
+                                    countryFaName(cc) +
+                                        if (city.isNotBlank()) " · $city" else ""
+                                connected -> tr("کشور نامشخص",
+                                    "Country unknown", "وڵات نادیارە")
+                                else -> tr("وصل نیست", "Not connected",
+                                    "پەیوەست نییە")
+                            },
+                            fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f))
+                        Text(if (connected && cc.isNotBlank())
+                            flagEmoji(cc) else "🌐", fontSize = 30.sp)
+                    }
+                }
+            }
+            Divider()
+            Row(Modifier.fillMaxWidth()) {
+                Cell(tr("پینگ", "Ping", "پینگ"),
+                    if (ping > 0) "$ping ms" else "—",
+                    Modifier.weight(1f), ltr = true)
+                Cell("IP",
+                    if (connected && ip.isNotBlank())
+                        if (ipHidden) "•••.•••.•••.•••" else ip else "—",
+                    Modifier.weight(1.4f), ltr = true,
+                    onTap = {
                         if (connected && ip.isNotBlank())
                             ipHidden = !ipHidden
                     })
             }
-            Row(verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                for (i in 1..4) {
-                    Box(
-                        Modifier.width(5.dp).height((6 + i * 4).dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(
-                                if (i <= bars) Color(0xFF2ECC71)
-                                else Color.White.copy(alpha = 0.18f)))
-                }
+            Divider()
+            Row(Modifier.fillMaxWidth()) {
+                Cell("↓ " + tr("دانلود", "Download", "داگرتن"),
+                    if (connected) fmtSpeed(speed.first) else "—",
+                    Modifier.weight(1f), ltr = true)
+                Cell("↑ " + tr("آپلود", "Upload", "بارکردن"),
+                    if (connected) fmtSpeed(speed.second) else "—",
+                    Modifier.weight(1f), ltr = true)
+                Cell(tr("مدت", "Duration", "ماوە"),
+                    if (dur >= 0) "%d:%02d:%02d".format(
+                        dur / 3600, (dur % 3600) / 60, dur % 60)
+                    else "—", Modifier.weight(1f), ltr = true)
+            }
+            Divider()
+            Row(Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("کیفیت", "Quality", "کوالێتی"), fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.65f))
+                Spacer(Modifier.weight(1f))
+                Text(
+                    when {
+                        !connected || ping <= 0 -> "—"
+                        ping < 150 -> tr("عالی", "Great", "زۆر باش")
+                        ping < 350 -> tr("خوب", "Good", "باش")
+                        ping < 700 -> tr("متوسط", "Fair", "مامناوەند")
+                        else -> tr("ضعیف", "Weak", "لاواز")
+                    },
+                    fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    color = when {
+                        !connected || ping <= 0 ->
+                            MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.6f)
+                        ping < 350 -> Color(0xFF2ECC71)
+                        ping < 700 -> Color(0xFFFFC107)
+                        else -> Color(0xFFFF5252)
+                    })
             }
         }
-        // Connected protocol + live speed + duration + quality.
-        Row(Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly) {
-            StatCell(tr("پروتکل متصل", "Connected protocol",
-                    "پڕۆتۆکۆڵی پەیوەست"),
-                if (connected && active.isNotBlank())
-                    connectedLabel(active) else "—")
-            StatCell("↓ " + tr("دانلود", "Download", "داگرتن"),
-                if (connected) fmtSpeed(speed.first) else "—",
-                ltr = true)
-            StatCell("↑ " + tr("آپلود", "Upload", "بارکردن"),
-                if (connected) fmtSpeed(speed.second) else "—",
-                ltr = true)
-        }
-        Row(Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly) {
-            val dur = if (connected && since > 0L)
-                ((nowMs - since) / 1000).coerceAtLeast(0) else -1L
-            StatCell(tr("مدت اتصال", "Duration", "ماوەی پەیوەندی"),
-                if (dur >= 0) "%d:%02d:%02d".format(
-                    dur / 3600, (dur % 3600) / 60, dur % 60)
-                else "—", ltr = true)
-            StatCell(tr("کیفیت اتصال", "Quality", "کوالێتی"),
-                when {
-                    !connected || ping <= 0 -> "—"
-                    ping < 150 -> tr("عالی 🟢", "Great 🟢", "زۆر باش 🟢")
-                    ping < 350 -> tr("خوب 🟢", "Good 🟢", "باش 🟢")
-                    ping < 700 -> tr("متوسط 🟡", "Fair 🟡", "مامناوەند 🟡")
-                    else -> tr("ضعیف 🔴", "Weak 🔴", "لاواز 🔴")
-                })
-            StatCell(tr("پینگ", "Ping", "پینگ"),
-                if (ping > 0) "$ping ms" else "—", ltr = true)
-        }
-      }
     }
 }
 
@@ -1581,7 +1633,7 @@ fun RouteMapCard() {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("مسیر اتصال", "Connection route", "ڕێگای پەیوەندی"),
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+            Canvas(Modifier.fillMaxWidth().height(196.dp)) {
                 fun pt(lon: Float, lat: Float) =
                     androidx.compose.ui.geometry.Offset(
                         (lon + 180f) / 360f * size.width,
@@ -1644,12 +1696,27 @@ fun RouteMapCard() {
                 // All continents faint (akma): every country area
                 // visible dim; Iran + connected country bright.
                 val continents = listOf(
-                    listOf(-168f to 66f,-140f to 70f,-110f to 68f,-85f to 66f,-65f to 60f,-55f to 52f,-65f to 44f,-75f to 38f,-80f to 26f,-90f to 20f,-97f to 16f,-105f to 20f,-114f to 30f,-124f to 42f,-132f to 56f,-152f to 60f),
-                    listOf(-78f to 7f,-62f to 10f,-50f to 0f,-35f to -8f,-40f to -22f,-52f to -33f,-65f to -41f,-72f to -54f,-74f to -40f,-70f to -20f,-75f to -15f,-80f to -4f),
-                    listOf(-10f to 36f,-9f to 44f,-2f to 49f,5f to 53f,8f to 57f,18f to 56f,21f to 60f,25f to 66f,30f to 70f,45f to 68f,40f to 60f,30f to 50f,28f to 41f,20f to 40f,12f to 44f,3f to 43f,-2f to 37f),
-                    listOf(-17f to 15f,-10f to 31f,10f to 37f,32f to 31f,35f to 24f,43f to 12f,51f to 12f,48f to 5f,40f to -8f,36f to -20f,28f to -33f,18f to -34f,12f to -18f,9f to -1f,-8f to 5f),
-                    listOf(28f to 41f,40f to 48f,50f to 52f,70f to 55f,90f to 55f,110f to 52f,130f to 48f,142f to 50f,140f to 36f,122f to 31f,110f to 20f,100f to 8f,98f to 16f,92f to 22f,80f to 13f,72f to 20f,66f to 25f,57f to 27f,52f to 26f,48f to 30f,44f to 38f,36f to 36f),
-                    listOf(113f to -22f,122f to -17f,132f to -11f,142f to -11f,150f to -22f,153f to -30f,147f to -39f,140f to -38f,130f to -32f,118f to -35f,114f to -30f),
+                    // North America (recognisable: Alaska, Canada,
+                    // USA, Mexico, Central America)
+                    listOf(-168f to 65f,-158f to 71f,-140f to 70f,-125f to 70f,-110f to 68f,-95f to 69f,-85f to 66f,-78f to 62f,-65f to 60f,-55f to 52f,-60f to 46f,-70f to 42f,-74f to 39f,-76f to 35f,-81f to 31f,-81f to 25f,-84f to 30f,-89f to 29f,-94f to 29f,-97f to 26f,-97f to 22f,-94f to 18f,-87f to 21f,-88f to 16f,-83f to 9f,-78f to 8f,-83f to 15f,-90f to 14f,-95f to 16f,-102f to 18f,-105f to 20f,-110f to 24f,-114f to 30f,-117f to 33f,-122f to 37f,-124f to 46f,-130f to 54f,-145f to 60f,-158f to 58f,-165f to 60f),
+                    // South America
+                    listOf(-78f to 7f,-72f to 12f,-64f to 10f,-52f to 5f,-44f to -3f,-35f to -8f,-39f to -15f,-40f to -22f,-48f to -28f,-52f to -33f,-58f to -39f,-65f to -41f,-67f to -46f,-69f to -52f,-72f to -54f,-74f to -48f,-73f to -37f,-71f to -30f,-70f to -20f,-70f to -18f,-75f to -15f,-79f to -8f,-81f to -4f,-80f to 1f),
+                    // Europe
+                    listOf(-9f to 37f,-9f to 43f,-2f to 44f,-1f to 46f,-5f to 48f,-1f to 50f,2f to 51f,5f to 53f,8f to 54f,8f to 57f,10f to 59f,5f to 59f,5f to 62f,10f to 65f,14f to 68f,20f to 70f,28f to 71f,32f to 68f,30f to 62f,28f to 59f,24f to 58f,21f to 56f,18f to 56f,14f to 54f,19f to 55f,24f to 58f,28f to 59f,30f to 55f,28f to 50f,24f to 48f,28f to 45f,28f to 41f,23f to 40f,22f to 37f,19f to 42f,15f to 44f,12f to 46f,10f to 44f,8f to 44f,7f to 44f,3f to 43f,3f to 42f,0f to 39f,-2f to 37f),
+                    // Britain + Ireland
+                    listOf(-5f to 50f,-3f to 53f,-5f to 55f,-6f to 58f,-3f to 59f,-1f to 57f,0f to 53f,1f to 51f),
+                    listOf(-10f to 52f,-8f to 55f,-6f to 55f,-6f to 52f,-8f to 51f),
+                    // Africa
+                    listOf(-6f to 35f,0f to 36f,10f to 37f,11f to 34f,20f to 32f,30f to 31f,32f to 31f,34f to 28f,35f to 24f,38f to 20f,40f to 15f,43f to 12f,48f to 11f,51f to 12f,51f to 10f,48f to 5f,42f to -2f,40f to -10f,36f to -20f,33f to -26f,28f to -33f,20f to -35f,17f to -32f,15f to -27f,12f to -18f,13f to -12f,9f to -1f,9f to 4f,4f to 6f,-3f to 5f,-8f to 5f,-13f to 8f,-17f to 15f,-17f to 21f,-15f to 25f,-10f to 31f),
+                    // Asia (Arabia, India, SE Asia, China, Siberia)
+                    listOf(28f to 41f,36f to 36f,42f to 37f,44f to 39f,48f to 30f,50f to 26f,52f to 25f,55f to 24f,58f to 23f,60f to 25f,57f to 27f,61f to 25f,66f to 25f,68f to 23f,72f to 20f,73f to 16f,76f to 10f,77f to 8f,80f to 13f,80f to 15f,84f to 18f,88f to 22f,92f to 22f,92f to 16f,94f to 17f,97f to 16f,98f to 10f,100f to 6f,103f to 1f,104f to 8f,107f to 12f,109f to 15f,106f to 20f,110f to 20f,114f to 22f,118f to 25f,121f to 28f,122f to 31f,120f to 34f,122f to 38f,124f to 40f,127f to 40f,130f to 42f,132f to 43f,137f to 46f,140f to 48f,142f to 52f,140f to 56f,142f to 60f,150f to 60f,156f to 52f,162f to 58f,170f to 66f,178f to 66f,170f to 70f,150f to 72f,130f to 72f,110f to 74f,90f to 75f,70f to 72f,55f to 69f,45f to 68f,35f to 65f,32f to 60f,30f to 55f,28f to 50f,28f to 45f),
+                    // Indonesia / Papua
+                    listOf(95f to 5f,100f to 0f,104f to -3f,106f to -6f,110f to -7f,114f to -8f,119f to -9f,125f to -10f,131f to -4f,136f to -2f,141f to -3f,146f to -6f,150f to -9f,147f to -9f,142f to -8f,136f to -7f,131f to -9f,125f to -9f,119f to -10f,114f to -9f,106f to -8f,100f to -2f,96f to 2f),
+                    // Australia + NZ
+                    listOf(113f to -22f,114f to -28f,115f to -34f,118f to -35f,124f to -33f,130f to -32f,134f to -33f,136f to -35f,138f to -36f,140f to -38f,145f to -38f,147f to -39f,150f to -37f,153f to -32f,153f to -27f,151f to -24f,149f to -20f,146f to -19f,143f to -15f,142f to -11f,142f to -17f,140f to -18f,136f to -15f,136f to -12f,132f to -11f,130f to -13f,126f to -14f,122f to -17f,118f to -20f,114f to -22f),
+                    listOf(167f to -46f,171f to -42f,174f to -41f,176f to -38f,178f to -37f,175f to -37f,173f to -39f,169f to -43f,167f to -45f),
+                    // Japan
+                    listOf(130f to 31f,132f to 33f,135f to 34f,137f to 35f,139f to 35f,140f to 36f,141f to 40f,142f to 44f,143f to 43f,141f to 42f,140f to 39f,138f to 38f,136f to 35f,133f to 34f,131f to 33f),
                 )
                 continents.forEach { poly ->
                     val path = androidx.compose.ui.graphics.Path()
@@ -1680,10 +1747,13 @@ fun RouteMapCard() {
                         moveTo(a.x, a.y)
                         quadraticBezierTo(mid.x, mid.y, b.x, b.y)
                     }
-                    drawPath(path, Color(0xFFE53935),
+                    drawPath(path, Color(0xFFFF5252),
                         style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            width = 4f,
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                            width = 4.5f,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                            pathEffect = androidx.compose.ui.graphics
+                                .PathEffect.dashPathEffect(
+                                    floatArrayOf(0.1f, 14f), 0f)))
                     drawCircle(Color(0xFFE53935), 11f, b)
                     drawCircle(Color.White, 5f, b)
                     drawLabel(countryFaName(code), b,

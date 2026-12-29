@@ -206,7 +206,7 @@ fun fmtDuration(ms: Long): String {
 // selection colour animates, press scales a touch — no blur, no lag).
 // ---------------------------------------------------------------------------
 
-private val GlassShape = RoundedCornerShape(26.dp)
+private val GlassShape = RoundedCornerShape(30.dp)
 private val Gold = Color(0xFFFF5252)
 
 @Composable
@@ -222,22 +222,22 @@ fun GlassPanel(
     val top by animateColorAsState(
         when {
             red -> Color(0xFFB71C1C)
-            selected -> Color(0xFF2A1214)
-            else -> Color(0xFF1D1D21)
+            selected -> Color(0xFF241114)
+            else -> Color(0xFF1B1719)
         },
         tween(220), label = "glassTop")
     val bottom by animateColorAsState(
         when {
             red -> Color(0xFF7F1010)
-            selected -> Color(0xFF140708)
-            else -> Color(0xFF0D0D10)
+            selected -> Color(0xFF120607)
+            else -> Color(0xFF0A0A0C)
         },
         tween(220), label = "glassBottom")
     val edge by animateColorAsState(
         when {
             red -> Color(0xFFFF5252)
             selected -> Color(0xFFE53935)
-            else -> Color(0xFFE53935).copy(alpha = 0.30f)
+            else -> Color(0xFFE53935).copy(alpha = 0.42f)
         },
         tween(220), label = "glassEdge")
     val interaction = remember { MutableInteractionSource() }
@@ -248,11 +248,11 @@ fun GlassPanel(
     // bright rim fading down. Static gradients only, no blur, so
     // it stays smooth on his phone.
     var m = modifier
-        .shadow(if (selected) 20.dp else 14.dp, GlassShape,
+        .shadow(if (selected) 24.dp else 18.dp, GlassShape,
             clip = false,
             ambientColor = Color.Black,
             spotColor = Color(0xFFE53935).copy(
-                alpha = if (selected) 0.7f else 0.25f))
+                alpha = if (selected) 0.75f else 0.38f))
         .graphicsLayer {
             val sc = if (pressed && onClick != null) 0.975f else 1f
             scaleX = sc; scaleY = sc
@@ -262,40 +262,40 @@ fun GlassPanel(
         .background(Brush.verticalGradient(listOf(
             top, bottom, Color(0xFF070708))))
         .background(Brush.verticalGradient(listOf(
-            Color.White.copy(alpha = 0.16f),
-            Color.White.copy(alpha = 0.04f),
+            Color.White.copy(alpha = 0.08f),
+            Color.White.copy(alpha = 0.02f),
             Color.Transparent)))
         .border(if (selected) 1.5.dp else 1.dp,
             Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = 0.38f), edge,
+                Color.White.copy(alpha = 0.22f), edge,
                 Color.White.copy(alpha = 0.05f))), GlassShape)
     if (onClick != null) {
         m = m.clickable(interactionSource = interaction, indication = null) {
             onClick()
         }
     }
-    Box(m.padding(16.dp)) { content() }
+    Box(m.padding(20.dp)) { content() }
 }
 
 /** Small pill button (test / guide / settings on a tile). */
 @Composable
 fun SmallChip(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
-        Modifier.shadow(7.dp, RoundedCornerShape(999.dp), clip = false,
+        Modifier.shadow(7.dp, RoundedCornerShape(24.dp), clip = false,
                 spotColor = Color(0xFFE53935).copy(alpha = 0.5f))
-            .clip(RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(Brush.verticalGradient(listOf(
-                Color(0xFF4A1111).copy(alpha = if (enabled) 1f else 0.5f),
+                Color(0xFF2A1518).copy(alpha = if (enabled) 1f else 0.5f),
                 Color(0xFF1A0505).copy(alpha = if (enabled) 1f else 0.5f))))
             .background(Brush.verticalGradient(listOf(
                 Color.White.copy(alpha = 0.18f), Color.Transparent)))
             .border(1.dp, Brush.verticalGradient(listOf(
                 Color.White.copy(alpha = 0.35f),
-                Gold.copy(alpha = 0.55f))), RoundedCornerShape(999.dp))
+                Gold.copy(alpha = 0.55f))), RoundedCornerShape(24.dp))
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 13.dp, vertical = 8.dp),
     ) {
-        Text(text, fontSize = 12.sp, maxLines = 1, softWrap = false,
+        Text(text, fontSize = 13.sp, maxLines = 1, softWrap = false,
             color = MaterialTheme.colorScheme.onSurface.copy(
                 alpha = if (enabled) 1f else 0.45f))
     }
@@ -536,30 +536,33 @@ object SectionScroll {
 @Composable
 fun ScreenHeader(title: String, back: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (back != null) {
-            Row(
-                Modifier.clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFFE53935).copy(alpha = 0.16f))
+            Box(
+                Modifier.size(46.dp)
+                    .shadow(10.dp, CircleShape, clip = false,
+                        spotColor = Color(0xFFE53935).copy(alpha = 0.45f))
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(
+                        Color(0xFF241114), Color(0xFF0D0D10))))
                     .border(1.dp, Color(0xFFE53935).copy(alpha = 0.55f),
-                        RoundedCornerShape(16.dp))
-                    .clickable { back() }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                        CircleShape)
+                    .clickable { back() },
+                contentAlignment = Alignment.Center,
             ) {
-                Text("‹", fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                    color = Color(0xFFFF5252))
-                Spacer(Modifier.width(4.dp))
-                Text(tr("بازگشت", "Back", "گەڕانەوە"), fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFFF5252))
+                Text("›", fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White)
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(14.dp))
         }
-        Text(title, fontSize = 21.sp, fontWeight = FontWeight.Bold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, fontSize = 29.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f))
+        Text("KURD VPN", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            letterSpacing = 3.sp, maxLines = 1, softWrap = false,
+            color = Color(0xFFFF8A80).copy(alpha = 0.85f))
     }
 }
 
@@ -937,7 +940,7 @@ fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
 @Composable
 fun ModeChip(text: String, on: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.shadow(if (on) 8.dp else 3.dp,
+        Modifier.shadow(if (on) 14.dp else 6.dp,
                 RoundedCornerShape(999.dp), clip = false,
                 spotColor = Color(0xFFE53935))
             .clip(RoundedCornerShape(999.dp))
@@ -951,8 +954,8 @@ fun ModeChip(text: String, on: Boolean, onClick: () -> Unit) {
                 else Color.White.copy(alpha = 0.14f),
                 RoundedCornerShape(999.dp))
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-    ) { Text(text, fontSize = 12.5.sp,
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+    ) { Text(text, fontSize = 14.5.sp,
         fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
         color = if (on) Color.White
         else MaterialTheme.colorScheme.onSurface) }
@@ -6017,8 +6020,8 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
         val aethon = AethonReadyDef
         LazyColumn(
             state = SectionScroll.aetherGroup,
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "ghead") {
                 Row(
@@ -6070,8 +6073,8 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
 
     LazyColumn(
         state = SectionScroll.protocols,
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "head") {
             ScreenHeader(L("protocols"), back)
@@ -6331,40 +6334,39 @@ fun ProtocolCard(
 ) {
     GlassPanel(modifier.fillMaxWidth(), selected = selected,
         selectedRed = selectedRed, onClick = onClick) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MethodGlyph(m, 54)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(methodName(m), fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    ReadinessLabel(m.id)
-                    if (subtitle.isNotBlank()) {
-                        Text(subtitle, fontSize = 12.5.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = if (subtitle.firstOrNull()
-                                    ?.isDigit() == true) LtrTextStyle
-                                else TextStyle.Default,
-                            color = MaterialTheme.colorScheme.onSurface
-                                .copy(alpha = 0.65f))
-                    }
-                }
-                if (selected) {
-                    Spacer(Modifier.width(10.dp))
-                    SelectedCheck()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MethodGlyph(m, 70)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(methodName(m), fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                if (showTest) PingBadge(pingMs, testingThis)
+                else ReadinessLabel(m.id)
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, fontSize = 12.5.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = if (subtitle.firstOrNull()
+                                ?.isDigit() == true) LtrTextStyle
+                            else TextStyle.Default,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // v6.13.0 (akma): protocols that do not need a
-                // ping/test show neither badge nor test button.
-                if (showTest) PingBadge(pingMs, testingThis)
-                if (showTest) SmallChip(
-                    if (testingThis) "…" else L("test"),
-                    enabled = testEnabled && !testingThis,
-                ) { onTest() }
-                SmallChip("؟ " + L("guide")) { onGuide() }
+            if (selected) {
+                SelectedCheck()
+                Spacer(Modifier.width(10.dp))
+            }
+            Column(horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showTest) SmallChip(
+                        if (testingThis) "…" else L("test"),
+                        enabled = testEnabled && !testingThis,
+                    ) { onTest() }
+                    SmallChip("؟") { onGuide() }
+                }
                 if (onSettings != null) SmallChip(
                     if (configOnly) tr("کانفیگ", "Config", "کانفیگ")
                     else "⚙ " + L("settings"),
@@ -6392,36 +6394,36 @@ fun GroupCard(
         ?: if (pings.isNotEmpty()) 0L else null
     GlassPanel(Modifier.fillMaxWidth(), selected = selected,
         onClick = onClick) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MethodGlyph(AetherGroupDef, 54)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(label, fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    Text(
-                        subtitle.ifBlank {
-                            tr("${members.size} روش", "${members.size} methods",
-                                "${members.size} شێواز")
-                        },
-                        fontSize = 12.5.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface
-                            .copy(alpha = 0.65f))
-                }
-                if (selected) {
-                    Spacer(Modifier.width(10.dp))
-                    SelectedCheck()
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MethodGlyph(AetherGroupDef, 70)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(label, fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
                 PingBadge(bestPing, testing)
-                SmallChip(if (testing) "…" else L("test"),
-                    enabled = testEnabled && !testing) { onTest() }
-                if (onGuide != null)
-                    SmallChip("؟ " + L("guide")) { onGuide() }
+                Text(
+                    subtitle.ifBlank {
+                        tr("${members.size} روش", "${members.size} methods",
+                            "${members.size} شێواز")
+                    },
+                    fontSize = 12.5.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.65f))
+            }
+            if (selected) {
+                SelectedCheck()
+                Spacer(Modifier.width(10.dp))
+            }
+            Column(horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallChip(if (testing) "…" else L("test"),
+                        enabled = testEnabled && !testing) { onTest() }
+                    if (onGuide != null) SmallChip("؟") { onGuide() }
+                }
                 SmallChip(tr("باز کردن ›", "Open ›", "کردنەوە ›")) {
                     onClick()
                 }
