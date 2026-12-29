@@ -380,13 +380,13 @@ private fun CollapseButton(
  *  stop it, and the result is waiting when he returns. */
 object NetTest {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    var running by mutableStateOf(false)
-    var down by mutableStateOf(0L)
-    var up by mutableStateOf(0L)
-    var ping by mutableStateOf(-1L)
-    var detailLines by mutableStateOf<List<String>>(emptyList())
-    var suggestion by mutableStateOf<MethodDef?>(null)
-    var tick by mutableIntStateOf(0)
+    val runningS = mutableStateOf(false)
+    val downS = mutableStateOf(0L)
+    val upS = mutableStateOf(0L)
+    val pingS = mutableStateOf(-1L)
+    val detailLinesS = mutableStateOf<List<String>>(emptyList())
+    val suggestionS = mutableStateOf<MethodDef?>(null)
+    val tickS = mutableIntStateOf(0)
 }
 
 /** v6.13.11 (akma): honest plain verdict — is the current
@@ -460,13 +460,13 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
     val live = state == ConnState.CONNECTED || state == ConnState.PROXY
-    var running by NetTest::running
-    var down by NetTest::down
-    var up by NetTest::up
-    var ping by NetTest::ping
-    var detailLines by NetTest::detailLines
-    var suggestion by NetTest::suggestion
-    var tick by NetTest::tick
+    var running by NetTest.runningS
+    var down by NetTest.downS
+    var up by NetTest.upS
+    var ping by NetTest.pingS
+    var detailLines by NetTest.detailLinesS
+    var suggestion by NetTest.suggestionS
+    var tick by NetTest.tickS
     var showHistory by remember { mutableStateOf(false) }
     var showHealth by remember { mutableStateOf(false) }
     var healthFor by remember { mutableStateOf<MethodDef?>(null) }

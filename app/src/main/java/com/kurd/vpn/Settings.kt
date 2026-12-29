@@ -3,6 +3,7 @@ package com.kurd.vpn
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -509,6 +511,13 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 }
             }
         }
+        item(key = "qrshare") {
+            SectionCard(tr("اشتراک با QR", "Share by QR",
+                "هاوبەشکردن بە QR"), "QR",
+                open == "qrshare", { toggle("qrshare") }) {
+                QrShareSection()
+            }
+        }
         item(key = "about") {
             SectionCard(tr("درباره", "About", "دەربارە"), BuildConfig.VERSION_NAME,
                 open == "about", { toggle("about") }) {
@@ -543,6 +552,136 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
 }
 
 @Composable
+
+/** v6.13.14 (akma): share by QR — a config or the app settings
+ *  (theme/language only, never account keys) as a QR a friend can
+ *  scan/import. Private configs warn first; account keys
+ *  (Geph/FreeSocks) are never put in a QR by default. */
+fun qrBitmap(text: String, sizePx: Int = 720): android.graphics.Bitmap? =
+    try {
+        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(
+            text, com.google.zxing.BarcodeFormat.QR_CODE, sizePx, sizePx,
+            mapOf(com.google.zxing.EncodeHintType.CHARACTER_SET to "UTF-8",
+                com.google.zxing.EncodeHintType.MARGIN to 2))
+        val bmp = android.graphics.Bitmap.createBitmap(
+            sizePx, sizePx, android.graphics.Bitmap.Config.RGB_565)
+        for (x in 0 until sizePx) for (y in 0 until sizePx)
+            bmp.setPixel(x, y, if (matrix[x, y])
+                android.graphics.Color.BLACK
+                else android.graphics.Color.WHITE)
+        bmp
+    } catch (_: Throwable) { null }
+
+@Composable
+fun QrShareSection() {
+    var pending by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var shown by remember { mutableStateOf<Pair<String, String>?>(null) }
+    fun shareableConfig(): Pair<String, String>? {
+        val selected = Prefs.selectedMethod
+        val own = Prefs.str("config_$selected", "").trim()
+            .lines().firstOrNull { it.contains("://") }
+        if (!own.isNullOrBlank()) return
+            tr("کانفیگ پروتکل انتخاب‌شده", "Selected protocol config",
+                "کانفیگی پرۆتۆکۆڵی هەڵبژێردراو") to own
+        for (id in listOf("free", "v2kurd", "wayout")) {
+            val line = Prefs.str("config_$id", "").trim()
+                .lines().firstOrNull { it.contains("://") }
+            if (!line.isNullOrBlank()) return
+                tr("کانفیگ ذخیره‌شده", "Saved config",
+                    "کانفیگی هەڵگیراو") to line
+        }
+        return null
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr("کانفیگ یا تنظیمات برنامه را با QR به دوستت بده تا " +
+                "اسکن و وارد کند. کلید حساب‌ها (گف و FreeSocks) " +
+                "هیچ‌وقت داخل QR نمی‌رود.",
+                "Share a config or app settings by QR for a friend " +
+                "to scan. Account keys are never included.",
+                "کانفیگ یان ڕێکخستنەکان بە QR بدە بە هاوڕێکەت. " +
+                "کلیلی هەژمارەکان هەرگیز لە QRدا نین."),
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        Button(onClick = {
+            val cfg = shareableConfig()
+            if (cfg == null) pending = "" to ""
+            else pending = cfg
+        }, modifier = Modifier.fillMaxWidth()) {
+            Text(tr("اشتراک کانفیگ با QR", "Share config by QR",
+                "هاوبەشکردنی کانفیگ بە QR"))
+        }
+        OutlinedButton(onClick = {
+            shown = tr("تنظیمات برنامه", "App settings",
+                "ڕێکخستنەکانی بەرنامە") to
+                ("KURD-VPN-SETTINGS theme=" +
+                    Prefs.str("accent", "red") +
+                    " language=" + Prefs.str("language", "fa"))
+        }, modifier = Modifier.fillMaxWidth()) {
+            Text(tr("اشتراک تنظیمات برنامه با QR",
+                "Share app settings by QR",
+                "هاوبەشکردنی ڕێکخستنەکان بە QR"))
+        }
+    }
+    pending?.let { cfg ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(tr("هشدار", "Warning", "ئاگاداری")) },
+            text = { Text(if (cfg.second.isBlank())
+                tr("کانفیگ ذخیره‌شده‌ای برای اشتراک نیست؛ اول در یک " +
+                    "پروتکل کانفیگ ثبت کن.",
+                    "No saved config to share yet.",
+                    "کانفیگێکی هەڵگیراو نییە بۆ هاوبەشکردن.")
+                else tr("این QR کانفیگ خصوصی توست. هر کس اسکنش کند " +
+                    "می‌تواند از آن استفاده کند و سرورش را می‌بیند. " +
+                    "فقط به آدم مطمئن نشان بده.",
+                    "This QR is your private config. Anyone who " +
+                    "scans it can use it. Show it only to someone " +
+                    "you trust.",
+                    "ئەم QRە کانفیگی تایبەتی تۆیە. هەر کەسێک " +
+                    "سکانی بکات دەتوانێت بەکاری بهێنێت.")) },
+            confirmButton = {
+                if (cfg.second.isNotBlank()) Button(onClick = {
+                    shown = cfg; pending = null
+                }) { Text(tr("نشان بده", "Show", "پیشانی بدە")) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { pending = null }) {
+                    Text(tr("لغو", "Cancel", "هەڵوەشاندنەوە"))
+                }
+            },
+        )
+    }
+    shown?.let { (title, text) ->
+        AlertDialog(
+            onDismissRequest = { shown = null },
+            title = { Text(title) },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val bmp = remember(text) { qrBitmap(text) }
+                    if (bmp != null) Image(bmp.asImageBitmap(),
+                        contentDescription = "QR",
+                        modifier = Modifier.size(260.dp))
+                    else Text(tr("QR ساخته نشد؛ متن خیلی طولانی است.",
+                        "QR could not be made; text too long.",
+                        "QR دروست نەبوو."))
+                    Text(tr("دوستت با دوربین یا قسمت کانفیگ برنامه " +
+                            "اسکنش کند.",
+                            "Your friend scans it with the camera or " +
+                            "the app config section.",
+                            "هاوڕێکەت بە کامێرا سکانی دەکات."),
+                        fontSize = 12.5.sp)
+                }
+            },
+            confirmButton = {
+                Button(onClick = { shown = null }) {
+                    Text(tr("بستن", "Close", "داخستن")) }
+            },
+        )
+    }
+}
+
 fun LogScreen(back: () -> Unit, methodId: String = "") {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()

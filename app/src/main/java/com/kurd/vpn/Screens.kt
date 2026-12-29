@@ -145,8 +145,25 @@ fun Ltr(content: @Composable () -> Unit) {
 /** LTR text style for Latin field content (layout direction stays RTL). */
 private val LtrTextStyle = TextStyle(textDirection = TextDirection.Ltr)
 
-/** Method display name: en name in English, fa name otherwise (no ckb field). */
-fun methodName(def: MethodDef): String = if (L.lang == "en") def.en else def.fa
+/** Method display name in the chosen language. Sorani names for
+ *  the main protocols; the rest keep their Persian name (proper
+ *  names like ماسک/سایفون read the same in Sorani). */
+private val MethodCkb = mapOf(
+    "quick" to "پەیوەندی خێرا", "smart" to "پەیوەندی زیرەک",
+    "scout" to "گەڕان", "mae" to "هەڵبژاردنی خۆکار",
+    "free" to "کانفیگی خۆڕایی", "v2kurd" to "کانفیگی خۆم",
+    "telegram" to "پرۆکسی تێلێگرام", "ai" to "تایبەت بە AI",
+    "game" to "بازی", "dns_changer" to "گۆڕەری DNS",
+    "clean_ip" to "سکانی IPی پاک", "iran_config" to "کانفیگی ئێران",
+    "wayout" to "KURD BRIDGE", "opera" to "ئۆپێرا",
+    "wireguard_own" to "وایەرگارد (کانفیگی خۆم)",
+    "aether_manual" to "دروستکردنی کانفیگی Aether",
+)
+fun methodName(def: MethodDef): String = when (L.lang) {
+    "en" -> def.en
+    "ckb" -> MethodCkb[def.id] ?: def.fa
+    else -> def.fa
+}
 
 /** Only a real [A-Z]{2} code becomes a flag; anything else is 🌍. */
 fun flagEmoji(code: String): String {
@@ -225,15 +242,33 @@ fun GlassPanel(
         tween(220), label = "glassEdge")
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    // v6.13.14 (akma): true raised 3D glass like the Claude
+    // reference — layered soft shadow with red spot glow, lighter
+    // top -> darker bottom, glass highlight on the top edge,
+    // bright rim fading down. Static gradients only, no blur, so
+    // it stays smooth on his phone.
     var m = modifier
-        .shadow(if (selected) 10.dp else 5.dp, GlassShape, clip = false)
+        .shadow(if (selected) 20.dp else 14.dp, GlassShape,
+            clip = false,
+            ambientColor = Color.Black,
+            spotColor = Color(0xFFE53935).copy(
+                alpha = if (selected) 0.85f else 0.45f))
         .graphicsLayer {
-            val s = if (pressed && onClick != null) 0.975f else 1f
-            scaleX = s; scaleY = s
+            val sc = if (pressed && onClick != null) 0.975f else 1f
+            scaleX = sc; scaleY = sc
+            translationY = if (pressed && onClick != null) 2f else 0f
         }
         .clip(GlassShape)
-        .background(Brush.verticalGradient(listOf(top, bottom)))
-        .border(if (selected) 1.5.dp else 1.dp, edge, GlassShape)
+        .background(Brush.verticalGradient(listOf(
+            top, bottom, Color(0xFF070708))))
+        .background(Brush.verticalGradient(listOf(
+            Color.White.copy(alpha = 0.16f),
+            Color.White.copy(alpha = 0.04f),
+            Color.Transparent)))
+        .border(if (selected) 1.5.dp else 1.dp,
+            Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.38f), edge,
+                Color.White.copy(alpha = 0.05f))), GlassShape)
     if (onClick != null) {
         m = m.clickable(interactionSource = interaction, indication = null) {
             onClick()
@@ -246,13 +281,17 @@ fun GlassPanel(
 @Composable
 fun SmallChip(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
-        Modifier.clip(RoundedCornerShape(999.dp))
+        Modifier.shadow(7.dp, RoundedCornerShape(999.dp), clip = false,
+                spotColor = Color(0xFFE53935).copy(alpha = 0.5f))
+            .clip(RoundedCornerShape(999.dp))
             .background(Brush.verticalGradient(listOf(
-                MaterialTheme.colorScheme.onSurface.copy(
-                    alpha = if (enabled) 0.14f else 0.05f),
-                MaterialTheme.colorScheme.onSurface.copy(
-                    alpha = if (enabled) 0.07f else 0.03f))))
-            .border(1.dp, Gold.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                Color(0xFF4A1111).copy(alpha = if (enabled) 1f else 0.5f),
+                Color(0xFF1A0505).copy(alpha = if (enabled) 1f else 0.5f))))
+            .background(Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.18f), Color.Transparent)))
+            .border(1.dp, Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.35f),
+                Gold.copy(alpha = 0.55f))), RoundedCornerShape(999.dp))
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
@@ -560,14 +599,15 @@ fun ChoiceChips(
                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                 tween(180), label = "chip")
             Box(
-                Modifier.shadow(if (sel) 5.dp else 2.dp,
-                        RoundedCornerShape(14.dp), clip = false)
-                    .clip(RoundedCornerShape(14.dp))
+                Modifier.shadow(if (sel) 8.dp else 3.dp,
+                        RoundedCornerShape(999.dp), clip = false,
+                        spotColor = Color(0xFFE53935))
+                    .clip(RoundedCornerShape(999.dp))
                     .background(bg)
                     .border(1.dp,
                         if (sel) Gold.copy(alpha = 0.6f)
                         else Gold.copy(alpha = 0.14f),
-                        RoundedCornerShape(14.dp))
+                        RoundedCornerShape(999.dp))
                     .clickable { onPick(id) }
                     .padding(horizontal = 14.dp, vertical = 9.dp),
             ) {
@@ -764,6 +804,40 @@ fun MethodDetailScreen(
                 }
             }
         }
+        item(key = "connectbtn") {
+            if (def.kind != Kind.TOOL && def.kind != Kind.INFO) {
+                val starter = useVpnStarter()
+                val country = prefStr("country", "")
+                Button(
+                    onClick = {
+                        if (isThis && (state == ConnState.CONNECTED ||
+                                state == ConnState.PROXY ||
+                                state == ConnState.CONNECTING)) {
+                            ConnectionController.stop()
+                        } else {
+                            starter(def.id, country)
+                            goHome()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(58.dp)
+                        .shadow(14.dp, RoundedCornerShape(20.dp),
+                            clip = false,
+                            spotColor = Color(0xFFE53935)),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Text(
+                        if (isThis && (state == ConnState.CONNECTED ||
+                                state == ConnState.PROXY))
+                            L("disconnect")
+                        else if (isThis &&
+                            state == ConnState.CONNECTING)
+                            L("connecting")
+                        else tr("اتصال", "Connect", "پەیوەندی"),
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1)
+                }
+            }
+        }
         item(key = "adv") {
             GlassPanel(Modifier.fillMaxWidth(), onClick = { openSub("log:" + def.id) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -895,18 +969,25 @@ fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
 @Composable
 fun ModeChip(text: String, on: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.shadow(3.dp, RoundedCornerShape(16.dp), clip = false)
-            .clip(RoundedCornerShape(16.dp))
+        Modifier.shadow(if (on) 8.dp else 3.dp,
+                RoundedCornerShape(999.dp), clip = false,
+                spotColor = Color(0xFFE53935))
+            .clip(RoundedCornerShape(999.dp))
             .background(Brush.verticalGradient(listOf(
-                if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
-                else MaterialTheme.colorScheme.surface,
-                if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))))
-            .border(1.dp, Gold.copy(alpha = if (on) 0.55f else 0.16f),
-                RoundedCornerShape(16.dp))
+                if (on) Color(0xFFFF5252)
+                else Color.White.copy(alpha = 0.10f),
+                if (on) Color(0xFFB71C1C)
+                else Color.White.copy(alpha = 0.03f))))
+            .border(1.dp,
+                if (on) Color.White.copy(alpha = 0.45f)
+                else Color.White.copy(alpha = 0.14f),
+                RoundedCornerShape(999.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 9.dp),
-    ) { Text(text, fontSize = 12.5.sp) }
+    ) { Text(text, fontSize = 12.5.sp,
+        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+        color = if (on) Color.White
+        else MaterialTheme.colorScheme.onSurface) }
 }
 
 /** Aether-family settings: scan for all; transport only Psiphon; H2/fragment

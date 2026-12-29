@@ -57,6 +57,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -322,13 +326,20 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val surface = MaterialTheme.colorScheme.surface
     val rim = MaterialTheme.colorScheme.primary
     Box(
-        modifier.clip(CardShape)
+        modifier
+            .shadow(16.dp, CardShape, clip = false,
+                spotColor = Color(0xFFE53935).copy(alpha = 0.5f))
+            .clip(CardShape)
             .background(Brush.verticalGradient(listOf(
-                Color(0xFF200C0C), Color(0xFF120607),
-                Color(0xFF0A0A0C))))
+                Color(0xFF2E0E0E), Color(0xFF160708),
+                Color(0xFF08080A))))
+            .background(Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.15f),
+                Color.White.copy(alpha = 0.03f),
+                Color.Transparent)))
             .border(1.dp, Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = 0.20f),
-                rim.copy(alpha = 0.45f),
+                Color.White.copy(alpha = 0.38f),
+                rim.copy(alpha = 0.55f),
                 Color.White.copy(alpha = 0.04f))), CardShape)
             .padding(16.dp)
     ) { content() }
@@ -439,11 +450,18 @@ fun MethodGlyph(m: MethodDef, sizeDp: Int) {
     val base = Color(0xFFE53935) // Claude design: red icon square
     val shape = RoundedCornerShape((sizeDp * 0.30f).dp)
     Box(
-        Modifier.size(sizeDp.dp).clip(shape)
+        Modifier.size(sizeDp.dp)
+            .shadow(10.dp, shape, clip = false,
+                spotColor = base.copy(alpha = 0.85f))
+            .clip(shape)
             .background(Brush.verticalGradient(listOf(
-                lerp(base, Color.White, 0.35f), base,
-                lerp(base, Color.Black, 0.30f))))
-            .border(1.dp, Color.White.copy(alpha = 0.25f), shape),
+                lerp(base, Color.White, 0.45f), base,
+                lerp(base, Color.Black, 0.42f))))
+            .background(Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.28f), Color.Transparent)))
+            .border(1.dp, Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.08f))), shape),
         contentAlignment = Alignment.Center,
     ) {
         Text(glyph, color = Color.White, fontWeight = FontWeight.Bold,
@@ -539,7 +557,7 @@ fun MainScaffold(accent: Color) {
                 .padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Row(
                     Modifier.fillMaxWidth()
-                        .shadow(18.dp, RoundedCornerShape(32.dp),
+                        .shadow(26.dp, RoundedCornerShape(32.dp),
                             clip = false)
                         .clip(RoundedCornerShape(32.dp))
                         .background(Brush.verticalGradient(listOf(
@@ -835,6 +853,8 @@ fun HomeScreen(
                 }
             }
         }
+        item(key = "homestatus") { HomeStatusCard(def.id) }
+        item(key = "routemap") { RouteMapCard() }
         item(key = "clock") { ConnectedClock() }
         item(key = "stats") { LiveStats() }
         item(key = "foot") { Spacer(Modifier.height(24.dp)) }
@@ -1146,6 +1166,8 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
             .border(1.dp, accent.copy(alpha = 0.35f), CircleShape))
         Box(
             Modifier.size(232.dp)
+                .shadow(34.dp, CircleShape, clip = false,
+                    spotColor = accent.copy(alpha = 0.9f))
                 .graphicsLayer {
                     val sc = pulseState?.value ?: 1f
                     scaleX = sc; scaleY = sc
@@ -1156,13 +1178,13 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
                         accent, lerp(accent, Color.Black, 0.35f)),
                     center = androidx.compose.ui.geometry.Offset(360f, 220f),
                     radius = 460f))
-                .border(1.5.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                .border(2.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.08f))), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             // glass highlight, top
             Box(Modifier.size(232.dp).clip(CircleShape).background(
                 Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                    colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent),
                     center = androidx.compose.ui.geometry.Offset(360f, 120f),
                     radius = 300f)))
             // glowing arc along the bottom
@@ -1181,6 +1203,151 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
                 Text(label, fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp)
             }
+        }
+    }
+}
+
+
+/** v6.13.14 (akma): connection route map — own drawn graphic
+ *  (no external map service, nothing leaks), Iran -> measured
+ *  exit country. Coordinates are country centres, honest label
+ *  from the measured exit only. */
+private val CountryXY = mapOf(
+    "IR" to (53f to 32f), "DE" to (10f to 51f), "NL" to (5f to 52f),
+    "GB" to (-2f to 54f), "FR" to (2f to 47f), "US" to (-98f to 39f),
+    "CA" to (-106f to 56f), "TR" to (35f to 39f), "AE" to (54f to 24f),
+    "JP" to (138f to 37f), "SG" to (104f to 1f), "AU" to (134f to -25f),
+    "CH" to (8f to 47f), "SE" to (15f to 62f), "FI" to (25f to 62f),
+    "NO" to (8f to 61f), "DK" to (10f to 56f), "PL" to (19f to 52f),
+    "LT" to (24f to 56f), "LV" to (25f to 57f), "EE" to (25f to 59f),
+    "AT" to (14f to 47f), "BE" to (4f to 50f), "ES" to (-4f to 40f),
+    "IT" to (12f to 42f), "PT" to (-8f to 39f), "CZ" to (15f to 49f),
+    "RO" to (25f to 46f), "BG" to (25f to 42f), "HR" to (16f to 45f),
+    "RS" to (21f to 44f), "SK" to (19f to 48f), "HU" to (19f to 47f),
+    "RU" to (90f to 60f), "CN" to (105f to 35f), "IN" to (78f to 21f),
+    "ID" to (107f to -6f), "BR" to (-52f to -10f), "MX" to (-102f to 23f),
+    "IQ" to (44f to 33f), "PK" to (70f to 30f), "KZ" to (67f to 48f),
+)
+
+/** ChatGPT-home style status card: flag + country / IP / ping with
+ *  signal bars (bars from the real measured ping; none = dim). */
+@Composable
+fun HomeStatusCard(defId: String) {
+    val state by VpnState.state.collectAsState()
+    val active by VpnState.activeMethod.collectAsState()
+    val ip by VpnState.exitIp.collectAsState()
+    val cc by VpnState.exitCountry.collectAsState()
+    val connected = state == ConnState.CONNECTED ||
+        state == ConnState.PROXY
+    val ping = savedPingMs(if (active.isNotBlank()) active else defId)
+    val bars = when {
+        !connected || ping <= 0 -> 0
+        ping < 150 -> 4
+        ping < 350 -> 3
+        ping < 700 -> 2
+        else -> 1
+    }
+    GlassCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (connected && cc.isNotBlank()) flagEmoji(cc)
+                else "🌐", fontSize = 30.sp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (connected && cc.isNotBlank())
+                        countryFaName(cc)
+                    else tr("وصل نیست", "Not connected",
+                        "پەیوەست نییە"),
+                    fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    buildString {
+                        if (connected && ip.isNotBlank()) append(ip)
+                        if (ping > 0) {
+                            if (isNotEmpty()) append("  •  ")
+                            append("Ping $ping ms")
+                        }
+                        if (isEmpty()) append(tr(
+                            "بعد از اتصال، کشور و آی‌پی اینجا میاد",
+                            "Country and IP appear after connecting",
+                            "دوای پەیوەندی، وڵات و IP لێرە دەردەکەوێت"))
+                    },
+                    fontSize = 13.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.7f))
+            }
+            Row(verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                for (i in 1..4) {
+                    Box(
+                        Modifier.width(5.dp).height((6 + i * 4).dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(
+                                if (i <= bars) Color(0xFF2ECC71)
+                                else Color.White.copy(alpha = 0.18f)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RouteMapCard() {
+    val state by VpnState.state.collectAsState()
+    val exitCountry by VpnState.exitCountry.collectAsState()
+    val active by VpnState.activeMethod.collectAsState()
+    if (state != ConnState.CONNECTED) return
+    val code = exitCountry.trim().uppercase()
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("مسیر اتصال", "Connection route", "ڕێگای پەیوەندی"),
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+                fun pt(lon: Float, lat: Float) =
+                    androidx.compose.ui.geometry.Offset(
+                        (lon + 180f) / 360f * size.width,
+                        (90f - lat) / 180f * size.height)
+                // dotted world grid (own graphic)
+                var gx = -150f
+                while (gx <= 180f) {
+                    var gy = -60f
+                    while (gy <= 75f) {
+                        drawCircle(Color.White.copy(alpha = 0.10f),
+                            2.2f, pt(gx, gy))
+                        gy += 15f
+                    }
+                    gx += 15f
+                }
+                val iran = CountryXY["IR"]!!
+                val dest = CountryXY[code]
+                val a = pt(iran.first, iran.second)
+                drawCircle(Color(0xFFFFC107), 9f, a)
+                drawCircle(Color.White, 4f, a)
+                if (dest != null && code != "IR") {
+                    val b = pt(dest.first, dest.second)
+                    val mid = androidx.compose.ui.geometry.Offset(
+                        (a.x + b.x) / 2f,
+                        minOf(a.y, b.y) - size.height * 0.28f)
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(a.x, a.y)
+                        quadraticBezierTo(mid.x, mid.y, b.x, b.y)
+                    }
+                    drawPath(path, Color(0xFFE53935),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = 4f,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                    drawCircle(Color(0xFFE53935), 11f, b)
+                    drawCircle(Color.White, 5f, b)
+                }
+            }
+            Text(
+                "🇮🇷 " + tr("ایران", "Iran", "ئێران") + "  ←  " +
+                    connectedLabel(active) + "  ←  " +
+                    if (code.isBlank() || code == "IR")
+                        tr("خروجی ایران", "Exit: Iran", "دەرچوون: ئێران")
+                    else flagEmoji(code) + " " + countryFaName(code),
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
