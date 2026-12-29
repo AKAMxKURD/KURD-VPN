@@ -219,7 +219,7 @@ fun connectionInfoLines(ctx: Context): List<String> {
                 if (rssi > -127) {
                     val level = android.net.wifi.WifiManager
                         .calculateSignalLevel(rssi, 5)
-                    out += "قدرت سیگنال وای‌فای: ${level + 1} از ۵ " +
+                    out += "قدرت سیگنال وای‌فای: ${level + 1} از 5 " +
                         "($rssi dBm)"
                 }
             } catch (_: Throwable) {
@@ -252,7 +252,7 @@ fun connectionInfoLines(ctx: Context): List<String> {
                     tm.signalStrength?.level ?: -1
                 } catch (_: SecurityException) { -1 }
                 out += if (level >= 0)
-                    "قدرت سیگنال سیم‌کارت: ${level + 1} از ۵"
+                    "قدرت سیگنال سیم‌کارت: ${level + 1} از 5"
                 else "قدرت سیگنال سیم‌کارت: بدون اجازهٔ تلفن " +
                     "نشان داده نمی‌شود"
             } catch (_: Throwable) { }

@@ -179,8 +179,8 @@ private val CountryFa = mapOf(
 fun fmtDuration(ms: Long): String {
     val sec = (ms / 1000).coerceAtLeast(0)
     val h = sec / 3600; val m = (sec % 3600) / 60; val ss = sec % 60
-    return if (h > 0) String.format("%d:%02d:%02d", h, m, ss)
-    else String.format("%02d:%02d", m, ss)
+    return if (h > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, ss)
+    else String.format(java.util.Locale.US, "%02d:%02d", m, ss)
 }
 
 // ---------------------------------------------------------------------------
@@ -188,8 +188,8 @@ fun fmtDuration(ms: Long): String {
 // selection colour animates, press scales a touch — no blur, no lag).
 // ---------------------------------------------------------------------------
 
-private val GlassShape = RoundedCornerShape(22.dp)
-private val Gold = Color(0xFFFFB74D)
+private val GlassShape = RoundedCornerShape(26.dp)
+private val Gold = Color(0xFFFF5252)
 
 @Composable
 fun GlassPanel(
@@ -204,22 +204,22 @@ fun GlassPanel(
     val top by animateColorAsState(
         when {
             red -> Color(0xFFB71C1C)
-            selected -> Color(0xFF3D2712)
-            else -> surface.copy(alpha = 0.96f)
+            selected -> Color(0xFF3A0D0D)
+            else -> Color(0xFF1C0B0B)
         },
         tween(220), label = "glassTop")
     val bottom by animateColorAsState(
         when {
             red -> Color(0xFF7F1010)
-            selected -> Color(0xFF241407)
-            else -> surface.copy(alpha = 0.72f)
+            selected -> Color(0xFF1A0505)
+            else -> Color(0xFF0D0D10)
         },
         tween(220), label = "glassBottom")
     val edge by animateColorAsState(
         when {
             red -> Color(0xFFFF5252)
-            selected -> Color(0xFFFF7A1A)
-            else -> Gold.copy(alpha = 0.16f)
+            selected -> Color(0xFFE53935)
+            else -> Color(0xFFE53935).copy(alpha = 0.22f)
         },
         tween(220), label = "glassEdge")
     val interaction = remember { MutableInteractionSource() }
@@ -282,7 +282,15 @@ fun PingBadge(pingMs: Long?, testing: Boolean = false) {
                     RoundedCornerShape(999.dp))
                 .padding(horizontal = 8.dp, vertical = 2.dp),
         ) {
-            Text(if (pingMs != null && !testing) "$label ms" else label,
+            val bars = when {
+                pingMs == null || testing -> ""
+                pingMs in 1..150 -> " ▂▄▆█"
+                pingMs in 151..400 -> " ▂▄▆"
+                pingMs in 401..900 -> " ▂▄"
+                pingMs > 900 -> " ▂"
+                else -> ""
+            }
+            Text(if (pingMs != null && !testing) "$label ms$bars" else label,
                 fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, softWrap = false, color = color)
         }
@@ -1055,8 +1063,8 @@ fun AutoBody(def: MethodDef) {
                 Text(tr("عمق تست (تعداد کانفیگ)", "Test depth (configs)", "قووڵایی تاقیکردنەوە"),
                     fontSize = 14.sp)
                 ChoiceChips(
-                    listOf("40" to "۴۰", "80" to "۸۰", "120" to "۱۲۰",
-                        "200" to "۲۰۰"),
+                    listOf("40" to "40", "80" to "80", "120" to "120",
+                        "200" to "200"),
                     limit,
                 ) { Prefs.setStr("scout_limit", it) }
             }
@@ -2154,7 +2162,7 @@ fun ConfigBox(def: MethodDef) {
                         "❌ No key yet; it cannot connect without one",
                         "❌ هێشتا کلیت نییە"),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(tr("۱. برنامهٔ رسمی گف را دانلود و نصب کن. ۲. داخلش حساب رایگان بساز. ۳. کلید حسابت را کپی کن. ۴. اینجا بچسبان و «ذخیرهٔ کلید» را بزن. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
+                Text(tr("1. برنامهٔ رسمی گف را دانلود و نصب کن. 2. داخلش حساب رایگان بساز. 3. کلید حسابت را کپی کن. 4. اینجا بچسبان و «ذخیرهٔ کلید» را بزن. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
                     "Create the free account in the official Geph app, copy the account key from there and paste it here. Keep the key safe.",
                     "هەژماری خۆڕایی لە بەرنامەی فەرمیی گەف دروست بکە."),
                     fontSize = 13.sp)
@@ -2320,9 +2328,9 @@ data class DnsEntry(val name: String, val ip: String, val note: String)
 
 val DnsList = listOf(
     DnsEntry("شکن", "178.22.122.100", "ضدتحریم ایرانی"),
-    DnsEntry("شکن ۲", "185.51.200.2", "ضدتحریم ایرانی"),
+    DnsEntry("شکن 2", "185.51.200.2", "ضدتحریم ایرانی"),
     DnsEntry("الکترو", "78.157.42.100", "ضدتحریم ایرانی"),
-    DnsEntry("الکترو ۲", "78.157.42.101", "ضدتحریم ایرانی"),
+    DnsEntry("الکترو 2", "78.157.42.101", "ضدتحریم ایرانی"),
     DnsEntry("114DNS", "114.114.114.114", "عمومی"),
     DnsEntry("Cloudflare", "1.1.1.1", "عمومی و سریع"),
     DnsEntry("Google", "8.8.8.8", "عمومی"),
@@ -2910,7 +2918,7 @@ fun FreeSocksBody(goHome: () -> Unit = {}) {
             Text("FreeSocks", fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp)
             Text(tr(
-                "حساب رایگان بدون ایمیل و کارت؛ ماهی حدود ۵۰ گیگ و خروجی آمریکا. اول در سایت رسمی حساب بساز، بعد شمارهٔ حساب و کلید را اینجا بگذار.",
+                "حساب رایگان بدون ایمیل و کارت؛ ماهی حدود 50 گیگ و خروجی آمریکا. اول در سایت رسمی حساب بساز، بعد شمارهٔ حساب و کلید را اینجا بگذار.",
                 "Free account, no email or card; about 50 GB/month, US exit. Create the account on the official site, then put the account number and key here.",
                 "هەژماری خۆڕایی بەبێ ئیمەیڵ و کارت."),
                 fontSize = 13.sp)
@@ -2922,7 +2930,7 @@ fun FreeSocksBody(goHome: () -> Unit = {}) {
                     "Create free account", "دروستکردنی هەژماری خۆڕایی"),
                     fontSize = 15.sp)
             }
-            Text(tr("شمارهٔ حساب (۳۲ رقم)",
+            Text(tr("شمارهٔ حساب (32 رقم)",
                 "Account number (32 digits)", "ژمارەی هەژمار"),
                 fontSize = 13.sp)
             Ltr {
@@ -3000,7 +3008,7 @@ fun FreeSocksBody(goHome: () -> Unit = {}) {
             }
             if (hasCfg) {
                 Text(tr(
-                    "✅ کانفیگ آماده است · کلید با استفاده زنده می‌ماند؛ ۹۰ روز بی‌استفاده بماند باید دوباره وارد شوی",
+                    "✅ کانفیگ آماده است · کلید با استفاده زنده می‌ماند؛ 90 روز بی‌استفاده بماند باید دوباره وارد شوی",
                     "✅ Config ready · key stays alive while used",
                     "✅ کانفیگ ئامادەیە"),
                     fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
@@ -5319,7 +5327,7 @@ object UiTaskController {
                 val r = NetTools.speedTest(if (live) Prefs.localPort else 0)
                 fun leg(bps: Long) = if (bps <= 0L)
                     tr("جواب نداد", "no answer", "وەڵامی نەدا")
-                else "${String.format("%.1f", bps / 1e6)} Mbps"
+                else "${String.format(java.util.Locale.US, "%.1f", bps / 1e6)} Mbps"
                 _speedState.value = SpeedState(result =
                     if (r.first <= 0L && r.second <= 0L)
                         tr("تست سرعت جواب نداد؛ اتصال را بررسی کن.",

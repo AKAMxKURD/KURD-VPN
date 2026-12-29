@@ -1061,8 +1061,8 @@ fun FreeConfigsScreen(back: () -> Unit) {
                 }
             persist(merged)
             Prefs.setLong("free_feed_updated_at", System.currentTimeMillis())
-            toast(ctx, tr("۳۰ کانفیگ تازه آمد", "30 fresh configs arrived",
-                "٣٠ کانفیگی نوێ هات"))
+            toast(ctx, tr("30 کانفیگ تازه آمد", "30 fresh configs arrived",
+                "30 کانفیگی نوێ هات"))
         }
     }
     fun pingAll() {
@@ -1173,7 +1173,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     }
                 }
                 Text(feedTimeText("free_feed_updated_at") + " · " +
-                    tr("منبع عمومیِ تست‌شده، هر آپدیت ۳۰ تای تازه",
+                    tr("منبع عمومیِ تست‌شده، هر آپدیت 30 تای تازه",
                         "Public tested source, 30 fresh per update",
                         "سەرچاوەی گشتی"),
                     fontSize = 12.sp,
@@ -1192,7 +1192,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     TopAction("☰", tr("منو", "Menu", "مینو")) {
                         page = "menu"
                     }
-                    TopAction("⟳", tr("آپدیت ۳۰ تا", "Update 30",
+                    TopAction("⟳", tr("آپدیت 30 تا", "Update 30",
                         "نوێکردنەوە"), enabled = !busy) { update() }
                     TopAction("⚡", tr("پینگ همه", "Ping all", "پینگ"),
                         enabled = !busy) { pingAll() }
@@ -1242,7 +1242,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text("☁", fontSize = 44.sp, color = Color(0xFF26C6DA))
-                        Text(tr("کانفیگی نیست؛ «آپدیت ۳۰ تا» را بزن",
+                        Text(tr("کانفیگی نیست؛ «آپدیت 30 تا» را بزن",
                             "No configs; tap Update 30",
                             "کانفیگ نییە؛ نوێکردنەوە دابگرە"),
                             fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1459,8 +1459,8 @@ fun TelegramProxyScreen(back: () -> Unit) {
             }
             persist(FeedStore.mergeFresh(entries, fresh))
             Prefs.setLong("tg_feed_updated_at", System.currentTimeMillis())
-            toast(ctx, tr("۳۰ پروکسی تازه آمد", "30 fresh proxies arrived",
-                "٣٠ پرۆکسی نوێ هات"))
+            toast(ctx, tr("30 پروکسی تازه آمد", "30 fresh proxies arrived",
+                "30 پرۆکسی نوێ هات"))
         }
     }
     fun openInTelegram(p: TgProxy) {
@@ -1549,7 +1549,7 @@ fun TelegramProxyScreen(back: () -> Unit) {
                         fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(feedTimeText("tg_feed_updated_at") + " · " +
-                    tr("منبع عمومیِ تست‌شده، هر آپدیت ۳۰ تای تازه",
+                    tr("منبع عمومیِ تست‌شده، هر آپدیت 30 تای تازه",
                         "Public tested source, 30 fresh per update",
                         "سەرچاوەی گشتی"),
                     fontSize = 12.sp,
@@ -1565,7 +1565,7 @@ fun TelegramProxyScreen(back: () -> Unit) {
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    TopAction("⟳", tr("آپدیت ۳۰ تا", "Update 30",
+                    TopAction("⟳", tr("آپدیت 30 تا", "Update 30",
                         "نوێکردنەوە"), enabled = !busy) { update() }
                     TopAction("⚡", tr("تست همه", "Test all", "تاقیکردنەوە"),
                         enabled = !busy) {
@@ -1630,7 +1630,7 @@ fun TelegramProxyScreen(back: () -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text("✈", fontSize = 44.sp, color = Color(0xFF37AEE2))
-                        Text(tr("پروکسی‌ای نیست؛ «آپدیت ۳۰ تا» را بزن",
+                        Text(tr("پروکسی‌ای نیست؛ «آپدیت 30 تا» را بزن",
                             "No proxies; tap Update 30",
                             "پرۆکسی نییە؛ نوێکردنەوە دابگرە"),
                             fontSize = 16.sp, fontWeight = FontWeight.Bold)

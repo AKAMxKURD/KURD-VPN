@@ -870,7 +870,7 @@ object Aether {
                     CoreProcesses.killTree(p)
                     registerProcess = null
                     return@withContext Result.failure(IllegalStateException(
-                        "گرفتن کلید در ۴ دقیقه تمام نشد؛ کلید قبلی سالم ماند."))
+                        "گرفتن کلید در 4 دقیقه تمام نشد؛ کلید قبلی سالم ماند."))
                 }
                 registerProcess = null
                 val ready = synchronized(lines) {

@@ -712,8 +712,8 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                 SwitchRow(scope, "dynamic_color",
                     tr("فعال‌سازی رنگ پویا", "Dynamic color",
                         "ڕەنگی دینامیکی"),
-                    tr("فقط روی اندروید ۱۲+ کار می‌کند.",
-                        "Android 12+ only.", "تەنها ئەندرۆید ١٢+"),
+                    tr("فقط روی اندروید 12+ کار می‌کند.",
+                        "Android 12+ only.", "تەنها ئەندرۆید 12+"),
                     true, enabled = false, tick = bump)
                 ChoiceRow(scope, "language",
                     tr("زبان", "Language", "زمان"),

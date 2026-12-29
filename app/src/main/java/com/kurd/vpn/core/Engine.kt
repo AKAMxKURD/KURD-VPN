@@ -940,7 +940,7 @@ task_limit: null
                 }
             }
             Result.failure(IllegalStateException(
-                "ساخت حساب گف در ۱۵ دقیقه تمام نشد؛ اینترنت را عوض کن " +
+                "ساخت حساب گف در 15 دقیقه تمام نشد؛ اینترنت را عوض کن " +
                     "و دوباره بزن، یا کلید حساب خودت را بچسبان."))
         } catch (e: CancellationException) { throw e }
         catch (t: Throwable) {
@@ -1312,7 +1312,7 @@ object LanternEngine : Engine {
             var lastStatus = ""
             val lastConnectError = java.util.concurrent.atomic.AtomicReference("")
             var nextPostAt = 0L
-            LogStore.net("لنترن: مرحله ۱ — صبر برای آماده شدن هسته و کانفیگ…")
+            LogStore.net("لنترن: مرحله 1 — صبر برای آماده شدن هسته و کانفیگ…")
             while (System.currentTimeMillis() < deadline) {
                 if (cancelled()) {
                     stop()
@@ -1330,7 +1330,7 @@ object LanternEngine : Engine {
                 if (status != null && status.first == 200) {
                     if (!ipcReady) {
                         ipcReady = true
-                        LogStore.net("لنترن: مرحله ۲ — هسته آماده شد " +
+                        LogStore.net("لنترن: مرحله 2 — هسته آماده شد " +
                             "(وضعیت: $exact)؛ دستور اتصال فرستاده می‌شود")
                     }
                     if (exact != lastStatus) {
@@ -1367,7 +1367,7 @@ object LanternEngine : Engine {
                     connectInFlight.set(true)
                     connectAttempts++
                     val attemptNo = connectAttempts
-                    LogStore.net("لنترن: مرحله ۳ — دستور اتصال " +
+                    LogStore.net("لنترن: مرحله 3 — دستور اتصال " +
                         "(تلاش $attemptNo)…")
                     Thread {
                         val r = ipc(dir, "POST", "/vpn/connect",

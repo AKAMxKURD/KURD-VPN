@@ -434,7 +434,7 @@ fun ConfigBuilderDialog(
                         BField(tr("رمز", "Password", "وشەی نهێنی"),
                             get("pass"), { set("pass", it) })
                         BField("SNI", get("sni"), { set("sni", it) })
-                        BField(tr("گواهی خودامضا؟ (۱ = بله)",
+                        BField(tr("گواهی خودامضا؟ (1 = بله)",
                             "Self-signed cert? (1 = yes)",
                             "بڕوانامەی خۆواژۆ؟"), get("insecure"),
                             { set("insecure", it) }, "0")

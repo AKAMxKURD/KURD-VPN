@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -215,7 +216,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                             update.downloading >= 0 -> tr(
                                 "در حال دانلود… ٪${update.downloading}" +
                                     if (update.speedBps > 0) " · " +
-                                        String.format("%.1f مگابایت/ثانیه",
+                                        String.format(java.util.Locale.US, "%.1f مگابایت/ثانیه",
                                             update.speedBps / 1048576.0)
                                     else "",
                                 "Downloading… ${update.downloading}%",
@@ -247,7 +248,13 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                     ).forEach { (id, color) ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
-                                Modifier.size(44.dp).clip(CircleShape)
+                                Modifier.size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(
+                                        if (themeId == id) 2.5.dp else 1.dp,
+                                        if (themeId == id) Color.White
+                                        else Color.White.copy(alpha = 0.18f),
+                                        RoundedCornerShape(14.dp))
                                     .background(
                                         if (id == "custom")
                                             androidx.compose.ui.graphics.Brush
@@ -413,13 +420,13 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                     val sdk = android.os.Build.VERSION.SDK_INT
                     Text(
                         if (sdk >= 31)
-                            "راهنما (یک بار تنظیم، اندروید ۱۲ به بالا):\n" +
-                            "۱) اول با یک پروتکل وصل شو.\n" +
-                            "۲) دکمهٔ زیر را بزن، روی KURD VPN بزن و «VPN همیشه روشن» و «مسدودکردن اتصال بدون VPN» را روشن کن.\n" +
-                            "۳) هات‌اسپات یا اشتراک USB گوشی را روشن کن و دستگاه دیگر را وصل کن؛ روی آن چیزی تنظیم نکن.\n" +
-                            "۴) روی دستگاه دیگر آی‌پی را چک کن؛ باید آی‌پی VPN دیده شود. اگر آی‌پی واقعی خودت دیده شد، گوشی‌ات این روش را پشتیبانی نمی‌کند؛ آن وقت از «اشتراک با شبکهٔ محلی (LAN)» بالا استفاده کن و پروکسی را روی دستگاه دیگر تنظیم کن."
+                            "راهنما (یک بار تنظیم، اندروید 12 به بالا):\n" +
+                            "1) اول با یک پروتکل وصل شو.\n" +
+                            "2) دکمهٔ زیر را بزن، روی KURD VPN بزن و «VPN همیشه روشن» و «مسدودکردن اتصال بدون VPN» را روشن کن.\n" +
+                            "3) هات‌اسپات یا اشتراک USB گوشی را روشن کن و دستگاه دیگر را وصل کن؛ روی آن چیزی تنظیم نکن.\n" +
+                            "4) روی دستگاه دیگر آی‌پی را چک کن؛ باید آی‌پی VPN دیده شود. اگر آی‌پی واقعی خودت دیده شد، گوشی‌ات این روش را پشتیبانی نمی‌کند؛ آن وقت از «اشتراک با شبکهٔ محلی (LAN)» بالا استفاده کن و پروکسی را روی دستگاه دیگر تنظیم کن."
                         else
-                            "⚠️ اندروید گوشی‌ات قدیمی‌تر از ۱۲ است؛ اشتراک مستقیم VPN از هات‌اسپات روی آن پشتیبانی نمی‌شود. از «اشتراک با شبکهٔ محلی (LAN)» بالا استفاده کن و پروکسی را روی دستگاه دیگر تنظیم کن.",
+                            "⚠️ اندروید گوشی‌ات قدیمی‌تر از 12 است؛ اشتراک مستقیم VPN از هات‌اسپات روی آن پشتیبانی نمی‌شود. از «اشتراک با شبکهٔ محلی (LAN)» بالا استفاده کن و پروکسی را روی دستگاه دیگر تنظیم کن.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurface
                             .copy(alpha = 0.8f))

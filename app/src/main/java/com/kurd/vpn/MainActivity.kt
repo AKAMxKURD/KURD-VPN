@@ -323,11 +323,11 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier.clip(CardShape)
             .background(Brush.verticalGradient(listOf(
-                lerp(surface, Color.White, 0.10f), surface,
-                lerp(surface, Color.Black, 0.35f))))
+                Color(0xFF200C0C), Color(0xFF120607),
+                Color(0xFF0A0A0C))))
             .border(1.dp, Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = 0.22f),
-                rim.copy(alpha = 0.35f),
+                Color.White.copy(alpha = 0.20f),
+                rim.copy(alpha = 0.45f),
                 Color.White.copy(alpha = 0.04f))), CardShape)
             .padding(16.dp)
     ) { content() }
@@ -415,12 +415,13 @@ private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
     "tor_snowflake" to ("❄" to 0xFF4FC3F7),
     "tor_webtunnel" to ("WT" to 0xFF26A69A),
     "tor_conjure" to ("CJ" to 0xFFAB47BC),
+    "opera" to ("O" to 0xFFE53935), "veepn" to ("Ve" to 0xFFE53935),
 )
 
 @Composable
 fun MethodGlyph(m: MethodDef, sizeDp: Int) {
     val (glyph, argb) = MethodLogos[m.id] ?: (m.glyph to m.color)
-    val base = Color(argb)
+    val base = Color(0xFFE53935) // Claude design: red icon square
     val shape = RoundedCornerShape((sizeDp * 0.30f).dp)
     Box(
         Modifier.size(sizeDp.dp).clip(shape)
@@ -514,7 +515,7 @@ fun MainScaffold(accent: Color) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DockItem("K", L("home"),
+                    DockItem("⌂", L("home"),
                         tab == "home" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
@@ -527,14 +528,14 @@ fun MainScaffold(accent: Color) {
                         Modifier.weight(1f)) {
                         tab = "protocols"; subPage = ""; detailId = ""
                     }
-                    DockItem("⚡", tr("تست نت", "Net test",
+                    DockItem("◔", tr("تست نت", "Net test",
                         "تاقیکردنەوەی نێت"),
                         tab == "speed" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
                         tab = "speed"; subPage = ""; detailId = ""
                     }
-                    DockItem("⚙", L("settings"),
+                    DockItem("⧉", L("settings"),
                         tab == "settings" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
@@ -556,38 +557,23 @@ fun DockItem(
         tween(260), label = "dockGlow")
     Column(
         modifier
-            .shadow(if (selected) 12.dp else 0.dp,
-                RoundedCornerShape(24.dp), clip = false)
             .clip(RoundedCornerShape(24.dp))
-            .background(
-                if (selected) Brush.verticalGradient(listOf(
-                    Color(0xFFFF5252), Color(0xFFE53935),
-                    Color(0xFF8E1010)))
-                else Brush.verticalGradient(listOf(
-                    Color.Transparent, Color.Transparent)))
-            .border(1.dp,
-                if (selected) Color.White.copy(alpha = 0.35f)
-                else Color.Transparent,
-                RoundedCornerShape(24.dp))
             .clickable { onClick() }
             .padding(horizontal = 4.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(icon, fontSize = 20.sp,
+        Text(icon, fontSize = 21.sp,
             fontWeight = FontWeight.Bold,
-            color = if (selected) Color.White
+            color = if (selected) Color(0xFFFF5252)
             else MaterialTheme.colorScheme.onBackground
-                .copy(alpha = 0.6f))
+                .copy(alpha = 0.55f))
         Text(label, fontSize = 11.5.sp, maxLines = 1,
             softWrap = false,
             fontWeight = if (selected) FontWeight.Bold
                 else FontWeight.Normal,
-            color = if (selected) Color.White
+            color = if (selected) Color(0xFFFF5252)
             else MaterialTheme.colorScheme.onBackground
-                .copy(alpha = 0.6f))
-        Box(Modifier.padding(top = 3.dp).size(5.dp)
-            .clip(CircleShape)
-            .background(if (selected) Color.White else glow))
+                .copy(alpha = 0.55f))
     }
 }
 
@@ -665,28 +651,25 @@ fun HomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         item(key = "head") {
-            Column {
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // RTL: first item is on the right.
-                    Text("KURD VPN", fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, softWrap = false,
-                        style = TextStyle(brush = Brush.horizontalGradient(listOf(
-                            lerp(accent, Color.White, 0.45f), accent,
-                            lerp(accent, Color.Black, 0.20f)))))
-                    Spacer(Modifier.weight(1f))
-                    Text("هەر بژی کورد", fontSize = 16.sp,
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("KURD ", fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold, color = Color.White,
+                        maxLines = 1, softWrap = false)
+                    Text("VPN", fontSize = 30.sp,
                         fontWeight = FontWeight.Bold, color = accent,
-                        maxLines = 1, softWrap = false,
-                        modifier = Modifier.padding(start = 8.dp))
+                        maxLines = 1, softWrap = false)
                 }
-                Spacer(Modifier.height(4.dp))
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    StatusLine()
-                }
+                Text("هەر بژی کورد", fontSize = 16.sp,
+                    color = MaterialTheme.colorScheme.onBackground
+                        .copy(alpha = 0.85f),
+                    maxLines = 1, softWrap = false)
+                Spacer(Modifier.height(6.dp))
+                StatusLine()
             }
         }
         item(key = "orb") {
@@ -1091,7 +1074,9 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
         // warm halo behind the button (static radial gradient, no blur)
         Box(Modifier.size(248.dp).clip(CircleShape).background(
             Brush.radialGradient(listOf(
-                stateColor.copy(alpha = 0.28f), Color.Transparent))))
+                accent.copy(alpha = 0.30f), Color.Transparent))))
+        Box(Modifier.size(244.dp).clip(CircleShape)
+            .border(1.dp, accent.copy(alpha = 0.35f), CircleShape))
         Box(
             Modifier.size(232.dp)
                 .graphicsLayer {
@@ -1100,11 +1085,11 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
                 }
                 .clip(CircleShape)
                 .background(Brush.radialGradient(
-                    colors = listOf(lerp(accent, Color.Black, 0.62f),
-                        Color(0xFF17171C), Color(0xFF0B0B0E)),
+                    colors = listOf(lerp(accent, Color.White, 0.18f),
+                        accent, lerp(accent, Color.Black, 0.35f)),
                     center = androidx.compose.ui.geometry.Offset(360f, 220f),
                     radius = 460f))
-                .border(1.5.dp, stateColor.copy(alpha = 0.40f), CircleShape),
+                .border(1.5.dp, Color.White.copy(alpha = 0.35f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             // glass highlight, top
@@ -1124,11 +1109,8 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("K", fontSize = 96.sp, fontWeight = FontWeight.Bold,
-                    lineHeight = 96.sp,
-                    style = TextStyle(brush = Brush.verticalGradient(listOf(
-                        lerp(accent, Color.White, 0.45f), accent,
-                        lerp(accent, Color.Black, 0.25f)))))
+                Text("K", fontSize = 104.sp, fontWeight = FontWeight.Bold,
+                    lineHeight = 104.sp, color = Color.White)
                 Text(label, fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp)
             }
@@ -1271,9 +1253,9 @@ fun stopVpn(ctx: Context) {
 }
 
 fun fmtBytes(b: Long): String = when {
-    b >= 1_000_000_000 -> String.format("%.2f GB", b / 1e9)
-    b >= 1_000_000 -> String.format("%.1f MB", b / 1e6)
-    b >= 1_000 -> String.format("%.0f KB", b / 1e3)
+    b >= 1_000_000_000 -> String.format(java.util.Locale.US, "%.2f GB", b / 1e9)
+    b >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB", b / 1e6)
+    b >= 1_000 -> String.format(java.util.Locale.US, "%.0f KB", b / 1e3)
     else -> "$b B"
 }
 fun fmtSpeed(bps: Long): String = fmtBytes(bps) + "/s"

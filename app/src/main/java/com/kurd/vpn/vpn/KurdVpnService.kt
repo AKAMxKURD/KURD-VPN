@@ -382,7 +382,7 @@ class KurdVpnService : VpnService() {
             "store", "tools", "widget" ->
                 MethodDef(methodId, methodId, methodId, "!", 0xFF9E9E9E,
                     Kind.INFO,
-                    "این روش در نسخهٔ ۶.۱ حذف شده چون موتور واقعی قابل اتصال " +
+                    "این روش در نسخهٔ 6.1 حذف شده چون موتور واقعی قابل اتصال " +
                         "نداشت؛ اتصال جعلی ساخته نمی‌شود.", "removed")
             "amneziawg" -> MethodDef("amneziawg", "AmneziaWG", "AmneziaWG",
                 "A", 0xFFE53935, Kind.XRAY,
@@ -797,8 +797,8 @@ class KurdVpnService : VpnService() {
                 countryEff.isNotBlank())
                 " کشور=$countryEff" else "") +
             " پورت=$port DNS=${dnsServers.joinToString(",")}" +
-            (if (depth == TestDepth.FAST) " (تست سریع: حداکثر ۱۵ ثانیه)"
-                else if (depth == TestDepth.DEEP) " (تست عمیق: حداکثر ۳۰ ثانیه)"
+            (if (depth == TestDepth.FAST) " (تست سریع: حداکثر 15 ثانیه)"
+                else if (depth == TestDepth.DEEP) " (تست عمیق: حداکثر 30 ثانیه)"
                 else "") +
             if (proxyOnly) " (حالت پروکسی: بدون کلید VPN)" else " (تونل کامل)")
         if (failClosedHold) {
@@ -845,7 +845,7 @@ class KurdVpnService : VpnService() {
             }
             if (gen != generation.get()) { cleanupLocked(); return }
             if (!testMode) VpnState.setConnectStage("در حال وصل شدن")
-            LogStore.vpn("مرحله ۱: شروع هسته…" +
+            LogStore.vpn("مرحله 1: شروع هسته…" +
                 if (attempt == 2) " (تلاش دوم — هسته دوباره شروع می‌شود)" else "")
             val core = startCore(def, countryEff, port, gen, forceH2, opts, dnsServers)
             if (gen != generation.get()) { cleanupLocked(); return }
@@ -867,7 +867,7 @@ class KurdVpnService : VpnService() {
                 }
                 break
             }
-            LogStore.vpn("مرحله ۲: SOCKS آماده شد")
+            LogStore.vpn("مرحله 2: SOCKS آماده شد")
             // Proof BEFORE the TUN: hev UDP mode + TUN DNS come from
             // measured facts, and failure never blackholes the phone.
             val proof = verifyTraffic(def, opts, countryEff, port, gen, dnsServers)
@@ -921,7 +921,7 @@ class KurdVpnService : VpnService() {
                         "کامل ببند و دوباره باز کن، بعد وصل شو.")
                 return
             }
-            LogStore.vpn("مرحله ۳: ساخت تونل…")
+            LogStore.vpn("مرحله 3: ساخت تونل…")
             val game = def.kind == Kind.GAME
             val allowIpv6Dns = !isDnsOnlyMethod(def) && def.kind != Kind.AI
             val fd = establishTun(game, dnsServers, allowIpv6Dns,
@@ -1132,7 +1132,7 @@ class KurdVpnService : VpnService() {
         def: MethodDef, opts: Opts, country: String, port: Int, gen: Int,
         dnsServers: List<String>,
     ): Proof? {
-        LogStore.vpn("مرحله ۴: تست ترافیک و خروجی از داخل اتصال…")
+        LogStore.vpn("مرحله 4: تست ترافیک و خروجی از داخل اتصال…")
         if (!opts.testMode) VpnState.setConnectStage("در حال تست اینترنت")
         // OpenVPN endpoint needs handshake+auth after SOCKS is up;
         // proving instantly burns attempts on "endpoint not ready".
@@ -2838,7 +2838,7 @@ class KurdVpnService : VpnService() {
                 VpnState.setPing(ping)
                 if (ping < 0) {
                     failures++
-                    LogStore.error("NET", "تست زنده جواب نداد ($failures از ۳)")
+                    LogStore.error("NET", "تست زنده جواب نداد ($failures از 3)")
                     if (failures >= 3) {
                         scope.launch {
                             try {
@@ -2971,7 +2971,7 @@ class KurdVpnService : VpnService() {
                 .setOnlyAlertOnce(true).setAutoCancel(true).build())
         } catch (_: Throwable) { }
         LogStore.vpn("$reason؛ وصل دوبارهٔ خودکار " +
-            "(تلاش $attempt از ۳)…")
+            "(تلاش $attempt از 3)…")
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             delay(5_000L * attempt)
