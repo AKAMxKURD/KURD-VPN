@@ -249,89 +249,147 @@ fun SplashScreen() {
     Box(Modifier.fillMaxSize().background(Color.Black),
         contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Text("KURD VPN", fontSize = 28.sp,
-                fontWeight = FontWeight.Bold, color = Color.White)
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("KURD ", fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White)
+                Text("VPN", fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                    color = Color(0xFFE53935))
+            }
             Text("هەر بژی کورد", fontSize = 16.sp,
-                color = Color(0xFFFF5252))
-            Canvas(Modifier.fillMaxWidth(0.82f).height(120.dp)) {
+                color = Color.White.copy(alpha = 0.85f))
+            Canvas(Modifier.fillMaxWidth(0.86f).height(150.dp)) {
                 val w = size.width; val h = size.height
-                val lineY = h * 0.82f
-                val startX = w * 0.06f; val endX = w * 0.88f
-                // track
-                drawLine(Color.White.copy(alpha = 0.15f),
+                val lineY = h * 0.86f
+                val startX = w * 0.05f; val endX = w * 0.86f
+                drawLine(Color.White.copy(alpha = 0.14f),
                     androidx.compose.ui.geometry.Offset(startX, lineY),
                     androidx.compose.ui.geometry.Offset(endX, lineY),
-                    strokeWidth = 7f,
+                    strokeWidth = 8f,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                // rabbit runs after the eagle swoops (t>0.25)
-                val run = ((t - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                val rabbitX = startX + (endX - startX) * run
-                val hop = kotlin.math.abs(
-                    kotlin.math.sin(run * 22f)) * 12f *
-                    if (run in 0.01f..0.99f) 1f else 0f
-                // red line follows the rabbit
+                val run = ((t - 0.22f) / 0.78f).coerceIn(0f, 1f)
+                val rx = startX + (endX - startX) * run
+                val hop = kotlin.math.abs(kotlin.math.sin(run * 26f)) *
+                    14f * if (run in 0.01f..0.99f) 1f else 0f
                 drawLine(Color(0xFFE53935),
                     androidx.compose.ui.geometry.Offset(startX, lineY),
-                    androidx.compose.ui.geometry.Offset(rabbitX, lineY),
-                    strokeWidth = 7f,
+                    androidx.compose.ui.geometry.Offset(rx, lineY),
+                    strokeWidth = 8f,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                // white rabbit: body, head, ears, tail
-                val ry = lineY - 16f - hop
-                drawCircle(Color.White, 17f,
-                    androidx.compose.ui.geometry.Offset(rabbitX, ry))
-                drawCircle(Color.White, 12f,
-                    androidx.compose.ui.geometry.Offset(
-                        rabbitX + 16f, ry - 10f))
-                drawLine(Color.White,
-                    androidx.compose.ui.geometry.Offset(
-                        rabbitX + 12f, ry - 18f),
-                    androidx.compose.ui.geometry.Offset(
-                        rabbitX + 6f, ry - 42f),
-                    strokeWidth = 7f,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                drawLine(Color.White,
-                    androidx.compose.ui.geometry.Offset(
-                        rabbitX + 19f, ry - 18f),
-                    androidx.compose.ui.geometry.Offset(
-                        rabbitX + 16f, ry - 44f),
-                    strokeWidth = 7f,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                drawCircle(Color(0xFFE53935), 3.5f,
-                    androidx.compose.ui.geometry.Offset(
-                        rabbitX + 20f, ry - 12f))
-                drawCircle(Color.White, 7f,
-                    androidx.compose.ui.geometry.Offset(
-                        rabbitX - 17f, ry - 4f))
-                // red eagle, white head: swoops from top-left
-                val swoop = (t / 0.45f).coerceIn(0f, 1f)
-                val ex = w * 0.10f + (rabbitX - w * 0.10f) *
-                    swoop * 0.85f
-                val ey = h * 0.08f + (lineY - 58f - h * 0.08f) *
-                    swoop
-                val flap = kotlin.math.sin(t * 40f) * 10f
-                val wing = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(ex - 44f, ey - 16f - flap)
-                    quadraticBezierTo(ex - 18f, ey + 4f, ex, ey)
-                    quadraticBezierTo(ex + 18f, ey + 4f,
-                        ex + 44f, ey - 16f - flap)
-                    quadraticBezierTo(ex + 16f, ey + 14f, ex, ey + 10f)
-                    quadraticBezierTo(ex - 16f, ey + 14f,
-                        ex - 44f, ey - 16f - flap)
+                // ---- white rabbit, side view, running ----
+                val ry = lineY - 20f - hop
+                val white = Color.White
+                val shade = Color(0xFFD8D8DE)
+                // back leg + front leg (running)
+                val legSwing = kotlin.math.sin(run * 26f) * 10f
+                drawLine(shade, androidx.compose.ui.geometry.Offset(rx - 8f, ry + 10f),
+                    androidx.compose.ui.geometry.Offset(rx - 20f - legSwing, lineY - hop * 0.4f),
+                    strokeWidth = 8f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(white, androidx.compose.ui.geometry.Offset(rx + 12f, ry + 10f),
+                    androidx.compose.ui.geometry.Offset(rx + 24f + legSwing, lineY - hop * 0.4f),
+                    strokeWidth = 8f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                // body (ellipse-ish path)
+                val body = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(rx - 24f, ry + 6f)
+                    quadraticBezierTo(rx - 26f, ry - 14f, rx - 4f, ry - 16f)
+                    quadraticBezierTo(rx + 20f, ry - 18f, rx + 26f, ry - 4f)
+                    quadraticBezierTo(rx + 28f, ry + 10f, rx + 8f, ry + 14f)
+                    quadraticBezierTo(rx - 14f, ry + 16f, rx - 24f, ry + 6f)
                     close()
                 }
-                drawPath(wing, Color(0xFFC62828))
-                drawCircle(Color(0xFFE53935), 13f,
-                    androidx.compose.ui.geometry.Offset(ex, ey + 4f))
-                drawCircle(Color.White, 9f,
-                    androidx.compose.ui.geometry.Offset(
-                        ex + 12f, ey - 4f))
-                drawCircle(Color(0xFFFFC107), 3.5f,
-                    androidx.compose.ui.geometry.Offset(
-                        ex + 21f, ey - 2f))
+                drawPath(body, white)
+                drawCircle(white, 8f, androidx.compose.ui.geometry.Offset(rx - 26f, ry - 2f)) // tail
+                // head + long ears swept back
+                drawCircle(white, 13f, androidx.compose.ui.geometry.Offset(rx + 28f, ry - 12f))
+                val ear1 = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(rx + 24f, ry - 22f)
+                    quadraticBezierTo(rx + 6f, ry - 44f, rx - 8f, ry - 46f)
+                    quadraticBezierTo(rx + 8f, ry - 34f, rx + 20f, ry - 18f)
+                    close()
+                }
+                drawPath(ear1, white)
+                val ear2 = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(rx + 30f, ry - 24f)
+                    quadraticBezierTo(rx + 16f, ry - 48f, rx + 2f, ry - 52f)
+                    quadraticBezierTo(rx + 16f, ry - 38f, rx + 26f, ry - 20f)
+                    close()
+                }
+                drawPath(ear2, shade)
+                drawCircle(Color(0xFFE53935), 3f,
+                    androidx.compose.ui.geometry.Offset(rx + 34f, ry - 14f)) // eye
+                drawCircle(Color(0xFFFF8A80), 2.6f,
+                    androidx.compose.ui.geometry.Offset(rx + 40f, ry - 8f)) // nose
+                // ---- red eagle, white head, swooping ----
+                val swoop = (t / 0.5f).coerceIn(0f, 1f)
+                val ex = w * 0.08f + (rx - w * 0.08f) * swoop * 0.82f
+                val ey = h * 0.10f + (lineY - 78f - h * 0.10f) * swoop +
+                    kotlin.math.sin(t * 18f) * 3f
+                val flap = kotlin.math.sin(t * 34f) * 12f
+                val red = Color(0xFFC62828); val darkRed = Color(0xFF8E1414)
+                // far wing
+                val wingFar = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(ex - 6f, ey)
+                    quadraticBezierTo(ex - 34f, ey - 26f - flap, ex - 62f, ey - 30f - flap)
+                    quadraticBezierTo(ex - 40f, ey - 8f, ex - 30f, ey + 2f)
+                    quadraticBezierTo(ex - 44f, ey + 2f, ex - 52f, ey + 8f)
+                    quadraticBezierTo(ex - 28f, ey + 12f, ex - 8f, ey + 10f)
+                    close()
+                }
+                drawPath(wingFar, darkRed)
+                // tail feathers
+                val tail = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(ex - 18f, ey + 8f)
+                    lineTo(ex - 44f, ey + 22f); lineTo(ex - 30f, ey + 24f)
+                    lineTo(ex - 40f, ey + 32f); lineTo(ex - 16f, ey + 22f)
+                    close()
+                }
+                drawPath(tail, darkRed)
+                // body
+                val ebody = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(ex - 22f, ey + 4f)
+                    quadraticBezierTo(ex - 6f, ey - 14f, ex + 16f, ey - 10f)
+                    quadraticBezierTo(ex + 30f, ey - 4f, ex + 26f, ey + 8f)
+                    quadraticBezierTo(ex + 10f, ey + 20f, ex - 8f, ey + 16f)
+                    quadraticBezierTo(ex - 22f, ey + 12f, ex - 22f, ey + 4f)
+                    close()
+                }
+                drawPath(ebody, red)
+                // near wing with feather notches
+                val wingNear = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(ex - 2f, ey - 4f)
+                    quadraticBezierTo(ex - 20f, ey - 38f - flap, ex - 52f, ey - 48f - flap)
+                    quadraticBezierTo(ex - 34f, ey - 22f, ex - 30f, ey - 12f)
+                    quadraticBezierTo(ex - 44f, ey - 14f, ex - 54f, ey - 8f)
+                    quadraticBezierTo(ex - 34f, ey + 2f, ex - 24f, ey + 4f)
+                    quadraticBezierTo(ex - 34f, ey + 8f, ex - 38f, ey + 14f)
+                    quadraticBezierTo(ex - 18f, ey + 14f, ex - 4f, ey + 8f)
+                    close()
+                }
+                drawPath(wingNear, Color(0xFFE53935))
+                // white head + hooked yellow beak + eye
+                drawCircle(Color.White, 12f,
+                    androidx.compose.ui.geometry.Offset(ex + 28f, ey - 8f))
+                val beak = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(ex + 36f, ey - 14f)
+                    quadraticBezierTo(ex + 50f, ey - 10f, ex + 48f, ey - 2f)
+                    quadraticBezierTo(ex + 44f, ey + 4f, ex + 38f, ey + 2f)
+                    quadraticBezierTo(ex + 42f, ey - 4f, ex + 34f, ey - 6f)
+                    close()
+                }
+                drawPath(beak, Color(0xFFFFC107))
+                drawCircle(Color(0xFF212121), 3f,
+                    androidx.compose.ui.geometry.Offset(ex + 32f, ey - 10f))
+                // talons reaching down
+                drawLine(Color(0xFFFFC107),
+                    androidx.compose.ui.geometry.Offset(ex + 8f, ey + 16f),
+                    androidx.compose.ui.geometry.Offset(ex + 14f, ey + 28f),
+                    strokeWidth = 4f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(Color(0xFFFFC107),
+                    androidx.compose.ui.geometry.Offset(ex - 2f, ey + 16f),
+                    androidx.compose.ui.geometry.Offset(ex + 2f, ey + 28f),
+                    strokeWidth = 4f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
             }
-            Text("$pct%", fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
+            Text("$pct%", fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 color = Color(0xFFFF5252))
         }
     }
@@ -443,10 +501,10 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier
             .shadow(16.dp, CardShape, clip = false,
-                spotColor = Color(0xFFE53935).copy(alpha = 0.5f))
+                spotColor = Color(0xFFE53935).copy(alpha = 0.28f))
             .clip(CardShape)
             .background(Brush.verticalGradient(listOf(
-                Color(0xFF2E0E0E), Color(0xFF160708),
+                Color(0xFF1D1D21), Color(0xFF111114),
                 Color(0xFF08080A))))
             .background(Brush.verticalGradient(listOf(
                 Color.White.copy(alpha = 0.15f),
@@ -822,7 +880,7 @@ fun HomeScreen(
     LazyColumn(
         state = SectionScroll.home,
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         item(key = "head") {
@@ -885,16 +943,7 @@ fun HomeScreen(
             ) { toggle() }
         }
         item(key = "connecttimer") { ConnectTimer() }
-        // v6.13.0 (akma): for every protocol, this button goes
-        // straight to the internet speed-test section.
-        item(key = "speedtest") {
-            OutlinedButton(onClick = goSpeed,
-                modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                Text(tr("⚡ تست نت", "⚡ Net test",
-                    "⚡ تاقیکردنەوەی خێرایی ئینتەرنێت"),
-                    fontSize = 15.sp, maxLines = 1, softWrap = false)
-            }
-        }
+        // تست نت از داک پایین؛ خانه خلوت می‌ماند.
         item(key = "selected") {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1524,8 +1573,10 @@ fun RouteMapCard() {
     val state by VpnState.state.collectAsState()
     val exitCountry by VpnState.exitCountry.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
-    if (state != ConnState.CONNECTED) return
-    val code = exitCountry.trim().uppercase()
+    val connectedNow = state == ConnState.CONNECTED ||
+        state == ConnState.PROXY
+    val code = if (connectedNow)
+        exitCountry.trim().uppercase() else ""
     GlassCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("مسیر اتصال", "Connection route", "ڕێگای پەیوەندی"),
@@ -1589,7 +1640,31 @@ fun RouteMapCard() {
                         drawText(text, at.x, at.y - 18f, paint)
                     }
                 }
-                drawShape("IR", Color(0xFFFFC107))
+
+                // All continents faint (akma): every country area
+                // visible dim; Iran + connected country bright.
+                val continents = listOf(
+                    listOf(-168f to 66f,-140f to 70f,-110f to 68f,-85f to 66f,-65f to 60f,-55f to 52f,-65f to 44f,-75f to 38f,-80f to 26f,-90f to 20f,-97f to 16f,-105f to 20f,-114f to 30f,-124f to 42f,-132f to 56f,-152f to 60f),
+                    listOf(-78f to 7f,-62f to 10f,-50f to 0f,-35f to -8f,-40f to -22f,-52f to -33f,-65f to -41f,-72f to -54f,-74f to -40f,-70f to -20f,-75f to -15f,-80f to -4f),
+                    listOf(-10f to 36f,-9f to 44f,-2f to 49f,5f to 53f,8f to 57f,18f to 56f,21f to 60f,25f to 66f,30f to 70f,45f to 68f,40f to 60f,30f to 50f,28f to 41f,20f to 40f,12f to 44f,3f to 43f,-2f to 37f),
+                    listOf(-17f to 15f,-10f to 31f,10f to 37f,32f to 31f,35f to 24f,43f to 12f,51f to 12f,48f to 5f,40f to -8f,36f to -20f,28f to -33f,18f to -34f,12f to -18f,9f to -1f,-8f to 5f),
+                    listOf(28f to 41f,40f to 48f,50f to 52f,70f to 55f,90f to 55f,110f to 52f,130f to 48f,142f to 50f,140f to 36f,122f to 31f,110f to 20f,100f to 8f,98f to 16f,92f to 22f,80f to 13f,72f to 20f,66f to 25f,57f to 27f,52f to 26f,48f to 30f,44f to 38f,36f to 36f),
+                    listOf(113f to -22f,122f to -17f,132f to -11f,142f to -11f,150f to -22f,153f to -30f,147f to -39f,140f to -38f,130f to -32f,118f to -35f,114f to -30f),
+                )
+                continents.forEach { poly ->
+                    val path = androidx.compose.ui.graphics.Path()
+                    poly.forEachIndexed { i, (lon, lat) ->
+                        val q = pt(lon, lat)
+                        if (i == 0) path.moveTo(q.x, q.y)
+                        else path.lineTo(q.x, q.y)
+                    }
+                    path.close()
+                    drawPath(path, Color.White.copy(alpha = 0.07f))
+                    drawPath(path, Color.White.copy(alpha = 0.22f),
+                        style = androidx.compose.ui.graphics
+                            .drawscope.Stroke(width = 1.6f))
+                }
+                drawShape("IR", if (code.isNotBlank()) Color(0xFFFFC107) else Color.White.copy(alpha = 0.35f))
                 if (code.isNotBlank() && code != "IR")
                     drawShape(code, Color(0xFFE53935))
                 drawCircle(Color(0xFFFFC107), 9f, a)
@@ -1618,7 +1693,9 @@ fun RouteMapCard() {
             Text(
                 "🇮🇷 " + tr("ایران", "Iran", "ئێران") + "  ←  " +
                     connectedLabel(active) + "  ←  " +
-                    if (code.isBlank() || code == "IR")
+                    if (code.isBlank())
+                        tr("کشور نامشخص", "Country unknown", "وڵات نادیارە")
+                    else if (code == "IR")
                         tr("خروجی ایران", "Exit: Iran", "دەرچوون: ئێران")
                     else flagEmoji(code) + " " + countryFaName(code),
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

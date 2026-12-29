@@ -222,14 +222,14 @@ fun GlassPanel(
     val top by animateColorAsState(
         when {
             red -> Color(0xFFB71C1C)
-            selected -> Color(0xFF3A0D0D)
-            else -> Color(0xFF1C0B0B)
+            selected -> Color(0xFF2A1214)
+            else -> Color(0xFF1D1D21)
         },
         tween(220), label = "glassTop")
     val bottom by animateColorAsState(
         when {
             red -> Color(0xFF7F1010)
-            selected -> Color(0xFF1A0505)
+            selected -> Color(0xFF140708)
             else -> Color(0xFF0D0D10)
         },
         tween(220), label = "glassBottom")
@@ -237,7 +237,7 @@ fun GlassPanel(
         when {
             red -> Color(0xFFFF5252)
             selected -> Color(0xFFE53935)
-            else -> Color(0xFFE53935).copy(alpha = 0.22f)
+            else -> Color(0xFFE53935).copy(alpha = 0.30f)
         },
         tween(220), label = "glassEdge")
     val interaction = remember { MutableInteractionSource() }
@@ -252,7 +252,7 @@ fun GlassPanel(
             clip = false,
             ambientColor = Color.Black,
             spotColor = Color(0xFFE53935).copy(
-                alpha = if (selected) 0.85f else 0.45f))
+                alpha = if (selected) 0.7f else 0.25f))
         .graphicsLayer {
             val sc = if (pressed && onClick != null) 0.975f else 1f
             scaleX = sc; scaleY = sc
@@ -274,7 +274,7 @@ fun GlassPanel(
             onClick()
         }
     }
-    Box(m.padding(14.dp)) { content() }
+    Box(m.padding(16.dp)) { content() }
 }
 
 /** Small pill button (test / guide / settings on a tile). */

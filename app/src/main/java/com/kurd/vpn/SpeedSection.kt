@@ -402,58 +402,28 @@ fun sensitiveVerdict(
     leakBad: Boolean?, exitLoc: String,
 ): List<String> {
     if (!live) return listOf(
-        "برای کار حساس: الان وصل نیستی. اول با یک پروتکل وصل شو، " +
-            "بعد تست نت را بزن تا بگویم برای کار حساس خوب است یا نه.")
+        "1. الان وصل نیستی؛ اول با یک پروتکل وصل شو.")
     val name = connectedLabel(methodId)
     if (leakBad == true) return listOf(
-        "🔴 برای کار حساس خوب نیست: نشتی داری و آی‌پی واقعی خودت " +
-            "دیده می‌شود. با $name کار بانکی و رمز انجام نده؛ " +
-            "پروتکل را عوض کن و دوباره تست بزن.")
-    val owner = when (methodId) {
-        "opera", "veepn" ->
-            "سرورش مال شرکت خودش است ولی استفادهٔ ما غیررسمی و " +
-                "رایگان است و هر وقت بخواهد می‌تواند ببنددش"
-        "free", "v2kurd", "wayout", "quick", "scout", "smart",
-        "mae", "game", "ai" ->
-            "سرور خروجی مال آدم‌های ناشناس است و نمی‌دانیم کیست"
-        "tor", "tor_wg", "tor_masque", "tor_snowflake" ->
-            "تور است؛ سرور خروجی داوطلب است ولی ترافیک چند لایه " +
-                "رمز شده و مبدأ تو از خروجی معلوم نیست"
-        "geph" -> "سرورش مال شرکت گف است و شناخته‌شده است"
-        "lantern" -> "سرورش مال شرکت لنترن است و شناخته‌شده است"
-        "freesocks" -> "سرورش مال سرویس FreeSocks است"
-        "psiphon", "psiphon_wg", "psiphon_masque" ->
-            "سرورش مال شرکت سایفون است و شناخته‌شده است"
-        "dns_changer", "iran_config", "clean_ip" ->
-            "این روش آی‌پی تو را عوض نمی‌کند"
-        "wireguard_own", "openvpn", "amneziawg" ->
-            "کانفیگ خودت است؛ اگر سرورش مال خودت یا آدم مطمئن " +
-                "است، خوب است و اگر از کانال گرفته‌ای، صاحبش ناشناس است"
-        else -> "سرورش مال کلادفلر (وارپ) است و شناخته‌شده است"
-    }
+        "1. 🔴 برای کار حساس خوب نیست؛ نشتی داری.",
+        "2. با $name کار بانکی و رمز انجام نده؛ پروتکل را عوض کن.")
     val unknownOwner = methodId in listOf(
         "free", "v2kurd", "wayout", "quick", "scout", "smart",
         "mae", "game", "ai", "opera", "veepn",
         "dns_changer", "iran_config", "clean_ip")
     val country = if (exitLoc.isNotBlank())
-        "کشور خروجی: ${flagEmoji(exitLoc)} ${countryFaName(exitLoc)}. "
-        else ""
+        "${flagEmoji(exitLoc)} ${countryFaName(exitLoc)}" else "نامشخص"
     val leak = when (leakBad) {
-        false -> "نشتی نداری ✅ "
-        else -> "نشتی هنوز چک نشده؛ تست نت را بزن. "
+        false -> "نشتی نداری ✅"
+        else -> "نشتی چک نشده؛ تست نت را بزن"
     }
     return if (unknownOwner) listOf(
-        "🟡 برای کار حساس پیشنهاد نمی‌شود: $name وصل است، " +
-            "$country${leak}اما $owner. سایت‌های HTTPS " +
-            "(بانک و بیشتر سایت‌ها) رمز شده‌اند و رمزت دیده " +
-            "نمی‌شود، ولی صاحب سرور می‌بیند چه سایت‌هایی باز " +
-            "می‌کنی. برای گردش و دانلود خوب است؛ برای بانک و " +
-            "حساب مهم، گف یا لنترن یا تور را بزن.")
+        "1. 🟡 برای کار حساس پیشنهاد نمی‌شود: $name، خروجی $country، $leak.",
+        "2. برای گردش و دانلود خوب است؛ صاحب سرور می‌بیند چه سایت‌هایی باز می‌کنی.",
+        "3. برای بانک و حساب مهم، گف یا لنترن یا تور را بزن.")
     else listOf(
-        "🟢 برای کار حساس خوب است: $name وصل است، " +
-            "$country$leak$owner. سایت‌های HTTPS هم " +
-            "رمز شده‌اند. با خیال راحت استفاده کن، فقط رمزت را " +
-            "به هیچ‌کس نده.")
+        "1. 🟢 برای کار حساس خوب است: $name، خروجی $country، $leak.",
+        "2. فقط رمزت را به هیچ‌کس نده.")
 }
 
 /** سیگنال‌یاب v6.13.26 (akma): NOT antenna bars — live real
@@ -483,30 +453,39 @@ fun SignalFinderCard() {
                     ping = System.currentTimeMillis() - t0
                 } catch (_: Throwable) { }
                 var speed = -1.0
-                try {
-                    val bytes = 1_500_000
-                    val c = java.net.URL(
-                        "https://speed.cloudflare.com/__down" +
-                            "?bytes=$bytes")
-                        .openConnection() as
-                        javax.net.ssl.HttpsURLConnection
-                    c.connectTimeout = 5_000; c.readTimeout = 8_000
-                    c.setRequestProperty("User-Agent", "KURD-VPN")
-                    val t0 = System.nanoTime()
-                    var got = 0L
-                    c.inputStream.use { input ->
-                        val buf = ByteArray(32 * 1024)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            got += n
+                // Several real download sources; first that
+                // answers wins (one blocked source must not
+                // kill the finder).
+                val sources = listOf(
+                    "https://speed.cloudflare.com/__down?bytes=1200000",
+                    "https://proof.ovh.net/files/1Mb.dat",
+                    "https://www.gstatic.com/generate_204",
+                )
+                for (src in sources) {
+                    if (speed >= 0) break
+                    try {
+                        val c = java.net.URL(src)
+                            .openConnection() as
+                            javax.net.ssl.HttpsURLConnection
+                        c.connectTimeout = 4_000
+                        c.readTimeout = 6_000
+                        c.setRequestProperty("User-Agent", "KURD-VPN")
+                        val t0 = System.nanoTime()
+                        var got = 0L
+                        c.inputStream.use { input ->
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                got += n
+                            }
                         }
-                    }
-                    c.disconnect()
-                    val sec = (System.nanoTime() - t0) / 1e9
-                    if (got > 50_000 && sec > 0.05)
-                        speed = got * 8.0 / sec / 1_000_000.0
-                } catch (_: Throwable) { }
+                        c.disconnect()
+                        val sec = (System.nanoTime() - t0) / 1e9
+                        if (got > 30_000 && sec > 0.05)
+                            speed = got * 8.0 / sec / 1_000_000.0
+                    } catch (_: Throwable) { }
+                }
                 speed to ping
             }
             if (m >= 0) {
@@ -537,19 +516,67 @@ fun SignalFinderCard() {
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface
                     .copy(alpha = 0.7f))
+            // Speedometer gauge (akma): needle rises as the
+            // real measured speed rises, falls as it drops —
+            // like a metal detector / car speedometer.
             val frac = if (mbps < 0) 0f else
-                (mbps / 50.0).coerceIn(0.02, 1.0).toFloat()
-            val barFrac by animateFloatAsState(frac, tween(500),
-                label = "speedbar")
-            Box(Modifier.fillMaxWidth().height(26.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(Color.White.copy(alpha = 0.08f))) {
-                Box(Modifier.fillMaxWidth(barFrac).height(26.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(Brush.horizontalGradient(listOf(
-                        Color(0xFFB71C1C), Color(0xFFE53935),
-                        Color(0xFF69F0AE)))))
+                (mbps / 50.0).coerceIn(0.0, 1.0).toFloat()
+            val needle by animateFloatAsState(frac, tween(600),
+                label = "needle")
+            Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+                val cx = size.width / 2f
+                val cy = size.height * 0.92f
+                val r = minOf(size.width * 0.42f, size.height * 0.88f)
+                // arc track + coloured arc
+                drawArc(Color.White.copy(alpha = 0.12f),
+                    startAngle = 180f, sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(cx - r, cy - r),
+                    size = androidx.compose.ui.geometry.Size(r * 2, r * 2),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 22f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                drawArc(Color(0xFFE53935),
+                    startAngle = 180f, sweepAngle = 180f * needle,
+                    useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(cx - r, cy - r),
+                    size = androidx.compose.ui.geometry.Size(r * 2, r * 2),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 22f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                // ticks 0..50
+                for (i in 0..10) {
+                    val ang = Math.toRadians(180.0 + i * 18.0)
+                    val x1 = cx + (r - 26f) * kotlin.math.cos(ang).toFloat()
+                    val y1 = cy + (r - 26f) * kotlin.math.sin(ang).toFloat()
+                    val x2 = cx + (r - 40f) * kotlin.math.cos(ang).toFloat()
+                    val y2 = cy + (r - 40f) * kotlin.math.sin(ang).toFloat()
+                    drawLine(Color.White.copy(alpha = 0.55f),
+                        androidx.compose.ui.geometry.Offset(x1, y1),
+                        androidx.compose.ui.geometry.Offset(x2, y2),
+                        strokeWidth = 3f)
+                }
+                // needle
+                val ang = Math.toRadians(180.0 + needle * 180.0)
+                val nx = cx + (r - 34f) * kotlin.math.cos(ang).toFloat()
+                val ny = cy + (r - 34f) * kotlin.math.sin(ang).toFloat()
+                drawLine(Color.White,
+                    androidx.compose.ui.geometry.Offset(cx, cy),
+                    androidx.compose.ui.geometry.Offset(nx, ny),
+                    strokeWidth = 7f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawCircle(Color(0xFFE53935), 14f,
+                    androidx.compose.ui.geometry.Offset(cx, cy))
+                drawCircle(Color.White, 6f,
+                    androidx.compose.ui.geometry.Offset(cx, cy))
             }
+            if (mbps < 0) Text(tr(
+                "در حال اندازه‌گیری سرعت واقعی… اگر عدد نیامد، اینترنت را چک کن.",
+                "Measuring real speed…",
+                "خێرایی ڕاستەقینە دەپێورێت…"),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.7f))
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(if (mbps < 0) "…"
@@ -751,7 +778,7 @@ fun SignalSpotsCard() {
                     Prefs.setStr("signal_spots", spots)
                     label = ""
                 }, shape = RoundedCornerShape(14.dp)) {
-                    Text(tr("ذخیره", "Save", "هەڵگرتن"))
+                    Text(tr("ثبت", "Save spot", "تۆمارکردن"))
                 }
             }
             val list = entries().sortedByDescending { it.second }
@@ -864,8 +891,7 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                         }
                         else -> {
                             leakBad = false
-                            "نشتی آی‌پی: نداری ✅ خروجی با آی‌پی " +
-                                "مستقیم خودت فرق دارد"
+                            "نشتی آی‌پی: نداری ✅"
                         }
                     }
                     if (leakBad != null)
@@ -873,10 +899,9 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                     Prefs.setStr("net_exit_loc", exit?.loc ?: "")
                     val dnsMs = NetTools.dnsThroughSocks(port)
                     out += if (dnsMs >= 0)
-                        "نشتی DNS: نداری ✅ DNS از داخل اتصال جواب " +
-                            "داد ($dnsMs ms)"
+                        "نشتی DNS: نداری ✅ ($dnsMs ms)"
                     else "⚠️ DNS از داخل اتصال جواب نداد"
-                    out += "IPv6: داخل تونل بسته است و نشت نمی‌کند ✅"
+                    out += "IPv6: نشت نمی‌کند ✅"
                 } else {
                     out += "الان با VPN وصل نیستی؛ برای چک نشتی اول " +
                         "با یک پروتکل وصل شو، بعد این تست را بزن."
@@ -897,14 +922,10 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                     Prefs.setLong("direct_speed_up", up)
                     Prefs.setLong("direct_speed_at", now)
                 }
-                out += sensitiveVerdict(active, live, leakBad,
-                    exit?.loc ?: "")
                 if (live && (down in 1 until 2_000_000L || ping > 800)) {
                     val best = bestTestedMethod()
                     if (best != null && best.id != active) {
                         suggestion = best
-                        out += "سرعت این روش پایینه؛ روش بهتر " +
-                            "پیشنهاد می‌شود 👇"
                     }
                 }
             } catch (t: Throwable) {
@@ -1114,8 +1135,16 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                     Text("آی‌پی، کشور و نشتی",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp)
-                    detailLines.forEach {
-                        Text(it, fontSize = 14.sp) }
+                    detailLines.forEachIndexed { i, line ->
+                        Row(horizontalArrangement =
+                            Arrangement.spacedBy(8.dp)) {
+                            Text("${i + 1}.", fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NetRed)
+                            Text(line, fontSize = 14.sp,
+                                modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }
