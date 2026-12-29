@@ -3040,26 +3040,47 @@ class KurdVpnService : VpnService() {
         // Honest limit: some phones still bypass; the Settings
         // guide tells him to check the IP on the other device
         // and fall back to LAN proxy share if it does not work.
-        if (Prefs.bool("hotspot_share", false)) {
-            try {
-                val cm = getSystemService(
-                    android.net.ConnectivityManager::class.java)
-                val underlying = cm.allNetworks.filter { n ->
-                    val caps = cm.getNetworkCapabilities(n)
-                    caps != null && !caps.hasTransport(
-                        android.net.NetworkCapabilities.TRANSPORT_VPN) &&
-                        caps.hasCapability(android.net.NetworkCapabilities
-                            .NET_CAPABILITY_INTERNET)
-                }.toTypedArray()
-                if (underlying.isNotEmpty())
-                    builder.setUnderlyingNetworks(underlying)
-                LogStore.vpn("اشتراک هات‌اسپات روشن است؛ دستگاه‌های " +
-                    "هات‌اسپات/USB باید از تونل رد شوند. روی دستگاه " +
-                    "دیگر آی‌پی را چک کن.")
-            } catch (e: Exception) {
-                LogStore.error("VPN", "اشتراک هات‌اسپات روی این " +
-                    "گوشی تنظیم نشد: ${e.message}")
+        // setUnderlyingNetworks lives on VpnService, applied
+        // right after establish() below.
+        val hotspotUnderlying: Array<android.net.Network>? =
+            if (Prefs.bool("hotspot_share", false)) {
+                try {
+                    val cm = getSystemService(
+                        android.net.ConnectivityManager::class.java)
+                    cm.allNetworks.filter { n ->
+                        val caps = cm.getNetworkCapabilities(n)
+                        caps != null && !caps.hasTransport(
+                            android.net.NetworkCapabilities
+                                .TRANSPORT_VPN) &&
+                            caps.hasCapability(
+                                android.net.NetworkCapabilities
+                                    .NET_CAPABILITY_INTERNET)
+                    }.toTypedArray().takeIf { it.isNotEmpty() }
+                } catch (e: Exception) {
+                    LogStore.error("VPN", "اشتراک هات‌اسپات روی " +
+                        "این گوشی تنظیم نشد: ${e.message}")
+                    null
+                }
+            } else null
+        fun finishEstablish(): ParcelFileDescriptor? {
+            val fd = try { builder.establish() }
+                catch (e: Exception) {
+                    LogStore.error("VPN",
+                        "ساخت تونل خطا داد: ${e.message}")
+                    null
+                }
+            if (fd != null && hotspotUnderlying != null) {
+                try {
+                    setUnderlyingNetworks(hotspotUnderlying)
+                    LogStore.vpn("اشتراک هات‌اسپات روشن است؛ " +
+                        "دستگاه‌های هات‌اسپات/USB باید از تونل " +
+                        "رد شوند. روی دستگاه دیگر آی‌پی را چک کن.")
+                } catch (e: Exception) {
+                    LogStore.error("VPN", "اشتراک هات‌اسپات روی " +
+                        "این گوشی تنظیم نشد: ${e.message}")
+                }
             }
+            return fd
         }
             .setMtu(effectiveMtu(game))
             .addAddress("172.19.0.1", 30)
@@ -3094,10 +3115,7 @@ class KurdVpnService : VpnService() {
                 try { builder.addDisallowedApplication(packageName) }
                 catch (_: Exception) {}
             }
-            return try { builder.establish() } catch (e: Exception) {
-                LogStore.error("VPN", "ساخت تونل خطا داد: ${e.message}")
-                null
-            }
+            return finishEstablish()
         }
         val splitOn = Prefs.bool("split_enabled", false)
         val splitMode = Prefs.str("split_mode", "exclude")
@@ -3117,10 +3135,7 @@ class KurdVpnService : VpnService() {
             }
             try { builder.addDisallowedApplication(packageName) } catch (_: Exception) {}
         }
-        return try { builder.establish() } catch (e: Exception) {
-            LogStore.error("VPN", "ساخت تونل خطا داد: ${e.message}")
-            null
-        }
+        return finishEstablish()
     }
 
     private fun writeHevConfig(port: Int, game: Boolean, udpTcp: Boolean,
