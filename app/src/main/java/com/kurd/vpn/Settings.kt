@@ -616,8 +616,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
     }
 }
 
-@Composable
-
 /** v6.13.14 (akma): share by QR — a config or the app settings
  *  (theme/language only, never account keys) as a QR a friend can
  *  scan/import. Private configs warn first; account keys
