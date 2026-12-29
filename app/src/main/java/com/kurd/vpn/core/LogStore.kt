@@ -50,6 +50,20 @@ object LogStore {
     }
 
     fun app(text: String) = add("APP", text)
+
+    /** v6.13.0 (akma): Settings log line — ONLY whether a protocol
+     *  connected or not. The reason/problem stays in that
+     *  protocol's own log, never here. */
+    @Synchronized
+    fun summary(methodFa: String, connected: Boolean) {
+        if (lines.size >= MAX) lines.removeFirst()
+        lines.addLast(LogLine(seq.incrementAndGet(),
+            fmt.format(Date()), "APP",
+            if (connected) "info" else "error",
+            methodFa + if (connected) ": وصل شد ✅" else ": وصل نشد ❌",
+            ""))
+        dirty = true; publishLocked(System.currentTimeMillis())
+    }
     fun vpn(text: String) = add("VPN", text)
     fun net(text: String) = add("NET", text)
     fun error(tag: String, text: String) = add(tag, text, "error")

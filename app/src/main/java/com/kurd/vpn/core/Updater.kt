@@ -131,17 +131,23 @@ object Updater {
     }
 
     fun notifyUpdate(ctx: Context, info: Info) {
+        // v6.13.0 (akma): silent, and only once per version.
+        if (Prefs.str("update_notified_version", "") ==
+            info.versionName) return
+        Prefs.setStr("update_notified_version", info.versionName)
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(
-            "updates", "به‌روزرسانی", NotificationManager.IMPORTANCE_DEFAULT))
+            "updates_silent", "به‌روزرسانی",
+            NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(ctx, 7,
             Intent(ctx, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val n = android.app.Notification.Builder(ctx, "updates")
+        val n = android.app.Notification.Builder(ctx, "updates_silent")
             .setContentTitle("نسخهٔ جدید KURD VPN: ${info.versionName}")
             .setContentText("برای دانلود و نصب بزن")
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentIntent(open).setAutoCancel(true).build()
+            .setContentIntent(open).setAutoCancel(true)
+            .setOnlyAlertOnce(true).build()
         nm.notify(7001, n)
     }
 
@@ -365,8 +371,16 @@ class UpdateDownloadService : Service() {
         nm.createNotificationChannel(NotificationChannel(
             "updates", "به‌روزرسانی",
             NotificationManager.IMPORTANCE_DEFAULT))
-        fun note(text: String, pct: Int, tap: PendingIntent? = null) =
-            Notification.Builder(this, "updates")
+        // v6.13.0 (akma): sound only the first time; progress
+        // updates are silent (low channel + onlyAlertOnce).
+        nm.createNotificationChannel(NotificationChannel(
+            "updates_silent", "به‌روزرسانی (بی‌صدا)",
+            NotificationManager.IMPORTANCE_LOW))
+        fun note(text: String, pct: Int, tap: PendingIntent? = null,
+                 first: Boolean = false) =
+            Notification.Builder(this,
+                if (first) "updates" else "updates_silent")
+                .setOnlyAlertOnce(true)
                 .setContentTitle("بروزرسانی KURD VPN ${info.versionName}")
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -375,7 +389,7 @@ class UpdateDownloadService : Service() {
                     if (pct in 0..100) setProgress(100, pct, false)
                     if (tap != null) setContentIntent(tap)
                 }.build()
-        val fg = note("در حال دانلود…", 0)
+        val fg = note("در حال دانلود…", 0, first = true)
         if (Build.VERSION.SDK_INT >= 29) startForeground(
             7002, fg, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(7002, fg)

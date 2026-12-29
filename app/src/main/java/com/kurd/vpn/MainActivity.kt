@@ -117,6 +117,8 @@ class MainActivity : ComponentActivity() {
             // newer release really exists (v6.11.19).
             UpdateManager.checkQuiet(this)
         }
+        // v6.13.0 (akma): silent FreeSocks/Geph expiry warning.
+        ExpiryWatch.checkAndNotify(this)
     }
 
     override fun onDestroy() {
@@ -478,51 +480,43 @@ fun MainScaffold(accent: Color) {
                     openDetail = { detailId = it },
                     openSub = { subPage = it },
                     goProtocols = { tab = "protocols" },
+                    goSpeed = { tab = "speed" },
                 )
                 tab == "protocols" -> ProtocolsScreen(accent,
                     goHome = { tab = "home" }, openSub = { subPage = it })
+                tab == "speed" -> SpeedSectionScreen(accent) {
+                    tab = "home"
+                }
                 else -> SettingsScreen(accent) { subPage = it }
             }
         }
-        // Dock is fixed in every language: Protocols right, Home centre,
-        // Settings left (forced RTL row, Aimobix placement).
+        // v6.13.0 (akma): dock has 4 sections, right-to-left:
+        // خانه، پروتکل‌ها، تست سرعت اینترنت، تنظیمات (forced RTL).
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Brush.verticalGradient(listOf(
                         Color(0xFF232329), Color(0xFF101014))))
                     .border(1.dp, Brush.verticalGradient(listOf(
                         Color.White.copy(alpha = 0.20f),
                         accent.copy(alpha = 0.40f))), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                DockItem("K", L("home"),
+                    tab == "home" && subPage.isEmpty() && detailId.isEmpty(), accent) {
+                    tab = "home"; subPage = ""; detailId = ""
+                }
                 DockItem("≋", tr("پروتکل‌ها", "Protocols", "پڕۆتۆکۆڵەکان"),
                     tab == "protocols" && subPage.isEmpty() && detailId.isEmpty(), accent) {
                     tab = "protocols"; subPage = ""; detailId = ""
                 }
-                val homeSel = tab == "home" && subPage.isEmpty() && detailId.isEmpty()
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        Modifier.size(60.dp).clip(CircleShape)
-                            .background(Brush.radialGradient(listOf(
-                                lerp(accent, Color.Black, 0.55f), Color(0xFF0D0D10))))
-                            .border(1.5.dp,
-                                if (homeSel) accent else accent.copy(alpha = 0.35f),
-                                CircleShape)
-                            .clickable { tab = "home"; subPage = ""; detailId = "" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("K", fontSize = 28.sp, fontWeight = FontWeight.Bold,
-                            style = TextStyle(brush = Brush.verticalGradient(listOf(
-                                lerp(accent, Color.White, 0.45f), accent,
-                                lerp(accent, Color.Black, 0.25f)))))
-                    }
-                    Text(L("home"), fontSize = 11.sp,
-                        color = if (homeSel) accent
-                        else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+                DockItem("⚡", tr("تست سرعت اینترنت", "Speed test",
+                    "تاقیکردنەوەی خێرایی"),
+                    tab == "speed" && subPage.isEmpty() && detailId.isEmpty(), accent) {
+                    tab = "speed"; subPage = ""; detailId = ""
                 }
                 DockItem("⚙", L("settings"),
                     tab == "settings" && subPage.isEmpty() && detailId.isEmpty(), accent) {
@@ -539,7 +533,7 @@ fun DockItem(icon: String, label: String, selected: Boolean, accent: Color, onCl
         Modifier.clip(RoundedCornerShape(999.dp))
             .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 26.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(icon, fontSize = 19.sp,
@@ -564,6 +558,7 @@ fun HomeScreen(
     openDetail: (String) -> Unit,
     openSub: (String) -> Unit,
     goProtocols: () -> Unit = {},
+    goSpeed: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val start = useVpnStarter()
@@ -594,10 +589,29 @@ fun HomeScreen(
     // that protocol's own panel (the section behind «تنظیمات»), not
     // the generic K home. Every other protocol keeps the K home.
     when (def.id) {
-        "free" -> { FreeConfigsScreen(back = goProtocols); return }
-        "v2kurd" -> { V2KurdScreen(back = goProtocols,
-            goHome = {}); return }
-        "telegram" -> { TelegramProxyScreen(back = goProtocols); return }
+        "free", "v2kurd", "telegram" -> {
+            Column(Modifier.fillMaxSize()) {
+                OutlinedButton(onClick = goSpeed,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .height(44.dp)) {
+                    Text(tr("⚡ تست سرعت اینترنت",
+                        "⚡ Internet speed test",
+                        "⚡ تاقیکردنەوەی خێرایی ئینتەرنێت"),
+                        fontSize = 14.sp, maxLines = 1,
+                        softWrap = false)
+                }
+                Box(Modifier.weight(1f)) {
+                    when (def.id) {
+                        "free" -> FreeConfigsScreen(back = goProtocols)
+                        "v2kurd" -> V2KurdScreen(back = goProtocols,
+                            goHome = {})
+                        else -> TelegramProxyScreen(back = goProtocols)
+                    }
+                }
+            }
+            return
+        }
     }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 18.dp),
@@ -642,7 +656,16 @@ fun HomeScreen(
             ) { toggle() }
         }
         item(key = "connecttimer") { ConnectTimer() }
-        item(key = "speedtest") { SpeedTestButton() }
+        // v6.13.0 (akma): for every protocol, this button goes
+        // straight to the internet speed-test section.
+        item(key = "speedtest") {
+            OutlinedButton(onClick = goSpeed,
+                modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                Text(tr("⚡ تست سرعت اینترنت", "⚡ Internet speed test",
+                    "⚡ تاقیکردنەوەی خێرایی ئینتەرنێت"),
+                    fontSize = 15.sp, maxLines = 1, softWrap = false)
+            }
+        }
         item(key = "selected") {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -334,6 +334,18 @@ object Methods {
     /** Older name for [groups]; same list. */
     val categories = groups
 
+    /** v6.13.0 (akma): only real self-connecting methods get a
+     *  ping/test. Config clients, own-config and account-key
+     *  methods, tools, DNS changer and Telegram proxy have no
+     *  ping/test button and are excluded from test-all. */
+    val testableIds: Set<String> = setOf(
+        "quick", "scout", "mae", "smart", "masque", "wg", "wiw",
+        "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque",
+        "tor", "tor_wg", "tor_masque", "tor_snowflake",
+        "free", "ai", "game", "lantern", "wayout",
+    )
+    fun isTestable(id: String): Boolean = id in testableIds
+
     /** Honest readiness label category for [id] (see [Readiness]). */
     fun readiness(id: String): Readiness = when (id) {
         // Aether family + pool/auto + presets + clean-IP scan:

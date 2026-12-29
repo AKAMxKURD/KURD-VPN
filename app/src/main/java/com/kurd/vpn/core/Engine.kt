@@ -930,6 +930,8 @@ task_limit: null
                 val secret = r.optString("secret", "")
                 if (secret.isNotBlank() &&
                     secret.matches(Regex("^[A-Za-z0-9+/=_-]{20,}$"))) {
+                    Prefs.setLong("geph_key_saved_at",
+                        System.currentTimeMillis())
                     if (!SecretStore.put("config_geph", secret))
                         throw IllegalStateException(
                             "حساب ساخته شد ولی ذخیرهٔ امن کد نشد.")

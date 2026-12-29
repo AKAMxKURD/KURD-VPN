@@ -349,8 +349,7 @@ fun GuideDialog(def: MethodDef, onClose: () -> Unit) {
         },
         text = {
             Text(
-                def.guideFa.ifBlank { def.descFa } +
-                    guideExtra(def.id),
+                guideSections(def),
                 fontSize = 14.5.sp,
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             )
@@ -4682,11 +4681,14 @@ private val ConfigMethodIds = listOf(
     "whitedns", "cottendns", "slipnet", "brook")
 
 /** Representatives in priority order (most likely to work first). */
+// v6.13.0 (akma): test-all only tests real self-connecting
+// methods. Config clients, own-config/account-key methods, tools,
+// DNS changer and Telegram proxy are excluded (Methods.testableIds).
 private val TestOrder = listOf(
     "wg", "masque", "psiphon_wg", "gool", "free",
-    "dns_changer", "wiw", "mim", "psiphon",
+    "wiw", "mim", "psiphon",
     "psiphon_masque", "tor_wg", "tor", "tor_masque", "ai", "game",
-    "iran_config", "aether_manual", "v2kurd")
+    "lantern", "wayout", "tor_snowflake")
 
 /** Catalog entries shown as cards (INFO/store/tools never appear;
  *  TOOL entries telegram/clean_ip are real protocols with own cards). */
@@ -4742,6 +4744,9 @@ suspend fun runOneTest(
     fun save(r: String, ping: Long = 0L): String {
         Prefs.setStr("test_result_${def.id}", r)
         Prefs.setLong("test_ping_${def.id}", ping)
+        // v6.13.0: every tested protocol is recorded in the
+        // speed-section history with how it was.
+        TestHistory.record(def.id, ping, 0L, 0L, r)
         return r
     }
     // Clear the stale result the moment a new test starts, so an old
@@ -4844,11 +4849,7 @@ suspend fun runOneTest(
 fun bestTestedMethod(): MethodDef? {
     return connectableMethods()
         .filter { it.id !in TestSelectors }
-        .filter {
-            it.kind == Kind.AETHER || it.kind == Kind.XRAY ||
-                it.kind == Kind.POOL || it.id == "aethon_config" ||
-                it.id == "clean_ip" || it.id in ConfigMethodIds
-        }
+        .filter { Methods.isTestable(it.id) }
         .mapNotNull { m ->
             val r = Prefs.str("test_result_${m.id}", "")
             if (!r.startsWith("✅")) null
@@ -4978,6 +4979,14 @@ object UiTaskController {
         scope.launch {
             val prevSelected = Prefs.selectedMethod
             val prevProxy = Prefs.proxyOnly
+            // v6.13.0 (akma): during/after test-all the Home
+            // selection is «خودکار» (quick), never the last
+            // tested protocol.
+            val autoAfter = kind.startsWith("all") || kind == "group"
+            if (autoAfter) {
+                Prefs.setSelectedMethod("quick")
+                Prefs.setBool("auto_connect", true)
+            }
             try {
                 if (prevProxy) Prefs.setBool("proxy_only", false)
                 block()
@@ -4989,8 +4998,12 @@ object UiTaskController {
                 }
             } finally {
                 try { ConnectionController.stop() } catch (_: Throwable) {}
-                try { Prefs.setSelectedMethod(prevSelected) }
-                catch (_: Throwable) {}
+                try {
+                    if (autoAfter) {
+                        Prefs.setSelectedMethod("quick")
+                        Prefs.setBool("auto_connect", true)
+                    } else Prefs.setSelectedMethod(prevSelected)
+                } catch (_: Throwable) {}
                 try {
                     if (prevProxy) Prefs.setBool("proxy_only", true)
                 } catch (_: Throwable) {}
@@ -5095,7 +5108,10 @@ object UiTaskController {
                 val ordered = TestOrder.mapNotNull { id ->
                     methods.firstOrNull { it.id == id }
                 }
-                ordered + methods.filter { it !in ordered }
+                ordered + methods.filter {
+                    it !in ordered && Methods.isTestable(it.id) &&
+                        it.id !in TestSelectors
+                }
             } else {
                 TestOrder.mapNotNull { id ->
                     methods.firstOrNull { it.id == id }
@@ -5654,39 +5670,6 @@ private val AetherGroupDef = MethodDef(
     hasSettings = true,
 )
 
-/** v6.9.0 small search/filter buttons on Protocols (akma). */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ProtocolSearchFilters(
-    query: String, onQuery: (String) -> Unit,
-    filter: String, onFilter: (String) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(query, onQuery, Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text(tr("🔍 سرچ پروتکل…",
-                "🔍 Search protocols…", "🔍 گەڕان…")) })
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(
-                "all" to tr("همه", "All", "هەموو"),
-                "ready" to tr("بدون کانفیگ و حساب",
-                    "No config/account", "بەبێ کانفیگ و هەژمار"),
-                "config" to tr("کانفیگ می‌خواهند",
-                    "Need config", "کانفیگ دەوێت"),
-                "account" to tr("ساخت حساب می‌خواهند",
-                    "Need account", "هەژمار دەوێت"),
-                "country" to tr("کشور انتخابی",
-                    "Country choice", "هەڵبژاردنی وڵات"),
-                "ipsame" to tr("آی‌پی عوض نمی‌شود",
-                    "IP unchanged", "IP ناگۆڕێت"),
-            ).forEach { (id, label) ->
-                ModeChip(label, filter == id) { onFilter(id) }
-            }
-        }
-    }
-}
-
 fun protocolMatches(
     m: MethodDef?, aetherMembers: List<MethodDef>,
     query: String, filter: String,
@@ -5709,6 +5692,30 @@ fun protocolMatches(
     return if (m == null) aetherMembers.any { one(it) } else one(m)
 }
 
+/** v6.13.0 (akma): ready profiles — suitable protocols per use,
+ *  best first. Only real methods already in the app. */
+fun profileIds(profile: String): List<String> = when (profile) {
+    "game" -> listOf("game", "wg", "quick", "masque", "gool",
+        "free", "wayout")
+    "ai" -> listOf("ai", "psiphon", "psiphon_masque", "freesocks",
+        "geph", "free", "wayout")
+    "download" -> listOf("wg", "quick", "free", "masque", "gool",
+        "lantern", "wayout")
+    "social" -> listOf("quick", "masque", "wg", "free", "lantern",
+        "psiphon_masque", "geph", "freesocks")
+    else -> emptyList()
+}
+
+fun profileBestId(profile: String): String {
+    val ids = profileIds(profile)
+    // Best = lowest real saved ping among suitable tested methods,
+    // else the first suitable one (honest: labelled suggested).
+    return ids.mapNotNull { id ->
+        savedPingMs(id)?.takeIf { it > 0 }?.let { id to it }
+    }.minByOrNull { it.second }?.first
+        ?: ids.firstOrNull() ?: "quick"
+}
+
 @Composable
 fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit) {
     val ctx = LocalContext.current
@@ -5722,7 +5729,11 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     val testState by UiTaskController.testState.collectAsState()
     val testing = testState.running
     var guideFor by remember { mutableStateOf<MethodDef?>(null) }
-    var searchQuery by remember { mutableStateOf("") }
+    // v6.13.0 (akma): no search button. Ready profiles + «همه»;
+    // tapping «همه» shows the existing filter buttons, choosing a
+    // filter/profile brings matching protocols to the top.
+    var profile by remember { mutableStateOf("") }
+    var showFilters by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("all") }
     var openGroup by remember { mutableStateOf(false) }
     var detailId by remember { mutableStateOf("") }
@@ -5812,6 +5823,7 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                 else detailId = m.id
             }) else null,
             configOnly = !m.hasSettings && m.hasConfig,
+            showTest = Methods.isTestable(m.id),
         ) {
             if (m.id == "clean_ip") showCleanIp = true
             else selectAndGoHome(m)
@@ -5890,58 +5902,76 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Switch(autoConnect, sw@{ on ->
-                        if (on && testing) {
-                            toast(ctx, tr(
-                                "تست در حال اجراست؛ اول آن را متوقف کن.",
-                                "A test is running; stop it first.",
-                                "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە."))
-                            return@sw
-                        }
+                        // v6.13.0 (akma): اتصال خودکار really
+                        // selects auto (quick = finds the best
+                        // method itself); the big K on Home then
+                        // connects it. It no longer silently
+                        // swaps the selection to another protocol.
                         Prefs.setBool("auto_connect", on)
-                        if (!on) {
-                            UiTaskController.cancelTest()
-                            ConnectionController.stop()
-                        } else if (!testing) {
-                            val best = bestTestedMethod()
-                            val memory = methods.firstOrNull {
-                                it.id == Prefs.str("last_method", "")
-                            }?.takeIf {
-                                it.kind == Kind.AETHER ||
-                                    it.kind == Kind.XRAY ||
-                                    it.kind == Kind.POOL ||
-                                    it.id == "aethon_config" ||
-                                    it.id in ConfigMethodIds
-                            }
-                            val pick = best ?: memory
-                            if (pick != null) {
-                                Prefs.setSelectedMethod(pick.id)
-                                Prefs.setStr("last_method", pick.id)
-                                toast(ctx, tr("اتصال خودکار: ",
-                                    "Auto-connect: ", "پەیوەندی خۆکار: ") +
-                                    methodName(pick))
-                                ConnectionController.start(pick.id,
-                                    if (pick.id == "aethon_config")
-                                        Prefs.str("aethon_country", "")
-                                    else Prefs.country)
-                                goHome()
-                            } else {
-                                toast(ctx, tr(
-                                    "اول روش‌ها را سریع تست می‌کنم…",
-                                    "Quick-testing methods first…",
-                                    "سەرەتا شێوازەکان خێرا تاقی دەکەمەوە…"))
-                                UiTaskController.startAllTests(
-                                    deep = false, connectBestAfter = true,
-                                    onConnectBest = goHome)
-                            }
+                        if (on) {
+                            Prefs.setSelectedMethod("quick")
+                            toast(ctx, tr(
+                                "اتصال خودکار انتخاب شد؛ برگرد خانه و دکمهٔ بزرگ را بزن.",
+                                "Auto-connect selected; go Home and tap the big button.",
+                                "پەیوەندی خۆکار هەڵبژێردرا؛ بگەڕێوە ماڵەوە و دوگمە گەورەکە بگرە."))
                         }
                     })
                 }
             }
             Spacer(Modifier.height(10.dp))
-            // v6.9.0: connection clock lives on Home only; here small
-            // search/filter buttons instead (akma).
-            ProtocolSearchFilters(searchQuery, { searchQuery = it },
-                filter, { filter = it })
+            // v6.13.0 (akma): ready profiles + «همه» instead of
+            // the search button. «همه» opens the existing filters.
+            FlowRowChips {
+                ModeChip(tr("همه", "All", "هەموو"),
+                    profile.isEmpty()) {
+                    profile = ""; showFilters = !showFilters
+                }
+                listOf(
+                    "game" to tr("🎮 بازی", "🎮 Game", "🎮 یاری"),
+                    "ai" to tr("🤖 AI", "🤖 AI", "🤖 AI"),
+                    "download" to tr("⬇️ دانلود", "⬇️ Download",
+                        "⬇️ داگرتن"),
+                    "social" to tr("📱 اینستاگرام و یوتیوب",
+                        "📱 Instagram & YouTube", "📱 ئینستاگرام"),
+                ).forEach { (id, label) ->
+                    ModeChip(label, profile == id) {
+                        profile = if (profile == id) "" else id
+                        showFilters = false; filter = "all"
+                    }
+                }
+            }
+            if (showFilters) {
+                Spacer(Modifier.height(8.dp))
+                FlowRowChips {
+                    listOf(
+                        "all" to tr("همه", "All", "هەموو"),
+                        "ready" to tr("بدون کانفیگ و حساب",
+                            "No config/account", "بەبێ کانفیگ و هەژمار"),
+                        "config" to tr("کانفیگ می‌خواهند",
+                            "Need config", "کانفیگ دەوێت"),
+                        "account" to tr("ساخت حساب می‌خواهند",
+                            "Need account", "هەژمار دەوێت"),
+                        "country" to tr("کشور انتخابی",
+                            "Country choice", "هەڵبژاردنی وڵات"),
+                        "ipsame" to tr("آی‌پی عوض نمی‌شود",
+                            "IP unchanged", "IP ناگۆڕێت"),
+                    ).forEach { (id, label) ->
+                        ModeChip(label, filter == id) { filter = id }
+                    }
+                }
+            }
+            if (profile.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                val bestId = profileBestId(profile)
+                Text(tr("پروتکل‌های مناسب این کار بالا آمدند؛ " +
+                    "بهترینشان: ", "Suitable protocols are on top; " +
+                    "best: ", "پرۆتۆکۆڵە گونجاوەکان لە سەرەوەن؛ " +
+                    "باشترین: ") +
+                    methodName(Methods.byId(bestId)),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onBackground
+                        .copy(alpha = 0.8f))
+            }
             Spacer(Modifier.height(10.dp))
             if (!testing) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -5999,9 +6029,21 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                         .copy(alpha = 0.8f))
             }
         }
-        items(rows.filter { (key, m) ->
-            protocolMatches(m, aetherMembers, searchQuery, filter)
-        }, key = { it.first }) { (key, m) ->
+        items(rows.sortedWith(compareByDescending { (key, m) ->
+            // v6.13.0: profile/filter matches come to the top,
+            // the suggested best of the profile first of all.
+            val ids = if (m == null) aetherMembers.map { it.id }
+                else listOf(m.id)
+            when {
+                profile.isNotBlank() &&
+                    profileBestId(profile) in ids -> 3
+                profile.isNotBlank() &&
+                    ids.any { it in profileIds(profile) } -> 2
+                profile.isBlank() && filter != "all" &&
+                    protocolMatches(m, aetherMembers, "", filter) -> 1
+                else -> 0
+            }
+        }), key = { it.first }) { (key, m) ->
             if (m == null) {
                 val selectedMember = aetherMembers.firstOrNull {
                     it.id == selectedId
@@ -6088,6 +6130,7 @@ fun ProtocolCard(
     onSettings: (() -> Unit)?,
     configOnly: Boolean = false,
     selectedRed: Boolean = false,
+    showTest: Boolean = true,
     onClick: () -> Unit,
 ) {
     GlassPanel(modifier.fillMaxWidth(), selected = selected,
@@ -6118,8 +6161,10 @@ fun ProtocolCard(
             }
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PingBadge(pingMs, testingThis)
-                SmallChip(
+                // v6.13.0 (akma): protocols that do not need a
+                // ping/test show neither badge nor test button.
+                if (showTest) PingBadge(pingMs, testingThis)
+                if (showTest) SmallChip(
                     if (testingThis) "…" else L("test"),
                     enabled = testEnabled && !testingThis,
                 ) { onTest() }

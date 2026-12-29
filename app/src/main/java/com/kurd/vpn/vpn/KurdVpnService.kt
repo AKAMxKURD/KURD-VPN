@@ -128,6 +128,16 @@ class KurdVpnService : VpnService() {
      *  test stops never vibrate. */
     @Volatile private var activeDepth: TestDepth? = null
     @Volatile private var activeMethodFa: String = ""
+    // v6.13.0 (akma): auto-reconnect on network change/drop.
+    // Manual disconnect always wins and never auto-reconnects.
+    @Volatile private var manualStop = false
+    @Volatile private var lastMethodId: String = ""
+    @Volatile private var lastCountry: String = ""
+    @Volatile private var reconnectAttempts = 0
+    private var reconnectJob: Job? = null
+    @Volatile private var lastTransport: String = ""
+    private var networkCallback:
+        android.net.ConnectivityManager.NetworkCallback? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
@@ -214,6 +224,11 @@ class KurdVpnService : VpnService() {
     private fun requestStart(methodId: String, country: String, depth: TestDepth?) {
         val gen = generation.incrementAndGet()
         activeDepth = depth
+        if (depth == null) {
+            manualStop = false
+            lastMethodId = methodId; lastCountry = country
+            registerNetworkWatch()
+        }
         try {
             val def = defFor(methodId)
             activeMethodFa = def.fa
@@ -269,6 +284,8 @@ class KurdVpnService : VpnService() {
     }
 
     private fun requestStop() {
+        manualStop = true
+        reconnectJob?.cancel()
         val gen = generation.incrementAndGet()
         // v6.4.0: disconnect must be immediate, never queued behind
         // the connect lock (akma: stop while connecting did nothing
@@ -1503,6 +1520,9 @@ class KurdVpnService : VpnService() {
         LogStore.vpn(if (proxy)
             "نتیجه: پروکسی محلی فعال شد (بدون کلید VPN؛ برنامه‌ها از آن رد نمی‌شوند)"
         else "نتیجه: وصل شد ✅ پینگ ${proof.ping} ms")
+        // v6.13.0: Settings log gets only connected/not.
+        LogStore.summary(def.fa, !proxy)
+        reconnectAttempts = 0
         startStats(gen)
         startPingLoop(port, gen)
         watchCore(gen)
@@ -2877,6 +2897,7 @@ class KurdVpnService : VpnService() {
                 "$message Kill switch: تونل مسدود است و اینترنت رد نمی‌شود؛ " +
                     "برای اینترنت مستقیم «قطع» را بزن یا دوباره وصل شو.")
             ensureForeground("Kill switch · تونل مسدود است")
+            scheduleReconnect("اتصال قطع شد")
             return
         }
         if (Prefs.killSwitch) {
@@ -2884,6 +2905,91 @@ class KurdVpnService : VpnService() {
                 "Kill switch روشن است ولی تونلی نیست (حالت پروکسی)؛ چیزی برای مسدودکردن نیست.")
         }
         failLocked(gen, message)
+        scheduleReconnect("اتصال قطع شد")
+    }
+
+    /** v6.13.0 (akma): reconnect the same method after a drop or
+     *  a Wi-Fi/mobile change, with a silent notice. Never after a
+     *  manual disconnect, never during tests, max 3 tries. */
+    private fun scheduleReconnect(reason: String) {
+        if (manualStop || activeDepth != null ||
+            lastMethodId.isBlank() || reconnectAttempts >= 3) return
+        reconnectAttempts++
+        val attempt = reconnectAttempts
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(
+                "reconnect", "وصل دوباره",
+                NotificationManager.IMPORTANCE_LOW))
+            nm.notify(7005, Notification.Builder(this, "reconnect")
+                .setContentTitle("KURD VPN")
+                .setContentText("$reason؛ خودش دوباره وصل می‌شود…")
+                .setSmallIcon(R.drawable.ic_stat_k)
+                .setOnlyAlertOnce(true).setAutoCancel(true).build())
+        } catch (_: Throwable) { }
+        LogStore.vpn("$reason؛ وصل دوبارهٔ خودکار " +
+            "(تلاش $attempt از ۳)…")
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(5_000L * attempt)
+            if (!manualStop && activeDepth == null &&
+                VpnState.state.value != ConnState.CONNECTED &&
+                VpnState.state.value != ConnState.CONNECTING) {
+                requestStart(lastMethodId, lastCountry, null)
+            }
+        }
+    }
+
+    private fun registerNetworkWatch() {
+        if (networkCallback != null) return
+        try {
+            val cm = getSystemService(
+                android.net.ConnectivityManager::class.java)
+            fun transportOf(
+                caps: android.net.NetworkCapabilities?): String =
+                when {
+                    caps == null -> ""
+                    caps.hasTransport(android.net.NetworkCapabilities
+                        .TRANSPORT_VPN) -> "vpn"
+                    caps.hasTransport(android.net.NetworkCapabilities
+                        .TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(android.net.NetworkCapabilities
+                        .TRANSPORT_CELLULAR) -> "cell"
+                    else -> "other"
+                }
+            lastTransport = transportOf(
+                cm.getNetworkCapabilities(cm.activeNetwork))
+            val cb = object :
+                android.net.ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(
+                    network: android.net.Network,
+                    caps: android.net.NetworkCapabilities,
+                ) {
+                    val t = transportOf(caps)
+                    if (t.isBlank() || t == "vpn") return
+                    val prev = lastTransport
+                    lastTransport = t
+                    if (prev.isNotBlank() && prev != "vpn" &&
+                        prev != t && !manualStop &&
+                        activeDepth == null &&
+                        VpnState.state.value == ConnState.CONNECTED) {
+                        scope.launch {
+                            delay(3_000)
+                            if (!manualStop &&
+                                VpnState.state.value ==
+                                ConnState.CONNECTED) {
+                                LogStore.vpn(
+                                    "اینترنت عوض شد؛ وصل دوبارهٔ خودکار…")
+                                requestStart(lastMethodId,
+                                    lastCountry, null)
+                            }
+                        }
+                    }
+                }
+            }
+            networkCallback = cb
+            cm.registerDefaultNetworkCallback(cb)
+        } catch (_: Throwable) { }
     }
 
     /** Measured safe MTU: underlying link MTU minus tunnel overhead. */
@@ -3322,6 +3428,7 @@ class KurdVpnService : VpnService() {
         // during test-all): clean up our own core but never overwrite
         // the new attempt's state or drop its foreground notification.
         if (gen != generation.get()) return
+        LogStore.summary(activeMethodFa.ifBlank { "پروتکل" }, false)
         VpnState.set(ConnState.ERROR, message)
         stopForegroundBounded(gen)
     }
