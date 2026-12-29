@@ -231,6 +231,20 @@ object Methods {
             "freesocks", engine = "xray",
             guideFa = "۱) دکمهٔ «ساخت حساب رایگان» را بزن؛ صفحهٔ رسمی FreeSocks باز می‌شود و بررسی انسانی را همان‌جا رد کن. ۲) شمارهٔ حساب ۳۲ رقمی و کلید/لینک اشتراک را کپی کن. ۳) برگرد و اینجا بچسبان تا کانفیگ‌ها گرفته شوند. ۴) برگرد صفحهٔ اصلی و وصل شو. شمارهٔ حساب و کلید را به هیچ‌کس نده.",
             group = "freesocks", hasConfig = false, hasSettings = true, countries = false),
+        // v6.13.6 (akma, from Bridge-app review): Opera + VeePN free
+        // networks, guest sign-in automatic, no account/card. Own
+        // code (FreeProxy.kt); unofficial use, may be closed by the
+        // service. HTTPS CONNECT proxies on bundled sing-box.
+        MethodDef("opera", "اپرا", "Opera", "O", 0xFFCE3B3B, Kind.XRAY,
+            "فیلترشکن رایگان داخل مرورگر اپرا، بدون حساب و کانفیگ: برنامه خودش مهمان می‌سازد و به سرورهای رایگان اپرا وصل می‌شود. منطقهٔ خروجی (اروپا/آمریکا/آسیا) در تنظیماتش است و کشور واقعی بعد از اتصال اثبات می‌شود. استفادهٔ غیررسمی است و ممکن است اپرا یک روز جلویش را بگیرد.",
+            "opera", engine = "singbox",
+            guideFa = "فقط روشنش کن و صبر کن؛ حساب و کانفیگ نمی‌خواهد. اگر منطقهٔ خاصی می‌خواهی در تنظیماتش اروپا، آمریکا یا آسیا را انتخاب کن. فقط TCP رد می‌کند؛ بازی و تماس روی آن خوب نیست.",
+            group = "opera", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("veepn", "VeePN", "VeePN", "Ve", 0xFF3BCE8B, Kind.XRAY,
+            "شبکهٔ رایگان افزونهٔ مرورگر VeePN، بدون حساب و کانفیگ: برنامه خودش مهمان می‌سازد و فقط به مکان‌های رایگانش وصل می‌شود. مکان خروجی در تنظیماتش است و کشور واقعی بعد از اتصال اثبات می‌شود. استفادهٔ غیررسمی است و ممکن است VeePN یک روز جلویش را بگیرد.",
+            "veepn", engine = "singbox",
+            guideFa = "فقط روشنش کن و صبر کن؛ حساب و کانفیگ نمی‌خواهد. مکان را در تنظیماتش عوض کن یا روی خودکار بگذار تا بهترین مکان رایگان انتخاب شود. فقط TCP رد می‌کند؛ بازی و تماس روی آن خوب نیست.",
+            group = "veepn", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("openvpn", "OpenVPN", "OpenVPN", "OV", 0xFF3BCEC1, Kind.XRAY,
             "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ موتور واقعی OpenVPN داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
@@ -342,7 +356,7 @@ object Methods {
         "quick", "scout", "mae", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque",
         "tor", "tor_wg", "tor_masque", "tor_snowflake",
-        "free", "ai", "game", "lantern", "wayout",
+        "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
     )
     fun isTestable(id: String): Boolean = id in testableIds
 
@@ -357,7 +371,9 @@ object Methods {
         "aether_manual", "ai", "game", "wayout",
         "clean_ip",
         // v6.6.0: real Radiance engine, free, no account.
-        "lantern" -> Readiness.READY
+        "lantern",
+        // v6.13.6: Opera/VeePN guest sign-in, free, no account.
+        "opera", "veepn" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).
         "v2kurd", "studio", "outline", "private", "singbox", "hysteria2", "tuic",

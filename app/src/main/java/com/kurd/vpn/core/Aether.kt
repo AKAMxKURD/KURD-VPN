@@ -344,7 +344,10 @@ object Aether {
                 // goes first (v6.11.10), chatgpt.com second. A
                 // custom manual SNI above still wins. ECH stays off:
                 // the MASQUE endpoint does not accept it.
-                args += listOf("--masque-sni", "www.chess.com,chatgpt.com")
+                // v6.13.6 (akma): clean-SNI rotation learned from
+                // Bridge — chess stays first unless recently cut,
+                // then finder-clean names follow (MasqueSni).
+                args += listOf("--masque-sni", MasqueSni.orderArg())
                 // Manual mode adds its own chosen fingerprint below;
                 // sending both would duplicate the TLS flags.
                 if (!manual) args += fingerprintArgs("chrome120")

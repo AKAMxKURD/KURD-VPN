@@ -215,7 +215,7 @@ class KurdVpnService : VpnService() {
                 "psiphon", "psiphon_wg", "psiphon_masque", "ai",
                 "smart", "quick", "scout", "mae", "free", "v2kurd",
                 "aether_manual", "brook", "cottendns", "whitedns",
-                "slipnet", "clean_ip", "freesocks",
+                "slipnet", "clean_ip", "freesocks", "opera", "veepn",
                 "wg", "masque", "wiw", "gool", "mim", "openvpn",
                 "amneziawg", "wireguard_own"))
             if (depth == TestDepth.FAST) 60_000L else 90_000L
@@ -970,6 +970,14 @@ class KurdVpnService : VpnService() {
                 "متصل · ${def.fa}", proof, proxy = false, depth = depth)
             return
         }
+        // v6.13.6: MASQUE failed end-to-end manually — the first
+        // SNI name may have been learned/cut; rotate it to the back
+        // so the next connect leads with the next clean name.
+        if (depth == null && isMasqueFamily(def, opts)) {
+            com.kurd.vpn.core.MasqueSni.order().firstOrNull()?.let {
+                com.kurd.vpn.core.MasqueSni.markCut(it)
+            }
+        }
         if (def.id == "tor_snowflake") {
             lastError += " بروکر اسنوفلیک جواب می‌دهد و همتا پیدا " +
                 "می‌شود، ولی کانال دادهٔ WebRTC (DataChannel) روی این " +
@@ -1017,7 +1025,7 @@ class KurdVpnService : VpnService() {
     private fun canRecover(def: MethodDef, opts: Opts): Boolean =
         opts.depth != TestDepth.FAST && def.id != "smart" &&
             (isAetherFamily(def) || def.id in listOf(
-                "lantern", "geph", "wayout", "free")) &&
+                "lantern", "geph", "wayout", "free", "opera", "veepn")) &&
             (!opts.testMode || opts.remainingMs() > 8_000L)
 
     /** Methods whose core keeps making progress past 180s. */
@@ -1130,7 +1138,7 @@ class KurdVpnService : VpnService() {
         // proving instantly burns attempts on "endpoint not ready".
         val slow = opts.isPsiphon || opts.isTor || def.kind == Kind.AI ||
             def.id in listOf("lantern", "geph", "wayout", "openvpn",
-                "wireguard_own", "amneziawg")
+                "wireguard_own", "amneziawg", "opera", "veepn")
         // Same proof as manual; only attempts/timeouts scale to the cap.
         // DEEP gets more attempts than FAST so a slow-but-working manual
         // protocol (Psiphon/Tor) is not falsely marked "does not connect".
@@ -1758,6 +1766,9 @@ class KurdVpnService : VpnService() {
             }
             "wayout" -> return startWayout(
                 port, gen, opts, dnsOverride)
+            // v6.13.6: Opera/VeePN free guest proxies (FreeProxy).
+            "opera", "veepn" -> return startFreeProxy(
+                def, port, cancelled, dnsOverride, coreDeadline)
             "openvpn", "wireguard_own" -> return startEndpointConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)
             "tor_conjure" -> return Result.failure(IllegalStateException(
@@ -2299,6 +2310,38 @@ class KurdVpnService : VpnService() {
      * proven exits are kept as spares for instant switch next time.
      * The exit config is never dialed directly (dialerProxy).
      */
+    /** v6.13.6 Opera/VeePN: guest sign-in, fetch free HTTPS proxies,
+     *  real-probe them (TLS+CONNECT 200), run the winner on sing-box.
+     *  Traffic/exit proof afterwards is the generic verifyTraffic. */
+    private suspend fun startFreeProxy(
+        def: MethodDef, port: Int, cancelled: () -> Boolean,
+        dnsOverride: String, deadlineMs: Long,
+    ): Result<Unit> {
+        VpnState.setActiveEngine(EngineId.SINGBOX.name)
+        return try {
+            val servers = if (def.id == "opera")
+                com.kurd.vpn.core.FreeProxy.operaServers()
+            else com.kurd.vpn.core.FreeProxy.veepnServers()
+            if (cancelled()) return Result.failure(
+                IllegalStateException("اتصال لغو شد"))
+            val winner = com.kurd.vpn.core.FreeProxy
+                .pickWorking(servers, def.fa)
+            if (cancelled()) return Result.failure(
+                IllegalStateException("اتصال لغو شد"))
+            SingBox.start(this,
+                com.kurd.vpn.core.FreeProxy.singBoxParsed(
+                    def.fa, winner),
+                port, cancelled, dnsOverride = dnsOverride,
+                deadlineMs = deadlineMs)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            LogStore.error("NET", "${def.fa}: ${t.message}")
+            Result.failure(IllegalStateException(
+                t.message ?: "${def.fa} وصل نشد؛ دوباره بزن"))
+        }
+    }
+
     private suspend fun startWayout(
         port: Int, gen: Int, opts: Opts, dnsOverride: String,
     ): Result<Unit> {

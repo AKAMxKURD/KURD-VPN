@@ -824,6 +824,7 @@ fun ProtocolSettingsBody(
             GephBody()
         }
         def.id == "wayout" -> WayoutBody()
+        def.id in listOf("opera", "veepn") -> FreeProxyBody(def)
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id in listOf("brook", "whitedns", "cottendns",
@@ -956,6 +957,63 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                     }
                     Switch(fragment, { Prefs.setBool("fragment_hello", it) })
                 }
+                // v6.13.6 (akma): clean-SNI finder (Bridge mechanism,
+                // own code). Real TLS test of each candidate name on
+                // his network; clean ones saved and rotated.
+                val sniScope =
+                    androidx.compose.runtime.rememberCoroutineScope()
+                var sniRunning by remember { mutableStateOf(false) }
+                var sniText by remember {
+                    mutableStateOf(
+                        com.kurd.vpn.core.MasqueSni.cleanNames()
+                            .takeIf { it.isNotEmpty() }?.let {
+                                tr("اسم‌های تمیز ذخیره‌شده: ",
+                                    "Saved clean names: ",
+                                    "ناوە پاکەکان: ") +
+                                    it.joinToString("، ")
+                            } ?: "")
+                }
+                Text(tr("اسم سرور ماسک (SNI)",
+                    "MASQUE server name (SNI)", "ناوی سێرڤەری ماسک"),
+                    fontSize = 14.sp)
+                Text(tr("فیلترینگ اسم سرور ماسک را یاد می‌گیرد و قطعش می‌کند. این دکمه اسم‌ها را روی اینترنت خودت واقعی تست می‌کند، تمیزهاشان را نگه می‌دارد و ماسک خودش بینشان می‌چرخد.",
+                    "Filtering learns the MASQUE server name and cuts it. This really tests names on your network, keeps the clean ones, and MASQUE rotates between them.",
+                    "ناوەکان لەسەر ئینتەرنێتەکەی خۆت تاقی دەکرێنەوە."),
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.65f))
+                OutlinedButton(
+                    enabled = !sniRunning,
+                    onClick = {
+                        sniRunning = true
+                        sniText = tr("در حال تست اسم‌ها…",
+                            "Testing names…", "تاقیکردنەوەی ناوەکان…")
+                        sniScope.launch {
+                            val r = try {
+                                com.kurd.vpn.core.MasqueSni.find { d, t ->
+                                    sniText = tr("در حال تست اسم‌ها… ",
+                                        "Testing names… ",
+                                        "تاقیکردنەوە… ") + "$d/$t"
+                                }
+                            } catch (t: Throwable) {
+                                null
+                            }
+                            sniRunning = false
+                            sniText = if (r == null) tr(
+                                "تست اسم‌ها نشد؛ دوباره بزن.",
+                                "Name test failed; tap again.",
+                                "تاقیکردنەوەکە نەبوو.")
+                            else r.message + if (r.clean.isNotEmpty())
+                                "\n" + r.clean.joinToString("\n") {
+                                    "✅ ${it.first} · ${it.second} ms"
+                                } else ""
+                        }
+                    }) {
+                    Text(tr("پیدا کردن اسم تمیز", "Find clean names",
+                        "دۆزینەوەی ناوی پاک"))
+                }
+                if (sniText.isNotBlank())
+                    Text(sniText, fontSize = 12.5.sp)
             }
         }
     }
@@ -2691,6 +2749,64 @@ fun LanternBody(openSub: (String) -> Unit) {
                 Text(tr("پاک کردن دادهٔ لنترن", "Clear Lantern data",
                     "پاککردنەوەی داتای لانتێرن"))
             }
+        }
+    }
+}
+
+/** v6.13.6 Opera/VeePN own settings: exit region/location only.
+ *  No account/config fields — guest sign-in is automatic. */
+@Composable
+fun FreeProxyBody(def: MethodDef) {
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("تنظیمات ${def.fa}", "${def.en} settings",
+                "ڕێکخستنی ${def.fa}"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            if (def.id == "opera") {
+                val region = prefStr("opera_region", "")
+                Text(tr("منطقهٔ خروجی", "Exit region", "ناوچەی دەرچوون"),
+                    fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("" to L("auto"), "EU" to "اروپا",
+                        "AM" to "آمریکا", "AS" to "آسیا"),
+                    region,
+                ) { Prefs.setStr("opera_region", it) }
+                Text(tr("کشور دقیق داخل منطقه را سرور انتخاب می‌کند؛ کشور واقعی بعد از اتصال با آی‌پی خروجی نشان داده می‌شود. حساب و کانفیگ لازم نیست.",
+                    "The server picks the exact country inside the region; the real country is shown from the exit IP after connecting. No account or config needed.",
+                    "وڵاتی ڕاستەقینە دوای پەیوەندی دەردەکەوێت."),
+                    fontSize = 13.sp)
+            } else {
+                val region = prefStr("veepn_region", "")
+                val free = prefStr("veepn_free_regions", "")
+                    .split(",").mapNotNull {
+                        val kv = it.split("=")
+                        if (kv.size == 2 && kv[0].isNotBlank())
+                            kv[0] to kv[1] else null
+                    }
+                Text(tr("مکان خروجی", "Exit location", "شوێنی دەرچوون"),
+                    fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("" to L("auto")) + free.map {
+                        it.first to (if (it.second.isNotBlank())
+                            countryFaName(it.second) else it.first)
+                    },
+                    region,
+                ) { Prefs.setStr("veepn_region", it) }
+                Text(tr(
+                    if (free.isEmpty())
+                        "یک بار وصل شو تا مکان‌های رایگان VeePN اینجا بیایند؛ روی «خودکار» بهترین مکان رایگان انتخاب می‌شود. حساب و کانفیگ لازم نیست."
+                    else
+                        "فقط مکان‌هایی که خود شبکه رایگان اعلام کرده نشان داده می‌شوند. حساب و کانفیگ لازم نیست.",
+                    "Connect once and VeePN's free locations appear here; Auto picks the best free location. No account or config needed.",
+                    "شوێنە خۆڕاییەکان دوای یەک پەیوەندی دەردەکەون."),
+                    fontSize = 13.sp)
+            }
+            Text(tr("استفادهٔ غیررسمی از شبکهٔ رایگان است و ممکن است یک روز بسته شود؛ آن وقت این کارت صادقانه خطا می‌دهد.",
+                "Unofficial use of the free network; it may be closed one day, and then this card errors honestly.",
+                "بەکارهێنانی نافەرمییە و لەوانەیە ڕۆژێک دابخرێت."),
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.65f))
         }
     }
 }
@@ -4688,7 +4804,7 @@ private val TestOrder = listOf(
     "wg", "masque", "psiphon_wg", "gool", "free",
     "wiw", "mim", "psiphon",
     "psiphon_masque", "tor_wg", "tor", "tor_masque", "ai", "game",
-    "lantern", "wayout", "tor_snowflake")
+    "lantern", "wayout", "opera", "veepn", "tor_snowflake")
 
 /** Catalog entries shown as cards (INFO/store/tools never appear;
  *  TOOL entries telegram/clean_ip are real protocols with own cards). */
@@ -4707,7 +4823,7 @@ fun testTimeoutMs(def: MethodDef): Long =
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "cottendns",
-            "whitedns", "slipnet", "clean_ip", "freesocks",
+            "whitedns", "slipnet", "clean_ip", "freesocks", "opera", "veepn",
             "wg", "masque", "wiw", "gool", "mim", "openvpn",
             "amneziawg", "wireguard_own")) 75_000L
     else 30_000L // service hard cap 15s + cleanup grace
@@ -4719,7 +4835,7 @@ fun deepTestTimeoutMs(def: MethodDef): Long =
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "cottendns",
-            "whitedns", "slipnet", "clean_ip", "freesocks",
+            "whitedns", "slipnet", "clean_ip", "freesocks", "opera", "veepn",
             "wg", "masque", "wiw", "gool", "mim", "openvpn",
             "amneziawg", "wireguard_own")) 105_000L
     else 45_000L // service hard cap 30s + cleanup grace
@@ -5698,11 +5814,11 @@ fun profileIds(profile: String): List<String> = when (profile) {
     "game" -> listOf("game", "wg", "quick", "masque", "gool",
         "free", "wayout")
     "ai" -> listOf("ai", "psiphon", "psiphon_masque", "freesocks",
-        "geph", "free", "wayout")
+        "geph", "free", "wayout", "opera", "veepn")
     "download" -> listOf("wg", "quick", "free", "masque", "gool",
-        "lantern", "wayout")
+        "lantern", "wayout", "opera", "veepn")
     "social" -> listOf("quick", "masque", "wg", "free", "lantern",
-        "psiphon_masque", "geph", "freesocks")
+        "psiphon_masque", "geph", "freesocks", "opera", "veepn")
     else -> emptyList()
 }
 
