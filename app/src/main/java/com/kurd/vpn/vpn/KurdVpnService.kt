@@ -409,6 +409,9 @@ class KurdVpnService : VpnService() {
         // v6.11.0 chosen Tor exit country ("" = auto, aether Tor path;
         // non-blank = classic tor with ExitNodes, see TorClassic).
         val torCountry: String = "",
+        // v6.12.1: Geph auto (measured best) must not become a
+        // forced country; only a user-chosen country is proven.
+        val gephChosen: Boolean = false,
         val isPsiphon: Boolean = false,
         val isTor: Boolean = false,
         // Test budget (epoch ms end of the per-protocol cap; MAX = manual)
@@ -627,6 +630,8 @@ class KurdVpnService : VpnService() {
             torMode = aloneTorMode,
             torCountry = if (def.id in listOf("tor", "tor_wg",
                 "tor_masque", "tor_snowflake")) countryEff else "",
+            gephChosen = def.id == "geph" &&
+                Prefs.str("geph_country", "").trim().isNotBlank(),
             isPsiphon = isPsiphon,
             isTor = base?.tor == true,
             torBridgeLines = torLines,
@@ -1231,18 +1236,6 @@ class KurdVpnService : VpnService() {
             LogStore.net("خروجی این روش مستقیم است و آی‌پی خروجی گرفته نشد؛ " +
                 "اثبات با ترافیک واقعی و DNS انجام می‌شود.")
         }
-        if (exit != null && exit.loc.length == 2 && ping > 0) {
-            // v6.11.12: real tunnel ping per proven exit country —
-            // the only country ping the UI may show (no anycast fake).
-            Prefs.setLong("country_real_ping_${exit.loc}", ping)
-            Prefs.setLong("country_real_ping_at_${exit.loc}",
-                System.currentTimeMillis())
-            if (def.id == "geph") {
-                Prefs.setLong("geph_lat_${exit.loc}", ping)
-                Prefs.setLong("geph_lat_at_${exit.loc}",
-                    System.currentTimeMillis())
-            }
-        }
         val expected = expectedCountry(def, opts, country)
         if (expected != null && exit != null) {
             // Second source: blank means UNKNOWN, not rejection (v6.2).
@@ -1276,6 +1269,22 @@ class KurdVpnService : VpnService() {
                         "${second.ifBlank { "نامشخص" }}، لازم $expected)؛ " +
                         "«متصل» گفته نمی‌شود")
                 return null
+            }
+            // v6.12.1: display the proven country, not the first
+            // source's wrong/blank value.
+            if (secondOk && exit.loc != expected)
+                exit = exit.copy(loc = expected)
+        }
+        if (exit != null && exit.loc.length == 2 && ping > 0) {
+            // Real tunnel ping per proven exit country only —
+            // written after the country proof passed (v6.12.1).
+            Prefs.setLong("country_real_ping_${exit.loc}", ping)
+            Prefs.setLong("country_real_ping_at_${exit.loc}",
+                System.currentTimeMillis())
+            if (def.id == "geph") {
+                Prefs.setLong("geph_lat_${exit.loc}", ping)
+                Prefs.setLong("geph_lat_at_${exit.loc}",
+                    System.currentTimeMillis())
             }
         }
         if (exit != null && isWarpMethod(def) &&
@@ -1428,7 +1437,8 @@ class KurdVpnService : VpnService() {
         def.kind == Kind.AI -> "US"
         // Reverse Psiphon exits via WARP; its country is not chosen.
         opts.psiphonMode == "reverse" -> null
-        def.id == "geph" && country.isNotBlank() -> country.uppercase()
+        def.id == "geph" && opts.gephChosen && country.isNotBlank() ->
+            country.uppercase()
         def.id == "wayout" && country.isNotBlank() -> country.uppercase()
         def.kind == Kind.GAME -> opts.gameExpected
         def.kind == Kind.AUTO && country.isNotBlank() ->

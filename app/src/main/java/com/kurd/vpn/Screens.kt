@@ -409,11 +409,13 @@ fun connectedLabel(methodId: String): String {
         "dns_changer" -> Prefs.str("dns_selected_name", "")
         "free" -> {
             val txt = Prefs.str("config_free_selected", "")
-            Xray.parseAny(txt)?.name ?: SingBox.parseAny(txt)?.name ?: ""
+            Xray.safeName(Xray.parseAny(txt)?.name
+                ?: SingBox.parseAny(txt)?.name ?: "")
         }
         "v2kurd" -> {
             val txt = Prefs.str("config_v2kurd", "")
-            Xray.parseAny(txt)?.name ?: SingBox.parseAny(txt)?.name ?: ""
+            Xray.safeName(Xray.parseAny(txt)?.name
+                ?: SingBox.parseAny(txt)?.name ?: "")
         }
         "game" -> when (Prefs.str("game_method", "handshake")) {
             "hy2tuic" -> "Hysteria2/TUIC"
