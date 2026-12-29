@@ -4939,7 +4939,11 @@ suspend fun runOneTest(
             "دەستپێکردنی تاقیکردنەوە نەبوو: ") +
             (t.message ?: t.javaClass.simpleName))
     }
-    val deadline = System.currentTimeMillis() + timeoutMs
+    // v6.13.12 (akma): timeoutMs <= 0 = NO time limit — keep going
+    // until it really connects or definitively fails (or he taps
+    // «توقف»). Sequential, one protocol at a time.
+    val deadline = if (timeoutMs <= 0L) Long.MAX_VALUE
+        else System.currentTimeMillis() + timeoutMs
     var result = ""
     var resultPing = 0L
     while (System.currentTimeMillis() < deadline && !cancelled()) {
@@ -4981,9 +4985,9 @@ suspend fun runOneTest(
     }
     if (result.isEmpty()) result = if (cancelled())
         "⏹ " + tr("تست متوقف شد", "Test stopped", "تاقیکردنەوە وەستا")
-    else "❌ " + tr("در ${timeoutMs / 1000} ثانیه وصل نشد",
-        "Did not connect in ${timeoutMs / 1000}s",
-        "لە ${timeoutMs / 1000} چرکەدا پەیوەست نەبوو")
+    else "❌ " + tr("وصل نشد",
+        "Did not connect",
+        "پەیوەست نەبوو")
     // Settle after a proven connect before tearing hev/TUN down:
     // rapid native start/stop cycling is the prime crash suspect,
     // and 1.5s of live tunnel also proves stability.
@@ -5095,7 +5099,10 @@ object UiTaskController {
     @Volatile private var cancelRequested = false
     @Volatile private var cleanIpCancel = false
 
-    fun cancelTest() { cancelRequested = true }
+    fun cancelTest() {
+        cancelRequested = true
+        try { ConnectionController.stop() } catch (_: Throwable) {}
+    }
     fun cancelCleanIpScan() { cleanIpCancel = true }
 
     private fun startEx(m: String, c: String, t: Boolean, d: String) =
@@ -5170,7 +5177,7 @@ object UiTaskController {
             report(0, 1, def.id, tr("تست", "Test", "تاقیکردنەوە") +
                 " ${methodName(def)}…")
             putResult(def.id, runOneTest(::startEx, def,
-                testTimeoutMs(def)) { cancelRequested })
+                0L, "deep") { cancelRequested })
             report(1, 1, "", if (cancelRequested)
                 tr("تست متوقف شد.", "Test stopped.", "تاقیکردنەوە وەستا.")
             else tr("تست", "Test", "تاقیکردنەوە") + " ${methodName(def)} " +
@@ -5187,7 +5194,7 @@ object UiTaskController {
                     tr("تست", "Test", "تاقیکردنەوە") +
                         " $done/${members.size}: ${methodName(m)}…")
                 putResult(m.id, runOneTest(::startEx, m,
-                    testTimeoutMs(m)) { cancelRequested })
+                    0L, "deep") { cancelRequested })
             }
             report(done, members.size, "", if (cancelRequested)
                 tr("تست متوقف شد.", "Test stopped.", "تاقیکردنەوە وەستا.")
@@ -5236,7 +5243,7 @@ object UiTaskController {
         val methods = connectableMethods()
         var bestToConnect: MethodDef? = null
         var noBest = false
-        return launchTest(if (deep) "all-deep" else "all-fast", 0,
+        return launchTest("all-deep", 0,
             onFinished = {
                 val best = bestToConnect
                 if (connectBestAfter && best != null) {
@@ -5254,18 +5261,14 @@ object UiTaskController {
                         "شێوازی ساغ بۆ پەیوەندی خۆکار نەدۆزرایەوە"))
                 }
             }) {
-            val queue: List<MethodDef> = if (deep) {
-                val ordered = TestOrder.mapNotNull { id ->
-                    methods.firstOrNull { it.id == id }
-                }
-                ordered + methods.filter {
-                    it !in ordered && Methods.isTestable(it.id) &&
-                        it.id !in TestSelectors
-                }
-            } else {
-                TestOrder.mapNotNull { id ->
-                    methods.firstOrNull { it.id == id }
-                }
+            // v6.13.12 (akma): ONE test button, deep behaviour —
+            // every testable protocol, one by one sequentially.
+            val ordered = TestOrder.mapNotNull { id ->
+                methods.firstOrNull { it.id == id }
+            }
+            val queue: List<MethodDef> = ordered + methods.filter {
+                it !in ordered && Methods.isTestable(it.id) &&
+                    it.id !in TestSelectors
             }
             // Clear every stale result/ping up front (queue + selectors)
             // so no card keeps showing an old number during/after a run.
@@ -5273,48 +5276,17 @@ object UiTaskController {
                 Prefs.setStr("test_result_$id", "…")
                 Prefs.setLong("test_ping_$id", -1L)
             }
-            val budgetEnd = System.currentTimeMillis() +
-                if (deep) 20 * 60_000L else 150_000L
             var done = 0
             for (m in queue) {
                 if (cancelRequested) break
                 done++
-                val remaining = budgetEnd - System.currentTimeMillis()
-                if (remaining < 4_000L) {
-                    val r = "⏭ " + tr("به سقف زمانی تست رسید",
-                        "Test time budget reached",
-                        "گەیشتە سنووری کاتی تاقیکردنەوە")
-                    putResult(m.id, r)
-                    Prefs.setStr("test_result_${m.id}", r)
-                    Prefs.setLong("test_ping_${m.id}", 0L)
-                    report(done, queue.size, m.id, _testState.value.progress)
-                    continue
-                }
                 report(done, queue.size, m.id,
                     tr("تست", "Test", "تاقیکردنەوە") +
                         " $done/${queue.size}: ${methodName(m)}…")
-                val cap = if (deep) deepTestTimeoutMs(m)
-                    else testTimeoutMs(m)
+                // No per-protocol time limit: until it connects or
+                // definitively fails, then the next one.
                 putResult(m.id, runOneTest(::startEx, m,
-                    minOf(cap, remaining),
-                    if (deep) "deep" else "fast") { cancelRequested })
-            }
-            if (!deep) {
-                // v6.3.0: ai/game/iran_config were really tested above;
-                // nothing is copied from another protocol any more.
-                val best0 = bestTestedMethod()
-                TestSelectors.forEach { id ->
-                    val r = if (best0 != null)
-                        "⏭ " + tr("بهترین روش تست‌شده:",
-                            "Best tested method:",
-                            "باشترین شێوازی تاقیکراوە:") +
-                            " ${methodName(best0)}"
-                    else "⏭ " + tr("روش سالمی در تست پیدا نشد",
-                        "No working method found in the test",
-                        "هیچ شێوازێکی ساغ نەدۆزرایەوە")
-                    putResult(id, r)
-                    Prefs.setStr("test_result_$id", r)
-                }
+                    0L, "deep") { cancelRequested })
             }
             val best = bestTestedMethod()
             if (best != null && !cancelRequested)
@@ -6126,33 +6098,18 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
             }
             Spacer(Modifier.height(10.dp))
             if (!testing) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = {
-                            UiTaskController.startAllTests(
-                                deep = false, connectBestAfter = false)
-                        },
-                        modifier = Modifier.weight(1f).height(50.dp)
-                            .shadow(6.dp, RoundedCornerShape(16.dp),
-                                clip = false),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text(tr("تست سریع", "Fast test",
-                            "تاقیکردنەوەی خێرا"),
-                            fontSize = 15.sp, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            UiTaskController.startAllTests(
-                                deep = true, connectBestAfter = false)
-                        },
-                        modifier = Modifier.weight(1f).height(50.dp),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text(tr("تست عمیق", "Deep test",
-                            "تاقیکردنەوەی قووڵ"),
-                            fontSize = 15.sp, maxLines = 1)
-                    }
+                Button(
+                    onClick = {
+                        UiTaskController.startAllTests(
+                            deep = true, connectBestAfter = false)
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                        .shadow(6.dp, RoundedCornerShape(16.dp),
+                            clip = false),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text(tr("تست", "Test", "تاقیکردنەوە"),
+                        fontSize = 16.sp, maxLines = 1)
                 }
             } else {
                 OutlinedButton(

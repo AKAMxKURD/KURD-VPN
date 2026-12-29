@@ -728,8 +728,13 @@ class KurdVpnService : VpnService() {
             // Slow engines (Lantern/Geph/Tor PT) get a longer proof
             // budget in tests; a 15s cap marked them dead while the
             // manual connect works (v6.7.0).
+            // v6.13.12 (akma): the one «تست» button has NO
+            // per-protocol time limit — it runs until the protocol
+            // connects or definitively fails (stop button cancels).
+            // 24h budget = effectively unlimited, overflow-safe.
             opts.budgetEndMs = System.currentTimeMillis() +
-                testCapMs(def.id, depth)
+                if (depth == TestDepth.DEEP) 24L * 3600_000L
+                else testCapMs(def.id, depth)
         }
         // Honest early failures (before touching any live tunnel/hold).
         // v6.5.0: AmneziaWG has a real engine now (libawg.so); no
@@ -798,7 +803,7 @@ class KurdVpnService : VpnService() {
                 " کشور=$countryEff" else "") +
             " پورت=$port DNS=${dnsServers.joinToString(",")}" +
             (if (depth == TestDepth.FAST) " (تست سریع: حداکثر 15 ثانیه)"
-                else if (depth == TestDepth.DEEP) " (تست عمیق: حداکثر 30 ثانیه)"
+                else if (depth == TestDepth.DEEP) " (تست: بدون سقف زمانی)"
                 else "") +
             if (proxyOnly) " (حالت پروکسی: بدون کلید VPN)" else " (تونل کامل)")
         if (failClosedHold) {
