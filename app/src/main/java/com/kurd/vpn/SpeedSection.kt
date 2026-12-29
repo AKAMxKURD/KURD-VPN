@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kurd.vpn.core.ConnState
+import com.kurd.vpn.core.Diagnose
 import com.kurd.vpn.core.FreeSocks
 import com.kurd.vpn.core.LogStore
 import com.kurd.vpn.core.MethodDef

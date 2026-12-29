@@ -3606,6 +3606,15 @@ class KurdVpnService : VpnService() {
     ) {
         cleanupLocked(joinTimeoutMs)
         LogStore.error("VPN", message)
+        // v6.13.13 (akma): the protocol's own log states the
+        // problem plainly (علت + راه حل from its log patterns);
+        // Settings log only names it «فلان پروتکل وصل نشد».
+        try {
+            val own = LogStore.dump(method = LogStore.currentMethod)
+            com.kurd.vpn.core.Diagnose.lines(own,
+                activeMethodFa.ifBlank { "این پروتکل" })
+                .forEach { LogStore.error("VPN", it) }
+        } catch (_: Throwable) {}
         LogStore.flush()
         // Stale generation (a newer start/stop already queued, the norm
         // during test-all): clean up our own core but never overwrite

@@ -60,7 +60,7 @@ object LogStore {
         lines.addLast(LogLine(seq.incrementAndGet(),
             fmt.format(Date()), "APP",
             if (connected) "info" else "error",
-            methodFa + if (connected) ": وصل شد ✅" else ": وصل نشد ❌",
+            methodFa + if (connected) " وصل شد ✅" else " وصل نشد ❌",
             ""))
         dirty = true; publishLocked(System.currentTimeMillis())
     }
