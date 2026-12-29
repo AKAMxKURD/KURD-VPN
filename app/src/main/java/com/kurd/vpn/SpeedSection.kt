@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -455,100 +456,127 @@ fun sensitiveVerdict(
             "به هیچ‌کس نده.")
 }
 
-/** سیگنال‌یاب: live signal bars that react as he moves the phone.
- *  Real measured Wi-Fi dBm or cell level only, no sound, honest
- *  permission limits. */
+/** سیگنال‌یاب v6.13.26 (akma): NOT antenna bars — live real
+ *  internet speed/quality as he moves (small real download +
+ *  ping each round), no sound. Best speed remembered; home
+ *  spots below save the measured Mbps. */
 @Composable
 fun SignalFinderCard() {
-    val ctx = LocalContext.current
-    var level by remember { mutableIntStateOf(-1) }
-    var dbm by remember { mutableIntStateOf(0) }
-    var kind by remember { mutableStateOf("") }
-    var best by remember { mutableIntStateOf(-1) }
+    var mbps by remember { mutableStateOf(-1.0) }
+    var pingMs by remember { mutableLongStateOf(-1L) }
+    var best by remember { mutableStateOf(0.0) }
+    val state by VpnState.state.collectAsState()
+    val vpnOn = state == ConnState.CONNECTED ||
+        state == ConnState.PROXY
     LaunchedEffect(Unit) {
         while (true) {
-            try {
-                val cm = ctx.getSystemService(
-                    ConnectivityManager::class.java)
-                val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-                val wifi = caps?.hasTransport(
-                    NetworkCapabilities.TRANSPORT_WIFI) == true
-                if (wifi) {
-                    val wm = ctx.applicationContext.getSystemService(
-                        android.net.wifi.WifiManager::class.java)
-                    @Suppress("DEPRECATION")
-                    val info = wm.connectionInfo
-                    val rssi = info?.rssi ?: -127
-                    if (rssi > -127) {
-                        dbm = rssi
-                        level = android.net.wifi.WifiManager
-                            .calculateSignalLevel(rssi, 5)
-                        kind = "wifi"
+            val (m, pg) = withContext(Dispatchers.IO) {
+                var ping = -1L
+                try {
+                    val t0 = System.currentTimeMillis()
+                    val c = java.net.URL(
+                        "https://www.gstatic.com/generate_204")
+                        .openConnection() as
+                        javax.net.ssl.HttpsURLConnection
+                    c.connectTimeout = 4_000; c.readTimeout = 4_000
+                    c.responseCode; c.disconnect()
+                    ping = System.currentTimeMillis() - t0
+                } catch (_: Throwable) { }
+                var speed = -1.0
+                try {
+                    val bytes = 1_500_000
+                    val c = java.net.URL(
+                        "https://speed.cloudflare.com/__down" +
+                            "?bytes=$bytes")
+                        .openConnection() as
+                        javax.net.ssl.HttpsURLConnection
+                    c.connectTimeout = 5_000; c.readTimeout = 8_000
+                    c.setRequestProperty("User-Agent", "KURD-VPN")
+                    val t0 = System.nanoTime()
+                    var got = 0L
+                    c.inputStream.use { input ->
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            got += n
+                        }
                     }
-                } else {
-                    val tm = ctx.getSystemService(
-                        android.telephony.TelephonyManager::class.java)
-                    val lv = try {
-                        tm.signalStrength?.level ?: -1
-                    } catch (_: SecurityException) { -1 }
-                    if (lv >= 0) {
-                        level = lv; dbm = 0; kind = "cell"
-                    } else kind = "none"
-                }
-                if (level > best) best = level
-            } catch (_: Throwable) { }
-            kotlinx.coroutines.delay(1000)
+                    c.disconnect()
+                    val sec = (System.nanoTime() - t0) / 1e9
+                    if (got > 50_000 && sec > 0.05)
+                        speed = got * 8.0 / sec / 1_000_000.0
+                } catch (_: Throwable) { }
+                speed to ping
+            }
+            if (m >= 0) {
+                mbps = m
+                if (m > best) best = m
+                Prefs.setStr("signal_live_mbps",
+                    String.format(java.util.Locale.US, "%.2f", m))
+            }
+            if (pg >= 0) pingMs = pg
+            kotlinx.coroutines.delay(600)
         }
     }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr("📶 سیگنال‌یاب", "📶 Signal finder",
-                    "📶 دۆزەرەوەی سیگناڵ"),
+            Text(tr("📶 سیگنال‌یاب سرعت اینترنت",
+                    "📶 Internet speed finder",
+                    "📶 دۆزەرەوەی خێرایی ئینتەرنێت"),
                 fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Text(tr("گوشی را آرام بچرخان و جابه‌جا کن؛ هرجا میله‌ها " +
-                    "بیشتر شد، سیگنال آنجا بهتر است. صدا ندارد.",
-                    "Move the phone slowly; more bars = better " +
-                    "signal there. No sound.",
-                    "مۆبایلەکە هێواش بجوڵێنە؛ هەر شوێنێک هێڵەکان " +
-                    "زیاتر بوون سیگناڵەکە باشترە."),
+            Text(tr("گوشی را آرام جابه‌جا کن؛ سرعت واقعی اینترنت " +
+                    "همین‌جا زنده نشان داده می‌شود. هرجا عدد " +
+                    "بیشتر بود، اینترنت آنجا قوی‌تر است. صدا ندارد." +
+                    if (vpnOn) " الان فیلترشکن وصله، سرعت از " +
+                        "داخل فیلترشکن است." else "",
+                    "Move slowly; live real internet speed. " +
+                    "Higher = stronger internet there. No sound.",
+                    "مۆبایلەکە بجوڵێنە؛ خێرایی ڕاستەقینە " +
+                    "زیندوو پیشان دەدرێت."),
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface
                     .copy(alpha = 0.7f))
-            Row(verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (i in 0..4) {
-                    val on = level >= i
-                    val h by animateFloatAsState(
-                        if (on) 18f + i * 14f else 12f + i * 8f,
-                        tween(300), label = "bar$i")
-                    Box(
-                        Modifier.width(26.dp).height(h.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                if (on) Brush.verticalGradient(listOf(
-                                    Color(0xFF69F0AE),
-                                    Color(0xFF00C853)))
-                                else Brush.verticalGradient(listOf(
-                                    Color.White.copy(alpha = 0.14f),
-                                    Color.White.copy(alpha = 0.05f)))))
-                }
-                Spacer(Modifier.width(10.dp))
+            val frac = if (mbps < 0) 0f else
+                (mbps / 50.0).coerceIn(0.02, 1.0).toFloat()
+            val barFrac by animateFloatAsState(frac, tween(500),
+                label = "speedbar")
+            Box(Modifier.fillMaxWidth().height(26.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(Color.White.copy(alpha = 0.08f))) {
+                Box(Modifier.fillMaxWidth(barFrac).height(26.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(Brush.horizontalGradient(listOf(
+                        Color(0xFFB71C1C), Color(0xFFE53935),
+                        Color(0xFF69F0AE)))))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(if (mbps < 0) "…"
+                    else String.format(java.util.Locale.US,
+                        "%.1f Mbps", mbps),
+                    fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                    color = if (mbps >= 10) Color(0xFF69F0AE)
+                        else if (mbps >= 3) Color(0xFFFFC107)
+                        else NetRed)
                 Column {
-                    Text(
+                    Text(tr("کیفیت: ", "Quality: ", "چۆنێتی: ") +
                         when {
-                            kind == "wifi" && dbm != 0 ->
-                                "$dbm dBm · ${level + 1}/5"
-                            kind == "cell" && level >= 0 ->
-                                "${level + 1}/5"
-                            else -> tr("سیگنال خوانده نشد؛ اجازهٔ " +
-                                "تلفن/موقعیت لازم است",
-                                "Signal unreadable; permission needed",
-                                "سیگناڵ نەخوێنرایەوە")
-                        },
-                        fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    if (best >= 0) Text(
-                        tr("بهترین تا الان: ", "Best so far: ",
-                            "باشترین تا ئێستا: ") + "${best + 1}/5",
+                            mbps < 0 -> "…"
+                            mbps >= 10 -> tr("خوب ✅", "Good ✅",
+                                "باشە ✅")
+                            mbps >= 3 -> tr("متوسط 🟡", "Fair 🟡",
+                                "مامناوەند 🟡")
+                            else -> tr("ضعیف 🔴", "Weak 🔴",
+                                "لاوازە 🔴")
+                        }, fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Text((if (pingMs >= 0) "Ping $pingMs ms · "
+                        else "") +
+                        tr("بهترین تا الان: ", "Best: ",
+                            "باشترین: ") +
+                        String.format(java.util.Locale.US,
+                            "%.1f Mbps", best),
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurface
                             .copy(alpha = 0.65f))
@@ -691,11 +719,11 @@ fun SignalSpotsCard() {
                     "🏠 نەخشەی سیگناڵی ماڵ"),
                 fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Text(tr("هرجا ایستادی، اسمش را بنویس و ذخیره کن؛ " +
-                    "سیگنال همان لحظه ثبت می‌شود تا بهترین جا را " +
-                    "پیدا کنی.",
-                    "Name the spot and save; the current signal " +
-                    "is recorded so you find the best place.",
-                    "ناوی شوێنەکە بنووسە و هەڵیبگرە."),
+                    "سرعت اینترنت همان لحظه ثبت می‌شود تا بهترین " +
+                    "جا را پیدا کنی.",
+                    "Name the spot and save; the current internet " +
+                    "speed is recorded so you find the best place.",
+                    "ناوی شوێنەکە بنووسە؛ خێراییەکە هەڵدەگیرێت."),
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface
                     .copy(alpha = 0.7f))
@@ -710,33 +738,12 @@ fun SignalSpotsCard() {
                     val name = label.trim().replace("|", " ")
                         .replace(";", " ")
                     if (name.isBlank()) return@Button
-                    var level = -1; var dbm = 0
-                    try {
-                        val cm = ctx.getSystemService(
-                            ConnectivityManager::class.java)
-                        val caps = cm.getNetworkCapabilities(
-                            cm.activeNetwork)
-                        if (caps?.hasTransport(
-                                NetworkCapabilities.TRANSPORT_WIFI)
-                            == true) {
-                            val wm = ctx.applicationContext
-                                .getSystemService(
-                                    android.net.wifi.WifiManager::class.java)
-                            @Suppress("DEPRECATION")
-                            val rssi = wm.connectionInfo?.rssi ?: -127
-                            if (rssi > -127) {
-                                dbm = rssi
-                                level = android.net.wifi.WifiManager
-                                    .calculateSignalLevel(rssi, 5)
-                            }
-                        } else {
-                            val tm = ctx.getSystemService(
-                                android.telephony.TelephonyManager::class.java)
-                            level = try {
-                                tm.signalStrength?.level ?: -1
-                            } catch (_: SecurityException) { -1 }
-                        }
-                    } catch (_: Throwable) { }
+                    // v6.13.26: spot stores measured Mbps x100.
+                    val liveMbps = Prefs.str("signal_live_mbps", "")
+                        .toDoubleOrNull() ?: -1.0
+                    val level = if (liveMbps >= 0)
+                        (liveMbps * 100).toInt() else -1
+                    val dbm = 0
                     val entry = "$name|$level|$dbm"
                     spots = (entries().map {
                         "${it.first}|${it.second}|${it.third}"
@@ -760,24 +767,15 @@ fun SignalSpotsCard() {
                     Text((if (idx == 0 && level >= 0) "⭐ " else "") +
                         name, Modifier.weight(1f), fontSize = 14.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement =
-                            Arrangement.spacedBy(2.dp)) {
-                        for (i in 0..4) Box(
-                            Modifier.width(4.dp)
-                                .height((6 + i * 3).dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(
-                                    if (level >= i)
-                                        Color(0xFF00C853)
-                                    else Color.White
-                                        .copy(alpha = 0.15f)))
-                    }
-                    Spacer(Modifier.width(8.dp))
                     Text(if (level >= 0)
-                        "${level + 1}/5" +
-                            if (dbm != 0) " · $dbm dBm" else ""
-                        else "—", fontSize = 13.sp)
+                        String.format(java.util.Locale.US,
+                            "%.1f Mbps", level / 100.0)
+                        else "—", fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (level >= 1000)
+                            Color(0xFF69F0AE)
+                            else if (level >= 300)
+                            Color(0xFFFFC107) else NetRed)
                     Spacer(Modifier.width(6.dp))
                     Text("✕", fontSize = 16.sp,
                         color = Color(0xFFFF5252),
@@ -795,52 +793,6 @@ fun SignalSpotsCard() {
                 }
             }
         }
-    }
-}
-
-/** Free no-key AI analysis for «چرا وصل نمی‌شم؟»: sanitized log
- *  summary only (IPs, keys, configs stripped), sent to the free
- *  Pollinations text endpoint. No secret of his is embedded.
- *  Any failure falls back to the rule-based diagnosis above. */
-suspend fun aiDiagnose(
-    def: MethodDef, healthLines: List<String>,
-): String = withContext(Dispatchers.IO) {
-    try {
-        val raw = LogStore.dump(method = def.id)
-            .lines().takeLast(25).joinToString("\n") +
-            "\n" + healthLines.joinToString("\n")
-        val clean = raw
-            .replace(Regex("""\b\d{1,3}(\.\d{1,3}){3}\b"""), "[IP]")
-            .replace(Regex("""[A-Za-z0-9+/=_-]{24,}"""), "[حذف شد]")
-            .replace(Regex("""\S+://\S+"""), "[کانفیگ حذف شد]")
-            .take(2500)
-        val prompt = "تو دستیار یک برنامه فیلترشکن اندرویدی هستی. " +
-            "کاربر ایرانی و مبتدی است. بر اساس این لاگ پروتکل " +
-            methodName(def) + " و اطلاعات اینترنتش، به فارسی خیلی " +
-            "ساده و کوتاه بگو مشکل چیست (علت) و چطور درستش کند " +
-            "(راه حل). حداکثر ۶ خط.\n" + clean
-        val url = "https://text.pollinations.ai/" +
-            java.net.URLEncoder.encode(prompt, "UTF-8") +
-            "?model=openai"
-        val c = java.net.URL(url).openConnection() as
-            javax.net.ssl.HttpsURLConnection
-        c.connectTimeout = 15_000
-        c.readTimeout = 45_000
-        c.setRequestProperty("User-Agent", "KURD-VPN")
-        if (c.responseCode !in 200..299) {
-            c.disconnect()
-            return@withContext "هوش مصنوعی رایگان الان جواب نداد " +
-                "(HTTP ${c.responseCode})؛ همان علت و راه حل " +
-                "بالا را انجام بده."
-        }
-        val body = c.inputStream.bufferedReader().readText().trim()
-        c.disconnect()
-        if (body.isBlank()) "هوش مصنوعی جواب خالی داد؛ همان علت و " +
-            "راه حل بالا را انجام بده."
-        else "🤖 " + body.take(1500)
-    } catch (t: Throwable) {
-        "هوش مصنوعی رایگان الان در دسترس نیست (${t.message})؛ " +
-            "همان علت و راه حل بالا را انجام بده."
     }
 }
 
@@ -1021,8 +973,9 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                 val findings = com.kurd.vpn.core.Diagnose
                     .fromLog(fullLog, methodName(def))
                 findings.forEach { f ->
-                    out += "علت: " + f.cause
+                    out += "مشکل: " + f.cause
                     out += "راه حل: " + f.fix
+                    out += ""
                 }
                 val logTail = fullLog
                     .lines().filter { it.isNotBlank() }.takeLast(6)
@@ -1112,6 +1065,48 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                 }
             }
         }
+        // v6.13.26 (akma): connection info + speed comparison
+        // up here, under download/upload and the start button.
+        item(key = "conninfo") {
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("اطلاعات اتصال تو",
+                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    connectionInfoLines(ctx).forEach {
+                        Text(it, fontSize = 13.5.sp)
+                    }
+                }
+            }
+        }
+        item(key = "compare") {
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("مقایسهٔ سرعت با VPN و بدون VPN",
+                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    val maxDown = maxOf(directDown, vpnDown)
+                    CompareBar("بدون VPN" +
+                        if (directAt > 0)
+                            " (${fmt.format(Date(directAt))})" else "",
+                        directDown, maxDown)
+                    CompareBar("با VPN" +
+                        if (vpnAt > 0)
+                            " (${fmt.format(Date(vpnAt))})" else "",
+                        vpnDown, maxDown)
+                    Text("آپلود: بدون VPN ${mbps(directUp)} · " +
+                        "با VPN ${mbps(vpnUp)} Mbps",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                    if (directDown <= 0L || vpnDown <= 0L) Text(
+                        "عدد مستقیم فقط وقتی بدون VPN تست بزنی " +
+                            "اندازه گرفته می‌شود؛ وقتی وصل هستی " +
+                            "عدد جعلی ساخته نمی‌شود.",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                }
+            }
+        }
         if (detailLines.isNotEmpty()) item(key = "detail") {
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement =
@@ -1176,51 +1171,11 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
             }
         }
         item(key = "filtercheck") { FilterCheckCard() }
-        item(key = "conninfo") {
-            GlassPanel(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("اطلاعات اتصال تو",
-                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    connectionInfoLines(ctx).forEach {
-                        Text(it, fontSize = 13.5.sp)
-                    }
-                }
-            }
-        }
         ExpiryWatch.warnings().forEach { w ->
             item(key = "warn$w") {
                 GlassPanel(Modifier.fillMaxWidth()) {
                     Text(w, fontSize = 13.5.sp,
                         color = Color(0xFFFFC107))
-                }
-            }
-        }
-        item(key = "compare") {
-            GlassPanel(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("مقایسهٔ سرعت با VPN و بدون VPN",
-                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    val maxDown = maxOf(directDown, vpnDown)
-                    CompareBar("بدون VPN" +
-                        if (directAt > 0)
-                            " (${fmt.format(Date(directAt))})" else "",
-                        directDown, maxDown)
-                    CompareBar("با VPN" +
-                        if (vpnAt > 0)
-                            " (${fmt.format(Date(vpnAt))})" else "",
-                        vpnDown, maxDown)
-                    Text("آپلود: بدون VPN ${mbps(directUp)} · " +
-                        "با VPN ${mbps(vpnUp)} Mbps",
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                            .copy(alpha = 0.65f))
-                    if (directDown <= 0L || vpnDown <= 0L) Text(
-                        "عدد مستقیم فقط وقتی بدون VPN تست بزنی " +
-                            "اندازه گرفته می‌شود؛ وقتی وصل هستی " +
-                            "عدد جعلی ساخته نمی‌شود.",
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                            .copy(alpha = 0.65f))
                 }
             }
         }
@@ -1259,50 +1214,22 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                             }
                         }
                     }
-                    healthLines.forEach {
-                        Text(it, fontSize = 13.5.sp) }
-                    var aiText by remember {
-                        mutableStateOf("") }
-                    var aiRunning by remember {
-                        mutableStateOf(false) }
-                    val target = healthFor
-                    if (target != null && !healthRunning) {
-                        Text(tr(
-                            "با زدن دکمهٔ زیر، خلاصهٔ لاگ (بدون آی‌پی، " +
-                                "کلید و کانفیگ) برای تحلیل به یک هوش " +
-                                "مصنوعی رایگان فرستاده می‌شود.",
-                            "Tapping below sends a sanitized log " +
-                                "summary (no IP/keys/configs) to a " +
-                                "free AI for analysis.",
-                            "کورتەی لۆگەکە (بەبێ IP و کلیل) بۆ " +
-                                "شیکردنەوە دەنێردرێت."),
-                            fontSize = 12.sp,
-                            color = Color(0xFFFFC107))
-                        Button(
-                            enabled = !aiRunning,
-                            onClick = {
-                                aiRunning = true
-                                aiText = tr("در حال تحلیل…",
-                                    "Analyzing…", "لە شیکردنەوەدایە…")
-                                scope.launch {
-                                    aiText = aiDiagnose(target,
-                                        healthLines)
-                                    aiRunning = false
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                                .height(50.dp),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            Text(tr("🤖 تحلیل با هوش مصنوعی",
-                                "🤖 Analyze with AI",
-                                "🤖 شیکردنەوە بە زیرەکی دەستکرد"),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold)
+                    // v6.13.26 (akma): tidy, short, numbered,
+                    // spaced — never tangled.
+                    healthLines.forEachIndexed { i, line ->
+                        if (line.isBlank()) Spacer(
+                            Modifier.height(4.dp))
+                        else Row(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp)) {
+                            Text("${i + 1}.",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NetRed)
+                            Text(line, fontSize = 13.5.sp,
+                                modifier = Modifier.weight(1f))
                         }
                     }
-                    if (aiText.isNotBlank())
-                        Text(aiText, fontSize = 14.sp)
                 }
             }
         }

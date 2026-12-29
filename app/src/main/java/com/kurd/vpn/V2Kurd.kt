@@ -611,6 +611,11 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                 fontSize = 13.sp, color = Color(0xFFFFC107))
         }
         Spacer(Modifier.height(10.dp))
+        QrShareButton {
+            entries.firstOrNull { it.id == selectedId }?.text
+                ?: entries.firstOrNull()?.text
+        }
+        Spacer(Modifier.height(10.dp))
         LazyColumn(
             Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),

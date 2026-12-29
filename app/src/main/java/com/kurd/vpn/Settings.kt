@@ -3,7 +3,10 @@ package com.kurd.vpn
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,7 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -325,20 +330,127 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                                     .onSurface.copy(alpha = 0.65f))
                         }
                     }
-                    Text(tr("رنگ", "Hue", "ڕەنگ") +
-                        " · ${hsv[0].toInt()}°", fontSize = 12.5.sp)
-                    Slider(hsv[0], { setHsv(it, hsv[1], hsv[2]) },
-                        valueRange = 0f..360f)
-                    Text(tr("پررنگی", "Saturation", "تێری") +
-                        " · ${(hsv[1] * 100).toInt()}%",
-                        fontSize = 12.5.sp)
-                    Slider(hsv[1], { setHsv(hsv[0], it, hsv[2]) },
-                        valueRange = 0f..1f)
-                    Text(tr("روشنایی", "Brightness", "ڕووناکی") +
-                        " · ${(hsv[2] * 100).toInt()}%",
-                        fontSize = 12.5.sp)
-                    Slider(hsv[2], { setHsv(hsv[0], hsv[1], it) },
-                        valueRange = 0f..1f)
+                    // v6.13.26 (akma): Aimobix-style colour making —
+                    // saturation/brightness square + rainbow hue bar
+                    // with finger drag and a live preview, instead
+                    // of three plain sliders.
+                    val hueColor = Color(android.graphics.Color
+                        .HSVToColor(floatArrayOf(hsv[0], 1f, 1f)))
+                    Box(Modifier.fillMaxWidth().height(190.dp)
+                        .shadow(10.dp, RoundedCornerShape(18.dp),
+                            clip = false, spotColor = base)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Brush.horizontalGradient(
+                            listOf(Color.White, hueColor)))
+                        .pointerInput(hsv[0]) {
+                            detectDragGestures { change, _ ->
+                                val sat = (change.position.x /
+                                    size.width).coerceIn(0f, 1f)
+                                val v = 1f - (change.position.y /
+                                    size.height).coerceIn(0f, 1f)
+                                setHsv(hsv[0], sat, v)
+                            }
+                        }
+                        .pointerInput(hsv[0]) {
+                            detectTapGestures { pos ->
+                                setHsv(hsv[0],
+                                    (pos.x / size.width)
+                                        .coerceIn(0f, 1f),
+                                    1f - (pos.y / size.height)
+                                        .coerceIn(0f, 1f))
+                            }
+                        }) {
+                        Box(Modifier.fillMaxSize()
+                            .background(Brush.verticalGradient(
+                                listOf(Color.Transparent,
+                                    Color.Black))))
+                        Canvas(Modifier.fillMaxSize()) {
+                            val cx = hsv[1] * size.width
+                            val cy = (1f - hsv[2]) * size.height
+                            drawCircle(Color.White, 26f,
+                                androidx.compose.ui.geometry
+                                    .Offset(cx, cy),
+                                style = androidx.compose.ui.graphics
+                                    .drawscope.Stroke(width = 5f))
+                            drawCircle(base, 20f,
+                                androidx.compose.ui.geometry
+                                    .Offset(cx, cy))
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(34.dp)
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(Brush.horizontalGradient(listOf(
+                            Color(0xFFFF0000), Color(0xFFFFFF00),
+                            Color(0xFF00FF00), Color(0xFF00FFFF),
+                            Color(0xFF0000FF), Color(0xFFFF00FF),
+                            Color(0xFFFF0000))))
+                        .pointerInput(hsv[1], hsv[2]) {
+                            detectDragGestures { change, _ ->
+                                setHsv((change.position.x /
+                                    size.width).coerceIn(0f, 1f) *
+                                    360f, hsv[1], hsv[2])
+                            }
+                        }
+                        .pointerInput(hsv[1], hsv[2]) {
+                            detectTapGestures { pos ->
+                                setHsv((pos.x / size.width)
+                                    .coerceIn(0f, 1f) * 360f,
+                                    hsv[1], hsv[2])
+                            }
+                        }) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val cx = hsv[0] / 360f * size.width
+                            drawCircle(Color.White, 24f,
+                                androidx.compose.ui.geometry.Offset(
+                                    cx, size.height / 2f),
+                                style = androidx.compose.ui.graphics
+                                    .drawscope.Stroke(width = 5f))
+                            drawCircle(hueColor, 18f,
+                                androidx.compose.ui.geometry.Offset(
+                                    cx, size.height / 2f))
+                        }
+                    }
+                    // Live preview: mini home mock in chosen colour.
+                    Row(Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF101014))
+                        .border(1.dp, base.copy(alpha = 0.6f),
+                            RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(54.dp)
+                            .shadow(12.dp, CircleShape, clip = false,
+                                spotColor = base)
+                            .clip(CircleShape)
+                            .background(Brush.verticalGradient(
+                                listOf(base.copy(alpha = 0.7f),
+                                    base))),
+                            contentAlignment = Alignment.Center) {
+                            Text("K", color = Color.White,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("KURD VPN", color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp)
+                            Text(tr("پیش‌نمایش رنگ تو",
+                                "Your colour preview",
+                                "پێشبینی ڕەنگەکەت") +
+                                " · " + customHex.uppercase(),
+                                color = base, fontSize = 12.5.sp)
+                        }
+                        Box(Modifier.clip(RoundedCornerShape(12.dp))
+                            .background(base)
+                            .padding(horizontal = 14.dp,
+                                vertical = 8.dp)) {
+                            Text(tr("اتصال", "Connect", "پەیوەندی"),
+                                color = Color.White, fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
                 SwitchLine(tr("نمایش سرعت در اعلان", "Show speed in notification",
                     "خێرایی لە ئاگادارکردنەوەدا پیشان بدە"),
@@ -576,13 +688,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 }
             }
         }
-        item(key = "qrshare") {
-            SectionCard(tr("اشتراک با QR", "Share by QR",
-                "هاوبەشکردن بە QR"), "QR",
-                open == "qrshare", { toggle("qrshare") }) {
-                QrShareSection()
-            }
-        }
         item(key = "about") {
             SectionCard(tr("درباره", "About", "دەربارە"), BuildConfig.VERSION_NAME,
                 open == "about", { toggle("about") }) {
@@ -635,73 +740,38 @@ fun qrBitmap(text: String, sizePx: Int = 720): android.graphics.Bitmap? =
         bmp
     } catch (_: Throwable) { null }
 
+/** v6.13.26 (akma): QR share lives ONLY where configs live —
+ *  v2kurd, Aether config-making and config protocols. Not in
+ *  general Settings. Private-config warning first; account
+ *  keys (Geph/FreeSocks) never go in a QR. */
 @Composable
-fun QrShareSection() {
-    var pending by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var shown by remember { mutableStateOf<Pair<String, String>?>(null) }
-    fun shareableConfig(): Pair<String, String>? {
-        val selected = Prefs.selectedMethod
-        val own = Prefs.str("config_$selected", "").trim()
-            .lines().firstOrNull { it.contains("://") }
-        if (!own.isNullOrBlank()) return tr("کانفیگ پروتکل انتخاب‌شده", "Selected protocol config",
-                "کانفیگی پرۆتۆکۆڵی هەڵبژێردراو") to own
-        for (id in listOf("free", "v2kurd", "wayout")) {
-            val line = Prefs.str("config_$id", "").trim()
-                .lines().firstOrNull { it.contains("://") }
-            if (!line.isNullOrBlank()) return tr("کانفیگ ذخیره‌شده", "Saved config",
-                    "کانفیگی هەڵگیراو") to line
-        }
-        return null
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(tr("کانفیگ یا تنظیمات برنامه را با QR به دوستت بده تا " +
-                "اسکن و وارد کند. کلید حساب‌ها (گف و FreeSocks) " +
-                "هیچ‌وقت داخل QR نمی‌رود.",
-                "Share a config or app settings by QR for a friend " +
-                "to scan. Account keys are never included.",
-                "کانفیگ یان ڕێکخستنەکان بە QR بدە بە هاوڕێکەت. " +
-                "کلیلی هەژمارەکان هەرگیز لە QRدا نین."),
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
-        Button(onClick = {
-            val cfg = shareableConfig()
-            if (cfg == null) pending = "" to ""
-            else pending = cfg
-        }, modifier = Modifier.fillMaxWidth()) {
-            Text(tr("اشتراک کانفیگ با QR", "Share config by QR",
-                "هاوبەشکردنی کانفیگ بە QR"))
-        }
-        OutlinedButton(onClick = {
-            shown = tr("تنظیمات برنامه", "App settings",
-                "ڕێکخستنەکانی بەرنامە") to
-                ("KURD-VPN-SETTINGS theme=" +
-                    Prefs.str("accent", "red") +
-                    " language=" + Prefs.str("language", "fa"))
-        }, modifier = Modifier.fillMaxWidth()) {
-            Text(tr("اشتراک تنظیمات برنامه با QR",
-                "Share app settings by QR",
-                "هاوبەشکردنی ڕێکخستنەکان بە QR"))
-        }
+fun QrShareButton(configText: () -> String?) {
+    var pending by remember { mutableStateOf<String?>(null) }
+    var shown by remember { mutableStateOf<String?>(null) }
+    OutlinedButton(onClick = {
+        pending = configText()?.trim().orEmpty()
+    }, modifier = Modifier.fillMaxWidth()) {
+        Text(tr("اشتراک کانفیگ با QR", "Share config by QR",
+            "هاوبەشکردنی کانفیگ بە QR"))
     }
     pending?.let { cfg ->
         AlertDialog(
             onDismissRequest = { pending = null },
             title = { Text(tr("هشدار", "Warning", "ئاگاداری")) },
-            text = { Text(if (cfg.second.isBlank())
-                tr("کانفیگ ذخیره‌شده‌ای برای اشتراک نیست؛ اول در یک " +
-                    "پروتکل کانفیگ ثبت کن.",
+            text = { Text(if (cfg.isBlank())
+                tr("کانفیگ ذخیره‌شده‌ای برای اشتراک نیست؛ اول " +
+                    "کانفیگ را ثبت کن.",
                     "No saved config to share yet.",
                     "کانفیگێکی هەڵگیراو نییە بۆ هاوبەشکردن.")
-                else tr("این QR کانفیگ خصوصی توست. هر کس اسکنش کند " +
-                    "می‌تواند از آن استفاده کند و سرورش را می‌بیند. " +
-                    "فقط به آدم مطمئن نشان بده.",
+                else tr("این QR کانفیگ خصوصی توست. هر کس اسکنش " +
+                    "کند می‌تواند از آن استفاده کند و سرورش را " +
+                    "می‌بیند. فقط به آدم مطمئن نشان بده.",
                     "This QR is your private config. Anyone who " +
                     "scans it can use it. Show it only to someone " +
                     "you trust.",
-                    "ئەم QRە کانفیگی تایبەتی تۆیە. هەر کەسێک " +
-                    "سکانی بکات دەتوانێت بەکاری بهێنێت.")) },
+                    "ئەم QRە کانفیگی تایبەتی تۆیە.")) },
             confirmButton = {
-                if (cfg.second.isNotBlank()) Button(onClick = {
+                if (cfg.isNotBlank()) Button(onClick = {
                     shown = cfg; pending = null
                 }) { Text(tr("نشان بده", "Show", "پیشانی بدە")) }
             },
@@ -712,10 +782,11 @@ fun QrShareSection() {
             },
         )
     }
-    shown?.let { (title, text) ->
+    shown?.let { text ->
         AlertDialog(
             onDismissRequest = { shown = null },
-            title = { Text(title) },
+            title = { Text(tr("اشتراک با QR", "Share by QR",
+                "هاوبەشکردن بە QR")) },
             text = {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,

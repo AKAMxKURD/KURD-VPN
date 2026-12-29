@@ -804,40 +804,8 @@ fun MethodDetailScreen(
                 }
             }
         }
-        item(key = "connectbtn") {
-            if (def.kind != Kind.TOOL && def.kind != Kind.INFO) {
-                val starter = useVpnStarter()
-                val country = prefStr("country", "")
-                Button(
-                    onClick = {
-                        if (isThis && (state == ConnState.CONNECTED ||
-                                state == ConnState.PROXY ||
-                                state == ConnState.CONNECTING)) {
-                            ConnectionController.stop()
-                        } else {
-                            starter(def.id, country)
-                            goHome()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(58.dp)
-                        .shadow(14.dp, RoundedCornerShape(20.dp),
-                            clip = false,
-                            spotColor = Color(0xFFE53935)),
-                    shape = RoundedCornerShape(20.dp),
-                ) {
-                    Text(
-                        if (isThis && (state == ConnState.CONNECTED ||
-                                state == ConnState.PROXY))
-                            L("disconnect")
-                        else if (isThis &&
-                            state == ConnState.CONNECTING)
-                            L("connecting")
-                        else tr("اتصال", "Connect", "پەیوەندی"),
-                        fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1)
-                }
-            }
-        }
+        // v6.13.26 (akma): no connect button in protocol
+        // settings — connecting is only the big K on Home.
         item(key = "adv") {
             GlassPanel(Modifier.fillMaxWidth(), onClick = { openSub("log:" + def.id) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2386,6 +2354,11 @@ fun ConfigBox(def: MethodDef) {
                     "${parsedSb.port} · sing-box",
                     fontSize = 13.sp, color = Color(0xFF2ECC71),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (!isGeph) QrShareButton {
+                text.trim().ifBlank { Prefs.str(key, "") }
+                    .lines().firstOrNull { it.contains("://") }
+                    ?: text.trim().ifBlank { null }
             }
         }
     }
@@ -4055,6 +4028,11 @@ fun AetherManualBody(
                                 fontSize = 12.sp)
                         }
                     }
+                }
+                QrShareButton {
+                    selectedCfg?.let {
+                        "KURD-AETHER-CONFIG " + it.name + "\n" +
+                            it.fields.toString() }
                 }
                 Button(onClick = { page = "builder" },
                     modifier = Modifier.fillMaxWidth().height(52.dp)) {
@@ -5926,7 +5904,6 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     val methodPref = prefStr("method", "masque")
     val selectedId = selectedPref.ifBlank { methodPref }
         .let { if (it == "aethon_config") "aether" else it }
-    val autoConnect = prefBool("auto_connect", false)
     val selectedCfgName = prefStr("aether_selected_config", "")
     val cleanBestIp = prefStr("clean_ip_best", "")
     val testState by UiTaskController.testState.collectAsState()
@@ -6098,29 +6075,58 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     ) {
         item(key = "head") {
             ScreenHeader(L("protocols"), back)
-            GlassPanel(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            // v6.13.26 (akma): اتصال خودکار is a protocol-like
+            // card at the very top; tap selects auto (quick) and
+            // goes Home, big K connects the best. The dead
+            // on-switch is gone.
+            GlassPanel(Modifier.fillMaxWidth(),
+                selected = selectedId == "quick",
+                onClick = {
+                    if (testing) toast(ctx, tr(
+                        "تست در حال اجراست؛ اول آن را متوقف کن.",
+                        "A test is running; stop it first.",
+                        "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە."))
+                    else {
+                        Prefs.setBool("auto_connect", true)
+                        Prefs.setSelectedMethod("quick")
+                        goHome()
+                    }
+                }) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                        Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(52.dp)
+                        .shadow(10.dp, RoundedCornerShape(16.dp),
+                            clip = false,
+                            spotColor = Color(0xFFE53935))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            androidx.compose.ui.graphics.Brush
+                                .verticalGradient(listOf(
+                                    Color(0xFFFF5252),
+                                    Color(0xFFB71C1C)))),
+                        contentAlignment = Alignment.Center) {
+                        Text("⚡", fontSize = 24.sp,
+                            color = Color.White)
+                    }
                     Column(Modifier.weight(1f)) {
                         Text(tr("اتصال خودکار", "Auto-connect",
-                            "پەیوەندی خۆکار"),
-                            fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                "پەیوەندی خۆکار"),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(tr("بهترین پروتکل اینترنتت را خودش " +
+                                "پیدا می‌کند؛ بزن و از خانه وصل شو",
+                                "Finds the best protocol itself; " +
+                                "tap, then connect from Home",
+                                "باشترین پرۆتۆکۆڵ خۆی دەدۆزێتەوە"),
+                            fontSize = 12.5.sp, maxLines = 2,
+                            color = MaterialTheme.colorScheme
+                                .onSurface.copy(alpha = 0.7f))
                     }
-                    Switch(autoConnect, sw@{ on ->
-                        // v6.13.0 (akma): اتصال خودکار really
-                        // selects auto (quick = finds the best
-                        // method itself); the big K on Home then
-                        // connects it. It no longer silently
-                        // swaps the selection to another protocol.
-                        Prefs.setBool("auto_connect", on)
-                        if (on) {
-                            Prefs.setSelectedMethod("quick")
-                            toast(ctx, tr(
-                                "اتصال خودکار انتخاب شد؛ برگرد خانه و دکمهٔ بزرگ را بزن.",
-                                "Auto-connect selected; go Home and tap the big button.",
-                                "پەیوەندی خۆکار هەڵبژێردرا؛ بگەڕێوە ماڵەوە و دوگمە گەورەکە بگرە."))
-                        }
-                    })
+                    if (selectedId == "quick") Text("✓",
+                        color = Color(0xFF69F0AE), fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(10.dp))

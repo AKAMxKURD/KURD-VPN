@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 99
-        versionName = "6.13.25"
+        versionCode = 100
+        versionName = "6.13.26"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -82,13 +82,41 @@ val generateLauncherIcon by tasks.registering {
     doLast {
         val b64 = iconB64File.readText().replace(Regex("\\s"), "")
         val bytes = Base64.getDecoder().decode(b64)
+        // v6.13.26 (akma: icon did not change on his phone):
+        // proper per-density mipmaps + adaptive-icon foreground
+        // (eagle at 72% on black, inside the safe zone), so every
+        // launcher shows his exact eagle.
+        val src = javax.imageio.ImageIO.read(
+            java.io.ByteArrayInputStream(bytes))
+        fun scaled(size: Int, frac: Double): ByteArray {
+            val img = java.awt.image.BufferedImage(size, size,
+                java.awt.image.BufferedImage.TYPE_INT_RGB)
+            val g = img.createGraphics()
+            g.color = java.awt.Color.BLACK
+            g.fillRect(0, 0, size, size)
+            g.setRenderingHint(
+                java.awt.RenderingHints.KEY_INTERPOLATION,
+                java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            val inner = (size * frac).toInt()
+            val off = (size - inner) / 2
+            g.drawImage(src, off, off, inner, inner, null)
+            g.dispose()
+            val out = java.io.ByteArrayOutputStream()
+            javax.imageio.ImageIO.write(img, "png", out)
+            return out.toByteArray()
+        }
         listOf(
-            "mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi",
-            "mipmap-xxhdpi", "mipmap-xxxhdpi"
-        ).forEach { density ->
-            val dir = outDir.resolve(density)
+            "mdpi" to 48, "hdpi" to 72, "xhdpi" to 96,
+            "xxhdpi" to 144, "xxxhdpi" to 192
+        ).forEach { (density, size) ->
+            val dir = outDir.resolve("mipmap-$density")
             dir.mkdirs()
-            dir.resolve("ic_launcher_img.png").writeBytes(bytes)
+            dir.resolve("ic_launcher_img.png")
+                .writeBytes(scaled(size, 1.0))
+            val fg = outDir.resolve("drawable-$density")
+            fg.mkdirs()
+            fg.resolve("ic_launcher_fg.png")
+                .writeBytes(scaled(size * 2, 0.72))
         }
         // Same eagle emblem inside the app (welcome screen logo).
         val assetsDir = layout.buildDirectory
@@ -826,21 +854,3 @@ tasks.named("preBuild") { dependsOn(fetchCores) }
 tasks.matching { it.name.startsWith("merge") && it.name.contains("JniLib") }
     .configureEach { dependsOn(fetchCores) }
 
-gradle.buildFinished {
-    if (failure != null) {
-        println("::error title=BUILDFAIL::" + (failure?.message ?: "unknown").take(900))
-        var shown = 0
-        val roots = listOf(layout.buildDirectory.get().asFile,
-            File(System.getProperty("user.home"), ".gradle/daemon"),
-            File(System.getProperty("user.home"), ".kotlin"))
-        roots.forEach { root ->
-            if (root.exists()) root.walkTopDown()
-                .filter { it.isFile && it.length() in 1L..8000000L && (it.extension == "log" || it.extension == "txt") }
-                .forEach { f -> try { f.readLines().forEach { line ->
-                    val m = line.trim()
-                    if (shown < 40 && (m.startsWith("e: ") || m.contains("error:") || m.startsWith("FAILED") || m.contains("What went wrong"))) {
-                        println("::error title=BUILDERR::" + m.take(900)); shown++
-                    } } } catch (_: Exception) { } }
-        }
-    }
-}

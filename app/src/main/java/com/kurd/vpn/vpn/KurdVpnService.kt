@@ -2365,47 +2365,106 @@ class KurdVpnService : VpnService() {
                 "(${t.message})؛ ورود از داخل تونل وارپ امتحان می‌شود")
             SingBox.stop()
         }
-        // 2) Chained entry through proven WARP (like KURD BRIDGE).
+        // 2) Chained entry. v6.13.26 (his Opera log 2026-12-29):
+        // WARP entry worked but its exit is IR and Opera answered
+        // «No Available Proxies (801)» for every region — Opera
+        // refuses an Iranian exit. Opera therefore enters through
+        // a FOREIGN-exit tunnel first (Psiphon, then Geph if he
+        // has a key, then Lantern), exit country verified non-IR,
+        // WARP only as last fallback. VeePN (phone-proven France)
+        // keeps its exact proven path: direct, then WARP.
         val entryPort = port + 10
-        val carriers = listOf("wg", "h2")
-        val carrierCapMs = mapOf("wg" to 90_000L, "h2" to 240_000L)
+        val carriers = if (def.id == "opera")
+            listOf("psiphon", "geph", "lantern", "wg", "h2")
+            else listOf("wg", "h2")
+        val carrierCapMs = mapOf("wg" to 90_000L, "h2" to 240_000L,
+            "psiphon" to 240_000L, "geph" to 180_000L,
+            "lantern" to 180_000L)
         var lastError = ""
         for (carrier in carriers) {
-            if (cancelled()) { Aether.stop(); return Result.failure(
+            if (cancelled()) { Aether.stop()
+                com.kurd.vpn.core.GephEngine.stop()
+                com.kurd.vpn.core.LanternEngine.stop()
+                return Result.failure(
                 IllegalStateException("اتصال لغو شد")) }
             val slice = if (opts.testMode)
                 minOf(carrierCapMs[carrier] ?: 90_000L,
                     (opts.remainingMs() / 2).coerceAtLeast(0L))
                 else carrierCapMs[carrier] ?: 90_000L
             if (slice <= 5_000L) continue
-            val label = if (carrier == "wg") "وایرگارد وارپ"
-                else "وارپ ماسک HTTP/2"
+            val label = when (carrier) {
+                "wg" -> "وایرگارد وارپ"
+                "h2" -> "وارپ ماسک HTTP/2"
+                "psiphon" -> "سایفون (خروجی خارجی)"
+                "geph" -> "گف (خروجی خارجی)"
+                else -> "لنترن (خروجی خارجی)"
+            }
+            fun stopCarrier() {
+                when (carrier) {
+                    "geph" -> com.kurd.vpn.core.GephEngine.stop()
+                    "lantern" ->
+                        com.kurd.vpn.core.LanternEngine.stop()
+                    else -> Aether.stop()
+                }
+            }
             LogStore.net("${def.fa}: ساخت تونل ورود با $label…")
-            VpnState.setActiveEngine(EngineId.AETHER.name)
-            val entry = if (carrier == "wg") {
-                Aether.start(this, Catalog.method("wg"), "",
+            VpnState.setActiveEngine(when (carrier) {
+                "geph" -> EngineId.GEPH.name
+                "lantern" -> EngineId.LANTERN.name
+                else -> EngineId.AETHER.name
+            })
+            val entry = when (carrier) {
+                "wg" -> Aether.start(this, Catalog.method("wg"), "",
                     entryPort, deadlineMs = slice,
                     cancelled = cancelled, scanOverride = null)
-            } else {
-                Aether.start(this, Catalog.method("masque"), "",
+                "h2" -> Aether.start(this,
+                    Catalog.method("masque"), "",
                     entryPort, forceH2 = true,
                     deadlineMs = slice, cancelled = cancelled,
                     scanOverride = "turbo", wayoutProfile = true)
+                "psiphon" -> Aether.start(this,
+                    Catalog.method("psiphon"), "",
+                    entryPort, deadlineMs = slice,
+                    cancelled = cancelled, scanOverride = null)
+                "geph" -> com.kurd.vpn.core.GephEngine.start(
+                    this, entryPort, "", cancelled, slice)
+                else -> com.kurd.vpn.core.LanternEngine.start(
+                    this, entryPort, cancelled, slice)
             }
             if (entry.isFailure) {
                 lastError = entry.exceptionOrNull()?.message ?: ""
                 LogStore.error("NET",
                     "${def.fa}: تونل ورود $label نشد؛ $lastError")
-                Aether.stop()
+                stopCarrier()
                 if (!waitPortsFree(listOf(entryPort), 2_500L)) break
                 continue
+            }
+            // Foreign carriers must really exit abroad; an IR exit
+            // is exactly what Opera refused (801).
+            if (carrier in listOf("psiphon", "geph", "lantern")) {
+                val info = NetTools.exitInfoFull(entryPort,
+                    timeoutMs = 12_000)
+                val cc = info?.loc?.uppercase().orEmpty()
+                if (cc == "IR") {
+                    lastError = "خروجی $label ایران بود"
+                    LogStore.error("NET", "${def.fa}: خروجی " +
+                        "$label ایران است؛ اپرا قبول نمی‌کند، " +
+                        "حامل بعدی امتحان می‌شود")
+                    stopCarrier()
+                    if (!waitPortsFree(listOf(entryPort),
+                            2_500L)) break
+                    continue
+                }
+                LogStore.net("${def.fa}: خروجی $label: " +
+                    if (cc.isNotBlank()) cc
+                    else "نامشخص (ادامه می‌دهیم)")
             }
             val ping = NetTools.pingThroughSocks(entryPort,
                 timeoutMs = if (opts.testMode) 3_000 else 10_000)
             if (ping < 0) {
                 LogStore.error("NET", "${def.fa}: تونل ورود $label " +
                     "ترافیک رد نکرد؛ حامل عوض می‌شود")
-                Aether.stop()
+                stopCarrier()
                 if (!waitPortsFree(listOf(entryPort), 2_500L)) break
                 continue
             }
@@ -2422,20 +2481,23 @@ class KurdVpnService : VpnService() {
                 LogStore.error("NET",
                     "${def.fa}: از داخل تونل ورود هم نشد؛ $lastError")
             } catch (e: kotlinx.coroutines.CancellationException) {
-                Aether.stop(); throw e
+                stopCarrier(); throw e
             } catch (t: Throwable) {
                 lastError = t.message ?: ""
                 LogStore.error("NET",
                     "${def.fa}: از داخل تونل ورود هم نشد؛ $lastError")
             }
-            SingBox.stop(); Aether.stop()
+            SingBox.stop(); stopCarrier()
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
             if (!waitPortsFree(listOf(entryPort, port), 2_500L)) break
         }
         return Result.failure(IllegalStateException(
-            "${def.fa} وصل نشد؛ مستقیم و از داخل تونل وارپ هر دو " +
-                "امتحان شدند. ${lastError.take(160)}"))
+            if (def.id == "opera")
+                "اپرا وصل نشد؛ مستقیم، سایفون، گف، لنترن و " +
+                    "وارپ امتحان شدند. ${lastError.take(160)}"
+            else "${def.fa} وصل نشد؛ مستقیم و از داخل تونل " +
+                "وارپ هر دو امتحان شدند. ${lastError.take(160)}"))
     }
 
     private suspend fun startWayout(

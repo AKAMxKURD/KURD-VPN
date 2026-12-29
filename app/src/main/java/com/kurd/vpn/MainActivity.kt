@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -215,7 +216,7 @@ fun KurdApp() {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 var splash by remember { mutableStateOf(true) }
                 LaunchedEffect(Unit) {
-                    kotlinx.coroutines.delay(900)
+                    kotlinx.coroutines.delay(3000)
                     splash = false
                 }
                 if (splash) SplashScreen()
@@ -228,42 +229,109 @@ fun KurdApp() {
     }
 }
 
-/** Fast splash: eagle icon scales in with red glow, under 1 second. */
+/** Splash v6.13.26 (akma): small 3-second loading — white
+ *  rabbit at the start of a red line, red eagle with white head
+ *  swoops down from above, rabbit runs and the red line follows
+ *  it, percent 0-100 at the end of the line. Own drawn shapes. */
 @Composable
 fun SplashScreen() {
-    val ctx = LocalContext.current
-    val bmp = remember {
-        try {
-            ctx.assets.open("icon.png").use {
-                android.graphics.BitmapFactory.decodeStream(it)
-            }
-        } catch (_: Throwable) { null }
+    var t by remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = System.currentTimeMillis()
+        while (true) {
+            val e = (System.currentTimeMillis() - start) / 3000f
+            t = e.coerceIn(0f, 1f)
+            if (e >= 1f) break
+            kotlinx.coroutines.delay(16)
+        }
     }
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val scale by androidx.compose.animation.core.animateFloatAsState(
-        if (shown) 1f else 0.7f,
-        androidx.compose.animation.core.tween(450),
-        label = "splash")
-    Box(
-        Modifier.fillMaxSize().background(Color.Black),
-        contentAlignment = Alignment.Center,
-    ) {
+    val pct = (t * 100).toInt()
+    Box(Modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (bmp != null) {
-                androidx.compose.foundation.Image(
-                    bmp.asImageBitmap(), contentDescription = null,
-                    modifier = Modifier.size(150.dp)
-                        .graphicsLayer { scaleX = scale; scaleY = scale }
-                        .shadow(30.dp, RoundedCornerShape(36.dp),
-                            clip = false,
-                            spotColor = Color(0xFFE53935))
-                        .clip(RoundedCornerShape(36.dp)))
-            }
+            verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Text("KURD VPN", fontSize = 28.sp,
                 fontWeight = FontWeight.Bold, color = Color.White)
             Text("هەر بژی کورد", fontSize = 16.sp,
+                color = Color(0xFFFF5252))
+            Canvas(Modifier.fillMaxWidth(0.82f).height(120.dp)) {
+                val w = size.width; val h = size.height
+                val lineY = h * 0.82f
+                val startX = w * 0.06f; val endX = w * 0.88f
+                // track
+                drawLine(Color.White.copy(alpha = 0.15f),
+                    androidx.compose.ui.geometry.Offset(startX, lineY),
+                    androidx.compose.ui.geometry.Offset(endX, lineY),
+                    strokeWidth = 7f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                // rabbit runs after the eagle swoops (t>0.25)
+                val run = ((t - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                val rabbitX = startX + (endX - startX) * run
+                val hop = kotlin.math.abs(
+                    kotlin.math.sin(run * 22f)) * 12f *
+                    if (run in 0.01f..0.99f) 1f else 0f
+                // red line follows the rabbit
+                drawLine(Color(0xFFE53935),
+                    androidx.compose.ui.geometry.Offset(startX, lineY),
+                    androidx.compose.ui.geometry.Offset(rabbitX, lineY),
+                    strokeWidth = 7f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                // white rabbit: body, head, ears, tail
+                val ry = lineY - 16f - hop
+                drawCircle(Color.White, 17f,
+                    androidx.compose.ui.geometry.Offset(rabbitX, ry))
+                drawCircle(Color.White, 12f,
+                    androidx.compose.ui.geometry.Offset(
+                        rabbitX + 16f, ry - 10f))
+                drawLine(Color.White,
+                    androidx.compose.ui.geometry.Offset(
+                        rabbitX + 12f, ry - 18f),
+                    androidx.compose.ui.geometry.Offset(
+                        rabbitX + 6f, ry - 42f),
+                    strokeWidth = 7f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(Color.White,
+                    androidx.compose.ui.geometry.Offset(
+                        rabbitX + 19f, ry - 18f),
+                    androidx.compose.ui.geometry.Offset(
+                        rabbitX + 16f, ry - 44f),
+                    strokeWidth = 7f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawCircle(Color(0xFFE53935), 3.5f,
+                    androidx.compose.ui.geometry.Offset(
+                        rabbitX + 20f, ry - 12f))
+                drawCircle(Color.White, 7f,
+                    androidx.compose.ui.geometry.Offset(
+                        rabbitX - 17f, ry - 4f))
+                // red eagle, white head: swoops from top-left
+                val swoop = (t / 0.45f).coerceIn(0f, 1f)
+                val ex = w * 0.10f + (rabbitX - w * 0.10f) *
+                    swoop * 0.85f
+                val ey = h * 0.08f + (lineY - 58f - h * 0.08f) *
+                    swoop
+                val flap = kotlin.math.sin(t * 40f) * 10f
+                val wing = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(ex - 44f, ey - 16f - flap)
+                    quadraticBezierTo(ex - 18f, ey + 4f, ex, ey)
+                    quadraticBezierTo(ex + 18f, ey + 4f,
+                        ex + 44f, ey - 16f - flap)
+                    quadraticBezierTo(ex + 16f, ey + 14f, ex, ey + 10f)
+                    quadraticBezierTo(ex - 16f, ey + 14f,
+                        ex - 44f, ey - 16f - flap)
+                    close()
+                }
+                drawPath(wing, Color(0xFFC62828))
+                drawCircle(Color(0xFFE53935), 13f,
+                    androidx.compose.ui.geometry.Offset(ex, ey + 4f))
+                drawCircle(Color.White, 9f,
+                    androidx.compose.ui.geometry.Offset(
+                        ex + 12f, ey - 4f))
+                drawCircle(Color(0xFFFFC107), 3.5f,
+                    androidx.compose.ui.geometry.Offset(
+                        ex + 21f, ey - 2f))
+            }
+            Text("$pct%", fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
                 color = Color(0xFFFF5252))
         }
     }
@@ -1274,6 +1342,61 @@ private val CountryXY = mapOf(
     "IQ" to (44f to 33f), "PK" to (70f to 30f), "KZ" to (67f to 48f),
 )
 
+
+/** v6.13.26 (akma): rough country outlines (own simplified
+ *  polygons, lon/lat) so the route map shows Iran and the
+ *  destination country itself, not only an arc. */
+private val CountryShapes = mapOf(
+    "IR" to listOf(44f to 39f, 48f to 39f, 54f to 38f, 61f to 36f,
+        63f to 30f, 61f to 25f, 57f to 27f, 52f to 26f, 48f to 30f,
+        44f to 33f),
+    "FR" to listOf(-5f to 48f, 0f to 50f, 5f to 50f, 8f to 49f,
+        7f to 44f, 3f to 43f, -2f to 44f),
+    "DE" to listOf(6f to 54f, 10f to 54f, 14f to 54f, 14f to 51f,
+        12f to 48f, 8f to 47f, 6f to 50f),
+    "NL" to listOf(3f to 51f, 6f to 53f, 7f to 53f, 6f to 51f),
+    "GB" to listOf(-5f to 50f, -3f to 53f, -5f to 58f, -2f to 58f,
+        0f to 53f, 1f to 51f),
+    "US" to listOf(-125f to 49f, -95f to 49f, -75f to 45f,
+        -70f to 42f, -76f to 35f, -81f to 26f, -90f to 29f,
+        -97f to 26f, -106f to 32f, -117f to 33f, -124f to 42f),
+    "CA" to listOf(-141f to 70f, -110f to 68f, -85f to 66f,
+        -65f to 60f, -60f to 46f, -75f to 45f, -95f to 49f,
+        -125f to 49f, -132f to 56f),
+    "TR" to listOf(26f to 42f, 35f to 42f, 44f to 39f, 42f to 37f,
+        36f to 36f, 30f to 36f, 27f to 37f),
+    "AE" to listOf(51f to 25f, 56f to 26f, 56f to 24f, 52f to 24f),
+    "JP" to listOf(130f to 31f, 133f to 34f, 137f to 35f,
+        140f to 36f, 141f to 40f, 142f to 44f, 140f to 42f,
+        138f to 38f, 135f to 34f, 131f to 33f),
+    "SG" to listOf(103f to 1f, 104f to 2f, 104f to 1f),
+    "AU" to listOf(113f to -22f, 114f to -32f, 118f to -35f,
+        130f to -32f, 138f to -35f, 146f to -39f, 150f to -37f,
+        153f to -27f, 146f to -19f, 142f to -11f, 136f to -15f,
+        132f to -11f, 126f to -14f, 122f to -17f, 117f to -20f),
+    "CH" to listOf(6f to 47f, 8f to 48f, 10f to 47f, 9f to 46f,
+        7f to 46f),
+    "SE" to listOf(12f to 56f, 17f to 56f, 18f to 59f, 21f to 63f,
+        24f to 66f, 20f to 69f, 15f to 64f, 12f to 59f),
+    "PL" to listOf(14f to 54f, 19f to 55f, 23f to 54f, 24f to 50f,
+        19f to 49f, 15f to 51f),
+    "LT" to listOf(21f to 56f, 24f to 56f, 26f to 56f, 25f to 54f,
+        22f to 55f),
+    "ES" to listOf(-9f to 44f, -2f to 44f, 3f to 42f, 0f to 39f,
+        -2f to 37f, -6f to 36f, -9f to 37f),
+    "IT" to listOf(8f to 44f, 12f to 46f, 14f to 46f, 13f to 42f,
+        16f to 40f, 18f to 40f, 16f to 38f, 13f to 41f, 10f to 44f),
+    "RU" to listOf(30f to 60f, 50f to 68f, 90f to 70f, 130f to 72f,
+        170f to 66f, 160f to 55f, 130f to 48f, 90f to 50f,
+        50f to 52f, 35f to 55f),
+    "CN" to listOf(78f to 40f, 85f to 47f, 100f to 50f,
+        120f to 50f, 130f to 45f, 122f to 38f, 120f to 30f,
+        110f to 20f, 100f to 22f, 90f to 28f, 80f to 33f),
+    "IN" to listOf(68f to 24f, 72f to 20f, 76f to 10f, 80f to 8f,
+        80f to 15f, 88f to 22f, 92f to 24f, 88f to 28f, 78f to 32f,
+        70f to 30f),
+)
+
 /** ChatGPT-home style status card: flag + country / IP / ping with
  *  signal bars (bars from the real measured ping; none = dim). */
 @Composable
@@ -1426,8 +1549,53 @@ fun RouteMapCard() {
                 val iran = CountryXY["IR"]!!
                 val dest = CountryXY[code]
                 val a = pt(iran.first, iran.second)
+                // Country shapes + names (akma): Iran in gold,
+                // destination in red; unknown shape = labelled
+                // marker only, never a fake outline.
+                fun drawShape(cc: String, fill: Color) {
+                    val poly = CountryShapes[cc] ?: return
+                    val path = androidx.compose.ui.graphics.Path()
+                    poly.forEachIndexed { i, (lon, lat) ->
+                        val q = pt(lon, lat)
+                        if (i == 0) path.moveTo(q.x, q.y)
+                        else path.lineTo(q.x, q.y)
+                    }
+                    path.close()
+                    drawPath(path, fill.copy(alpha = 0.35f))
+                    drawPath(path, fill,
+                        style = androidx.compose.ui.graphics
+                            .drawscope.Stroke(width = 2.5f))
+                }
+                fun drawLabel(text: String,
+                        at: androidx.compose.ui.geometry.Offset,
+                        color: Color) {
+                    drawContext.canvas.nativeCanvas.apply {
+                        val paint = android.graphics.Paint().apply {
+                            isAntiAlias = true
+                            textSize = 30f
+                            this.color = android.graphics.Color
+                                .argb(255, (color.red * 255).toInt(),
+                                    (color.green * 255).toInt(),
+                                    (color.blue * 255).toInt())
+                            typeface = android.graphics.Typeface
+                                .create(android.graphics.Typeface
+                                    .DEFAULT,
+                                    android.graphics.Typeface.BOLD)
+                            textAlign = android.graphics.Paint
+                                .Align.CENTER
+                            setShadowLayer(6f, 0f, 0f,
+                                android.graphics.Color.BLACK)
+                        }
+                        drawText(text, at.x, at.y - 18f, paint)
+                    }
+                }
+                drawShape("IR", Color(0xFFFFC107))
+                if (code.isNotBlank() && code != "IR")
+                    drawShape(code, Color(0xFFE53935))
                 drawCircle(Color(0xFFFFC107), 9f, a)
                 drawCircle(Color.White, 4f, a)
+                drawLabel(tr("ایران", "Iran", "ئێران"), a,
+                    Color(0xFFFFC107))
                 if (dest != null && code != "IR") {
                     val b = pt(dest.first, dest.second)
                     val mid = androidx.compose.ui.geometry.Offset(
@@ -1443,6 +1611,8 @@ fun RouteMapCard() {
                             cap = androidx.compose.ui.graphics.StrokeCap.Round))
                     drawCircle(Color(0xFFE53935), 11f, b)
                     drawCircle(Color.White, 5f, b)
+                    drawLabel(countryFaName(code), b,
+                        Color(0xFFFF5252))
                 }
             }
             Text(

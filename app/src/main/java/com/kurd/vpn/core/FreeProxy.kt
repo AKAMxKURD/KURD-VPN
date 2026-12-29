@@ -554,6 +554,22 @@ object FreeProxy {
      *  proven entry tunnel. */
     suspend fun operaServers(socksPort: Int = 0):
         List<FreeProxyServer> = withContext(Dispatchers.IO) {
+            try {
+                operaServersOnce(socksPort)
+            } catch (e: Exception) {
+                // v6.13.26 (his log): HTTP 401 after digest = the
+                // saved guest/session is stale. Throw it away,
+                // make a fresh guest and retry ONCE.
+                if (e.message?.contains("401") != true) throw e
+                LogStore.net("اپرا: ورود مهمان قبلی رد شد (401)؛ " +
+                    "مهمان تازه ساخته و دوباره تلاش می‌شود")
+                SecretStore.put("opera_guest", "")
+                operaServersOnce(socksPort)
+            }
+        }
+
+    private fun operaServersOnce(socksPort: Int):
+        List<FreeProxyServer> {
             val cookies = mutableMapOf<String, String>()
             val guest = OperaGuest.load()
             operaLogin(cookies, guest, socksPort)
@@ -599,8 +615,9 @@ object FreeProxy {
                 if (servers.size >= 40) break
             }
             if (servers.isEmpty()) throw IllegalStateException(
-                "اپرا الان هیچ سرور رایگانی نداد؛ کمی بعد دوباره بزن")
-            servers.take(40)
+                "اپرا برای این خروجی هیچ سرور رایگانی نداد " +
+                    "(No Available Proxies 801)")
+            return servers.take(40)
         }
 
     // ---------------- VeePN (free extension network) ----------------

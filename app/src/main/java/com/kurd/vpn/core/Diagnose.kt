@@ -26,6 +26,15 @@ object Diagnose {
                     "مستقیم نشد، از داخل تونل وارپ وارد می‌شود. اگر باز " +
                     "نشد، یک بار با وای‌فای یا اینترنت دیگر امتحان کن " +
                     "یا پروتکل دیگری بزن.")
+        // Opera 801: guest made but no free proxies for this exit
+        // (his 2026-12-29 log through WARP IR exit).
+        if (has("No Available Proxies", "801"))
+            out += Finding(
+                "اپرا حساب مهمان را ساخت ولی برای خروجی فعلی " +
+                    "سرور رایگان نداد؛ خروجی ایران را قبول نمی‌کند.",
+                "برنامه خودش ورود اپرا را از داخل تونل خارجی " +
+                    "(سایفون/گف/لنترن) می‌برد. اگر باز نشد، کمی " +
+                    "بعد دوباره بزن.")
         // Snowflake DataChannel.
         if (has("DataChannel", "snowflake") &&
             has("timeout", "timed out", "8%", "stuck", "قطع"))
@@ -109,7 +118,8 @@ object Diagnose {
         if (findings.isEmpty()) return listOf(
             "مشکل دقیق از لاگ معلوم نیست؛ آخرین خط‌های لاگ را " +
                 "بفرست تا دقیق بگویم.")
-        return findings.flatMap { listOf(
-            "مشکل: ${it.cause}", "راه حل: ${it.fix}") }
+        return findings.flatMapIndexed { i, f -> listOf(
+            "${i + 1}. مشکل: ${f.cause}",
+            "   راه حل: ${f.fix}", "") }
     }
 }
