@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 92
-        versionName = "6.13.18"
+        versionCode = 93
+        versionName = "6.13.19"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -842,4 +842,16 @@ gradle.buildFinished {
 }
 tasks.configureEach {
     doLast { println("::notice title=TASKDONE::" + name) }
+}
+logging.addStandardErrorListener { msg: String ->
+    val m = msg.trim()
+    if (m.startsWith("e: ") || m.contains("error:"))
+        println("::error title=KOTLINERR::" +
+            m.replace("\n", " ").take(900))
+}
+logging.addStandardOutputListener { msg: String ->
+    val m = msg.trim()
+    if (m.startsWith("e: "))
+        println("::error title=KOTLINERR::" +
+            m.replace("\n", " ").take(900))
 }
