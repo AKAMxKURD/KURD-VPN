@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 95
-        versionName = "6.13.21"
+        versionCode = 96
+        versionName = "6.13.22"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -825,4 +825,5 @@ tasks.named("preBuild") { dependsOn(fetchCores) }
 // The generated jniLibs must exist before they are merged into the APK.
 tasks.matching { it.name.startsWith("merge") && it.name.contains("JniLib") }
     .configureEach { dependsOn(fetchCores) }
+
 
