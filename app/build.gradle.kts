@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 97
-        versionName = "6.13.23"
+        versionCode = 98
+        versionName = "6.13.24"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -828,14 +828,14 @@ tasks.matching { it.name.startsWith("merge") && it.name.contains("JniLib") }
 
 gradle.buildFinished {
     if (failure != null) {
-        println("::error title=BUILDFAIL::" + (failure.message ?: failure.toString()).take(900))
+        println("::error title=BUILDFAIL::" + (failure?.message ?: "unknown").take(900))
         var shown = 0
         val roots = listOf(layout.buildDirectory.get().asFile,
             File(System.getProperty("user.home"), ".gradle/daemon"),
             File(System.getProperty("user.home"), ".kotlin"))
         roots.forEach { root ->
             if (root.exists()) root.walkTopDown()
-                .filter { it.isFile && it.length() in 1..8000000 && (it.extension == "log" || it.extension == "txt") }
+                .filter { it.isFile && it.length() in 1L..8000000L && (it.extension == "log" || it.extension == "txt") }
                 .forEach { f -> try { f.readLines().forEach { line ->
                     val m = line.trim()
                     if (shown < 40 && (m.startsWith("e: ") || m.contains("error:") || m.startsWith("FAILED") || m.contains("What went wrong"))) {
