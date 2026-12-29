@@ -66,7 +66,9 @@ import com.kurd.vpn.core.Pool
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.SecretStore
 import com.kurd.vpn.core.VpnState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -372,21 +374,98 @@ private fun CollapseButton(
     }
 }
 
+/** v6.13.11 (akma): «تست نت» runs at app level, not tied to the
+ *  screen — navigating to Settings/Protocols mid-test does not
+ *  stop it, and the result is waiting when he returns. */
+object NetTest {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    var running by mutableStateOf(false)
+    var down by mutableStateOf(0L)
+    var up by mutableStateOf(0L)
+    var ping by mutableStateOf(-1L)
+    var detailLines by mutableStateOf<List<String>>(emptyList())
+    var suggestion by mutableStateOf<MethodDef?>(null)
+    var tick by mutableIntStateOf(0)
+}
+
+/** v6.13.11 (akma): honest plain verdict — is the current
+ *  protocol good for sensitive things (bank, passwords, private
+ *  accounts) or not, and why: leak result, exit country, and who
+ *  owns the server. HTTPS sites stay encrypted either way; the
+ *  server owner can still see which sites are opened. */
+fun sensitiveVerdict(
+    methodId: String, live: Boolean,
+    leakBad: Boolean?, exitLoc: String,
+): List<String> {
+    if (!live) return listOf(
+        "برای کار حساس: الان وصل نیستی. اول با یک پروتکل وصل شو، " +
+            "بعد تست نت را بزن تا بگویم برای کار حساس خوب است یا نه.")
+    val name = connectedLabel(methodId)
+    if (leakBad == true) return listOf(
+        "🔴 برای کار حساس خوب نیست: نشتی داری و آی‌پی واقعی خودت " +
+            "دیده می‌شود. با $name کار بانکی و رمز انجام نده؛ " +
+            "پروتکل را عوض کن و دوباره تست بزن.")
+    val owner = when (methodId) {
+        "opera", "veepn" ->
+            "سرورش مال شرکت خودش است ولی استفادهٔ ما غیررسمی و " +
+                "رایگان است و هر وقت بخواهد می‌تواند ببنددش"
+        "free", "v2kurd", "wayout", "quick", "scout", "smart",
+        "mae", "game", "ai" ->
+            "سرور خروجی مال آدم‌های ناشناس است و نمی‌دانیم کیست"
+        "tor", "tor_wg", "tor_masque", "tor_snowflake" ->
+            "تور است؛ سرور خروجی داوطلب است ولی ترافیک چند لایه " +
+                "رمز شده و مبدأ تو از خروجی معلوم نیست"
+        "geph" -> "سرورش مال شرکت گف است و شناخته‌شده است"
+        "lantern" -> "سرورش مال شرکت لنترن است و شناخته‌شده است"
+        "freesocks" -> "سرورش مال سرویس FreeSocks است"
+        "psiphon", "psiphon_wg", "psiphon_masque" ->
+            "سرورش مال شرکت سایفون است و شناخته‌شده است"
+        "dns_changer", "iran_config", "clean_ip" ->
+            "این روش آی‌پی تو را عوض نمی‌کند"
+        "wireguard_own", "openvpn", "amneziawg" ->
+            "کانفیگ خودت است؛ اگر سرورش مال خودت یا آدم مطمئن " +
+                "است، خوب است و اگر از کانال گرفته‌ای، صاحبش ناشناس است"
+        else -> "سرورش مال کلادفلر (وارپ) است و شناخته‌شده است"
+    }
+    val unknownOwner = methodId in listOf(
+        "free", "v2kurd", "wayout", "quick", "scout", "smart",
+        "mae", "game", "ai", "opera", "veepn",
+        "dns_changer", "iran_config", "clean_ip")
+    val country = if (exitLoc.isNotBlank())
+        "کشور خروجی: ${flagEmoji(exitLoc)} ${countryFaName(exitLoc)}. "
+        else ""
+    val leak = when (leakBad) {
+        false -> "نشتی نداری ✅ "
+        else -> "نشتی هنوز چک نشده؛ تست نت را بزن. "
+    }
+    return if (unknownOwner) listOf(
+        "🟡 برای کار حساس پیشنهاد نمی‌شود: $name وصل است، " +
+            "$country$leakاما $owner. سایت‌های HTTPS " +
+            "(بانک و بیشتر سایت‌ها) رمز شده‌اند و رمزت دیده " +
+            "نمی‌شود، ولی صاحب سرور می‌بیند چه سایت‌هایی باز " +
+            "می‌کنی. برای گردش و دانلود خوب است؛ برای بانک و " +
+            "حساب مهم، گف یا لنترن یا تور را بزن.")
+    else listOf(
+        "🟢 برای کار حساس خوب است: $name وصل است، " +
+            "$country$leak$owner. سایت‌های HTTPS هم " +
+            "رمز شده‌اند. با خیال راحت استفاده کن، فقط رمزت را " +
+            "به هیچ‌کس نده.")
+}
+
 @Composable
-fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
+fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goHome) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = NetTest.scope
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
     val live = state == ConnState.CONNECTED || state == ConnState.PROXY
-    var running by remember { mutableStateOf(false) }
-    var down by remember { mutableStateOf(0L) }
-    var up by remember { mutableStateOf(0L) }
-    var ping by remember { mutableStateOf(-1L) }
-    var detailLines by remember {
-        mutableStateOf<List<String>>(emptyList()) }
-    var suggestion by remember { mutableStateOf<MethodDef?>(null) }
-    var tick by remember { mutableIntStateOf(0) }
+    var running by NetTest::running
+    var down by NetTest::down
+    var up by NetTest::up
+    var ping by NetTest::ping
+    var detailLines by NetTest::detailLines
+    var suggestion by NetTest::suggestion
+    var tick by NetTest::tick
     var showHistory by remember { mutableStateOf(false) }
     var showHealth by remember { mutableStateOf(false) }
     var healthFor by remember { mutableStateOf<MethodDef?>(null) }
@@ -414,6 +493,7 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                 val (d, u) = NetTools.speedTest(port)
                 down = d; up = u
                 val exit = NetTools.exitInfoFull(port)
+                var leakBad: Boolean? = null
                 if (exit != null) {
                     out += "آی‌پی: ${exit.ip} · کشور: " +
                         "${flagEmoji(exit.loc)} " +
@@ -433,12 +513,20 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                             "نشتی آی‌پی: آی‌پی مستقیم قبلی ثبت نشده؛ " +
                                 "یک بار بدون VPN همین تست را بزن تا " +
                                 "مقایسه شود. خروجی الان ${exit.ip} است."
-                        exit.ip == directIp ->
+                        exit.ip == directIp -> {
+                            leakBad = true
                             "⚠️ نشتی: آی‌پی خروجی همان آی‌پی مستقیم " +
                                 "خودت است (${exit.ip})"
-                        else -> "نشتی آی‌پی: نداری ✅ خروجی با آی‌پی " +
-                            "مستقیم خودت فرق دارد"
+                        }
+                        else -> {
+                            leakBad = false
+                            "نشتی آی‌پی: نداری ✅ خروجی با آی‌پی " +
+                                "مستقیم خودت فرق دارد"
+                        }
                     }
+                    if (leakBad != null)
+                        Prefs.setBool("net_leak_bad", leakBad == true)
+                    Prefs.setStr("net_exit_loc", exit?.loc ?: "")
                     val dnsMs = NetTools.dnsThroughSocks(port)
                     out += if (dnsMs >= 0)
                         "نشتی DNS: نداری ✅ DNS از داخل اتصال جواب " +
@@ -465,6 +553,8 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                     Prefs.setLong("direct_speed_up", up)
                     Prefs.setLong("direct_speed_at", now)
                 }
+                out += sensitiveVerdict(active, live, leakBad,
+                    exit?.loc ?: "")
                 if (live && (down in 1 until 2_000_000L || ping > 800)) {
                     val best = bestTestedMethod()
                     if (best != null && best.id != active) {
@@ -552,11 +642,12 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        state = SectionScroll.speed,
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "head") {
-            ScreenHeader(tr("تست نت", "Net test", "تاقیکردنەوەی نێت"))
+            ScreenHeader(tr("تست نت", "Net test", "تاقیکردنەوەی نێت"), back)
         }
         // Hero: black/red glass gauge card.
         item(key = "hero") {
@@ -630,6 +721,21 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp)
                     detailLines.forEach {
+                        Text(it, fontSize = 14.sp) }
+                }
+            }
+        }
+        item(key = "verdict") {
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("برای کار حساس خوبه یا نه؟",
+                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    sensitiveVerdict(active, live,
+                        if (live && Prefs.str("net_exit_loc", "")
+                                .isNotBlank())
+                            Prefs.bool("net_leak_bad", false)
+                            else null,
+                        Prefs.str("net_exit_loc", "")).forEach {
                         Text(it, fontSize = 14.sp) }
                 }
             }

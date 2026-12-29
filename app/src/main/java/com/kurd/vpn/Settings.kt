@@ -150,7 +150,7 @@ internal fun TextLine(title: String, key: String, def: String, numeric: Boolean 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
+fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf("") }
@@ -176,11 +176,12 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        state = SectionScroll.settings,
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "head") {
-            ScreenHeader(L("settings"))
+            ScreenHeader(L("settings"), back)
             Text("KURD VPN ${BuildConfig.VERSION_NAME}",
                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
         }

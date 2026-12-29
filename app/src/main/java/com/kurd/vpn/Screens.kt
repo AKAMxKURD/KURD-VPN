@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -482,6 +483,17 @@ fun ConnectedClock() {
     }
 }
 
+/** v6.13.11 (akma): scroll position of every section is kept at
+ *  app level — scroll down in Protocols, go Home, come back, and
+ *  he is exactly where he was, not at the top. */
+object SectionScroll {
+    val home = LazyListState()
+    val protocols = LazyListState()
+    val speed = LazyListState()
+    val settings = LazyListState()
+    val aetherGroup = LazyListState()
+}
+
 @Composable
 fun ScreenHeader(title: String, back: (() -> Unit)? = null) {
     Row(
@@ -489,9 +501,23 @@ fun ScreenHeader(title: String, back: (() -> Unit)? = null) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (back != null) {
-            Text("‹", fontSize = 30.sp,
-                modifier = Modifier.clip(CircleShape).clickable { back() }
-                    .padding(horizontal = 10.dp))
+            Row(
+                Modifier.clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFFE53935).copy(alpha = 0.16f))
+                    .border(1.dp, Color(0xFFE53935).copy(alpha = 0.55f),
+                        RoundedCornerShape(16.dp))
+                    .clickable { back() }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("‹", fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFF5252))
+                Spacer(Modifier.width(4.dp))
+                Text(tr("بازگشت", "Back", "گەڕانەوە"), fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFFF5252))
+            }
+            Spacer(Modifier.width(10.dp))
         }
         Text(title, fontSize = 21.sp, fontWeight = FontWeight.Bold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -5841,7 +5867,7 @@ fun profileBestId(profile: String): String {
 }
 
 @Composable
-fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit) {
+fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit, back: () -> Unit = goHome) {
     val ctx = LocalContext.current
     val selectedPref = prefStr("selected_method", "")
     val methodPref = prefStr("method", "masque")
@@ -5960,7 +5986,8 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     if (openGroup) {
         val aethon = AethonReadyDef
         LazyColumn(
-            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            state = SectionScroll.aetherGroup,
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "ghead") {
@@ -6012,11 +6039,12 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        state = SectionScroll.protocols,
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "head") {
-            ScreenHeader(L("protocols"))
+            ScreenHeader(L("protocols"), back)
             GlassPanel(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

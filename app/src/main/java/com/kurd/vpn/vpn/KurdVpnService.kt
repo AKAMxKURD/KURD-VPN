@@ -1768,7 +1768,7 @@ class KurdVpnService : VpnService() {
                 port, gen, opts, dnsOverride)
             // v6.13.6: Opera/VeePN free guest proxies (FreeProxy).
             "opera", "veepn" -> return startFreeProxy(
-                def, port, cancelled, dnsOverride, coreDeadline)
+                def, port, cancelled, dnsOverride, coreDeadline, opts)
             "openvpn", "wireguard_own" -> return startEndpointConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)
             "tor_conjure" -> return Result.failure(IllegalStateException(
@@ -2310,36 +2310,127 @@ class KurdVpnService : VpnService() {
      * proven exits are kept as spares for instant switch next time.
      * The exit config is never dialed directly (dialerProxy).
      */
-    /** v6.13.6 Opera/VeePN: guest sign-in, fetch free HTTPS proxies,
-     *  real-probe them (TLS+CONNECT 200), run the winner on sing-box.
-     *  Traffic/exit proof afterwards is the generic verifyTraffic. */
+    /** Opera/VeePN: guest sign-in, fetch free HTTPS proxies from
+     *  ALL free locations, real-probe them (TLS+CONNECT 200), run
+     *  the winner on sing-box. v6.13.11 (his MCI log: filtered DNS
+     *  fake IP for Opera, dead nl servers for VeePN): direct entry
+     *  first (DoH real IPs, SNI variants); if direct is blocked, a
+     *  proven WARP entry (WireGuard, then MASQUE H2 — same entry
+     *  as KURD BRIDGE) carries the API calls, the probes and the
+     *  exit proxy itself (sing-box detour). Traffic/exit proof
+     *  afterwards is the generic verifyTraffic; country shown is
+     *  the measured Opera/VeePN exit, never the entry's. */
     private suspend fun startFreeProxy(
         def: MethodDef, port: Int, cancelled: () -> Boolean,
-        dnsOverride: String, deadlineMs: Long,
+        dnsOverride: String, deadlineMs: Long, opts: Opts,
     ): Result<Unit> {
-        VpnState.setActiveEngine(EngineId.SINGBOX.name)
-        return try {
+        suspend fun fetchAndServe(socksPort: Int): Result<Unit> {
             val servers = if (def.id == "opera")
-                com.kurd.vpn.core.FreeProxy.operaServers()
-            else com.kurd.vpn.core.FreeProxy.veepnServers()
+                com.kurd.vpn.core.FreeProxy.operaServers(socksPort)
+            else com.kurd.vpn.core.FreeProxy.veepnServers(socksPort)
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
             val winner = com.kurd.vpn.core.FreeProxy
-                .pickWorking(servers, def.fa)
+                .pickWorking(servers, def.fa, socksPort)
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
-            SingBox.start(this,
+            VpnState.setActiveEngine(EngineId.SINGBOX.name)
+            return SingBox.start(this,
                 com.kurd.vpn.core.FreeProxy.singBoxParsed(
-                    def.fa, winner),
+                    def.fa, winner, entryPort = socksPort),
                 port, cancelled, dnsOverride = dnsOverride,
                 deadlineMs = deadlineMs)
+        }
+        // 1) Direct entry.
+        try {
+            LogStore.net("${def.fa}: ورود مستقیم (آدرس واقعی از DoH)…")
+            val direct = fetchAndServe(0)
+            if (direct.isSuccess) return direct
+            if (cancelled()) return direct
+            LogStore.error("NET", "${def.fa}: مستقیم نشد (" +
+                (direct.exceptionOrNull()?.message ?: "") +
+                ")؛ ورود از داخل تونل وارپ امتحان می‌شود")
+            SingBox.stop()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (t: Throwable) {
-            LogStore.error("NET", "${def.fa}: ${t.message}")
-            Result.failure(IllegalStateException(
-                t.message ?: "${def.fa} وصل نشد؛ دوباره بزن"))
+            if (cancelled()) return Result.failure(
+                IllegalStateException("اتصال لغو شد"))
+            LogStore.error("NET", "${def.fa}: مستقیم نشد " +
+                "(${t.message})؛ ورود از داخل تونل وارپ امتحان می‌شود")
+            SingBox.stop()
         }
+        // 2) Chained entry through proven WARP (like KURD BRIDGE).
+        val entryPort = port + 10
+        val carriers = listOf("wg", "h2")
+        val carrierCapMs = mapOf("wg" to 90_000L, "h2" to 240_000L)
+        var lastError = ""
+        for (carrier in carriers) {
+            if (cancelled()) { Aether.stop(); return Result.failure(
+                IllegalStateException("اتصال لغو شد")) }
+            val slice = if (opts.testMode)
+                minOf(carrierCapMs[carrier] ?: 90_000L,
+                    (opts.remainingMs() / 2).coerceAtLeast(0L))
+                else carrierCapMs[carrier] ?: 90_000L
+            if (slice <= 5_000L) continue
+            val label = if (carrier == "wg") "وایرگارد وارپ"
+                else "وارپ ماسک HTTP/2"
+            LogStore.net("${def.fa}: ساخت تونل ورود با $label…")
+            VpnState.setActiveEngine(EngineId.AETHER.name)
+            val entry = if (carrier == "wg") {
+                Aether.start(this, Catalog.method("wg"), "",
+                    entryPort, deadlineMs = slice,
+                    cancelled = cancelled, scanOverride = null)
+            } else {
+                Aether.start(this, Catalog.method("masque"), "",
+                    entryPort, forceH2 = true,
+                    deadlineMs = slice, cancelled = cancelled,
+                    scanOverride = "turbo", wayoutProfile = true)
+            }
+            if (entry.isFailure) {
+                lastError = entry.exceptionOrNull()?.message ?: ""
+                LogStore.error("NET",
+                    "${def.fa}: تونل ورود $label نشد؛ $lastError")
+                Aether.stop()
+                if (!waitPortsFree(listOf(entryPort), 2_500L)) break
+                continue
+            }
+            val ping = NetTools.pingThroughSocks(entryPort,
+                timeoutMs = if (opts.testMode) 3_000 else 10_000)
+            if (ping < 0) {
+                LogStore.error("NET", "${def.fa}: تونل ورود $label " +
+                    "ترافیک رد نکرد؛ حامل عوض می‌شود")
+                Aether.stop()
+                if (!waitPortsFree(listOf(entryPort), 2_500L)) break
+                continue
+            }
+            LogStore.net("${def.fa}: تونل ورود ثابت شد ($label) · " +
+                "پینگ $ping ms؛ حالا خروجی ${def.fa} از داخلش…")
+            try {
+                val chained = fetchAndServe(entryPort)
+                if (chained.isSuccess) {
+                    LogStore.net("${def.fa}: زنجیره کامل شد " +
+                        "(ورود $label ← خروجی ${def.fa})")
+                    return chained
+                }
+                lastError = chained.exceptionOrNull()?.message ?: ""
+                LogStore.error("NET",
+                    "${def.fa}: از داخل تونل ورود هم نشد؛ $lastError")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                Aether.stop(); throw e
+            } catch (t: Throwable) {
+                lastError = t.message ?: ""
+                LogStore.error("NET",
+                    "${def.fa}: از داخل تونل ورود هم نشد؛ $lastError")
+            }
+            SingBox.stop(); Aether.stop()
+            if (cancelled()) return Result.failure(
+                IllegalStateException("اتصال لغو شد"))
+            if (!waitPortsFree(listOf(entryPort, port), 2_500L)) break
+        }
+        return Result.failure(IllegalStateException(
+            "${def.fa} وصل نشد؛ مستقیم و از داخل تونل وارپ هر دو " +
+                "امتحان شدند. ${lastError.take(160)}"))
     }
 
     private suspend fun startWayout(

@@ -460,6 +460,24 @@ fun MainScaffold(accent: Color) {
     var tab by rememberSaveable { mutableStateOf("home") }
     var subPage by rememberSaveable { mutableStateOf("") }
     var detailId by rememberSaveable { mutableStateOf("") }
+    // v6.13.11 (akma): back button at the top of every section —
+    // one tap goes back exactly one step.
+    var tabHistory by remember { mutableStateOf<List<String>>(emptyList()) }
+    fun goTab(next: String) {
+        if (next != tab) tabHistory = (tabHistory + tab).takeLast(20)
+        tab = next; subPage = ""; detailId = ""
+    }
+    fun backOne() {
+        when {
+            detailId.isNotEmpty() -> detailId = ""
+            subPage.isNotEmpty() -> subPage = ""
+            tabHistory.isNotEmpty() -> {
+                tab = tabHistory.last()
+                tabHistory = tabHistory.dropLast(1)
+            }
+            tab != "home" -> tab = "home"
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when {
@@ -496,15 +514,21 @@ fun MainScaffold(accent: Color) {
                     accent,
                     openDetail = { detailId = it },
                     openSub = { subPage = it },
-                    goProtocols = { tab = "protocols" },
-                    goSpeed = { tab = "speed" },
+                    goProtocols = { goTab("protocols") },
+                    goSpeed = { goTab("speed") },
+                    back = { backOne() },
+                    canBack = tabHistory.isNotEmpty(),
                 )
                 tab == "protocols" -> ProtocolsScreen(accent,
-                    goHome = { tab = "home" }, openSub = { subPage = it })
-                tab == "speed" -> SpeedSectionScreen(accent) {
-                    tab = "home"
-                }
-                else -> SettingsScreen(accent) { subPage = it }
+                    goHome = { goTab("home") },
+                    openSub = { subPage = it },
+                    back = { backOne() })
+                tab == "speed" -> SpeedSectionScreen(accent,
+                    goHome = { goTab("home") },
+                    back = { backOne() })
+                else -> SettingsScreen(accent,
+                    openSub = { subPage = it },
+                    back = { backOne() })
             }
         }
         // v6.13.6 (akma): dock redesigned — floating 3D glass
@@ -534,27 +558,27 @@ fun MainScaffold(accent: Color) {
                         tab == "home" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
-                        tab = "home"; subPage = ""; detailId = ""
+                        goTab("home")
                     }
                     DockItem("≋", tr("پروتکل‌ها", "Protocols",
                         "پڕۆتۆکۆڵەکان"),
                         tab == "protocols" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
-                        tab = "protocols"; subPage = ""; detailId = ""
+                        goTab("protocols")
                     }
                     DockItem("◔", tr("تست نت", "Net test",
                         "تاقیکردنەوەی نێت"),
                         tab == "speed" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
-                        tab = "speed"; subPage = ""; detailId = ""
+                        goTab("speed")
                     }
                     DockItem("⧉", L("settings"),
                         tab == "settings" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
-                        tab = "settings"; subPage = ""; detailId = ""
+                        goTab("settings")
                     }
                 }
             }
@@ -606,6 +630,8 @@ fun HomeScreen(
     openSub: (String) -> Unit,
     goProtocols: () -> Unit = {},
     goSpeed: () -> Unit = {},
+    back: () -> Unit = {},
+    canBack: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val start = useVpnStarter()
@@ -661,7 +687,8 @@ fun HomeScreen(
         }
     }
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        state = SectionScroll.home,
+        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -670,6 +697,31 @@ fun HomeScreen(
                 Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                if (canBack) {
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFFE53935)
+                                    .copy(alpha = 0.16f))
+                                .border(1.dp, Color(0xFFE53935)
+                                    .copy(alpha = 0.55f),
+                                    RoundedCornerShape(16.dp))
+                                .clickable { back() }
+                                .padding(horizontal = 12.dp,
+                                    vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("‹", fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFF5252))
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr("بازگشت", "Back", "گەڕانەوە"),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFFF5252))
+                        }
+                    }
+                }
                 Spacer(Modifier.height(18.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("KURD ", fontSize = 30.sp,
