@@ -394,6 +394,46 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                     tr("هشدار: هر کس در شبکهٔ تو به پروکسی دسترسی دارد",
                         "Warning: anyone on your network can use the proxy",
                         "ئاگاداری: هەرکەس لە تۆڕەکەتدا دەتوانێت پرۆکسییەکە بەکاربهێنێت"))
+                // v6.13.0 (akma): share the VPN itself over the
+                // phone hotspot/USB, no root. Different from LAN
+                // share above (that one is only a proxy other
+                // devices must be set to use).
+                SwitchLine(tr("اشتراک VPN با هات‌اسپات و USB",
+                    "Share VPN via hotspot & USB",
+                    "هاوبەشکردنی VPN بە هۆتسپۆت و USB"),
+                    "hotspot_share", false,
+                    tr("دستگاه وصل‌شده به هات‌اسپات گوشی از تونل تو رد می‌شود و روی آن چیزی تنظیم نمی‌شود. فقط وقتی VPN وصل است کار می‌کند. ⚠️ هر کس به هات‌اسپات تو وصل شود از اینترنت و آی‌پی تو استفاده می‌کند؛ رمز هات‌اسپات را قوی بگذار و به غریبه نده.",
+                        "Devices on your hotspot use your tunnel, nothing to set on them. Works only while the VPN is connected. Warning: anyone on your hotspot uses your connection and IP.",
+                        "ئامێرەکانی هۆتسپۆتەکەت لە تونێلەکەت دەڕۆن. ئاگاداری: هەرکەس پەیوەست بێت ئینتەرنێت و IPی تۆ بەکاردەهێنێت."))
+                if (prefBool("hotspot_share", false)) {
+                    val sdk = android.os.Build.VERSION.SDK_INT
+                    Text(
+                        if (sdk >= 31)
+                            "راهنما (یک بار تنظیم، اندروید ۱۲ به بالا):\n" +
+                            "۱) اول با یک پروتکل وصل شو.\n" +
+                            "۲) دکمهٔ زیر را بزن، روی KURD VPN بزن و «VPN همیشه روشن» و «مسدودکردن اتصال بدون VPN» را روشن کن.\n" +
+                            "۳) هات‌اسپات یا اشتراک USB گوشی را روشن کن و دستگاه دیگر را وصل کن؛ روی آن چیزی تنظیم نکن.\n" +
+                            "۴) روی دستگاه دیگر آی‌پی را چک کن؛ باید آی‌پی VPN دیده شود. اگر آی‌پی واقعی خودت دیده شد، گوشی‌ات این روش را پشتیبانی نمی‌کند؛ آن وقت از «اشتراک با شبکهٔ محلی (LAN)» بالا استفاده کن و پروکسی را روی دستگاه دیگر تنظیم کن."
+                        else
+                            "⚠️ اندروید گوشی‌ات قدیمی‌تر از ۱۲ است؛ اشتراک مستقیم VPN از هات‌اسپات روی آن پشتیبانی نمی‌شود. از «اشتراک با شبکهٔ محلی (LAN)» بالا استفاده کن و پروکسی را روی دستگاه دیگر تنظیم کن.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.8f))
+                    OutlinedButton(onClick = {
+                        try {
+                            ctx.startActivity(Intent(
+                                android.provider.Settings
+                                    .ACTION_VPN_SETTINGS))
+                        } catch (_: Throwable) {
+                            toast(ctx, "تنظیمات VPN گوشی باز نشد؛ " +
+                                "از تنظیمات گوشی، بخش VPN را باز کن.")
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("باز کردن تنظیمات VPN گوشی",
+                            "Open phone VPN settings",
+                            "کردنەوەی ڕێکخستنی VPN"))
+                    }
+                }
                 TextLine(tr("پورت محلی", "Local port", "پۆرتی ناوخۆیی"),
                     "local_port", "10808", numeric = true)
                 Text(L("scan"), fontSize = 14.sp)

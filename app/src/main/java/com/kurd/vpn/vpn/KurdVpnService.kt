@@ -3032,6 +3032,35 @@ class KurdVpnService : VpnService() {
             "IPv6 داخل تونل بسته است (نشت نمی‌کند؛ برنامه‌ها روی IPv4 می‌روند)")
         val builder = Builder()
             .setSession("KURD VPN")
+        // v6.13.0 (akma): hotspot/USB sharing without root. With
+        // the toggle on, the VPN declares its underlying networks
+        // so Android 12+ tethering (which follows the system
+        // default network) can route hotspot clients into this
+        // tunnel once always-on VPN is set in system settings.
+        // Honest limit: some phones still bypass; the Settings
+        // guide tells him to check the IP on the other device
+        // and fall back to LAN proxy share if it does not work.
+        if (Prefs.bool("hotspot_share", false)) {
+            try {
+                val cm = getSystemService(
+                    android.net.ConnectivityManager::class.java)
+                val underlying = cm.allNetworks.filter { n ->
+                    val caps = cm.getNetworkCapabilities(n)
+                    caps != null && !caps.hasTransport(
+                        android.net.NetworkCapabilities.TRANSPORT_VPN) &&
+                        caps.hasCapability(android.net.NetworkCapabilities
+                            .NET_CAPABILITY_INTERNET)
+                }.toTypedArray()
+                if (underlying.isNotEmpty())
+                    builder.setUnderlyingNetworks(underlying)
+                LogStore.vpn("اشتراک هات‌اسپات روشن است؛ دستگاه‌های " +
+                    "هات‌اسپات/USB باید از تونل رد شوند. روی دستگاه " +
+                    "دیگر آی‌پی را چک کن.")
+            } catch (e: Exception) {
+                LogStore.error("VPN", "اشتراک هات‌اسپات روی این " +
+                    "گوشی تنظیم نشد: ${e.message}")
+            }
+        }
             .setMtu(effectiveMtu(game))
             .addAddress("172.19.0.1", 30)
             .addRoute("0.0.0.0", 0)
