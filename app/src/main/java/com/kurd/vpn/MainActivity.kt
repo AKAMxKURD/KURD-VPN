@@ -277,48 +277,127 @@ fun SplashScreen() {
                     strokeWidth = 8f,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round)
                 // ---- white rabbit, side view, running ----
-                val ry = lineY - 20f - hop
+                // Detailed drawn rabbit: long ears swept back with
+                // pink inner ear, stretched body, powerful hind leg
+                // with long foot, front legs reaching, fluffy tail,
+                // eye + pink nose + whiskers.
+                val ry = lineY - 26f - hop
                 val white = Color.White
-                val shade = Color(0xFFD8D8DE)
-                // back leg + front leg (running)
-                val legSwing = kotlin.math.sin(run * 26f) * 10f
-                drawLine(shade, androidx.compose.ui.geometry.Offset(rx - 8f, ry + 10f),
-                    androidx.compose.ui.geometry.Offset(rx - 20f - legSwing, lineY - hop * 0.4f),
-                    strokeWidth = 8f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                drawLine(white, androidx.compose.ui.geometry.Offset(rx + 12f, ry + 10f),
-                    androidx.compose.ui.geometry.Offset(rx + 24f + legSwing, lineY - hop * 0.4f),
-                    strokeWidth = 8f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                // body (ellipse-ish path)
+                val shade = Color(0xFFD9D9E2)
+                val pink = Color(0xFFFF8A80)
+                val swing = kotlin.math.sin(run * 26f)
+                val legSwing = swing * 16f
+                fun limb(x0: Float, y0: Float, x1: Float, y1: Float,
+                         x2: Float, y2: Float, c: Color, wdt: Float) {
+                    drawLine(c, androidx.compose.ui.geometry.Offset(x0, y0),
+                        androidx.compose.ui.geometry.Offset(x1, y1),
+                        strokeWidth = wdt,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(c, androidx.compose.ui.geometry.Offset(x1, y1),
+                        androidx.compose.ui.geometry.Offset(x2, y2),
+                        strokeWidth = wdt * 0.8f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+                // far legs (shaded, opposite phase)
+                limb(rx - 14f, ry + 12f, rx - 30f + legSwing, ry + 26f,
+                    rx - 46f + legSwing, lineY - hop * 0.3f, shade, 10f)
+                limb(rx + 20f, ry + 12f, rx + 34f - legSwing, ry + 24f,
+                    rx + 48f - legSwing, lineY - hop * 0.3f, shade, 8f)
+                // long ears swept back (far ear first)
+                fun ear(baseX: Float, baseY: Float, tipX: Float,
+                        tipY: Float, c: Color, inner: Boolean) {
+                    val p = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(baseX, baseY)
+                        quadraticBezierTo(baseX - 26f, baseY - 26f,
+                            tipX, tipY)
+                        quadraticBezierTo(tipX + 16f, tipY + 12f,
+                            baseX + 8f, baseY + 6f)
+                        close()
+                    }
+                    drawPath(p, c)
+                    if (inner) {
+                        val q = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(baseX - 2f, baseY - 4f)
+                            quadraticBezierTo(baseX - 22f, baseY - 22f,
+                                tipX + 8f, tipY + 5f)
+                            quadraticBezierTo(baseX - 8f, baseY - 8f,
+                                baseX + 4f, baseY + 2f)
+                            close()
+                        }
+                        drawPath(q, pink.copy(alpha = 0.75f))
+                    }
+                }
+                ear(rx + 34f, ry - 24f, rx - 22f, ry - 58f, shade, false)
+                // stretched body with haunch
                 val body = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(rx - 24f, ry + 6f)
-                    quadraticBezierTo(rx - 26f, ry - 14f, rx - 4f, ry - 16f)
-                    quadraticBezierTo(rx + 20f, ry - 18f, rx + 26f, ry - 4f)
-                    quadraticBezierTo(rx + 28f, ry + 10f, rx + 8f, ry + 14f)
-                    quadraticBezierTo(rx - 14f, ry + 16f, rx - 24f, ry + 6f)
+                    moveTo(rx - 34f, ry + 2f)
+                    quadraticBezierTo(rx - 38f, ry - 20f, rx - 12f, ry - 24f)
+                    quadraticBezierTo(rx + 16f, ry - 28f, rx + 32f, ry - 14f)
+                    quadraticBezierTo(rx + 40f, ry + 2f, rx + 24f, ry + 14f)
+                    quadraticBezierTo(rx - 4f, ry + 22f, rx - 26f, ry + 16f)
+                    quadraticBezierTo(rx - 36f, ry + 12f, rx - 34f, ry + 2f)
                     close()
                 }
                 drawPath(body, white)
-                drawCircle(white, 8f, androidx.compose.ui.geometry.Offset(rx - 26f, ry - 2f)) // tail
-                // head + long ears swept back
-                drawCircle(white, 13f, androidx.compose.ui.geometry.Offset(rx + 28f, ry - 12f))
-                val ear1 = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(rx + 24f, ry - 22f)
-                    quadraticBezierTo(rx + 6f, ry - 44f, rx - 8f, ry - 46f)
-                    quadraticBezierTo(rx + 8f, ry - 34f, rx + 20f, ry - 18f)
+                // haunch shading curve
+                val haunch = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(rx - 28f, ry - 14f)
+                    quadraticBezierTo(rx - 8f, ry - 4f, rx - 14f, ry + 14f)
+                    quadraticBezierTo(rx - 30f, ry + 8f, rx - 28f, ry - 14f)
                     close()
                 }
-                drawPath(ear1, white)
-                val ear2 = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(rx + 30f, ry - 24f)
-                    quadraticBezierTo(rx + 16f, ry - 48f, rx + 2f, ry - 52f)
-                    quadraticBezierTo(rx + 16f, ry - 38f, rx + 26f, ry - 20f)
+                drawPath(haunch, shade.copy(alpha = 0.55f))
+                // fluffy tail (cluster of circles)
+                drawCircle(white, 11f,
+                    androidx.compose.ui.geometry.Offset(rx - 38f, ry - 6f))
+                drawCircle(white, 8f,
+                    androidx.compose.ui.geometry.Offset(rx - 44f, ry + 2f))
+                drawCircle(shade, 7f,
+                    androidx.compose.ui.geometry.Offset(rx - 34f, ry + 4f))
+                // near hind leg: big thigh + long foot
+                val thigh = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(rx - 24f, ry - 8f)
+                    quadraticBezierTo(rx - 2f, ry - 2f, rx - 6f, ry + 16f)
+                    quadraticBezierTo(rx - 24f, ry + 20f, rx - 30f, ry + 6f)
                     close()
                 }
-                drawPath(ear2, shade)
-                drawCircle(Color(0xFFE53935), 3f,
-                    androidx.compose.ui.geometry.Offset(rx + 34f, ry - 14f)) // eye
-                drawCircle(Color(0xFFFF8A80), 2.6f,
-                    androidx.compose.ui.geometry.Offset(rx + 40f, ry - 8f)) // nose
+                drawPath(thigh, white)
+                limb(rx - 14f, ry + 16f, rx - 34f - legSwing, ry + 28f,
+                    rx - 56f - legSwing, lineY - hop * 0.3f, white, 10f)
+                // near front leg reaching forward
+                limb(rx + 24f, ry + 12f, rx + 40f + legSwing, ry + 24f,
+                    rx + 58f + legSwing, lineY - hop * 0.3f, white, 8f)
+                // head: skull, muzzle, cheek
+                val head = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(rx + 28f, ry - 26f)
+                    quadraticBezierTo(rx + 46f, ry - 32f, rx + 56f, ry - 20f)
+                    quadraticBezierTo(rx + 66f, ry - 12f, rx + 60f, ry - 2f)
+                    quadraticBezierTo(rx + 50f, ry + 6f, rx + 38f, ry + 2f)
+                    quadraticBezierTo(rx + 26f, ry - 8f, rx + 28f, ry - 26f)
+                    close()
+                }
+                drawPath(head, white)
+                // near ear over head, pink inside
+                ear(rx + 40f, ry - 28f, rx - 12f, ry - 64f, white, true)
+                // eye, nose, mouth, whiskers
+                drawCircle(Color(0xFF212121), 4f,
+                    androidx.compose.ui.geometry.Offset(rx + 50f, ry - 18f))
+                drawCircle(Color.White, 1.6f,
+                    androidx.compose.ui.geometry.Offset(rx + 51.5f, ry - 19.5f))
+                drawCircle(pink, 3.6f,
+                    androidx.compose.ui.geometry.Offset(rx + 63f, ry - 8f))
+                drawLine(shade,
+                    androidx.compose.ui.geometry.Offset(rx + 62f, ry - 4f),
+                    androidx.compose.ui.geometry.Offset(rx + 56f, ry + 1f),
+                    strokeWidth = 2.5f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                for (i in 0..2) {
+                    drawLine(Color.White.copy(alpha = 0.7f),
+                        androidx.compose.ui.geometry.Offset(rx + 58f, ry - 8f + i * 4f),
+                        androidx.compose.ui.geometry.Offset(rx + 82f, ry - 14f + i * 7f),
+                        strokeWidth = 1.8f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
                 // ---- red eagle, white head, swooping ----
                 // Detailed drawn eagle: layered feathered wings
                 // with finger feathers, fanned tail, white head
