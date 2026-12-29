@@ -8,7 +8,16 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.PowerManager
 import android.os.StatFs
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,7 +43,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,11 +78,11 @@ import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 
 /**
- * v6.13.0 (akma): «تست سرعت اینترنت» section. Everything shown is a
+ * v6.13.0 (akma): «تست نت» section. Everything shown is a
  * real measurement: download/upload through the tunnel when
  * connected (direct otherwise, labelled), exit IP/country, leak
  * check (exit vs last direct IP, DNS through the tunnel, IPv6),
- * whether Gemini/YouTube/Telegram/Instagram really answer, speed
+ * speed
  * comparison with/without VPN (direct number only measured while
  * disconnected and stored with its time), per-protocol history,
  * a better-method suggestion when speed is low, and the
@@ -261,6 +277,101 @@ private fun qualityFa(pingMs: Long, downBps: Long): String = when {
     else -> "پینگ بالا"
 }
 
+/** v6.13.6 (akma): «تست نت» redesigned — special 3D glass black/red
+ *  hero gauge, stat tiles, comparison bars; protocol history and
+ *  «چرا وصل نمی‌شم؟» collapsed behind buttons; site-open checks
+ *  removed at his order. All numbers still real measurements. */
+private val NetRed = Color(0xFFE53935)
+private val NetRedDark = Color(0xFF7F1010)
+
+@Composable
+private fun NetGauge(downBps: Long, running: Boolean) {
+    val frac = if (downBps <= 0L) 0f else
+        (kotlin.math.log10(downBps / 1e6 + 1.0) / 2.0)
+            .toFloat().coerceIn(0.03f, 1f)
+    val animated by animateFloatAsState(
+        targetValue = if (running) 0.35f else frac,
+        animationSpec = tween(900), label = "gauge")
+    Box(Modifier.size(210.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 20.dp.toPx()
+            val inset = stroke / 2 + 6.dp.toPx()
+            val arcSize = androidx.compose.ui.geometry.Size(
+                size.width - inset * 2, size.height - inset * 2)
+            val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+            drawArc(Color.White.copy(alpha = 0.08f), 135f, 270f,
+                false, topLeft, arcSize,
+                style = Stroke(stroke, cap = StrokeCap.Round))
+            drawArc(
+                Brush.sweepGradient(listOf(
+                    NetRedDark, NetRed, Color(0xFFFF8A65), NetRed)),
+                135f, 270f * animated, false, topLeft, arcSize,
+                style = Stroke(stroke, cap = StrokeCap.Round))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (running) "…" else mbps(downBps),
+                fontSize = 46.sp, fontWeight = FontWeight.Bold,
+                color = Color.White)
+            Text("Mbps دانلود", fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.65f))
+        }
+    }
+}
+
+@Composable
+private fun NetTile(
+    glyph: String, title: String, value: String,
+    modifier: Modifier = Modifier,
+) {
+    GlassPanel(modifier) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("$glyph  $title", fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.65f))
+            Text(value, fontSize = 17.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun CompareBar(label: String, bps: Long, maxBps: Long) {
+    val frac = if (maxBps <= 0L || bps <= 0L) 0f
+        else (bps.toFloat() / maxBps).coerceIn(0.02f, 1f)
+    val animated by animateFloatAsState(frac, tween(700),
+        label = "cmp")
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row {
+            Text(label, Modifier.weight(1f), fontSize = 13.5.sp)
+            Text(if (bps > 0) "${mbps(bps)} Mbps" else "—",
+                fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Box(Modifier.fillMaxWidth().height(10.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(Color.White.copy(alpha = 0.08f))) {
+            Box(Modifier.fillMaxWidth(animated).height(10.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(Brush.horizontalGradient(
+                    listOf(NetRedDark, NetRed))))
+        }
+    }
+}
+
+@Composable
+private fun CollapseButton(
+    title: String, open: Boolean, onClick: () -> Unit,
+) {
+    GlassPanel(Modifier.fillMaxWidth(), onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold)
+            Text(if (open) "⌄" else "‹", fontSize = 20.sp,
+                color = NetRed)
+        }
+    }
+}
+
 @Composable
 fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
     val ctx = LocalContext.current
@@ -269,11 +380,18 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
     val active by VpnState.activeMethod.collectAsState()
     val live = state == ConnState.CONNECTED || state == ConnState.PROXY
     var running by remember { mutableStateOf(false) }
-    var lines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var down by remember { mutableStateOf(0L) }
+    var up by remember { mutableStateOf(0L) }
+    var ping by remember { mutableStateOf(-1L) }
+    var detailLines by remember {
+        mutableStateOf<List<String>>(emptyList()) }
     var suggestion by remember { mutableStateOf<MethodDef?>(null) }
     var tick by remember { mutableIntStateOf(0) }
+    var showHistory by remember { mutableStateOf(false) }
+    var showHealth by remember { mutableStateOf(false) }
     var healthFor by remember { mutableStateOf<MethodDef?>(null) }
-    var healthLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var healthLines by remember {
+        mutableStateOf<List<String>>(emptyList()) }
     var healthRunning by remember { mutableStateOf(false) }
     val directDown = Prefs.long("direct_speed_down", 0L)
     val directUp = Prefs.long("direct_speed_up", 0L)
@@ -286,22 +404,20 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
     fun runFullTest() {
         if (running) return
         running = true; suggestion = null
-        lines = listOf("در حال تست… کمی صبر کن")
+        down = 0L; up = 0L; ping = -1L
+        detailLines = listOf("در حال تست… کمی صبر کن")
         scope.launch {
             val out = mutableListOf<String>()
             try {
                 val port = if (live) Prefs.localPort else 0
-                val ping = NetTools.pingThroughSocks(port)
-                out += "پینگ: " + if (ping > 0) "$ping ms" else "جواب نداد"
-                val (down, up) = NetTools.speedTest(port)
-                out += "دانلود: ${mbps(down)} Mbps · " +
-                    "آپلود: ${mbps(up)} Mbps" +
-                    if (live) " (از داخل اتصال)" else " (مستقیم، بدون VPN)"
-                out += "کیفیت اتصال: " + qualityFa(ping, down)
+                ping = NetTools.pingThroughSocks(port)
+                val (d, u) = NetTools.speedTest(port)
+                down = d; up = u
                 val exit = NetTools.exitInfoFull(port)
                 if (exit != null) {
                     out += "آی‌پی: ${exit.ip} · کشور: " +
-                        "${flagEmoji(exit.loc)} ${countryFaName(exit.loc)}"
+                        "${flagEmoji(exit.loc)} " +
+                        countryFaName(exit.loc)
                     if (!live) {
                         Prefs.setStr("direct_ip", exit.ip)
                         Prefs.setLong("direct_ip_at",
@@ -309,7 +425,6 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                     }
                 } else out += "آی‌پی: گرفته نشد"
                 if (live) {
-                    // Leak check, honest parts only.
                     val directIp = Prefs.str("direct_ip", "")
                     out += when {
                         exit == null ->
@@ -334,35 +449,6 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                     out += "الان با VPN وصل نیستی؛ برای چک نشتی اول " +
                         "با یک پروتکل وصل شو، بعد این تست را بزن."
                 }
-                // Sites really answering (through tunnel when live).
-                val sites = listOf(
-                    "Gemini" to "https://gemini.google.com/",
-                    "YouTube" to "https://www.youtube.com/",
-                    "Telegram" to "https://web.telegram.org/",
-                    "Instagram" to "https://www.instagram.com/",
-                )
-                for ((name, url) in sites) {
-                    val ok = withContext(Dispatchers.IO) {
-                        try {
-                            if (live) Pool.httpGetViaSocks(
-                                url, 12_000, Prefs.localPort,
-                                probe = true) != null
-                            else {
-                                val c = URL(url).openConnection()
-                                    as HttpsURLConnection
-                                c.connectTimeout = 10_000
-                                c.readTimeout = 10_000
-                                c.requestMethod = "GET"
-                                val code = c.responseCode
-                                c.disconnect()
-                                code in 200..499
-                            }
-                        } catch (_: Throwable) { false }
-                    }
-                    out += "$name: " + if (ok) "باز می‌شود ✅"
-                        else "باز نمی‌شود ❌"
-                }
-                // Store for comparison + history, honestly timed.
                 val now = System.currentTimeMillis()
                 if (live) {
                     if (down > 0) {
@@ -379,19 +465,18 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                     Prefs.setLong("direct_speed_up", up)
                     Prefs.setLong("direct_speed_at", now)
                 }
-                // Low speed -> suggest a better proven method.
                 if (live && (down in 1 until 2_000_000L || ping > 800)) {
                     val best = bestTestedMethod()
                     if (best != null && best.id != active) {
                         suggestion = best
-                        out += "سرعت این روش پایینه؛ روش بهتر پیشنهاد " +
-                            "می‌شود 👇"
+                        out += "سرعت این روش پایینه؛ روش بهتر " +
+                            "پیشنهاد می‌شود 👇"
                     }
                 }
             } catch (t: Throwable) {
                 out += "تست خطا داد: ${t.message}"
             }
-            lines = out; running = false; tick++
+            detailLines = out; running = false; tick++
         }
     }
 
@@ -402,13 +487,11 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
         scope.launch {
             val out = mutableListOf<String>()
             try {
-                // Internet itself.
-                val ping = NetTools.pingThroughSocks(0)
-                out += if (ping > 0)
-                    "اینترنت گوشی: کار می‌کند ✅ (پینگ مستقیم $ping ms)"
+                val p = NetTools.pingThroughSocks(0)
+                out += if (p > 0)
+                    "اینترنت گوشی: کار می‌کند ✅ (پینگ مستقیم $p ms)"
                 else "⚠️ اینترنت گوشی جواب نمی‌دهد؛ اول وای‌فای یا " +
                     "دادهٔ گوشی را چک کن، بعد پروتکل را."
-                // Phone causes.
                 val pm = ctx.getSystemService(PowerManager::class.java)
                 val ignoring = try {
                     pm.isIgnoringBatteryOptimizations(ctx.packageName)
@@ -418,7 +501,8 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                 else "⚠️ بهینه‌سازی باتری روشن است و ممکن است گوشی " +
                     "VPN را بکشد؛ در تنظیمات گوشی، باتری برنامه را " +
                     "«بدون محدودیت» کن."
-                val cm = ctx.getSystemService(ConnectivityManager::class.java)
+                val cm = ctx.getSystemService(
+                    ConnectivityManager::class.java)
                 val caps = try {
                     cm.getNetworkCapabilities(cm.activeNetwork)
                 } catch (_: Throwable) { null }
@@ -431,8 +515,10 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                     System.currentTimeMillis() -
                         Prefs.long("last_seen_time", 0L)) <
                     366L * 24 * 3600_000L
-                Prefs.setLong("last_seen_time", System.currentTimeMillis())
-                out += if (clockOk) "ساعت گوشی: درست به نظر می‌رسد ✅"
+                Prefs.setLong("last_seen_time",
+                    System.currentTimeMillis())
+                out += if (clockOk)
+                    "ساعت گوشی: درست به نظر می‌رسد ✅"
                 else "⚠️ ساعت گوشی مشکوک است؛ تاریخ و ساعت را خودکار کن."
                 val freeMb = try {
                     StatFs(ctx.filesDir.absolutePath).availableBytes /
@@ -440,11 +526,10 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                 } catch (_: Throwable) { -1L }
                 out += when {
                     freeMb < 0 -> "فضای گوشی: چک نشد"
-                    freeMb < 200 -> "⚠️ فضای گوشی کم است ($freeMb MB)؛ " +
-                        "کمی جا خالی کن."
+                    freeMb < 200 -> "⚠️ فضای گوشی کم است " +
+                        "($freeMb MB)؛ کمی جا خالی کن."
                     else -> "فضای گوشی: کافی است ✅ ($freeMb MB خالی)"
                 }
-                // This protocol's own state + log tail.
                 val last = TestHistory.latest(def.id)
                 out += if (last != null)
                     "آخرین تست این پروتکل: ${last.result} · " +
@@ -468,53 +553,84 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "head") {
-            ScreenHeader(tr("تست سرعت اینترنت", "Internet speed test",
-                "تاقیکردنەوەی خێرایی ئینتەرنێت"))
-            Text(
-                if (live) "متصل: " + connectedLabel(active)
-                else "الان وصل نیستی؛ تست مستقیم گرفته می‌شود.",
-                fontSize = 13.5.sp,
-                color = MaterialTheme.colorScheme.onBackground
-                    .copy(alpha = 0.75f))
+            ScreenHeader(tr("تست نت", "Net test", "تاقیکردنەوەی نێت"))
         }
-        item(key = "conninfo") {
-            GlassPanel(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("اطلاعات اتصال تو",
-                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    connectionInfoLines(ctx).forEach {
-                        Text(it, fontSize = 13.5.sp)
+        // Hero: black/red glass gauge card.
+        item(key = "hero") {
+            Box(Modifier.fillMaxWidth()
+                .shadow(14.dp, RoundedCornerShape(28.dp), clip = false)
+                .clip(RoundedCornerShape(28.dp))
+                .background(Brush.verticalGradient(listOf(
+                    Color(0xFF2A0505), Color(0xFF120202),
+                    Color(0xFF1E0303))))
+                .border(1.dp, NetRed.copy(alpha = 0.45f),
+                    RoundedCornerShape(28.dp))
+                .padding(vertical = 20.dp, horizontal = 16.dp)) {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (live) "متصل: " + connectedLabel(active)
+                        else "الان وصل نیستی؛ تست مستقیم گرفته می‌شود",
+                        fontSize = 13.5.sp,
+                        color = Color.White.copy(alpha = 0.75f))
+                    NetGauge(down, running)
+                    Box(Modifier.fillMaxWidth(0.82f).height(56.dp)
+                        .shadow(10.dp, RoundedCornerShape(28.dp),
+                            clip = false)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Brush.horizontalGradient(
+                            if (running) listOf(
+                                Color(0xFF4A4A4A), Color(0xFF333333))
+                            else listOf(NetRedDark, NetRed,
+                                Color(0xFFFF5252))))
+                        .clickable(enabled = !running) {
+                            runFullTest() },
+                        contentAlignment = Alignment.Center) {
+                        Text(if (running) "در حال تست…"
+                            else "⚡ شروع تست نت",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White)
                     }
+                    if (running) LinearProgressIndicator(
+                        Modifier.fillMaxWidth(0.82f), color = NetRed)
                 }
             }
         }
-        ExpiryWatch.warnings().forEach { w ->
-            item(key = "warn$w") {
-                GlassPanel(Modifier.fillMaxWidth()) {
-                    Text(w, fontSize = 13.5.sp,
-                        color = Color(0xFFFFC107))
+        // Stat tiles.
+        item(key = "tiles") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NetTile("⬇", "دانلود",
+                        if (down > 0) "${mbps(down)} Mbps" else "—",
+                        Modifier.weight(1f))
+                    NetTile("⬆", "آپلود",
+                        if (up > 0) "${mbps(up)} Mbps" else "—",
+                        Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NetTile("◉", "پینگ",
+                        if (ping > 0) "$ping ms" else "—",
+                        Modifier.weight(1f))
+                    NetTile("✦", "کیفیت اتصال",
+                        qualityFa(ping, down), Modifier.weight(1f))
                 }
             }
         }
-        item(key = "run") {
-            Button(enabled = !running, onClick = { runFullTest() },
-                modifier = Modifier.fillMaxWidth().height(54.dp)) {
-                Text(if (running) "در حال تست…"
-                    else "شروع تست کامل اینترنت",
-                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
-            if (running) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-        }
-        if (lines.isNotEmpty()) item(key = "result") {
+        if (detailLines.isNotEmpty()) item(key = "detail") {
             GlassPanel(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    lines.forEach { Text(it, fontSize = 14.sp) }
+                Column(verticalArrangement =
+                    Arrangement.spacedBy(6.dp)) {
+                    Text("آی‌پی، کشور و نشتی",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp)
+                    detailLines.forEach {
+                        Text(it, fontSize = 14.sp) }
                 }
             }
         }
@@ -538,29 +654,63 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                 }
             }
         }
-        item(key = "compare") {
+        item(key = "conninfo") {
             GlassPanel(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("مقایسهٔ سرعت با VPN و بدون VPN",
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("اطلاعات اتصال تو",
                         fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    Text("بدون VPN: " + if (directDown > 0)
-                        "↓ ${mbps(directDown)} · ↑ ${mbps(directUp)} " +
-                            "Mbps (${fmt.format(Date(directAt))})"
-                        else "هنوز اندازه گرفته نشده؛ بدون VPN تست بزن",
-                        fontSize = 13.5.sp)
-                    Text("با VPN: " + if (vpnDown > 0)
-                        "↓ ${mbps(vpnDown)} · ↑ ${mbps(vpnUp)} Mbps " +
-                            "(${fmt.format(Date(vpnAt))})"
-                        else "هنوز اندازه گرفته نشده؛ وصل شو و تست بزن",
-                        fontSize = 13.5.sp)
+                    connectionInfoLines(ctx).forEach {
+                        Text(it, fontSize = 13.5.sp)
+                    }
                 }
             }
         }
-        item(key = "health") {
+        ExpiryWatch.warnings().forEach { w ->
+            item(key = "warn$w") {
+                GlassPanel(Modifier.fillMaxWidth()) {
+                    Text(w, fontSize = 13.5.sp,
+                        color = Color(0xFFFFC107))
+                }
+            }
+        }
+        item(key = "compare") {
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("مقایسهٔ سرعت با VPN و بدون VPN",
+                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    val maxDown = maxOf(directDown, vpnDown)
+                    CompareBar("بدون VPN" +
+                        if (directAt > 0)
+                            " (${fmt.format(Date(directAt))})" else "",
+                        directDown, maxDown)
+                    CompareBar("با VPN" +
+                        if (vpnAt > 0)
+                            " (${fmt.format(Date(vpnAt))})" else "",
+                        vpnDown, maxDown)
+                    Text("آپلود: بدون VPN ${mbps(directUp)} · " +
+                        "با VPN ${mbps(vpnUp)} Mbps",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                    if (directDown <= 0L || vpnDown <= 0L) Text(
+                        "عدد مستقیم فقط وقتی بدون VPN تست بزنی " +
+                            "اندازه گرفته می‌شود؛ وقتی وصل هستی " +
+                            "عدد جعلی ساخته نمی‌شود.",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                }
+            }
+        }
+        // «چرا وصل نمی‌شم؟» behind a button.
+        item(key = "healthbtn") {
+            CollapseButton("چرا وصل نمی‌شم؟", showHealth) {
+                showHealth = !showHealth
+            }
+        }
+        if (showHealth) item(key = "health") {
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("چرا وصل نمی‌شم؟",
-                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     Text("پروتکلی که می‌خواهی بهش وصل بشی را بزن؛ " +
                         "خودش، لاگش، اینترنتت و گوشی را چک می‌کنم.",
                         fontSize = 13.sp,
@@ -575,9 +725,11 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                                     onClick = { runHealth(m) },
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    Text(methodName(m), fontSize = 11.5.sp,
+                                    Text(methodName(m),
+                                        fontSize = 11.5.sp,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
+                                        overflow =
+                                            TextOverflow.Ellipsis)
                                 }
                             }
                             repeat(3 - row.size) {
@@ -585,47 +737,51 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                             }
                         }
                     }
-                    if (healthLines.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        healthLines.forEach {
-                            Text(it, fontSize = 13.5.sp)
-                        }
-                    }
+                    healthLines.forEach {
+                        Text(it, fontSize = 13.5.sp) }
                 }
             }
         }
-        item(key = "histhead") {
-            Text("تاریخچهٔ تست پروتکل‌ها",
-                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text("هر پروتکلی را تست کنی اینجا ثبت می‌شود و " +
-                "می‌گوید چطور بوده.",
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onBackground
-                    .copy(alpha = 0.65f))
+        // Protocol history behind a button.
+        item(key = "histbtn") {
+            CollapseButton("تاریخچهٔ پروتکل‌ها", showHistory) {
+                showHistory = !showHistory
+            }
         }
-        items(connectableMethods(), key = { "hist_${it.id}_$tick" }) { m ->
-            val last = TestHistory.latest(m.id)
-            GlassPanel(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    MethodGlyph(m, 40)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(methodName(m), fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                        Text(if (last == null) "هنوز تست نشده"
-                            else "${last.result} · " +
-                                (if (last.pingMs > 0)
-                                    "پینگ ${last.pingMs}ms · " else "") +
-                                (if (last.downBps > 0)
-                                    "↓ ${mbps(last.downBps)} Mbps · "
-                                    else "") +
-                                fmt.format(Date(last.at)),
-                            fontSize = 12.5.sp, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface
-                                .copy(alpha = 0.7f))
+        if (showHistory) {
+            item(key = "histnote") {
+                Text("هر پروتکلی را تست کنی اینجا ثبت می‌شود و " +
+                    "می‌گوید چطور بوده.",
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onBackground
+                        .copy(alpha = 0.65f))
+            }
+            items(connectableMethods(),
+                key = { "hist_${it.id}_$tick" }) { m ->
+                val last = TestHistory.latest(m.id)
+                GlassPanel(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MethodGlyph(m, 40)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(methodName(m), fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(if (last == null) "هنوز تست نشده"
+                                else "${last.result} · " +
+                                    (if (last.pingMs > 0)
+                                        "پینگ ${last.pingMs}ms · "
+                                        else "") +
+                                    (if (last.downBps > 0)
+                                        "↓ ${mbps(last.downBps)} " +
+                                            "Mbps · " else "") +
+                                    fmt.format(Date(last.at)),
+                                fontSize = 12.5.sp, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme
+                                    .onSurface.copy(alpha = 0.7f))
+                        }
                     }
                 }
             }

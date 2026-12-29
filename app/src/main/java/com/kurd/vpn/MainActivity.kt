@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -490,37 +491,55 @@ fun MainScaffold(accent: Color) {
                 else -> SettingsScreen(accent) { subPage = it }
             }
         }
-        // v6.13.0 (akma): dock has 4 sections, right-to-left:
-        // خانه، پروتکل‌ها، تست سرعت اینترنت، تنظیمات (forced RTL).
+        // v6.13.6 (akma): dock redesigned — floating 3D glass
+        // black/red pill matching «تست نت», 4 sections RTL:
+        // خانه، پروتکل‌ها، تست نت، تنظیمات.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Brush.verticalGradient(listOf(
-                        Color(0xFF232329), Color(0xFF101014))))
-                    .border(1.dp, Brush.verticalGradient(listOf(
-                        Color.White.copy(alpha = 0.20f),
-                        accent.copy(alpha = 0.40f))), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DockItem("K", L("home"),
-                    tab == "home" && subPage.isEmpty() && detailId.isEmpty(), accent) {
-                    tab = "home"; subPage = ""; detailId = ""
-                }
-                DockItem("≋", tr("پروتکل‌ها", "Protocols", "پڕۆتۆکۆڵەکان"),
-                    tab == "protocols" && subPage.isEmpty() && detailId.isEmpty(), accent) {
-                    tab = "protocols"; subPage = ""; detailId = ""
-                }
-                DockItem("⚡", tr("تست سرعت اینترنت", "Speed test",
-                    "تاقیکردنەوەی خێرایی"),
-                    tab == "speed" && subPage.isEmpty() && detailId.isEmpty(), accent) {
-                    tab = "speed"; subPage = ""; detailId = ""
-                }
-                DockItem("⚙", L("settings"),
-                    tab == "settings" && subPage.isEmpty() && detailId.isEmpty(), accent) {
-                    tab = "settings"; subPage = ""; detailId = ""
+            Box(Modifier.fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .shadow(18.dp, RoundedCornerShape(32.dp),
+                            clip = false)
+                        .clip(RoundedCornerShape(32.dp))
+                        .background(Brush.verticalGradient(listOf(
+                            Color(0xFF2B0A0A), Color(0xFF0D0D10),
+                            Color(0xFF1A0505))))
+                        .border(1.dp, Brush.verticalGradient(listOf(
+                            Color.White.copy(alpha = 0.28f),
+                            Color(0xFFE53935).copy(alpha = 0.55f),
+                            Color.White.copy(alpha = 0.06f))),
+                            RoundedCornerShape(32.dp))
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DockItem("K", L("home"),
+                        tab == "home" && subPage.isEmpty() &&
+                            detailId.isEmpty(), accent,
+                        Modifier.weight(1f)) {
+                        tab = "home"; subPage = ""; detailId = ""
+                    }
+                    DockItem("≋", tr("پروتکل‌ها", "Protocols",
+                        "پڕۆتۆکۆڵەکان"),
+                        tab == "protocols" && subPage.isEmpty() &&
+                            detailId.isEmpty(), accent,
+                        Modifier.weight(1f)) {
+                        tab = "protocols"; subPage = ""; detailId = ""
+                    }
+                    DockItem("⚡", tr("تست نت", "Net test",
+                        "تاقیکردنەوەی نێت"),
+                        tab == "speed" && subPage.isEmpty() &&
+                            detailId.isEmpty(), accent,
+                        Modifier.weight(1f)) {
+                        tab = "speed"; subPage = ""; detailId = ""
+                    }
+                    DockItem("⚙", L("settings"),
+                        tab == "settings" && subPage.isEmpty() &&
+                            detailId.isEmpty(), accent,
+                        Modifier.weight(1f)) {
+                        tab = "settings"; subPage = ""; detailId = ""
+                    }
                 }
             }
         }
@@ -528,20 +547,47 @@ fun MainScaffold(accent: Color) {
 }
 
 @Composable
-fun DockItem(icon: String, label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+fun DockItem(
+    icon: String, label: String, selected: Boolean, accent: Color,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
+    val glow by androidx.compose.animation.animateColorAsState(
+        if (selected) Color(0xFFE53935) else Color.Transparent,
+        tween(260), label = "dockGlow")
     Column(
-        Modifier.clip(RoundedCornerShape(999.dp))
-            .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
+        modifier
+            .shadow(if (selected) 12.dp else 0.dp,
+                RoundedCornerShape(24.dp), clip = false)
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                if (selected) Brush.verticalGradient(listOf(
+                    Color(0xFFFF5252), Color(0xFFE53935),
+                    Color(0xFF8E1010)))
+                else Brush.verticalGradient(listOf(
+                    Color.Transparent, Color.Transparent)))
+            .border(1.dp,
+                if (selected) Color.White.copy(alpha = 0.35f)
+                else Color.Transparent,
+                RoundedCornerShape(24.dp))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 4.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(icon, fontSize = 19.sp,
-            color = if (selected) accent
-            else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
-        Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false,
-            color = if (selected) accent
-            else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+        Text(icon, fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (selected) Color.White
+            else MaterialTheme.colorScheme.onBackground
+                .copy(alpha = 0.6f))
+        Text(label, fontSize = 11.5.sp, maxLines = 1,
+            softWrap = false,
+            fontWeight = if (selected) FontWeight.Bold
+                else FontWeight.Normal,
+            color = if (selected) Color.White
+            else MaterialTheme.colorScheme.onBackground
+                .copy(alpha = 0.6f))
+        Box(Modifier.padding(top = 3.dp).size(5.dp)
+            .clip(CircleShape)
+            .background(if (selected) Color.White else glow))
     }
 }
 
@@ -595,7 +641,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .height(44.dp)) {
-                    Text(tr("⚡ تست سرعت اینترنت",
+                    Text(tr("⚡ تست نت",
                         "⚡ Internet speed test",
                         "⚡ تاقیکردنەوەی خێرایی ئینتەرنێت"),
                         fontSize = 14.sp, maxLines = 1,
@@ -661,7 +707,7 @@ fun HomeScreen(
         item(key = "speedtest") {
             OutlinedButton(onClick = goSpeed,
                 modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                Text(tr("⚡ تست سرعت اینترنت", "⚡ Internet speed test",
+                Text(tr("⚡ تست نت", "⚡ Net test",
                     "⚡ تاقیکردنەوەی خێرایی ئینتەرنێت"),
                     fontSize = 15.sp, maxLines = 1, softWrap = false)
             }
