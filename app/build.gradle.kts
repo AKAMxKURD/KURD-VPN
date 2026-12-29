@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 91
-        versionName = "6.13.17"
+        versionCode = 92
+        versionName = "6.13.18"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -825,3 +825,21 @@ tasks.named("preBuild") { dependsOn(fetchCores) }
 // The generated jniLibs must exist before they are merged into the APK.
 tasks.matching { it.name.startsWith("merge") && it.name.contains("JniLib") }
     .configureEach { dependsOn(fetchCores) }
+
+// CI diagnosis: surface the real failure as a GitHub annotation.
+gradle.buildFinished {
+    val f = failure
+    if (f != null) {
+        var msg = f.message ?: f.toString()
+        var cause = f.cause
+        while (cause != null) {
+            msg += " | CAUSE: " + (cause.message ?: cause.toString())
+            cause = cause.cause
+        }
+        println("::error title=BUILDFAIL::" +
+            msg.replace("\n", " ").take(900))
+    }
+}
+tasks.configureEach {
+    doLast { println("::notice title=TASKDONE::" + name) }
+}
