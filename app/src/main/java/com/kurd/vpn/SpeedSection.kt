@@ -165,6 +165,88 @@ object ExpiryWatch {
     }
 }
 
+/** v6.13.2 (akma): his connection info — operator or Wi-Fi
+ *  name, internet type, signal strength. Only what Android
+ *  honestly allows without extra sensitive permission; a value
+ *  that needs a permission he has not granted is said plainly,
+ *  never faked. */
+fun connectionInfoLines(ctx: Context): List<String> {
+    val out = mutableListOf<String>()
+    try {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        val wifi = caps?.hasTransport(
+            NetworkCapabilities.TRANSPORT_WIFI) == true
+        val cell = caps?.hasTransport(
+            NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val vpn = caps?.hasTransport(
+            NetworkCapabilities.TRANSPORT_VPN) == true
+        out += "نوع اینترنت: " + when {
+            wifi -> "وای‌فای"
+            cell -> "دادهٔ گوشی (سیم‌کارت)"
+            vpn -> "VPN فعال است؛ نوع اینترنت زیر آن معلوم نیست"
+            else -> "نامعلوم"
+        }
+        if (wifi) {
+            try {
+                val wm = ctx.applicationContext.getSystemService(
+                    android.net.wifi.WifiManager::class.java)
+                @Suppress("DEPRECATION")
+                val info = wm.connectionInfo
+                val ssid = info?.ssid?.trim('"') ?: ""
+                out += if (ssid.isNotBlank() &&
+                    ssid != "<unknown ssid>")
+                    "اسم وای‌فای: $ssid"
+                else "اسم وای‌فای: بدون اجازهٔ موقعیت نشان داده " +
+                    "نمی‌شود"
+                val rssi = info?.rssi ?: -127
+                if (rssi > -127) {
+                    val level = android.net.wifi.WifiManager
+                        .calculateSignalLevel(rssi, 5)
+                    out += "قدرت سیگنال وای‌فای: ${level + 1} از ۵ " +
+                        "($rssi dBm)"
+                }
+            } catch (_: Throwable) {
+                out += "قدرت سیگنال وای‌فای: خوانده نشد"
+            }
+        }
+        if (cell || !wifi) {
+            try {
+                val tm = ctx.getSystemService(
+                    android.telephony.TelephonyManager::class.java)
+                val op = tm.networkOperatorName ?: ""
+                if (op.isNotBlank()) out += "اپراتور: $op"
+                val gen = try {
+                    when (tm.dataNetworkType) {
+                        android.telephony.TelephonyManager
+                            .NETWORK_TYPE_LTE -> "4G"
+                        android.telephony.TelephonyManager
+                            .NETWORK_TYPE_NR -> "5G"
+                        android.telephony.TelephonyManager
+                            .NETWORK_TYPE_HSPAP,
+                        android.telephony.TelephonyManager
+                            .NETWORK_TYPE_HSPA,
+                        android.telephony.TelephonyManager
+                            .NETWORK_TYPE_UMTS -> "3G"
+                        else -> ""
+                    }
+                } catch (_: SecurityException) { "" }
+                if (gen.isNotBlank()) out += "نسل شبکه: $gen"
+                val level = try {
+                    tm.signalStrength?.level ?: -1
+                } catch (_: SecurityException) { -1 }
+                out += if (level >= 0)
+                    "قدرت سیگنال سیم‌کارت: ${level + 1} از ۵"
+                else "قدرت سیگنال سیم‌کارت: بدون اجازهٔ تلفن " +
+                    "نشان داده نمی‌شود"
+            } catch (_: Throwable) { }
+        }
+    } catch (_: Throwable) {
+        out += "اطلاعات اتصال خوانده نشد"
+    }
+    return out
+}
+
 private fun mbps(bps: Long): String =
     if (bps <= 0L) "—" else String.format(Locale.US, "%.1f", bps / 1e6)
 
@@ -397,6 +479,17 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit) {
                 fontSize = 13.5.sp,
                 color = MaterialTheme.colorScheme.onBackground
                     .copy(alpha = 0.75f))
+        }
+        item(key = "conninfo") {
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("اطلاعات اتصال تو",
+                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    connectionInfoLines(ctx).forEach {
+                        Text(it, fontSize = 13.5.sp)
+                    }
+                }
+            }
         }
         ExpiryWatch.warnings().forEach { w ->
             item(key = "warn$w") {
