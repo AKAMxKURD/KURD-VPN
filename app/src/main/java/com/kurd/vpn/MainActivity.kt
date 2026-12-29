@@ -1297,7 +1297,7 @@ fun HomeStatusCard(defId: String) {
         }
     }
     val ping = if (connected && livePing > 0) livePing.toInt()
-        else savedPingMs(if (active.isNotBlank()) active else defId)
+        else (savedPingMs(if (active.isNotBlank()) active else defId)?.toInt() ?: -1)
     val bars = when {
         !connected || ping <= 0 -> 0
         ping < 150 -> 4

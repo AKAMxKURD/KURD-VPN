@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -173,7 +174,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
         "white" -> tr("سفید", "White", "سپی")
         "green" -> tr("سبز", "Green", "سەوز")
         "yellow" -> tr("زرد", "Yellow", "زەرد")
-        "custom" -> tr("سفارشی", "Custom", "تایبەت")
+        "custom" -> tr("سفارشی +", "Custom +", "تایبەت +")
         else -> tr("قرمز", "Red", "سوور")
     }
 
@@ -245,8 +246,10 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(
-                        "red" to Color(0xFFE53935), "white" to Color(0xFFF5F5F5),
-                        "green" to Color(0xFF43A047), "yellow" to Color(0xFFFDD835),
+                        "red" to Color(0xFFE53935),
+                        "white" to Color(0xFFF5F5F5),
+                        "green" to Color(0xFF43A047),
+                        "yellow" to Color(0xFFFDD835),
                         "custom" to parseHexColor(customHex, Color(0xFFE53935)),
                     ).forEach { (id, color) ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -286,28 +289,56 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 }
                 if (themeId == "custom") {
                     val base = parseHexColor(customHex, Color(0xFFE53935))
-                    val r = (base.red * 255).toInt()
-                    val g = (base.green * 255).toInt()
-                    val b = (base.blue * 255).toInt()
-                    fun setRgb(nr: Int, ng: Int, nb: Int) =
-                        Prefs.setStr("accent_custom", hexColor(nr, ng, nb))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
-                            .background(base))
-                        Spacer(Modifier.size(10.dp))
-                        Text(tr("رنگ دلخواهت را با سه نوار بساز",
-                            "Mix your colour with the three sliders",
-                            "ڕەنگەکەت بە سێ هێڵەکە دروست بکە"), fontSize = 13.sp)
+                    val hsv = FloatArray(3)
+                    android.graphics.Color.RGBToHSV(
+                        (base.red * 255).toInt(),
+                        (base.green * 255).toInt(),
+                        (base.blue * 255).toInt(), hsv)
+                    fun setHsv(h: Float, sat: Float, v: Float) {
+                        val c = android.graphics.Color.HSVToColor(
+                            floatArrayOf(h, sat, v))
+                        Prefs.setStr("accent_custom", hexColor(
+                            android.graphics.Color.red(c),
+                            android.graphics.Color.green(c),
+                            android.graphics.Color.blue(c)))
                     }
-                    Text("R · $r", fontSize = 12.5.sp, color = Color(0xFFE57373))
-                    Slider(r.toFloat(), { setRgb(it.toInt(), g, b) },
-                        valueRange = 0f..255f)
-                    Text("G · $g", fontSize = 12.5.sp, color = Color(0xFF81C784))
-                    Slider(g.toFloat(), { setRgb(r, it.toInt(), b) },
-                        valueRange = 0f..255f)
-                    Text("B · $b", fontSize = 12.5.sp, color = Color(0xFF64B5F6))
-                    Slider(b.toFloat(), { setRgb(r, g, it.toInt()) },
-                        valueRange = 0f..255f)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(44.dp)
+                            .shadow(10.dp, RoundedCornerShape(14.dp),
+                                clip = false, spotColor = base)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(androidx.compose.ui.graphics
+                                .Brush.verticalGradient(listOf(
+                                    base.copy(alpha = 0.75f), base)))
+                            .border(1.dp,
+                                Color.White.copy(alpha = 0.35f),
+                                RoundedCornerShape(14.dp)))
+                        Spacer(Modifier.size(12.dp))
+                        Column {
+                            Text(tr("رنگ سفارشی تو",
+                                "Your custom colour", "ڕەنگی تایبەتی تۆ"),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold)
+                            Text(customHex.uppercase(),
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme
+                                    .onSurface.copy(alpha = 0.65f))
+                        }
+                    }
+                    Text(tr("رنگ", "Hue", "ڕەنگ") +
+                        " · ${hsv[0].toInt()}°", fontSize = 12.5.sp)
+                    Slider(hsv[0], { setHsv(it, hsv[1], hsv[2]) },
+                        valueRange = 0f..360f)
+                    Text(tr("پررنگی", "Saturation", "تێری") +
+                        " · ${(hsv[1] * 100).toInt()}%",
+                        fontSize = 12.5.sp)
+                    Slider(hsv[1], { setHsv(hsv[0], it, hsv[2]) },
+                        valueRange = 0f..1f)
+                    Text(tr("روشنایی", "Brightness", "ڕووناکی") +
+                        " · ${(hsv[2] * 100).toInt()}%",
+                        fontSize = 12.5.sp)
+                    Slider(hsv[2], { setHsv(hsv[0], hsv[1], it) },
+                        valueRange = 0f..1f)
                 }
                 SwitchLine(tr("نمایش سرعت در اعلان", "Show speed in notification",
                     "خێرایی لە ئاگادارکردنەوەدا پیشان بدە"),

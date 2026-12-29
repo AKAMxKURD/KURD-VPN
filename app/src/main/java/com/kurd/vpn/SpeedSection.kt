@@ -11,7 +11,6 @@ import android.os.StatFs
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clip
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +33,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -443,7 +443,7 @@ fun sensitiveVerdict(
     }
     return if (unknownOwner) listOf(
         "🟡 برای کار حساس پیشنهاد نمی‌شود: $name وصل است، " +
-            "$country$leakاما $owner. سایت‌های HTTPS " +
+            "$country${leak}اما $owner. سایت‌های HTTPS " +
             "(بانک و بیشتر سایت‌ها) رمز شده‌اند و رمزت دیده " +
             "نمی‌شود، ولی صاحب سرور می‌بیند چه سایت‌هایی باز " +
             "می‌کنی. برای گردش و دانلود خوب است؛ برای بانک و " +
@@ -555,6 +555,292 @@ fun SignalFinderCard() {
                 }
             }
         }
+    }
+}
+
+/** چک فیلترینگ: real direct checks of well-known sites.
+ *  Open = answered; filtered = fake DNS / timeout / reset.
+ *  If the VPN is on, it says so honestly (result is via VPN). */
+@Composable
+fun FilterCheckCard() {
+    val state by VpnState.state.collectAsState()
+    val vpnOn = state == ConnState.CONNECTED ||
+        state == ConnState.PROXY
+    var running by remember { mutableStateOf(false) }
+    var results by remember {
+        mutableStateOf<List<Pair<String, Boolean?>>>(emptyList())
+    }
+    val scope = rememberCoroutineScope()
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("🚦 چک فیلترینگ", "🚦 Filter check",
+                    "🚦 پشکنینی فلتەر"),
+                fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (vpnOn) tr(
+                    "الان فیلترشکن وصله؛ نتیجه از داخل فیلترشکنه. " +
+                        "برای چک اینترنت مستقیم، اول قطعش کن.",
+                    "VPN is on; results are through the VPN. " +
+                        "Disconnect for a direct check.",
+                    "VPN چالاکە؛ بۆ پشکنینی ڕاستەوخۆ بیبڕە.")
+                else tr(
+                    "می‌گه کدوم سایت‌ها روی اینترنت مستقیم تو بازن " +
+                        "و کدوم‌ها فیلترن. واقعی چک می‌کنه.",
+                    "Shows which sites are open or filtered on " +
+                        "your direct internet. Real checks.",
+                    "دەڵێت کام سایتانە کراوەن و کامانە فلتەرن."),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.7f))
+            Button(
+                onClick = {
+                    if (running) return@Button
+                    running = true
+                    results = emptyList()
+                    scope.launch {
+                        val sites = listOf(
+                            "یوتیوب" to "www.youtube.com",
+                            "اینستاگرام" to "www.instagram.com",
+                            "تلگرام" to "web.telegram.org",
+                            "ایکس (توییتر)" to "x.com",
+                            "فیسبوک" to "www.facebook.com",
+                            "واتساپ" to "web.whatsapp.com",
+                            "گوگل" to "www.google.com",
+                            "گیت‌هاب" to "github.com",
+                            "ویکی‌پدیا" to "fa.wikipedia.org",
+                        )
+                        val out = mutableListOf<Pair<String, Boolean?>>()
+                        for ((name, host) in sites) {
+                            val ok = withContext(Dispatchers.IO) {
+                                try {
+                                    val addrs = java.net.InetAddress
+                                        .getAllByName(host)
+                                    val fake = addrs.any {
+                                        val a = it.hostAddress ?: ""
+                                        a.startsWith("10.10.") ||
+                                            a.startsWith("10.")
+                                    }
+                                    if (fake) false else {
+                                        val c = java.net.URL(
+                                            "https://$host/")
+                                            .openConnection() as
+                                            javax.net.ssl.HttpsURLConnection
+                                        c.connectTimeout = 5_000
+                                        c.readTimeout = 5_000
+                                        c.requestMethod = "HEAD"
+                                        c.setRequestProperty(
+                                            "User-Agent", "KURD-VPN")
+                                        val code = c.responseCode
+                                        c.disconnect()
+                                        code in 200..499
+                                    }
+                                } catch (_: Throwable) { false }
+                            }
+                            out += name to ok
+                            results = out.toList()
+                        }
+                        running = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(if (running) tr("در حال چک…", "Checking…",
+                        "لە پشکنیندایە…")
+                    else tr("چک کن", "Check", "بپشکنە"),
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            results.forEach { (name, ok) ->
+                Row(Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), fontSize = 14.sp)
+                    Text(when (ok) {
+                        true -> tr("باز ✅", "Open ✅", "کراوە ✅")
+                        false -> tr("فیلتر ❌", "Filtered ❌",
+                            "فلتەرە ❌")
+                        null -> "…"
+                    }, fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (ok == true) Color(0xFF69F0AE)
+                            else Color(0xFFFF5252))
+                }
+            }
+        }
+    }
+}
+
+/** نقشهٔ سیگنال خونه: save spots he tested (label + real level),
+ *  simple list with bars; delete per spot. */
+@Composable
+fun SignalSpotsCard() {
+    val ctx = LocalContext.current
+    var label by remember { mutableStateOf("") }
+    var spots by remember {
+        mutableStateOf(Prefs.str("signal_spots", ""))
+    }
+    fun entries(): List<Triple<String, Int, Int>> =
+        spots.split(";").filter { it.isNotBlank() }.mapNotNull {
+            val p = it.split("|")
+            if (p.size == 3) Triple(p[0],
+                p[1].toIntOrNull() ?: -1,
+                p[2].toIntOrNull() ?: 0) else null
+        }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("🏠 نقشهٔ سیگنال خونه", "🏠 Home signal map",
+                    "🏠 نەخشەی سیگناڵی ماڵ"),
+                fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(tr("هرجا ایستادی، اسمش را بنویس و ذخیره کن؛ " +
+                    "سیگنال همان لحظه ثبت می‌شود تا بهترین جا را " +
+                    "پیدا کنی.",
+                    "Name the spot and save; the current signal " +
+                    "is recorded so you find the best place.",
+                    "ناوی شوێنەکە بنووسە و هەڵیبگرە."),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.7f))
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(label, { label = it },
+                    Modifier.weight(1f),
+                    label = { Text(tr("اسم جا (مثلاً کنار پنجره)",
+                        "Spot name", "ناوی شوێن")) },
+                    singleLine = true)
+                Button(onClick = {
+                    val name = label.trim().replace("|", " ")
+                        .replace(";", " ")
+                    if (name.isBlank()) return@Button
+                    var level = -1; var dbm = 0
+                    try {
+                        val cm = ctx.getSystemService(
+                            ConnectivityManager::class.java)
+                        val caps = cm.getNetworkCapabilities(
+                            cm.activeNetwork)
+                        if (caps?.hasTransport(
+                                NetworkCapabilities.TRANSPORT_WIFI)
+                            == true) {
+                            val wm = ctx.applicationContext
+                                .getSystemService(
+                                    android.net.wifi.WifiManager::class.java)
+                            @Suppress("DEPRECATION")
+                            val rssi = wm.connectionInfo?.rssi ?: -127
+                            if (rssi > -127) {
+                                dbm = rssi
+                                level = android.net.wifi.WifiManager
+                                    .calculateSignalLevel(rssi, 5)
+                            }
+                        } else {
+                            val tm = ctx.getSystemService(
+                                android.telephony.TelephonyManager::class.java)
+                            level = try {
+                                tm.signalStrength?.level ?: -1
+                            } catch (_: SecurityException) { -1 }
+                        }
+                    } catch (_: Throwable) { }
+                    val entry = "$name|$level|$dbm"
+                    spots = (entries().map {
+                        "${it.first}|${it.second}|${it.third}"
+                    } + entry).joinToString(";")
+                    Prefs.setStr("signal_spots", spots)
+                    label = ""
+                }, shape = RoundedCornerShape(14.dp)) {
+                    Text(tr("ذخیره", "Save", "هەڵگرتن"))
+                }
+            }
+            val list = entries().sortedByDescending { it.second }
+            if (list.isEmpty()) Text(tr(
+                "هنوز جایی ذخیره نکردی.",
+                "No spots saved yet.", "هێشتا شوێنێک هەڵنەگیراوە."),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.6f))
+            list.forEachIndexed { idx, (name, level, dbm) ->
+                Row(Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text((if (idx == 0 && level >= 0) "⭐ " else "") +
+                        name, Modifier.weight(1f), fontSize = 14.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(2.dp)) {
+                        for (i in 0..4) Box(
+                            Modifier.width(4.dp)
+                                .height((6 + i * 3).dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(
+                                    if (level >= i)
+                                        Color(0xFF00C853)
+                                    else Color.White
+                                        .copy(alpha = 0.15f)))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (level >= 0)
+                        "${level + 1}/5" +
+                            if (dbm != 0) " · $dbm dBm" else ""
+                        else "—", fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("✕", fontSize = 16.sp,
+                        color = Color(0xFFFF5252),
+                        modifier = Modifier.clickable {
+                            spots = entries()
+                                .filterNot {
+                                    it.first == name &&
+                                        it.second == level &&
+                                        it.third == dbm
+                                }.joinToString(";") {
+                                    "${it.first}|${it.second}|${it.third}"
+                                }
+                            Prefs.setStr("signal_spots", spots)
+                        }.padding(4.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Free no-key AI analysis for «چرا وصل نمی‌شم؟»: sanitized log
+ *  summary only (IPs, keys, configs stripped), sent to the free
+ *  Pollinations text endpoint. No secret of his is embedded.
+ *  Any failure falls back to the rule-based diagnosis above. */
+suspend fun aiDiagnose(
+    def: MethodDef, healthLines: List<String>,
+): String = withContext(Dispatchers.IO) {
+    try {
+        val raw = LogStore.dump(method = def.id)
+            .lines().takeLast(25).joinToString("\n") +
+            "\n" + healthLines.joinToString("\n")
+        val clean = raw
+            .replace(Regex("""\b\d{1,3}(\.\d{1,3}){3}\b"""), "[IP]")
+            .replace(Regex("""[A-Za-z0-9+/=_-]{24,}"""), "[حذف شد]")
+            .replace(Regex("""\S+://\S+"""), "[کانفیگ حذف شد]")
+            .take(2500)
+        val prompt = "تو دستیار یک برنامه فیلترشکن اندرویدی هستی. " +
+            "کاربر ایرانی و مبتدی است. بر اساس این لاگ پروتکل " +
+            methodName(def) + " و اطلاعات اینترنتش، به فارسی خیلی " +
+            "ساده و کوتاه بگو مشکل چیست (علت) و چطور درستش کند " +
+            "(راه حل). حداکثر ۶ خط.\n" + clean
+        val url = "https://text.pollinations.ai/" +
+            java.net.URLEncoder.encode(prompt, "UTF-8") +
+            "?model=openai"
+        val c = java.net.URL(url).openConnection() as
+            javax.net.ssl.HttpsURLConnection
+        c.connectTimeout = 15_000
+        c.readTimeout = 45_000
+        c.setRequestProperty("User-Agent", "KURD-VPN")
+        if (c.responseCode !in 200..299) {
+            c.disconnect()
+            return@withContext "هوش مصنوعی رایگان الان جواب نداد " +
+                "(HTTP ${c.responseCode})؛ همان علت و راه حل " +
+                "بالا را انجام بده."
+        }
+        val body = c.inputStream.bufferedReader().readText().trim()
+        c.disconnect()
+        if (body.isBlank()) "هوش مصنوعی جواب خالی داد؛ همان علت و " +
+            "راه حل بالا را انجام بده."
+        else "🤖 " + body.take(1500)
+    } catch (t: Throwable) {
+        "هوش مصنوعی رایگان الان در دسترس نیست (${t.message})؛ " +
+            "همان علت و راه حل بالا را انجام بده."
     }
 }
 
@@ -731,7 +1017,14 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                     "آخرین تست این پروتکل: ${last.result} · " +
                         fmt.format(Date(last.at))
                 else "این پروتکل هنوز تست نشده است."
-                val logTail = LogStore.dump(method = def.id)
+                val fullLog = LogStore.dump(method = def.id)
+                val findings = com.kurd.vpn.core.Diagnose
+                    .fromLog(fullLog, methodName(def))
+                findings.forEach { f ->
+                    out += "علت: " + f.cause
+                    out += "راه حل: " + f.fix
+                }
+                val logTail = fullLog
                     .lines().filter { it.isNotBlank() }.takeLast(6)
                 if (logTail.isNotEmpty()) {
                     out += "آخرین خط‌های لاگ خودش:"
@@ -866,7 +1159,23 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                 }
             }
         }
-        item(key = "signalfinder") { SignalFinderCard() }
+        item(key = "signalfinder") {
+            var showSignal by remember { mutableStateOf(false) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { showSignal = !showSignal },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(16.dp)) {
+                    Text(tr("📶 سیگنال‌یاب", "📶 Signal finder",
+                            "📶 دۆزەرەوەی سیگناڵ"),
+                        fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+                if (showSignal) {
+                    SignalFinderCard()
+                    SignalSpotsCard()
+                }
+            }
+        }
+        item(key = "filtercheck") { FilterCheckCard() }
         item(key = "conninfo") {
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -952,6 +1261,48 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                     }
                     healthLines.forEach {
                         Text(it, fontSize = 13.5.sp) }
+                    var aiText by remember {
+                        mutableStateOf("") }
+                    var aiRunning by remember {
+                        mutableStateOf(false) }
+                    val target = healthFor
+                    if (target != null && !healthRunning) {
+                        Text(tr(
+                            "با زدن دکمهٔ زیر، خلاصهٔ لاگ (بدون آی‌پی، " +
+                                "کلید و کانفیگ) برای تحلیل به یک هوش " +
+                                "مصنوعی رایگان فرستاده می‌شود.",
+                            "Tapping below sends a sanitized log " +
+                                "summary (no IP/keys/configs) to a " +
+                                "free AI for analysis.",
+                            "کورتەی لۆگەکە (بەبێ IP و کلیل) بۆ " +
+                                "شیکردنەوە دەنێردرێت."),
+                            fontSize = 12.sp,
+                            color = Color(0xFFFFC107))
+                        Button(
+                            enabled = !aiRunning,
+                            onClick = {
+                                aiRunning = true
+                                aiText = tr("در حال تحلیل…",
+                                    "Analyzing…", "لە شیکردنەوەدایە…")
+                                scope.launch {
+                                    aiText = aiDiagnose(target,
+                                        healthLines)
+                                    aiRunning = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(16.dp),
+                        ) {
+                            Text(tr("🤖 تحلیل با هوش مصنوعی",
+                                "🤖 Analyze with AI",
+                                "🤖 شیکردنەوە بە زیرەکی دەستکرد"),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (aiText.isNotBlank())
+                        Text(aiText, fontSize = 14.sp)
                 }
             }
         }
