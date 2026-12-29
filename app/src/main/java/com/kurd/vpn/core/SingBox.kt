@@ -582,7 +582,7 @@ object SingBox {
         LogStore.error("NET", "sing-box sstp config: ${e.message}"); null
     }
 
-    /** WireGuard .conf -> sing-box endpoint (Proton/Windscribe official file). */
+    /** WireGuard .conf -> sing-box endpoint (official account file). */
     private fun parseWireGuardConf(conf: String): Parsed? = try {
         fun field(key: String): String =
             Regex("(?im)^\\s*$key\\s*=\\s*(.+)$").find(conf)?.groupValues?.get(1)?.trim() ?: ""
@@ -752,7 +752,7 @@ object SingBox {
             return@withContext Result.failure(IllegalStateException(
                 "بررسی کانفیگ sing-box انجام نشد؛ اتصال شروع نشد. جزئیات در لاگ است."))
         }
-        LogStore.net("شروع هستهٔ sing-box: ${parsed.name} روی پورت $port")
+        LogStore.net("شروع هستهٔ sing-box: ${Xray.safeName(parsed.name)} روی پورت $port")
         try {
             val p = ProcessBuilder(binary(ctx).absolutePath, "run", "-c",
                 cfg.absolutePath).directory(dir).redirectErrorStream(true)

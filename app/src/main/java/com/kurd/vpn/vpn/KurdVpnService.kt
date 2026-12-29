@@ -17,6 +17,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import com.kurd.vpn.MainActivity
+import com.kurd.vpn.countryHintOf
 import com.kurd.vpn.R
 import com.kurd.vpn.core.Aether
 import com.kurd.vpn.core.Catalog
@@ -204,7 +205,7 @@ class KurdVpnService : VpnService() {
                 "psiphon", "psiphon_wg", "psiphon_masque", "ai",
                 "smart", "quick", "scout", "mae", "free", "v2kurd",
                 "aether_manual", "brook", "cottendns", "whitedns",
-                "slipnet", "clean_ip", "kurd_tunnel",
+                "slipnet", "clean_ip", "freesocks",
                 "wg", "masque", "wiw", "gool", "mim", "openvpn",
                 "amneziawg", "wireguard_own"))
             if (depth == TestDepth.FAST) 60_000L else 90_000L
@@ -754,6 +755,8 @@ class KurdVpnService : VpnService() {
         }
         VpnState.set(ConnState.CONNECTING, "در حال اتصال…")
         VpnState.setActiveMethod(methodId)
+        if (!testMode) VpnState.setConnectStage(
+            "در حال پیدا کردن سرور")
         if (!testMode) Prefs.setSelectedMethod(methodId)
         V2Settings.activeScope =
             if (def.id in listOf("v2kurd", "free")) def.id else ""
@@ -819,6 +822,7 @@ class KurdVpnService : VpnService() {
                 break
             }
             if (gen != generation.get()) { cleanupLocked(); return }
+            if (!testMode) VpnState.setConnectStage("در حال وصل شدن")
             LogStore.vpn("مرحله ۱: شروع هسته…" +
                 if (attempt == 2) " (تلاش دوم — هسته دوباره شروع می‌شود)" else "")
             val core = startCore(def, countryEff, port, gen, forceH2, opts, dnsServers)
@@ -1099,6 +1103,7 @@ class KurdVpnService : VpnService() {
         dnsServers: List<String>,
     ): Proof? {
         LogStore.vpn("مرحله ۴: تست ترافیک و خروجی از داخل اتصال…")
+        if (!opts.testMode) VpnState.setConnectStage("در حال تست اینترنت")
         // OpenVPN endpoint needs handshake+auth after SOCKS is up;
         // proving instantly burns attempts on "endpoint not ready".
         val slow = opts.isPsiphon || opts.isTor || def.kind == Kind.AI ||
@@ -1249,9 +1254,7 @@ class KurdVpnService : VpnService() {
                 minOf(timeoutMs.toLong(),
                     (opts.remainingMs() - 1_000L).coerceAtLeast(0L)).toInt()
                 else timeoutMs
-            var second = if (secondTimeout > 0 &&
-                (def.kind == Kind.AI || def.kind == Kind.GAME ||
-                    exit.loc != expected))
+            var second = if (secondTimeout > 0)
                 NetTools.exitCountrySecond(port, secondTimeout) else ""
             if (second.isBlank() && def.kind == Kind.AI &&
                 (!opts.testMode || opts.remainingMs() > 6_000L)) {
@@ -1261,10 +1264,13 @@ class KurdVpnService : VpnService() {
                 second.ifBlank { "نامشخص (رد نمی‌شود)" })
             val firstOk = exit.loc == expected
             val secondOk = second == expected
-            // v6.2.1 (v5.1 logic): a positive second source only
-            // matters when the first source did not prove the country;
-            // it no longer vetoes a proven US exit for AI.
-            if (!firstOk && !secondOk) {
+            // v6.12.0 (akma): Germany selected, IP checker showed
+            // Norway — the two geo sources disagreed and the app
+            // believed only the first. A positive second source
+            // saying another country now rejects; blank (unknown)
+            // still does not reject a proven first source.
+            if (!firstOk && !secondOk ||
+                second.isNotBlank() && !secondOk) {
                 LogStore.error("NET",
                     "کشور خروجی اثبات نشد (منبع اول ${exit.loc}، منبع دوم " +
                         "${second.ifBlank { "نامشخص" }}، لازم $expected)؛ " +
@@ -1424,11 +1430,6 @@ class KurdVpnService : VpnService() {
         opts.psiphonMode == "reverse" -> null
         def.id == "geph" && country.isNotBlank() -> country.uppercase()
         def.id == "wayout" && country.isNotBlank() -> country.uppercase()
-        // v6.9.0 KURD TUNNEL: only "connected" when the real exit
-        // is the country the selected config was built for.
-        def.id == "kurd_tunnel" ->
-            Prefs.str("kurd_tunnel_country", "").trim().uppercase()
-                .takeIf { it.matches(Regex("^[A-Z]{2}$")) }
         def.kind == Kind.GAME -> opts.gameExpected
         def.kind == Kind.AUTO && country.isNotBlank() ->
             country.uppercase()
@@ -1473,6 +1474,14 @@ class KurdVpnService : VpnService() {
         }
         VpnState.setConnectedSince(System.currentTimeMillis())
         if (!testMode) {
+            val startedAt = VpnState.connectStartedAt.value
+            if (startedAt > 0L) {
+                val sec = ((System.currentTimeMillis() - startedAt) /
+                    1000L).coerceAtLeast(1L)
+                VpnState.setLastConnectSec(sec)
+                Prefs.setLong("connect_time_${def.id}", sec)
+                LogStore.vpn("در $sec ثانیه وصل شد")
+            }
             Prefs.setLastMethod(def.id)
             Prefs.setStr("mae_best_${networkKey()}", def.id)
         }
@@ -1717,22 +1726,6 @@ class KurdVpnService : VpnService() {
                 return com.kurd.vpn.core.LanternEngine.start(
                     this, port, cancelled, coreDeadline)
             }
-            "kurd_tunnel" -> {
-                val text = Prefs.str("config_kurd_tunnel", "")
-                if (text.isBlank()) return Result.failure(
-                    IllegalStateException(
-                        "اول در KURD TUNNEL پنل بساز و یک کانفیگ انتخاب کن، بعد اتصال را بزن."))
-                val parsed = Xray.parseAny(text)
-                    ?: return Result.failure(IllegalStateException(
-                        "کانفیگ KURD TUNNEL خوانده نشد؛ یکی دیگر را انتخاب کن."))
-                VpnState.setActiveEngine(EngineId.XRAY.name)
-                LogStore.net("KURD TUNNEL: اتصال با کانفیگ انتخاب‌شده؛ " +
-                    "کشور فقط با خروجی واقعی قبول می‌شود. آی‌پی ثابت " +
-                    "نیست و UDP/بازی/تماس روی این روش کار نمی‌کند.")
-                return Xray.start(this, parsed, port, cancelled,
-                    dnsOverride = dnsOverride,
-                    deadlineMs = coreDeadline)
-            }
             "wayout" -> return startWayout(
                 port, gen, opts, dnsOverride)
             "openvpn", "wireguard_own" -> return startEndpointConfig(
@@ -1934,7 +1927,9 @@ class KurdVpnService : VpnService() {
                 }
                 if (text.isBlank()) {
                     Result.failure(IllegalStateException(
-                        "اول کانفیگ را در همین صفحه وارد کن، بعد اتصال را بزن."))
+                        if (def.id == "freesocks")
+                            "اول در صفحهٔ FreeSocks حساب رایگان بساز و کلید را وارد کن، بعد اتصال را بزن."
+                        else "اول کانفیگ را در همین صفحه وارد کن، بعد اتصال را بزن."))
                 } else if (Engines.isAmneziaConfig(text)) {
                     Result.failure(IllegalStateException(
                         "این کانفیگ AmneziaWG است؛ از پروتکل «AmneziaWG» وصل شو، " +
@@ -2266,7 +2261,7 @@ class KurdVpnService : VpnService() {
     }
 
     /**
-     * WayOut chain (v6.8.0, method learned from WayOut, own code):
+     * KURD BRIDGE chain (v6.8.0, method learned from KURD BRIDGE, own code):
      * WARP MASQUE entry (HTTP/3 with STUN opener, HTTP/2 carrier flip
      * on blackhole) -> config list fetched THROUGH the entry tunnel ->
      * configs checked through the chain in random order, first that
@@ -2287,7 +2282,7 @@ class KurdVpnService : VpnService() {
         // v6.8.3: WireGuard WARP entry first in auto (proven on his
         // phone; MASQUE entry timed out). MASQUE H2/H3 stay as
         // fallback for UDP-blocked networks. Entry transport does
-        // not change WayOut semantics: exit is chained, never direct.
+        // not change KURD BRIDGE semantics: exit is chained, never direct.
         val carriers = when (carrierPref) {
             "wg" -> listOf("wg")
             "h3" -> listOf("h3")
@@ -2302,7 +2297,7 @@ class KurdVpnService : VpnService() {
             else 330_000L
         if (entryEnd <= System.currentTimeMillis()) return Result.failure(
             IllegalStateException(
-                "در سقف زمانی تست وقتی برای ورود WayOut نماند."))
+                "در سقف زمانی تست وقتی برای ورود KURD BRIDGE نماند."))
         val carrierCapMs = mapOf("wg" to 90_000L, "h2" to 240_000L,
             "h3" to 60_000L)
         var entryUp = false
@@ -2317,7 +2312,7 @@ class KurdVpnService : VpnService() {
                 "h2" -> "وارپ ماسک HTTP/2"
                 else -> "وارپ ماسک HTTP/3"
             }
-            LogStore.net("WayOut: ورود با $label")
+            LogStore.net("KURD BRIDGE: ورود با $label")
             VpnState.setActiveEngine(EngineId.AETHER.name)
             val r = if (carrier == "wg") {
                 // Byte-identical to the proven WireGuard card except
@@ -2332,7 +2327,7 @@ class KurdVpnService : VpnService() {
                     scanOverride = "turbo", wayoutProfile = true)
             }
             if (r.isFailure) {
-                LogStore.error("NET", "WayOut: ورود $label نشد؛ " +
+                LogStore.error("NET", "KURD BRIDGE: ورود $label نشد؛ " +
                     (r.exceptionOrNull()?.message ?: ""))
                 Aether.stop()
                 if (!waitPortsFree(listOf(entryPort), 2_500L)) break
@@ -2344,35 +2339,35 @@ class KurdVpnService : VpnService() {
             val ping = NetTools.pingThroughSocks(entryPort,
                 timeoutMs = probeMs)
             if (ping < 0) {
-                LogStore.error("NET", "WayOut: ورود $label " +
+                LogStore.error("NET", "KURD BRIDGE: ورود $label " +
                     "ترافیک رد نکرد (blackhole)؛ حامل عوض می‌شود")
                 Aether.stop()
                 if (!waitPortsFree(listOf(entryPort), 2_500L)) break
                 continue
             }
-            LogStore.net("WayOut: ورود ثابت شد ($label) · پینگ $ping ms")
+            LogStore.net("KURD BRIDGE: ورود ثابت شد ($label) · پینگ $ping ms")
             if (!opts.testMode) Prefs.setStr("wayout_carrier_ok", carrier)
             entryUp = true
             break
         }
         if (!entryUp) return Result.failure(IllegalStateException(
-            "WayOut: هیچ ورودی روی این شبکه جواب نداد " +
+            "KURD BRIDGE: هیچ ورودی روی این شبکه جواب نداد " +
                 "(وایرگارد، ماسک HTTP/2 و HTTP/3). لاگ را ببین."))
         // Config list through the entry tunnel; cached pool fallback.
         val ownSub = Prefs.str("wayout_sub_url", "").trim()
-        LogStore.net("WayOut: گرفتن لیست کانفیگ از داخل تونل ورود…")
+        LogStore.net("KURD BRIDGE: گرفتن لیست کانفیگ از داخل تونل ورود…")
         Pool.fetch(timeoutMs = if (opts.testMode) 6_000 else 60_000,
             proxyPort = entryPort,
             extraUrls = if (ownSub.startsWith("http"))
                 listOf(ownSub) else emptyList())
             .onFailure {
                 LogStore.error("NET",
-                    "WayOut: لیست از داخل تونل گرفته نشد؛ " +
+                    "KURD BRIDGE: لیست از داخل تونل گرفته نشد؛ " +
                         "از لیست ذخیره‌شده استفاده می‌شود") }
         if (cancelled()) { Aether.stop(); return Result.failure(
             IllegalStateException("اتصال لغو شد")) }
         // Candidates: proven spares first, then own configs, then the
-        // fetched list in random order (WayOut checks randomly).
+        // fetched list in random order (KURD BRIDGE checks randomly).
         val spareLinks = Prefs.str("wayout_spares", "").lines()
             .map { it.trim() }.filter { it.isNotEmpty() }
         val ownLinks = Prefs.str("config_wayout", "").lines()
@@ -2385,7 +2380,7 @@ class KurdVpnService : VpnService() {
         if (candidates.isEmpty()) {
             Aether.stop()
             return Result.failure(IllegalStateException(
-                "WayOut: لیست کانفیگ خروجی گرفته نشد و لیست ذخیره‌شده‌ای هم نیست؛ دوباره تلاش کن. جزئیات هر منبع در لاگ است."))
+                "KURD BRIDGE: لیست کانفیگ خروجی گرفته نشد و لیست ذخیره‌شده‌ای هم نیست؛ دوباره تلاش کن. جزئیات هر منبع در لاگ است."))
         }
         val maxCheck = if (opts.testMode) 6 else 24
         val proven = mutableListOf<Pair<Xray.Parsed, String>>()
@@ -2403,7 +2398,7 @@ class KurdVpnService : VpnService() {
                 return Result.failure(IllegalStateException("اتصال لغو شد")) }
             if (opts.testMode && opts.remainingMs() < 8_000L) break
             checked++
-            LogStore.net("WayOut: تست خروجی ${cand.name} از داخل زنجیره…")
+            LogStore.net("KURD BRIDGE: تست خروجی ${Xray.safeName(cand.name)} از داخل زنجیره…")
             VpnState.setActiveEngine(EngineId.XRAY.name)
             val r = Xray.startChained(this, cand, probePort, entryPort,
                 cancelled, dnsOverride = dnsOverride,
@@ -2418,15 +2413,15 @@ class KurdVpnService : VpnService() {
             if (!waitPortsFree(listOf(probePort), 2_000L)) break
             if (ping < 0 || exit == null) {
                 LogStore.error("NET",
-                    "WayOut: خروجی ${cand.name} جواب نداد؛ بعدی")
+                    "KURD BRIDGE: خروجی ${Xray.safeName(cand.name)} جواب نداد؛ بعدی")
                 continue
             }
             if (wantCountry != null && exit.loc != wantCountry) {
-                LogStore.error("NET", "WayOut: خروجی ${cand.name} کشور " +
+                LogStore.error("NET", "KURD BRIDGE: خروجی ${Xray.safeName(cand.name)} کشور " +
                     "${exit.loc} است، نه $wantCountry؛ قبول نمی‌شود")
                 continue
             }
-            LogStore.net("WayOut: خروجی ثابت شد ${cand.name} · " +
+            LogStore.net("KURD BRIDGE: خروجی ثابت شد ${Xray.safeName(cand.name)} · " +
                 "${exit.loc} · پینگ $ping ms")
             proven += cand to exit.loc
         }
@@ -2434,8 +2429,8 @@ class KurdVpnService : VpnService() {
             Aether.stop()
             return Result.failure(IllegalStateException(
                 if (wantCountry != null)
-                    "WayOut: خروجی سالمی با کشور $wantCountry پیدا نشد؛ کشور را خودکار کن یا دوباره تلاش کن."
-                else "WayOut: هیچ خروجی از داخل زنجیره جواب نداد؛ دوباره تلاش کن و لاگ را ببین."))
+                    "KURD BRIDGE: خروجی سالمی با کشور $wantCountry پیدا نشد؛ کشور را خودکار کن یا دوباره تلاش کن."
+                else "KURD BRIDGE: هیچ خروجی از داخل زنجیره جواب نداد؛ دوباره تلاش کن و لاگ را ببین."))
         }
         // Winner serves on the main port; the rest stay as spares.
         // v6.8.5: the entry must still be alive at handover (the old
@@ -2446,9 +2441,9 @@ class KurdVpnService : VpnService() {
                 timeoutMs = if (opts.testMode) 3_000 else 8_000) < 0) {
             Aether.stop()
             return Result.failure(IllegalStateException(
-                "WayOut: تونل ورود قبل از وصل خروجی قطع شد؛ دوباره تلاش کن."))
+                "KURD BRIDGE: تونل ورود قبل از وصل خروجی قطع شد؛ دوباره تلاش کن."))
         }
-        LogStore.net("WayOut: ورود هنوز زنده است؛ خروجی روی پورت اصلی وصل می‌شود…")
+        LogStore.net("KURD BRIDGE: ورود هنوز زنده است؛ خروجی روی پورت اصلی وصل می‌شود…")
         var lastError = ""
         for ((index, exitPair) in proven.withIndex()) {
             if (cancelled()) { Aether.stop(); Xray.stop()
@@ -2461,7 +2456,7 @@ class KurdVpnService : VpnService() {
             if (started.isFailure) {
                 lastError = started.exceptionOrNull()?.message ?: ""
                 LogStore.error("NET",
-                    "WayOut: خروجی ${winner.name} روی پورت اصلی شروع نشد؛ بعدی")
+                    "KURD BRIDGE: خروجی ${Xray.safeName(winner.name)} روی پورت اصلی شروع نشد؛ بعدی")
                 Xray.stop()
                 if (!waitPortsFree(listOf(port), 2_000L)) break
                 continue
@@ -2472,26 +2467,26 @@ class KurdVpnService : VpnService() {
                 NetTools.exitInfoFull(port, probeMs) else null
             if (ping >= 0 && exit != null &&
                 (wantCountry == null || exit.loc == wantCountry)) {
-                LogStore.net("WayOut: زنجیره کامل ثابت شد ${winner.name} · " +
+                LogStore.net("KURD BRIDGE: زنجیره کامل ثابت شد ${Xray.safeName(winner.name)} · " +
                     "${exit.loc} · پینگ $ping ms")
                 if (!opts.testMode) {
                     Prefs.setStr("wayout_spares",
                         proven.filterIndexed { i, _ -> i != index }
                             .joinToString("\n") { it.first.link })
                     Prefs.setStr("wayout_last_exit", winner.link)
-                    LogStore.net("WayOut: ${proven.size - 1} خروجی آمادهٔ جایگزین نگه داشته شد")
+                    LogStore.net("KURD BRIDGE: ${proven.size - 1} خروجی آمادهٔ جایگزین نگه داشته شد")
                 }
                 return Result.success(Unit)
             }
             lastError = "ترافیک از زنجیره رد نشد"
             LogStore.error("NET",
-                "WayOut: خروجی ${winner.name} روی پورت اصلی جواب نداد؛ خروجی جایگزین امتحان می‌شود")
+                "KURD BRIDGE: خروجی ${Xray.safeName(winner.name)} روی پورت اصلی جواب نداد؛ خروجی جایگزین امتحان می‌شود")
             Xray.stop()
             if (!waitPortsFree(listOf(port), 2_000L)) break
         }
         Aether.stop(); Xray.stop()
         return Result.failure(IllegalStateException(
-            "WayOut: هیچ خروجی ثابت‌شده‌ای روی پورت اصلی جواب نداد ($lastError)؛ دوباره تلاش کن و لاگ را ببین."))
+            "KURD BRIDGE: هیچ خروجی ثابت‌شده‌ای روی پورت اصلی جواب نداد ($lastError)؛ دوباره تلاش کن و لاگ را ببین."))
     }
 
 
@@ -2536,7 +2531,7 @@ class KurdVpnService : VpnService() {
                 IllegalStateException("اتصال لغو شد"))
             if (opts.testMode && opts.remainingMs() < 6_000L) break
             val parsed = SingBox.parseAny(link) ?: continue
-            LogStore.net("گیم: امتحان ${parsed.name} " +
+            LogStore.net("گیم: امتحان ${Xray.safeName(parsed.name)} " +
                 "(${delays[link]}ms)…")
             VpnState.setActiveEngine(EngineId.SINGBOX.name)
             val r = SingBox.start(this, parsed, port, cancelled,
@@ -2575,7 +2570,7 @@ class KurdVpnService : VpnService() {
             }
             opts.gameExpected = loc
             LogStore.net("گیم: خروجی $loc اثبات شد · UDP واقعی " +
-                "$udpMs ms · ${parsed.name}")
+                "$udpMs ms · ${Xray.safeName(parsed.name)}")
             return Result.success(Unit)
         }
         return Result.failure(IllegalStateException(
@@ -2653,11 +2648,21 @@ class KurdVpnService : VpnService() {
                 else Long.MAX_VALUE)
             val lastBest = Prefs.str("config_pool_best", "")
             val alive = tested.sortedBy { e ->
-                e.pingMs - if (e.parsed.link == lastBest) 150 else 0
+                // v6.12.0: with a chosen country, configs hinting
+                // that country go first (fastest proven wins);
+                // the hint never replaces exit proof below.
+                val hintBonus = if (wantCountry != null &&
+                    countryHintOf(e.parsed.name) == wantCountry)
+                    100_000L else 0L
+                e.pingMs - hintBonus -
+                    if (e.parsed.link == lastBest) 150 else 0
             }
             if (methodId == "scout") {
                 alive.take(5).forEachIndexed { i, e ->
-                    LogStore.net("رتبه ${i + 1}: ${e.parsed.name} · ${e.pingMs}ms")
+                    val cc = countryHintOf(e.parsed.name)
+                    LogStore.net("رتبه ${i + 1}: " +
+                        (if (cc.isNotBlank()) cc else "—") +
+                        " · ${e.pingMs}ms")
                 }
             }
             if (cancelled()) return Result.failure(IllegalStateException("اتصال لغو شد"))
@@ -2665,14 +2670,14 @@ class KurdVpnService : VpnService() {
             // With a chosen country, try more entries and accept only a
             // proven exit in that country (checked again in verifyTraffic).
             val tries = when {
-                wantCountry != null && !opts.testMode -> 8
+                wantCountry != null && !opts.testMode -> 14
                 opts.depth == TestDepth.DEEP -> 3
                 opts.testMode -> 2
                 else -> 5
             }
             for (entry in alive.take(tries)) {
                 if (opts.testMode && opts.remainingMs() < 6_000L) break
-                LogStore.net("امتحان: ${entry.parsed.name} (${entry.pingMs}ms)")
+                LogStore.net("امتحان: ${Xray.safeName(entry.parsed.name)} (${entry.pingMs}ms)")
                 VpnState.setActiveEngine(EngineId.XRAY.name)
                 val r = Xray.start(this, entry.parsed, port, cancelled,
                     dnsOverride = dnsOverride, deadlineMs = coreDeadline)
@@ -2681,8 +2686,16 @@ class KurdVpnService : VpnService() {
                 (opts.remainingMs() - 4_000L).coerceAtLeast(0L)).toInt()
                 else 10_000
                     val ping = if (probeMs > 0) NetTools.pingThroughSocks(port, timeoutMs = probeMs) else -1L
+                    val exitLoc = if (ping >= 0 && wantCountry != null)
+                        NetTools.exitInfoFull(port, probeMs)?.loc
+                        else null
+                    val secondLoc = if (exitLoc == wantCountry)
+                        NetTools.exitCountrySecond(port, probeMs)
+                        else ""
                     val exitOk = ping >= 0 && (wantCountry == null ||
-                        NetTools.exitInfoFull(port, probeMs)?.loc == wantCountry)
+                        (exitLoc == wantCountry &&
+                            (secondLoc.isBlank() ||
+                                secondLoc == wantCountry)))
                     if (ping >= 0 && !exitOk) {
                         LogStore.error("NET",
                             "خروجی این کانفیگ کشور $wantCountry نیست؛ بعدی")

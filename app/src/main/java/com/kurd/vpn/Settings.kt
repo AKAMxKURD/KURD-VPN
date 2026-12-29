@@ -448,7 +448,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
             }
         }
         // v6.9.0 (akma): Cloudflare account section removed from app
-        // settings; KURD TUNNEL keeps its own panels/tokens.
+        // settings; no panel/token section remains.
         item(key = "log") {
             SectionCard(tr("گزارش زنده (Log)", "Live log", "لۆگی زیندوو"),
                 "${LogStore.appCount()}", open == "log", { toggle("log") }) {

@@ -104,8 +104,8 @@ object CoreProcesses {
         "libgeph.so", "liblanternd.so", "libtor.so",
     )
 
-    /** v6.8.5 root cause (WayOut, akma's phone): killOrphans killed
-     *  EVERY core binary of this app, including the LIVE WayOut entry
+    /** v6.8.5 root cause (KURD BRIDGE, akma's phone): killOrphans killed
+     *  EVERY core binary of this app, including the LIVE KURD BRIDGE entry
      *  (libaether) while the exit was being tested on the probe port.
      *  The final chained Xray then dialed a dead entry SOCKS and every
      *  websocket dial died on a closed pipe. Engines now register

@@ -6,7 +6,7 @@ import java.net.InetAddress
 import java.net.Socket
 import kotlin.random.Random
 
-/** WayOut STUN opener (own code): two STUN binding requests over UDP
+/** KURD BRIDGE STUN opener (own code): two STUN binding requests over UDP
  *  before the QUIC/MASQUE handshake. Best-effort; failure is logged,
  *  never faked as success. */
 object StunOpener {
@@ -28,9 +28,9 @@ object StunOpener {
                     } catch (_: Throwable) { /* opener only */ }
                 }
             }
-            LogStore.net("WayOut: STUN opener فرستاده شد (قبل از ماسک HTTP/3)")
+            LogStore.net("KURD BRIDGE: STUN opener فرستاده شد (قبل از ماسک HTTP/3)")
         } catch (t: Throwable) {
-            LogStore.error("NET", "WayOut: STUN opener نشد: ${t.message}")
+            LogStore.error("NET", "KURD BRIDGE: STUN opener نشد: ${t.message}")
         }
     }
 }

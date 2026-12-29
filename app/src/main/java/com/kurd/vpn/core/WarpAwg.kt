@@ -81,22 +81,34 @@ object WarpAwg {
             } finally {
                 conn.disconnect()
             }
-            val cfg = try {
-                JSONObject(text).getJSONObject("result")
-                    .getJSONObject("config")
-            } catch (_: Throwable) {
+            // v6.12.0: the API answer shape varies (result.config
+            // vs config vs top-level fields); akma's phone created
+            // a working config yet saw «جواب کلادفلر کامل نبود».
+            // Accept every real shape; fail only when the fields
+            // a config truly needs are absent.
+            val root = try { JSONObject(text) } catch (_: Throwable) {
                 throw IllegalStateException(
-                    "جواب کلادفلر کامل نبود؛ دوباره بزن")
+                    "جواب کلادفلر خوانده نشد؛ دوباره بزن")
             }
+            val cfg = root.optJSONObject("result")
+                ?.optJSONObject("config")
+                ?: root.optJSONObject("config")
+                ?: root.optJSONObject("result")
+                ?: root
             val addresses = cfg.optJSONObject("interface")
                 ?.optJSONObject("addresses")
-            val v4 = addresses?.optString("v4")?.trim().orEmpty()
-            val v6 = addresses?.optString("v6")?.trim().orEmpty()
+            val v4 = addresses?.optString("v4")?.trim()
+                ?.substringBefore('/')?.trim().orEmpty()
+            val v6 = addresses?.optString("v6")?.trim()
+                ?.substringBefore('/')?.trim().orEmpty()
             val peer = cfg.optJSONArray("peers")?.optJSONObject(0)
-            val peerPub = peer?.optString("public_key")?.trim().orEmpty()
+            val peerPub = peer?.optString("public_key")?.trim()
+                .orEmpty()
             val endpointObj = peer?.optJSONObject("endpoint")
-            val host = endpointObj?.optString("host")?.trim().orEmpty()
-            val epV4 = endpointObj?.optString("v4")?.trim().orEmpty()
+            val host = endpointObj?.optString("host")?.trim()
+                .orEmpty()
+            val epV4 = endpointObj?.optString("v4")?.trim()
+                .orEmpty()
             if (v4.isBlank() || peerPub.isBlank()) {
                 throw IllegalStateException(
                     "جواب کلادفلر کامل نبود؛ دوباره بزن")

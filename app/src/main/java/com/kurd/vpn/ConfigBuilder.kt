@@ -45,7 +45,7 @@ import java.security.KeyPairGenerator
 
 /** Protocols where manual building makes sense. */
 val BuilderMethodIds = setOf(
-    "wireguard_own", "amneziawg", "openvpn", "proton", "windscribe",
+    "wireguard_own", "amneziawg", "openvpn",
     "outline", "hysteria2", "tuic", "brook", "whitedns",
     "cottendns", "slipnet", "npv", "fronting", "shadowtls",
     "naiveproxy", "studio", "singbox", "private",
@@ -113,7 +113,7 @@ fun ConfigBuilderDialog(
         fun req(vararg ks: String): Boolean =
             ks.all { get(it).isNotBlank() }
         val text: String? = when (def.id) {
-            "wireguard_own", "proton", "windscribe", "amneziawg" -> {
+            "wireguard_own", "amneziawg" -> {
                 if (!req("priv", "addr", "pub", "endpoint")) null
                 else buildString {
                     appendLine("[Interface]")
@@ -288,8 +288,7 @@ fun ConfigBuilderDialog(
                 BField(tr("اسم کانفیگ", "Config name", "ناوی کانفیگ"),
                     get("name"), { set("name", it) }, methodName(def))
                 when (def.id) {
-                    "wireguard_own", "proton", "windscribe",
-                    "amneziawg" -> {
+                    "wireguard_own", "amneziawg" -> {
                         Text(tr("رابط (Interface)", "Interface",
                             "ڕووکار"), fontWeight = FontWeight.Bold)
                         BField(tr("کلید خصوصی", "Private key",

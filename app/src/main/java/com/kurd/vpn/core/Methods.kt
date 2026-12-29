@@ -198,15 +198,6 @@ object Methods {
             "پروکسی روی HTTP/2 و HTTP/3 با همان موتور شبکهٔ کروم (Cronet)؛ از بیرون دقیقاً شبیه ترافیک عادی مرورگر است و اثر انگشت پروکسی ندارد. لینک naive+https یا مشخصات سرور Naive خودت را وارد کن؛ با هستهٔ sing-box وصل می‌شود.", "naiveproxy", engine = "singbox",
             guideFa = "لینک سرور Naive خودت را وارد کن و وصل شو؛ کشور همان کشور سرور کانفیگ است. سرور باید گواهی معتبر و دامنهٔ واقعی داشته باشد.",
             group = "naiveproxy", hasConfig = true, hasSettings = true, countries = true),
-        // --- accounts: official WireGuard file of your own account ---
-        MethodDef("proton", "پروتون", "Proton VPN", "Pr", 0xFF54CE3B, Kind.XRAY,
-            "فایل وایرگارد رسمی حساب پروتونت (حتی رایگان) را وارد کن؛ با همان حساب خودت وصل می‌شود. ورود داخل برنامه انجام نمی‌شود تا رمزت دست هیچ برنامه‌ای نیفتد؛ صفحهٔ رسمی پروتون در مرورگر خودت باز می‌شود.", "proton",
-            guideFa = "حساب رایگان بساز، فایل وایرگارد سرور دلخواه را از سایت رسمی پروتون بگیر و اینجا وارد کن؛ کشور همان سرور می‌شود.",
-            group = "proton", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("windscribe", "وینداسکرایب", "Windscribe", "Ws", 0xFFCE3B7F, Kind.XRAY,
-            "کانفیگ رسمی وینداسکرایب فقط برای حساب پولی داده می‌شود؛ فایلش را اینجا وارد کن.", "windscribe",
-            guideFa = "رایگان را در اپ خودش استفاده کن؛ برای داخل این برنامه حساب پولی و فایل کانفیگ رسمی لازم است.",
-            group = "windscribe", hasConfig = true, hasSettings = true, countries = true),
         // --- DNS protocol (DNS-only, IP stays Iranian) ---
         // v6.8.6 (akma): anti-sanction DNS merged INTO DNS changer;
         // no separate dns_sanction card. Its presets (Shecan etc.)
@@ -235,6 +226,11 @@ object Methods {
             "geph", engine = "geph",
             guideFa = "۱) برنامهٔ رسمی گف را نصب کن و حساب رایگان بساز (ایمیل نمی‌خواهد). ۲) کلید حساب را از همان برنامه کپی کن. ۳) اینجا بچسبان و وصل شو. کلید را نگه دار؛ گم شود حساب گم می‌شود.",
             group = "geph", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("freesocks", "FreeSocks", "FreeSocks", "FS", 0xFF00ACC1, Kind.XRAY,
+            "سرویس رایگان ضدفیلتر: حساب رایگان بدون ایمیل و کارت، کلید اتصال و کانفیگ VLESS. حجم رایگان ماهی حدود ۵۰ گیگ است و خروجی رایگانش آمریکاست؛ کشور انتخاب نمی‌شود و خروجی واقعی بعد از اتصال نشان داده می‌شود.",
+            "freesocks", engine = "xray",
+            guideFa = "۱) دکمهٔ «ساخت حساب رایگان» را بزن؛ صفحهٔ رسمی FreeSocks باز می‌شود و بررسی انسانی را همان‌جا رد کن. ۲) شمارهٔ حساب ۳۲ رقمی و کلید/لینک اشتراک را کپی کن. ۳) برگرد و اینجا بچسبان تا کانفیگ‌ها گرفته شوند. ۴) برگرد صفحهٔ اصلی و وصل شو. شمارهٔ حساب و کلید را به هیچ‌کس نده.",
+            group = "freesocks", hasConfig = false, hasSettings = true, countries = false),
         MethodDef("openvpn", "OpenVPN", "OpenVPN", "OV", 0xFF3BCEC1, Kind.XRAY,
             "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ موتور واقعی OpenVPN داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
@@ -281,22 +277,11 @@ object Methods {
             "لینک brook:// یا مشخصات سرور Brook خودت (نشانی و رمز) را وارد کن؛ با هستهٔ Brook (libbrook.so) وصل می‌شود. شبکهٔ رایگان آماده ندارد و سرور مال خودت است.", "brook", engine = "brook",
             guideFa = "لینک brook:// را کامل بچسبان یا نشانی و رمز سرورت را وارد کن؛ کشور همان کشور سرور Brook توست.",
             group = "brook", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("wayout", "WayOut زنجیره‌ای", "WayOut Chain", "WO", 0xFF00BFA5, Kind.XRAY,
-            "روش WayOut با کد خودمان: اول با وارپ روی ماسک (HTTP/3 و HTTP/2) وارد می‌شود، لیست کانفیگ را از داخل همان تونل می‌گیرد، کانفیگ‌ها را واقعی تست می‌کند و اولی که جواب بده و کشورش اثبات شود خروجی می‌شود؛ خروجی مستقیم شماره‌گیری نمی‌شود. چند خروجی آمادهٔ جایگزین هم نگه می‌دارد.",
+        MethodDef("wayout", "KURD BRIDGE", "KURD BRIDGE", "KB", 0xFF00BFA5, Kind.XRAY,
+            "روش زنجیره‌ای با کد خودمان: اول با وارپ روی ماسک (HTTP/3 و HTTP/2) وارد می‌شود، لیست کانفیگ را از داخل همان تونل می‌گیرد، کانفیگ‌ها را واقعی تست می‌کند و اولی که جواب بده و کشورش اثبات شود خروجی می‌شود؛ خروجی مستقیم شماره‌گیری نمی‌شود. چند خروجی آمادهٔ جایگزین هم نگه می‌دارد.",
             "wayout", engine = "wayout",
             guideFa = "فقط روشنش کن؛ ورود با وارپ و خروجی با کانفیگ سالم خودش انجام می‌شود. اگر کشور انتخاب کنی فقط خروجی همان کشور قبول می‌شود. صاحب سرور کانفیگ ناشناس است؛ برای کار حساس استفاده نکن.",
             group = "wayout", hasConfig = false, hasSettings = true, countries = true),
-        // v6.9.0 (akma): KURD TUNNEL — own Cloudflare Pages panel
-        // built in-app with the user's own token (never sent to a
-        // bot), VLESS configs per chosen country, country proven
-        // from the real exit before a config is saved/connected.
-        MethodDef("kurd_tunnel", "KURD TUNNEL", "KURD TUNNEL", "KT",
-            0xFFFF6D00, Kind.XRAY,
-            "پنل خودت روی کلادفلر Pages داخل همین برنامه ساخته می‌شود؛ کشور را انتخاب می‌کنی و کانفیگ VLESS با آی‌پی همان کشور ساخته می‌شود. آی‌پی ثابت نیست، کشور با خروجی واقعی اثبات می‌شود. بازی و تماس صوتی (UDP) روی این روش کار نمی‌کند و سقف رایگان کلادفلر روزی ۱۰۰ هزار درخواست است.",
-            "kurd_tunnel", engine = "xray",
-            guideFa = "۱) در تنظیماتش ساخت پنل را بزن و وارد کلادفلر شو. ۲) توکن را بساز و کپی کن. ۳) برگرد، توکن را بچسبان و ساخت پنل را بزن. ۴) ساخت اشتراک، اسم، کشور و تعداد را انتخاب کن. ۵) کانفیگ ساخته‌شده را انتخاب کن و از خانه وصل شو.",
-            group = "kurd_tunnel", hasConfig = true,
-            hasSettings = true, countries = true),
         MethodDef("clean_ip", "اسکن IP تمیز", "Clean IP Scan", "IP", 0xFFCE3B42, Kind.TOOL,
             "آی‌پی‌های تمیز کلادفلر را روی اینترنت خودت واقعی اسکن و رتبه‌بندی می‌کند (پینگ و سالم‌بودن) تا بهترین را در کانفیگ‌ها و Aether استفاده کنی؛ خودش تونل نیست و به‌تنهایی وصل نمی‌کند.", "clean_ip",
             guideFa = "اسکن را بزن و صبر کن تمام شود؛ آی‌پی‌های سالم با پینگ کمتر را بردار و در کانفیگ یا ساخت کانفیگ Aether بگذار.",
@@ -308,7 +293,7 @@ object Methods {
      *  and for migrating saved config_<id> values into the v2kurd list.
      *  Engine-needing (lantern, geph, openvpn, softether, amneziawg,
      *  trusttunnel) and account/email/Cloudflare
-     *  (proton, windscribe, mullvad, urnetwork, zerotrust, mozilla,
+     *  (mullvad, urnetwork, zerotrust, mozilla,
      *  fenix) protocols are NOT here: restored as separate cards in
      *  v6.4.2 per user correction — he only moved config ones. */
     /** Exact duplicates inside Aether (v6.8.0): "psiphon" alone already
@@ -338,6 +323,11 @@ object Methods {
         "aether", "aethon_config" -> all.first { it.id == "smart" }
         // v6.8.6: dns_sanction merged into dns_changer.
         "dns_sanction" -> all.first { it.id == "dns_changer" }
+        // v6.12.0 (akma): Proton/Windscribe/KURD TUNNEL deleted;
+        // an old saved selection lands on WireGuard (my config) /
+        // quick connect instead of stranding Home.
+        "proton", "windscribe" -> all.first { it.id == "wireguard_own" }
+        "kurd_tunnel" -> all.first { it.id == "quick" }
         else -> all.firstOrNull { it.id == id } ?: all[0]
     }
 
@@ -366,7 +356,7 @@ object Methods {
         "amneziawg", "openvpn", "wireguard_own",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
-        "proton", "windscribe", "kurd_tunnel" -> Readiness.ACCOUNT
+        "freesocks" -> Readiness.CONFIG
         // v6.6.0: real geph5 engine in app; own account secret needed.
         "geph" -> Readiness.READY
         // No engine for the named brand/protocol in the app (v6.2.2):

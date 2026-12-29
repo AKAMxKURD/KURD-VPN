@@ -47,6 +47,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -395,7 +397,7 @@ private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
     "hysteria2" to ("H2" to 0xFF9575CD), "tuic" to ("TU" to 0xFF00B8D4),
     "shadowtls" to ("ST" to 0xFF37474F),
     "naiveproxy" to ("NP" to 0xFF00897B),
-    "proton" to ("Pr" to 0xFF7C4DFF), "windscribe" to ("Ws" to 0xFF039BE5),
+    "freesocks" to ("FS" to 0xFF00ACC1),
     "dns_changer" to ("D⇄" to 0xFF1565C0),
     "ai" to ("AI" to 0xFFBA68C8), "game" to ("G▶" to 0xFFE53935),
     "clean_ip" to ("IP" to 0xFF00E5FF),
@@ -627,7 +629,6 @@ fun HomeScreen(
                 }
             }
         }
-        item(key = "speedtest") { SpeedTestButton() }
         item(key = "orb") {
             Orb(
                 accent,
@@ -640,6 +641,8 @@ fun HomeScreen(
                 },
             ) { toggle() }
         }
+        item(key = "connecttimer") { ConnectTimer() }
+        item(key = "speedtest") { SpeedTestButton() }
         item(key = "selected") {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -716,6 +719,81 @@ fun HomeScreen(
         item(key = "clock") { ConnectedClock() }
         item(key = "stats") { LiveStats() }
         item(key = "foot") { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+
+/**
+ * v6.12.0 (akma) connect timer under the big K button: elapsed
+ * seconds counting up, current stage, approximate remaining from
+ * this protocol's previous successful connect (labelled
+ * approximate, never fake-exact), honest longer-than-usual note,
+ * and «در X ثانیه وصل شد» on success. State lives in VpnState
+ * (app level), so navigation never cancels or loses it.
+ */
+@Composable
+fun ConnectTimer() {
+    val state by VpnState.state.collectAsState()
+    val startedAt by VpnState.connectStartedAt.collectAsState()
+    val stage by VpnState.connectStage.collectAsState()
+    val lastSec by VpnState.lastConnectSec.collectAsState()
+    val active by VpnState.activeMethod.collectAsState()
+    val connecting = state == ConnState.CONNECTING && startedAt > 0L
+    val justConnected = (state == ConnState.CONNECTED ||
+        state == ConnState.PROXY) && lastSec > 0L
+    if (!connecting && !justConnected) return
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(connecting, startedAt) {
+        while (connecting) {
+            now = System.currentTimeMillis()
+            kotlinx.coroutines.delay(500)
+        }
+    }
+    val usual = if (active.isNotBlank())
+        Prefs.long("connect_time_$active", 0L) else 0L
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (justConnected && !connecting) {
+                Text(tr("در $lastSec ثانیه وصل شد ✅",
+                    "Connected in $lastSec seconds ✅",
+                    "لە $lastSec چرکەدا پەیوەست بوو ✅"),
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    color = Color(0xFF2ECC71))
+            } else {
+                val elapsed = ((now - startedAt) / 1000L)
+                    .coerceAtLeast(0L)
+                Text("⏱ $elapsed " + tr("ثانیه", "sec", "چرکە"),
+                    fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                if (stage.isNotBlank()) Text(stage, fontSize = 13.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.75f))
+                when {
+                    usual > 0L && elapsed < usual -> Text(
+                        tr("حدود ${usual - elapsed} ثانیهٔ دیگر " +
+                            "(تقریبی؛ معمولاً $usual ثانیه طول می‌کشد)",
+                            "About ${usual - elapsed}s more " +
+                            "(approximate; usually $usual s)",
+                            "نزیکەی ${usual - elapsed} چرکەی تر"),
+                        fontSize = 13.sp)
+                    usual > 0L -> Text(
+                        tr("بیشتر از معمول طول کشید، هنوز داره تلاش می‌کنه",
+                            "Taking longer than usual, still trying",
+                            "لە ئاسایی زیاتر خایاند، هێشتا هەوڵ دەدات"),
+                        fontSize = 13.sp, color = Color(0xFFFFC107))
+                    else -> Text(
+                        tr("اولین اتصال این پروتکل است؛ زمان تقریبی هنوز نداریم",
+                            "First connect of this protocol; no estimate yet",
+                            "یەکەم پەیوەندیی ئەم پڕۆتۆکۆڵەیە"),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                }
+            }
+        }
     }
 }
 

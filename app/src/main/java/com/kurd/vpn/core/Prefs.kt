@@ -230,6 +230,35 @@ object Prefs {
                 e.putBoolean("v68_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v612_migrated", false)) {
+                val e = sp.edit()
+                // v6.12.0 (akma): Proton/Windscribe/KURD TUNNEL
+                // deleted. A saved selection lands on WireGuard
+                // (my config) / quick; their stored configs, panel
+                // data and tokens are wiped from the phone.
+                for (key in listOf("selected_method", "method",
+                    "last_method")) {
+                    when (sp.getString(key, "")) {
+                        "proton", "windscribe" ->
+                            e.putString(key, "wireguard_own")
+                        "kurd_tunnel" -> e.putString(key, "quick")
+                    }
+                }
+                for (id in listOf("proton", "windscribe",
+                    "kurd_tunnel")) {
+                    e.remove("config_$id"); e.remove("engine_$id")
+                    e.remove("test_result_$id")
+                    e.remove("test_ping_$id")
+                    e.remove("saved_configs_$id")
+                    e.remove("config_${id}_selected_name")
+                }
+                for (k in sp.all.keys) {
+                    if (k.startsWith("kurd_tunnel_") ||
+                        k.startsWith("kt_")) e.remove(k)
+                }
+                e.putBoolean("v612_migrated", true)
+                e.apply()
+            }
         }
     }
 
@@ -500,6 +529,14 @@ object VpnState {
     /** Epoch ms when the current connection was proven; 0 when not connected. */
     private val _connectedSince = MutableStateFlow(0L)
     val connectedSince: StateFlow<Long> = _connectedSince.asStateFlow()
+    /** v6.12.0 connect timer: tap time + current stage + last proven
+     *  connect duration of the active method (seconds, 0 = unknown). */
+    private val _connectStartedAt = MutableStateFlow(0L)
+    val connectStartedAt: StateFlow<Long> = _connectStartedAt.asStateFlow()
+    private val _connectStage = MutableStateFlow("")
+    val connectStage: StateFlow<String> = _connectStage.asStateFlow()
+    private val _lastConnectSec = MutableStateFlow(0L)
+    val lastConnectSec: StateFlow<Long> = _lastConnectSec.asStateFlow()
     /** Session totals in bytes (raw deltas, not the averaged speed). */
     private val _sessionDown = MutableStateFlow(0L)
     val sessionDown: StateFlow<Long> = _sessionDown.asStateFlow()
@@ -517,6 +554,9 @@ object VpnState {
             _connectedSince.value = 0L
         }
         if (s == ConnState.CONNECTING) {
+            _connectStartedAt.value = System.currentTimeMillis()
+            _connectStage.value = "در حال پیدا کردن سرور"
+            _lastConnectSec.value = 0L
             // New session: totals/history start from zero so a reconnect
             // never inherits the previous connection's numbers.
             _sessionDown.value = 0L
@@ -549,6 +589,8 @@ object VpnState {
         _exitCountry.value = if (v.matches(Regex("""^[A-Z]{2}$"""))) v else ""
     }
     fun setConnectedSince(epochMs: Long) { _connectedSince.value = epochMs }
+    fun setConnectStage(stage: String) { _connectStage.value = stage }
+    fun setLastConnectSec(sec: Long) { _lastConnectSec.value = sec }
     fun setSessionTotals(downBytes: Long, upBytes: Long) {
         if (_sessionDown.value != downBytes) _sessionDown.value = downBytes
         if (_sessionUp.value != upBytes) _sessionUp.value = upBytes

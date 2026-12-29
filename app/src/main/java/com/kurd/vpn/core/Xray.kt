@@ -26,7 +26,7 @@ import javax.net.ssl.HttpsURLConnection
  * nativeLibraryDir (libxray.so, downloaded at build time from the official
  * GitHub release). It exposes a local SOCKS5 inbound; the TUN is bridged to
  * it by hev-socks5-tunnel exactly like aether. Configs come from share links
- * (vless/vmess/trojan/ss), WireGuard .conf files (Proton/Windscribe) or the
+ * (vless/vmess/trojan/ss), WireGuard .conf files (official WireGuard files) or the
  * free-config pool. Nothing here fakes a connection: "connected" needs the
  * SOCKS port answering, and the service then verifies real traffic.
  */
@@ -35,6 +35,16 @@ object Xray {
     @Volatile private var hopProcess: Process? = null
     @Volatile var lastConfigName: String = ""
         private set
+
+    /** v6.12.0 (akma): config display name without the source
+     *  channel/handle it was found from (e.g. @Raydikalx). */
+    fun safeName(name: String): String {
+        val cleaned = name.replace(Regex("@[A-Za-z0-9_]+"), "")
+            .replace(Regex("\\s*\\|\\s*"), " · ")
+            .replace(Regex("\\s+"), " ").trim()
+            .trim('·', ' ', '-')
+        return cleaned.ifBlank { "کانفیگ" }
+    }
 
     fun binary(ctx: Context): File = File(ctx.applicationInfo.nativeLibraryDir, "libxray.so")
     fun isInstalled(ctx: Context): Boolean = binary(ctx).exists() && binary(ctx).length() > 1_000_000
@@ -149,7 +159,7 @@ object Xray {
                     t.put("alpn", JSONArray(p["alpn"]!!.split(",")))
                 } else if (net == "ws" && (!p["dialMode"].isNullOrBlank() ||
                         p["frag"] in listOf("1", "2") || p["ech"] == "1")) {
-                    // Forced ALPN only for KURD TUNNEL-style methods,
+                    // Forced ALPN only for panel-style methods,
                     // not every ws config (v6.11.3).
                     t.put("alpn", JSONArray().put("http/1.1"))
                 }
@@ -158,7 +168,7 @@ object Xray {
                 // Phone log 2026-12-26: the DoH itself was
                 // unreachable, so Xray got no ECHConfig and
                 // failed with "malformed ECHConfigList".
-                // KurdTunnel pre-checks the DoH and skips ECH
+                // The caller pre-checks the DoH and skips ECH
                 // methods fast when it does not answer.
                 if (p["ech"] == "1") t.put("echConfigList",
                     "cloudflare-ech.com+" + Prefs.str(
@@ -340,7 +350,7 @@ object Xray {
         return Parsed(name, "shadowsocks", host, port.toInt(), outbound, link, plugin, pluginOpts)
     }
 
-    /** WireGuard .conf (Proton / Windscribe / Mullvad official file) -> Xray outbound. */
+    /** WireGuard .conf (official account file) -> Xray outbound. */
     fun parseWireGuardConf(conf: String, name: String = "WireGuard"): Parsed? {
         return try {
             fun field(key: String): String =
@@ -406,7 +416,7 @@ object Xray {
         for (i in 0 until extra.length()) rules.put(extra.getJSONObject(i))
         // Mux (v6.4.0 settings): real mux block on the proxy outbound.
         val ob = JSONObject(outbound.toString())
-        // WayOut chain (v6.8.0, own code): the exit config is never
+        // KURD BRIDGE chain (v6.8.0, own code): the exit config is never
         // dialed directly; Xray dials it through the WARP MASQUE entry
         // SOCKS via dialerProxy.
         if (entryPort > 0) {
@@ -555,14 +565,14 @@ object Xray {
     ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port, parsed.name,
         dnsOverride, cancelled, deadlineMs)
 
-    /** WayOut exit: [parsed] chained behind the entry SOCKS on
+    /** KURD BRIDGE exit: [parsed] chained behind the entry SOCKS on
      *  [entryPort]; the exit server is never dialed directly. */
     suspend fun startChained(
         ctx: Context, parsed: Xray.Parsed, port: Int, entryPort: Int,
         cancelled: () -> Boolean = { false },
         dnsOverride: String = "", deadlineMs: Long = 30_000,
     ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port,
-        "WayOut · " + parsed.name, dnsOverride, cancelled, deadlineMs,
+        "KURD BRIDGE · " + safeName(parsed.name), dnsOverride, cancelled, deadlineMs,
         entryPort = entryPort)
 
     /**
@@ -704,7 +714,7 @@ object Xray {
                 IllegalStateException(
                     "exit-node «$name» پیدا نشد؛ اول آن کانفیگ را ذخیره کن. هسته اجرا نشد تا ترافیک از کنارش رد نشود."))
             exitOutbound = JSONObject(parsed.outbound.toString()).put("tag", "exit-node")
-            LogStore.net("exit-node: ${parsed.name} (${parsed.protocol})")
+            LogStore.net("exit-node: ${safeName(parsed.name)} (${parsed.protocol})")
         }
         val cfgJson = JSONObject()
             .put("log", JSONObject().put("loglevel", Prefs.str("log_level", "warning")))
@@ -862,7 +872,7 @@ object Pool {
         }
         if (ok == 0 || links.isEmpty()) {
             // v6.8.4: last good list survives as fallback, so one
-            // failed fetch (WayOut on akma's phone) is not fatal.
+            // failed fetch (KURD BRIDGE on akma's phone) is not fatal.
             val saved = Prefs.str("pool_last_links", "").lines()
                 .map { it.trim() }.filter { it.contains("://") }
             if (saved.isNotEmpty()) rawLinks = saved
@@ -967,10 +977,17 @@ object Pool {
         System.currentTimeMillis() - t0
     } catch (_: Exception) { -1L }
 
+    /** Public text fetch for FreeSocks subscription import. */
+    fun fetchText(url: String, timeoutMs: Int = 20_000,
+                  headers: Map<String, String> = emptyMap()): String? =
+        try { httpGet(url, timeoutMs, 0, headers) }
+        catch (_: Throwable) { null }
+
     private fun httpGet(url: String, timeoutMs: Int = 20_000,
-                        proxyPort: Int = 0): String? {
+                        proxyPort: Int = 0,
+                        headers: Map<String, String> = emptyMap()): String? {
         if (timeoutMs <= 0) return null
-        // v6.8.4 root cause (WayOut, akma's phone): Java SOCKS proxy
+        // v6.8.4 root cause (KURD BRIDGE, akma's phone): Java SOCKS proxy
         // resolves the target host LOCALLY, so filtered/poisoned DNS
         // killed the fetch in ~3s even though the entry tunnel was
         // up. Manual SOCKS5 with domain address = remote DNS inside
@@ -979,7 +996,11 @@ object Pool {
         val conn = URL(url).openConnection() as HttpsURLConnection
         conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
         val deadline = System.currentTimeMillis() + timeoutMs
-        conn.setRequestProperty("User-Agent", "KURD-VPN")
+        conn.setRequestProperty("User-Agent",
+            headers["User-Agent"] ?: "KURD-VPN")
+        headers.forEach { (k, v) ->
+            if (k != "User-Agent") conn.setRequestProperty(k, v)
+        }
         if (conn.responseCode != 200) { conn.disconnect(); return null }
         // Capped read: a huge/hostile subscription body must not OOM
         // the app during test-all (unbounded readText did exactly that).

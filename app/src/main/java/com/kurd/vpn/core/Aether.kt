@@ -298,7 +298,7 @@ object Aether {
             else -> "balanced"
         }
         args += listOf("--scan", scan)
-        // v6.8.3: WayOut entry uses v4 like the proven cards; forcing
+        // v6.8.3: KURD BRIDGE entry uses v4 like the proven cards; forcing
         // "both" doubled the scan pool with dead v6 candidates.
         args += listOf("--ip", when (Prefs.str("ip_version", "v4")) {
             "v6" -> "v6"; "both" -> "both"; else -> "v4"
@@ -326,7 +326,7 @@ object Aether {
             if (customSni) {
                 args += listOf("--masque-sni", names.joinToString(","))
             } else if (wayoutProfile) {
-                // WayOut entry profile unchanged (proven): rotating
+                // KURD BRIDGE entry profile unchanged (proven): rotating
                 // Cloudflare SNI pool, never www.cloudflare.com first.
                 val idx = (System.currentTimeMillis() / 60000 % 4).toInt()
                 val pool = listOf("cdn.cloudflare.com","cloudflare-ech.com",
@@ -371,7 +371,7 @@ object Aether {
             } else {
                 args += "--h3"
                 // v6.11.8: H3 retry gets the STUN opener by default
-                // (same proven WayOut entry trick); an explicit user
+                // (same proven KURD BRIDGE entry trick); an explicit user
                 // opener choice (stun/quic-v2/off) is respected.
                 // Handshake-via game path is left exactly as it was.
                 val opener = Prefs.str("aether_opener", "auto")
@@ -1119,31 +1119,78 @@ object NetTools {
     suspend fun exitInfoFull(
         port: Int, timeoutMs: Int = 10_000,
     ): ExitInfo? = withContext(Dispatchers.IO) {
-        try {
-            val conn = URL("https://www.cloudflare.com/cdn-cgi/trace")
-                .openConnection(proxyFor(port)) as HttpsURLConnection
-            conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
-            if (conn.responseCode != 200) { conn.disconnect(); return@withContext null }
-            val body = conn.inputStream.bufferedReader().readText(); conn.disconnect()
-            fun field(k: String) = body.lineSequence()
-                .firstOrNull { it.startsWith("$k=") }?.substringAfter("=") ?: ""
-            val ip = field("ip")
-            if (ip.isBlank()) null else ExitInfo(ip, field("loc"), field("warp"))
-        } catch (_: Exception) { null }
+        // v6.12.0: through the tunnel with REMOTE DNS (SOCKS5h).
+        // The old Java Proxy(SOCKS) path resolved cloudflare.com
+        // with the LOCAL resolver, which is poisoned/filtered on
+        // akma's network, so Tor connected but the country stayed
+        // «نامشخص». Retry once: Tor circuits are slow to warm up.
+        repeat(2) { attempt ->
+            try {
+                val body = if (port > 0) Pool.httpGetViaSocks(
+                    "https://www.cloudflare.com/cdn-cgi/trace",
+                    timeoutMs, port, probe = true)
+                else {
+                    val conn = URL(
+                        "https://www.cloudflare.com/cdn-cgi/trace")
+                        .openConnection() as HttpsURLConnection
+                    conn.connectTimeout = timeoutMs
+                    conn.readTimeout = timeoutMs
+                    if (conn.responseCode != 200) {
+                        conn.disconnect(); null
+                    } else {
+                        val b = conn.inputStream.bufferedReader()
+                            .readText()
+                        conn.disconnect(); b
+                    }
+                }
+                if (!body.isNullOrBlank()) {
+                    fun field(k: String) = body.lineSequence()
+                        .firstOrNull { it.startsWith("$k=") }
+                        ?.substringAfter("=")?.trim() ?: ""
+                    val ip = field("ip")
+                    if (ip.isNotBlank()) return@withContext ExitInfo(
+                        ip, field("loc").uppercase(), field("warp"))
+                }
+            } catch (_: Exception) { }
+            if (attempt == 0) Thread.sleep(600)
+        }
+        null
     }
 
     suspend fun exitCountrySecond(
         port: Int, timeoutMs: Int = 10_000,
     ): String = withContext(Dispatchers.IO) {
-        try {
-            val conn = URL("https://ipapi.co/json/").openConnection(proxyFor(port))
-                as HttpsURLConnection
-            conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
-            conn.setRequestProperty("User-Agent", "KURD-VPN")
-            if (conn.responseCode != 200) { conn.disconnect(); return@withContext "" }
-            val body = conn.inputStream.bufferedReader().readText(); conn.disconnect()
-            JSONObject(body).optString("country_code", "")
-        } catch (_: Exception) { "" }
+        // Second + third sources, both through the tunnel with
+        // remote DNS (same local-DNS poison bug as above).
+        for (url in listOf("https://ipapi.co/json/",
+            "https://ipwho.is/")) {
+            try {
+                val body = if (port > 0) Pool.httpGetViaSocks(
+                    url, timeoutMs, port, probe = true)
+                else {
+                    val conn = URL(url).openConnection()
+                        as HttpsURLConnection
+                    conn.connectTimeout = timeoutMs
+                    conn.readTimeout = timeoutMs
+                    conn.setRequestProperty("User-Agent", "KURD-VPN")
+                    if (conn.responseCode != 200) {
+                        conn.disconnect(); null
+                    } else {
+                        val b = conn.inputStream.bufferedReader()
+                            .readText()
+                        conn.disconnect(); b
+                    }
+                }
+                if (!body.isNullOrBlank()) {
+                    val cc = JSONObject(body)
+                        .optString("country_code", "").trim()
+                        .uppercase()
+                    if (cc.matches(Regex("^[A-Z]{2}$")))
+                        return@withContext cc
+                }
+            } catch (_: Exception) { }
+        }
+        ""
     }
 
     suspend fun exitInfo(port: Int): String {

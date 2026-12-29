@@ -195,11 +195,11 @@ object V2Store {
     fun info(e: V2Entry): Triple<String, String, String> {
         val t = e.text.trim()
         Xray.parseAny(t)?.let {
-            return Triple(e.name.ifBlank { it.name }, it.protocol,
+            return Triple(Xray.safeName(e.name.ifBlank { it.name }), it.protocol,
                 "${it.address}:${it.port}")
         }
         SingBox.parseAny(t)?.let {
-            return Triple(e.name.ifBlank { it.name }, it.protocol,
+            return Triple(Xray.safeName(e.name.ifBlank { it.name }), it.protocol,
                 "${it.address}:${it.port}")
         }
         val scheme = t.substringBefore("://", "")

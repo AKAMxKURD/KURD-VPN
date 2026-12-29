@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import com.kurd.vpn.core.Aether
 import com.kurd.vpn.core.Catalog
 import com.kurd.vpn.core.ConnState
+import com.kurd.vpn.core.FreeSocks
 import com.kurd.vpn.core.GephEngine
 import com.kurd.vpn.core.Kind
 import com.kurd.vpn.core.LogStore
@@ -301,6 +302,24 @@ fun realCountryPingMs(code: String): Long? {
     return if (ms > 0 && age in 0L..(7L * 24 * 3600_000L)) ms else null
 }
 
+/** Country code hinted by a config name (flag emoji or CC token).
+ *  A hint only — the real exit is always proven after connect. */
+fun countryHintOf(name: String): String {
+    val flag = Regex("[\\uD83C][\\uDDE6-\\uDDFF][\\uD83C][\\uDDE6-\\uDDFF]")
+        .find(name)?.value
+    if (flag != null && flag.length == 4) {
+        val a = flag[1].code - 0xDDE6 + 'A'.code
+        val b = flag[3].code - 0xDDE6 + 'A'.code
+        if (a in 65..90 && b in 65..90)
+            return "${a.toChar()}${b.toChar()}"
+    }
+    val known = setOf("DE","NL","FR","GB","US","TR","CA","CH","AT",
+        "AU","BE","BR","DK","ES","ID","IE","IN","IT","JP","LT","PL",
+        "RO","RS","SE","SG","RU","CN","NO","FI","CZ","HU","UA","AE")
+    return name.uppercase().split(Regex("[^A-Z]+"))
+        .firstOrNull { it in known } ?: ""
+}
+
 /** Saved real ping of a method: >0 ok, 0 failed/skipped, null untested. */
 fun savedPingMs(methodId: String): Long? {
     val raw = Prefs.str("test_result_$methodId", "")
@@ -365,9 +384,10 @@ fun guideExtra(id: String): String = when (id) {
     "wayout" -> "\n\nاول وارد می‌شود (خودکار: وایرگارد وارپ، بعد " +
         "ماسک)، لیست کانفیگ را از داخل همان تونل می‌گیرد و خروجی " +
         "سالم را پشتش می‌نشاند؛ خروجی مستقیم وصل نمی‌شود."
-    "proton", "windscribe" -> "\n\nورود به حساب داخل برنامه انجام " +
-        "نمی‌شود تا رمزت دست هیچ برنامه‌ای نیفتد؛ فایل وایرگارد را " +
-        "در بخش «کانفیگ‌ها» بچسبان."
+    "freesocks" -> "\n\nحساب رایگان بدون ایمیل و کارت است؛ " +
+        "بررسی انسانی در صفحهٔ رسمی انجام می‌شود و شمارهٔ حساب و " +
+        "کلید فقط روی گوشی خودت می‌ماند. خروجی رایگان آمریکاست " +
+        "و کشور انتخاب نمی‌شود."
     else -> ""
 }
 
@@ -387,7 +407,6 @@ fun connectedLabel(methodId: String): String {
         "amneziawg", "openvpn" ->
             Prefs.str("config_${methodId}_selected_name", "")
         "dns_changer" -> Prefs.str("dns_selected_name", "")
-        "kurd_tunnel" -> Prefs.str("kurd_tunnel_selected_name", "")
         "free" -> {
             val txt = Prefs.str("config_free_selected", "")
             Xray.parseAny(txt)?.name ?: SingBox.parseAny(txt)?.name ?: ""
@@ -566,7 +585,7 @@ fun MethodDetailScreen(
     // otherwise the protocol's own settings.
     var tab by remember(def.id) {
         mutableStateOf(
-            if (def.id == "aether_manual" || def.id == "kurd_tunnel" ||
+            if (def.id == "aether_manual" ||
                 (def.hasConfig && !def.hasSettings))
                 "config" else "settings")
     }
@@ -650,19 +669,11 @@ fun MethodDetailScreen(
                     val sel = tab == "config"
                     if (sel) Button(onClick = { tab = "config" },
                         modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(if (def.id == "kurd_tunnel")
-                            tr("ساخت پنل / ساخت کانفیگ",
-                                "Build panel / configs",
-                                "دروستکردنی پانێڵ / کانفیگ")
-                        else L("configs"),
+                        Text(L("configs"),
                         fontSize = 14.sp, maxLines = 1)
                     } else OutlinedButton(onClick = { tab = "config" },
                         modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(if (def.id == "kurd_tunnel")
-                            tr("ساخت پنل / ساخت کانفیگ",
-                                "Build panel / configs",
-                                "دروستکردنی پانێڵ / کانفیگ")
-                        else L("configs"),
+                        Text(L("configs"),
                         fontSize = 14.sp, maxLines = 1)
                     }
                 }
@@ -737,17 +748,10 @@ fun MethodDetailScreen(
 fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
     goHome: () -> Unit = {}) {
     when {
-        def.id == "kurd_tunnel" -> KurdTunnelBody(goHome)
         def.id == "lantern" -> LanternBody(openSub)
         def.id == "wayout" -> WayoutBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
-        def.id in listOf("proton", "windscribe") -> Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            AccountBody(def)
-            // v6.8.7: the config box was missing on this tab, so the
-            // official WireGuard file could not be pasted at all.
-            ConfigBox(def)
-        }
+        def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id in listOf("brook", "whitedns", "cottendns",
             "slipnet", "hysteria2", "tuic", "shadowtls", "naiveproxy",
             "studio", "singbox", "private", "outline", "npv",
@@ -762,117 +766,6 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
         def.id == "telegram" -> TelegramBody()
         def.id in listOf("free") -> PoolBox(def)
         else -> ConfigBox(def)
-    }
-}
-
-/**
- * v6.9.0 «خودکار» (akma): in settings of every protocol whose
- * method/engine/settings can change. Each candidate is REALLY
- * connected/tested on the user's own network (same path as a
- * manual connect, traffic proof inside the service); the fastest
- * proven one is saved and applied. Manual choice stays. Nothing
- * is guessed: if none proves, the old setting is restored.
- */
-@Composable
-fun AutoSettingsButton(def: MethodDef) {
-    val candidates: List<Pair<String, String>> = when {
-        def.id == "ai" -> listOf(
-            "psiphon_wg" to "سایفون + وایرگارد",
-            "psiphon_wgmasque" to "سایفون + وایرگارد روی ماسک",
-            "psiphon_masque" to "سایفون + ماسک")
-        def.id == "game" -> listOf(
-            "handshake" to "کشور مستقیم", "wg" to "وایرگارد",
-            "masque" to "ماسک", "wiw" to "وارپ در وارپ")
-        def.id == "wayout" -> listOf(
-            "auto" to "خودکار", "wg" to "وایرگارد",
-            "h2" to "HTTP/2", "h3" to "HTTP/3")
-        def.id == "geph" -> listOf(
-            "" to "خودکار", "CA" to "کانادا", "LT" to "لیتوانی",
-            "NL" to "هلند", "PL" to "لهستان")
-        def.id.startsWith("psiphon") -> listOf(
-            "auto" to "حمل‌ونقل خودکار", "cdn" to "CDN",
-            "direct" to "مستقیم")
-        def.kind == Kind.AETHER -> listOf(
-            "balanced" to "اسکن متعادل", "turbo" to "اسکن توربو",
-            "thorough" to "اسکن کامل")
-        else -> emptyList()
-    }
-    if (candidates.isEmpty()) return
-    val prefKey = when (def.id) {
-        "ai" -> "ai_method"; "game" -> "game_method"
-        "wayout" -> "wayout_carrier"; "geph" -> "geph_country"
-        else -> if (def.id.startsWith("psiphon"))
-            "psiphon_transport" else "scan_mode"
-    }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var busy by remember(def.id) { mutableStateOf(false) }
-    var result by remember(def.id) {
-        mutableStateOf(Prefs.str("auto_best_${def.id}", ""))
-    }
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                if (busy) return@Button
-                busy = true
-                scope.launch {
-                    val old = Prefs.str(prefKey, "")
-                    var best: Pair<String, Long>? = null
-                    for ((value, label) in candidates) {
-                        result = tr("در حال تست واقعی: ",
-                            "Real-testing: ", "تاقیکردنەوە: ") + label
-                        Prefs.setStr(prefKey, value)
-                        LogStore.currentMethod = def.id
-                        val r = runOneTest(
-                            { m, c, t, d ->
-                                ConnectionController.start(m, c, t, d)
-                            }, def, testTimeoutMs(def), "fast") { false }
-                        if (r.startsWith("✅")) {
-                            val ping = savedPingMs(def.id)
-                                ?.takeIf { it > 0 } ?: 9_999L
-                            if (best == null || ping < best!!.second)
-                                best = value to ping
-                        }
-                    }
-                    if (best != null) {
-                        Prefs.setStr(prefKey, best!!.first)
-                        val label = candidates.first {
-                            it.first == best!!.first }.second
-                        result = "✅ " + tr(
-                            "بهترین تنظیم برای اینترنت تو: ",
-                            "Best for your network: ",
-                            "باشترین بۆ ئینتەرنێتەکەت: ") + label +
-                            if (best!!.second < 9_999L)
-                                " · ${best!!.second}ms" else ""
-                        Prefs.setStr("auto_best_${def.id}", result)
-                    } else {
-                        Prefs.setStr(prefKey, old)
-                        result = "❌ " + tr(
-                            "هیچ تنظیمی روی اینترنت تو ثابت نشد؛ " +
-                                "تنظیم قبلی برگشت.",
-                            "No setting proved on your network; " +
-                                "previous setting restored.",
-                            "هیچ ڕێکخستنێک سەلمێنرا.")
-                    }
-                    busy = false
-                }
-            }, modifier = Modifier.fillMaxWidth().height(50.dp),
-                enabled = !busy) {
-                Text(if (busy) tr("⏳ در حال تست واقعی…",
-                    "⏳ Real-testing…", "⏳ تاقیکردنەوە…")
-                else tr("✨ خودکار — بهترین تنظیم برای اینترنت من",
-                    "✨ Auto — best setting for my network",
-                    "✨ خۆکار — باشترین ڕێکخستن"),
-                    fontSize = 15.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-            if (result.isNotBlank()) Text(result, fontSize = 13.sp)
-            Text(tr("هر گزینه واقعاً وصل و تست می‌شود؛ انتخاب دستی هم سر جایش می‌ماند.",
-                "Every option is really connected and tested; manual choice stays.",
-                "هەر هەڵبژاردنێک بەڕاستی تاقی دەکرێتەوە."),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface
-                    .copy(alpha = 0.6f))
-        }
     }
 }
 
@@ -897,7 +790,6 @@ fun ProtocolSettingsBody(
             splitOn,
         ) { openSub("split") }
     }
-    AutoSettingsButton(def)
     // Country picker only where countries=true. Aethon keeps its own
     // country field inside its settings (it depends on its protocol).
     if (def.countries && def.id.startsWith("psiphon")) {
@@ -932,8 +824,7 @@ fun ProtocolSettingsBody(
         }
         def.id == "wayout" -> WayoutBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
-        def.id in listOf("proton", "windscribe") ->
-            AccountBody(def)
+        def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id in listOf("brook", "whitedns", "cottendns",
             "slipnet", "hysteria2", "tuic", "shadowtls", "naiveproxy",
             "studio", "singbox", "private", "outline", "npv",
@@ -1260,8 +1151,12 @@ fun TorCountryCards() {
         "تەنیا وڵاتەکان کە دەرچوونی ڕاستەقینەی تۆریان هەیە."),
         fontSize = 12.5.sp,
         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+    if (countryState.message.isNotBlank()) Text(
+        countryState.message, fontSize = 12.5.sp,
+        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
     Catalog.torCountries.forEach { (code, name) ->
-        val ping = realCountryPingMs(code)
+        val ping = if (testing) null
+            else countryState.pings[code] ?: realCountryPingMs(code)
         BigChoiceCard(
             title = "${flagEmoji(code)}  " + when {
                 code.isBlank() -> L("auto")
@@ -1744,12 +1639,12 @@ fun SavedConfigBody(def: MethodDef) {
         Prefs.setStr("saved_configs_${def.id}", arr.toString())
     }
     fun select(nm: String, cfg: String) {
-        markCleared(false)
-        name = nm; text = cfg
-        if (def.id == "openvpn") {
-            val (u, pw) = SingBox.openVpnCredentials(cfg)
-            ovpnUser = u; ovpnPass = pw
-        }
+        // v6.12.0 (akma): selecting a saved config must NOT bring
+        // its code back into the input fields. Selection lives in
+        // prefs (the connect path reads it); fields stay empty.
+        name = ""; text = ""
+        ovpnUser = ""; ovpnPass = ""
+        markCleared(true)
         Prefs.setStr("config_${def.id}", cfg)
         Prefs.setStr("config_${def.id}_selected_name", nm)
         tick++
@@ -2165,10 +2060,6 @@ fun ConfigBox(def: MethodDef) {
                 when (def.id) {
                     "geph" -> tr("کلید حساب گف را اینجا بگذار", "Put your Geph account key here",
                         "کلیلی هەژماری گەف")
-                    "proton" -> tr("فایل وایرگارد پروتون",
-                        "Proton WireGuard file", "فایلی وایەرگاردی پرۆتۆن")
-                    "windscribe" -> tr("فایل وایرگارد وینداسکرایب",
-                        "Windscribe WireGuard file", "فایلی وایەرگاردی ویندسکرایب")
                     "outline" -> tr("کلید اوتلاین (ss://)",
                         "Outline key (ss://)", "کلیلی ئاوتڵاین (ss://)")
                     "private" -> tr("اشتراک / کانفیگ اختصاصی تو",
@@ -2216,16 +2107,6 @@ fun ConfigBox(def: MethodDef) {
                         "وەرگرتنی بەرنامەی فەرمیی گەف"))
                 }
             }
-            if (def.id == "proton") {
-                OutlinedButton(onClick = {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://account.protonvpn.com/downloads")))
-                }) {
-                    Text(tr("باز کردن صفحهٔ رسمی پروتون",
-                        "Open official Proton page",
-                        "کردنەوەی پەڕەی فەرمی پرۆتۆن"))
-                }
-            }
             Ltr {
                 OutlinedTextField(
                     value = text, onValueChange = {
@@ -2255,8 +2136,6 @@ fun ConfigBox(def: MethodDef) {
                                 "domain=t.example.com\npubkey=…\nresolver=8.8.8.8:53"
                             "amneziawg" -> "[Interface]\nPrivateKey = …\nJc = …"
                             "openvpn" -> "client\nremote server 1194\n<ca>…</ca>"
-                            "proton", "windscribe" ->
-                                "[Interface]\nPrivateKey = …\n[Peer]\nEndpoint = …"
                             else -> "vless://… / vmess://… / trojan://… / ss://…"
                         }, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     },
@@ -2283,9 +2162,9 @@ fun ConfigBox(def: MethodDef) {
                         text = ""; markCleared(true)
                         toast(ctx, when {
                             parsed != null ->
-                                "✅ ${parsed.name} · ${parsed.address}:${parsed.port}"
+                                "✅ ${Xray.safeName(parsed.name)} · ${parsed.address}:${parsed.port}"
                             parsedSb != null ->
-                                "✅ ${parsedSb.name} · ${parsedSb.address}:" +
+                                "✅ ${Xray.safeName(parsedSb.name)} · ${parsedSb.address}:" +
                                     "${parsedSb.port} (sing-box)"
                             value.contains('=') || value.startsWith("tt://") ||
                                 value.startsWith("brook://") ->
@@ -2815,7 +2694,7 @@ fun LanternBody(openSub: (String) -> Unit) {
     }
 }
 
-/** WayOut own settings (v6.8.0): carrier, STUN opener, exit country
+/** KURD BRIDGE own settings (v6.8.0): carrier, STUN opener, exit country
  *  (proven or refused), own subscription/configs for the exit. */
 @Composable
 fun WayoutBody() {
@@ -2827,7 +2706,7 @@ fun WayoutBody() {
     var own by remember { mutableStateOf(Prefs.str("config_wayout", "")) }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("تنظیمات WayOut", "WayOut settings", "ڕێکخستنی WayOut"),
+            Text(tr("تنظیمات KURD BRIDGE", "KURD BRIDGE settings", "ڕێکخستنی KURD BRIDGE"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Text(tr("حامل ورود", "Entry carrier", "هەڵگری چوونەژوورەوە"),
                 fontSize = 14.sp)
@@ -2888,6 +2767,160 @@ fun WayoutBody() {
                 Prefs.setStr("config_wayout", own.trim())
                 toast(ctx, tr("ذخیره شد", "Saved", "پاشەکەوت کرا"))
             }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
+        }
+    }
+}
+
+
+/** v6.12.0 FreeSocks: official signup (human check there, never
+ *  faked), account number + key/subscription stored encrypted,
+ *  backup shown inline in this page, configs fetched in-app. */
+@Composable
+fun FreeSocksBody(goHome: () -> Unit = {}) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var tick by remember { mutableIntStateOf(0) }
+    var account by remember(tick) {
+        mutableStateOf(FreeSocks.accountNumber()) }
+    var showAccount by remember { mutableStateOf(false) }
+    var keyInput by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf("") }
+    val hasCfg = remember(tick) { FreeSocks.hasConfig() }
+    val days = remember(tick) { FreeSocks.daysLeft() }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("FreeSocks", fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp)
+            Text(tr(
+                "حساب رایگان بدون ایمیل و کارت؛ ماهی حدود ۵۰ گیگ و خروجی آمریکا. اول در سایت رسمی حساب بساز، بعد شمارهٔ حساب و کلید را اینجا بگذار.",
+                "Free account, no email or card; about 50 GB/month, US exit. Create the account on the official site, then put the account number and key here.",
+                "هەژماری خۆڕایی بەبێ ئیمەیڵ و کارت."),
+                fontSize = 13.sp)
+            Button(onClick = {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                    Uri.parse(FreeSocks.SIGNUP_URL)))
+            }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                Text(tr("ساخت حساب رایگان",
+                    "Create free account", "دروستکردنی هەژماری خۆڕایی"),
+                    fontSize = 15.sp)
+            }
+            Text(tr("شمارهٔ حساب (۳۲ رقم)",
+                "Account number (32 digits)", "ژمارەی هەژمار"),
+                fontSize = 13.sp)
+            Ltr {
+                OutlinedTextField(account, { account = it },
+                    Modifier.fillMaxWidth(), singleLine = true,
+                    visualTransformation = if (showAccount)
+                        VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                    placeholder = { Text("0000 0000 0000 …") })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    if (FreeSocks.saveAccount(account)) {
+                        tick++
+                        msg = tr("شمارهٔ حساب ذخیره شد ✅",
+                            "Account number saved ✅",
+                            "ژمارەی هەژمار پاشەکەوت کرا ✅")
+                    } else msg = tr(
+                        "شمارهٔ حساب درست نیست؛ کامل و فقط عدد بچسبان",
+                        "Account number is not valid; paste digits only",
+                        "ژمارەی هەژمار دروست نییە")
+                }) { Text(tr("ذخیرهٔ شمارهٔ حساب",
+                    "Save account number", "پاشەکەوتی ژمارەی هەژمار")) }
+                OutlinedButton(onClick = { showAccount = !showAccount }) {
+                    Text(if (showAccount) tr("پنهان کن", "Hide", "بیشارەوە")
+                    else tr("نمایش", "Show", "پیشاندان"))
+                }
+                if (account.isNotBlank()) OutlinedButton(onClick = {
+                    copyText(ctx, account)
+                    toast(ctx, tr("کپی شد", "Copied", "کۆپی کرا"))
+                }) { Text(tr("کپی", "Copy", "کۆپی")) }
+            }
+            Text(tr("کلید یا لینک اشتراک FreeSocks",
+                "FreeSocks key or subscription link",
+                "کلیل یان بەستەری FreeSocks"), fontSize = 13.sp)
+            Ltr {
+                OutlinedTextField(keyInput, { keyInput = it },
+                    Modifier.fillMaxWidth().height(90.dp),
+                    textStyle = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
+                        textDirection = TextDirection.Ltr),
+                    placeholder = { Text("https://… یا vless://…") })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = !busy, onClick = {
+                    busy = true
+                    msg = tr("در حال گرفتن کانفیگ‌ها…",
+                        "Fetching configs…", "وەرگرتنی کانفیگەکان…")
+                    scope.launch {
+                        try {
+                            val n = FreeSocks.importKey(keyInput)
+                            keyInput = ""; tick++
+                            msg = tr(
+                                "$n کانفیگ گرفته و ذخیره شد ✅ حالا برگرد صفحهٔ اصلی و وصل شو",
+                                "$n configs fetched & saved ✅ Go Home and connect",
+                                "$n کانفیگ وەرگیرا ✅")
+                        } catch (t: Throwable) {
+                            msg = tr("نشد: ", "Failed: ", "نەبوو: ") +
+                                (t.message ?: t.javaClass.simpleName)
+                        } finally { busy = false }
+                    }
+                }) {
+                    Text(if (busy) tr("در حال گرفتن…", "Fetching…",
+                        "وەرگرتن…")
+                    else tr("گرفتن کانفیگ‌ها", "Fetch configs",
+                        "وەرگرتنی کانفیگەکان"))
+                }
+                OutlinedButton(enabled = !busy, onClick = {
+                    val cm = ctx.getSystemService(
+                        Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    keyInput = cm.primaryClip?.getItemAt(0)?.text
+                        ?.toString() ?: ""
+                }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
+            }
+            if (hasCfg) {
+                Text(tr(
+                    "✅ کانفیگ آماده است · کلید با استفاده زنده می‌ماند؛ ۹۰ روز بی‌استفاده بماند باید دوباره وارد شوی",
+                    "✅ Config ready · key stays alive while used",
+                    "✅ کانفیگ ئامادەیە"),
+                    fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF2ECC71))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        busy = true
+                        msg = tr("در حال تازه‌کردن کانفیگ‌ها…",
+                            "Refreshing configs…",
+                            "نوێکردنەوەی کانفیگەکان…")
+                        scope.launch {
+                            try {
+                                val n = FreeSocks.refresh(); tick++
+                                msg = tr("$n کانفیگ تازه گرفته شد ✅",
+                                    "$n fresh configs fetched ✅",
+                                    "$n کانفیگی نوێ وەرگیرا ✅")
+                            } catch (t: Throwable) {
+                                msg = tr("نشد: ", "Failed: ",
+                                    "نەبوو: ") +
+                                    (t.message
+                                        ?: t.javaClass.simpleName)
+                            } finally { busy = false }
+                        }
+                    }) { Text(tr("تازه‌کردن کانفیگ‌ها",
+                        "Refresh configs", "نوێکردنەوەی کانفیگەکان")) }
+                    Button(onClick = goHome) {
+                        Text(tr("رفتن به صفحهٔ اصلی",
+                            "Go to Home", "چوون بۆ سەرەکی"))
+                    }
+                }
+            }
+            if (msg.isNotBlank()) Text(msg, fontSize = 13.sp)
+            Text(tr(
+                "شمارهٔ حساب و کلید را به هیچ‌کس نده، حتی به ما. فقط روی گوشی خودت و رمزنگاری‌شده می‌ماند.",
+                "Never give your account number or key to anyone. It stays encrypted on your phone only.",
+                "ژمارەی هەژمار و کلیلەکە بە کەس مەدە."),
+                fontSize = 12.5.sp, color = Color(0xFFE57373))
         }
     }
 }
@@ -3152,28 +3185,6 @@ fun TorPtBody(def: MethodDef) {
 }
 
 /** Account WireGuard protocols: official page + honest guide. */
-@Composable
-fun AccountBody(def: MethodDef) {
-    val ctx = LocalContext.current
-    val url = when (def.id) {
-        "proton" -> "https://account.protonvpn.com/downloads"
-        "windscribe" -> "https://windscribe.com/getconfig/wireguard"
-        else -> ""
-    }
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("حساب و فایل رسمی", "Account & official file", "هەژمار و فایلی فەرمی"),
-                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            if (url.isNotBlank()) OutlinedButton(onClick = {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            }) {
-                Text(tr("باز کردن صفحهٔ رسمی ", "Open official page: ", "کردنەوەی پەڕەی فەرمی ") +
-                    methodName(def))
-            }
-        }
-    }
-}
-
 /** Server-spec protocols: their real engine + field guide. */
 @Composable
 fun ServerSpecBody(def: MethodDef) {
@@ -4663,7 +4674,7 @@ fun FlowRowChips(content: @Composable () -> Unit) {
 // "half the pings are wrong" bug).
 private val TestSelectors = listOf("quick", "scout", "mae", "smart")
 private val ConfigMethodIds = listOf(
-    "v2kurd", "studio", "singbox", "outline", "private", "proton", "windscribe",
+    "v2kurd", "studio", "singbox", "outline", "private", "freesocks",
     "hysteria2", "tuic", "shadowtls", "naiveproxy",
     "geph", "openvpn", "amneziawg", "wireguard_own", "npv", "fronting",
     "whitedns", "cottendns", "slipnet", "brook")
@@ -4692,7 +4703,7 @@ fun testTimeoutMs(def: MethodDef): Long =
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "cottendns",
-            "whitedns", "slipnet", "clean_ip", "kurd_tunnel",
+            "whitedns", "slipnet", "clean_ip", "freesocks",
             "wg", "masque", "wiw", "gool", "mim", "openvpn",
             "amneziawg", "wireguard_own")) 75_000L
     else 30_000L // service hard cap 15s + cleanup grace
@@ -4704,7 +4715,7 @@ fun deepTestTimeoutMs(def: MethodDef): Long =
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "cottendns",
-            "whitedns", "slipnet", "clean_ip", "kurd_tunnel",
+            "whitedns", "slipnet", "clean_ip", "freesocks",
             "wg", "masque", "wiw", "gool", "mim", "openvpn",
             "amneziawg", "wireguard_own")) 105_000L
     else 45_000L // service hard cap 30s + cleanup grace
@@ -4882,6 +4893,7 @@ object UiTaskController {
     )
     data class CountryState(
         val running: Boolean = false, val pings: Map<String, Long> = emptyMap(),
+        val message: String = "",
     )
     data class CleanIpState(
         val running: Boolean = false, val progress: String = "",
@@ -5284,7 +5296,12 @@ object UiTaskController {
                         ": ${r.getOrNull()} · " +
                         tr("سالم", "alive", "ساغ") + ": ${alive.size}" +
                         (alive.firstOrNull()?.let {
-                            " · ${it.parsed.name} (${it.pingMs}ms)"
+                            // v6.12.0 (akma): never show the config
+                            // source name; country + ping only.
+                            val cc = countryHintOf(it.parsed.name)
+                            " · " + (if (cc.isNotBlank())
+                                "$cc ${flagEmoji(cc)}" else "—") +
+                                " (${it.pingMs}ms)"
                         } ?: "")
                 } else tr("نشد", "Failed", "نەبوو") +
                     ": ${r.exceptionOrNull()?.message}")
@@ -5357,19 +5374,38 @@ object UiTaskController {
 
     fun startCountryPing(): Boolean {
         if (!countryGuard.compareAndSet(false, true)) return false
-        _countryState.update { it.copy(running = true) }
+        // v6.12.0: stale results clear the moment a test starts.
+        _countryState.value = CountryState(running = true)
         scope.launch {
             try {
-                // v6.11.16: no fake anycast ping. Refresh from stored
-                // real tunnel pings only; unmeasured stays absent (—).
+                // Honest measured ping only: the real tunnel ping
+                // stored after a connect whose proven exit was
+                // that country. No anycast google.<cc> fake ping;
+                // unmeasured countries stay —.
+                delay(400)
                 val codes = (Catalog.countries + Catalog.torCountries)
                     .map { it.first }.filter { it.isNotBlank() }
                     .distinct()
                 val found = codes.mapNotNull { code ->
                     realCountryPingMs(code)?.let { code to it }
                 }.toMap()
-                _countryState.value = CountryState(pings = found)
+                _countryState.value = CountryState(
+                    pings = found,
+                    message = if (found.isEmpty()) tr(
+                        "هنوز پینگ واقعی هیچ کشوری اندازه گرفته نشده؛ " +
+                            "یک بار با کشور دلخواه وصل شو تا پینگ واقعی‌اش اینجا بیاید.",
+                        "No real country ping measured yet; connect " +
+                            "once with a country and its real ping appears here.",
+                        "هێشتا پینگی ڕاستەقینەی هیچ وڵاتێک نییە.")
+                    else tr(
+                        "پینگ واقعی ${found.size} کشور از اتصال‌های قبلی خوانده شد؛ بقیه «—» یعنی هنوز اندازه گرفته نشده.",
+                        "Real ping of ${found.size} countries read from past connects; — means not measured yet.",
+                        "پینگی ڕاستەقینە خوێنرایەوە."))
             } catch (_: Throwable) {
+                _countryState.value = CountryState(message = tr(
+                    "تست پینگ کشورها نشد؛ دوباره بزن.",
+                    "Country ping test failed; tap again.",
+                    "تاقیکردنەوەی پینگ نەبوو."))
             } finally {
                 _countryState.update { it.copy(running = false) }
                 countryGuard.set(false)
@@ -5662,8 +5698,7 @@ fun protocolMatches(
             "ready" -> Methods.readiness(d.id) == Readiness.READY
             "config" -> d.hasConfig ||
                 Methods.readiness(d.id) == Readiness.CONFIG
-            "account" -> d.id in listOf("proton", "windscribe",
-                "kurd_tunnel", "geph")
+            "account" -> d.id in listOf("geph", "freesocks")
             "country" -> d.countries
             "ipsame" -> Methods.readiness(d.id) == Readiness.IP_SAME
             else -> true
@@ -6370,6 +6405,12 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
                     else tr("تست پینگ همهٔ کشورها",
                         "Ping all countries", "پینگی هەموو وڵاتەکان"),
                     fontSize = 15.sp)
+            }
+            if (countryState.message.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(countryState.message, fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onBackground
+                        .copy(alpha = 0.75f))
             }
             Spacer(Modifier.height(6.dp))
             Text(tr("پینگ هر کشور فقط بعد از اتصال واقعی با خروجی همان " +
