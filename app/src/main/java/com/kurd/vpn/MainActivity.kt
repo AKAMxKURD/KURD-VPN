@@ -329,7 +329,7 @@ fun SplashScreen() {
                 }
                 ear(rx + 34f, ry - 24f, rx - 22f, ry - 58f, shade, false)
                 // stretched body with haunch
-                val body = androidx.compose.ui.graphics.Path().apply {
+                val rabbitBody = androidx.compose.ui.graphics.Path().apply {
                     moveTo(rx - 34f, ry + 2f)
                     quadraticBezierTo(rx - 38f, ry - 20f, rx - 12f, ry - 24f)
                     quadraticBezierTo(rx + 16f, ry - 28f, rx + 32f, ry - 14f)
@@ -338,7 +338,7 @@ fun SplashScreen() {
                     quadraticBezierTo(rx - 36f, ry + 12f, rx - 34f, ry + 2f)
                     close()
                 }
-                drawPath(body, white)
+                drawPath(rabbitBody, white)
                 // haunch shading curve
                 val haunch = androidx.compose.ui.graphics.Path().apply {
                     moveTo(rx - 28f, ry - 14f)
@@ -368,7 +368,7 @@ fun SplashScreen() {
                 limb(rx + 24f, ry + 12f, rx + 40f + legSwing, ry + 24f,
                     rx + 58f + legSwing, lineY - hop * 0.3f, white, 8f)
                 // head: skull, muzzle, cheek
-                val head = androidx.compose.ui.graphics.Path().apply {
+                val rabbitHead = androidx.compose.ui.graphics.Path().apply {
                     moveTo(rx + 28f, ry - 26f)
                     quadraticBezierTo(rx + 46f, ry - 32f, rx + 56f, ry - 20f)
                     quadraticBezierTo(rx + 66f, ry - 12f, rx + 60f, ry - 2f)
@@ -376,7 +376,7 @@ fun SplashScreen() {
                     quadraticBezierTo(rx + 26f, ry - 8f, rx + 28f, ry - 26f)
                     close()
                 }
-                drawPath(head, white)
+                drawPath(rabbitHead, white)
                 // near ear over head, pink inside
                 ear(rx + 40f, ry - 28f, rx - 12f, ry - 64f, white, true)
                 // eye, nose, mouth, whiskers
