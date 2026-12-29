@@ -83,41 +83,17 @@ val generateLauncherIcon by tasks.registering {
         val b64 = iconB64File.readText().replace(Regex("\\s"), "")
         val bytes = Base64.getDecoder().decode(b64)
         // v6.13.26 (akma: icon did not change on his phone):
-        // proper per-density mipmaps + adaptive-icon foreground
-        // (eagle at 72% on black, inside the safe zone), so every
-        // launcher shows his exact eagle.
-        val src = javax.imageio.ImageIO.read(
-            java.io.ByteArrayInputStream(bytes))
-        fun scaled(size: Int, frac: Double): ByteArray {
-            val img = java.awt.image.BufferedImage(size, size,
-                java.awt.image.BufferedImage.TYPE_INT_RGB)
-            val g = img.createGraphics()
-            g.color = java.awt.Color.BLACK
-            g.fillRect(0, 0, size, size)
-            g.setRenderingHint(
-                java.awt.RenderingHints.KEY_INTERPOLATION,
-                java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-            val inner = (size * frac).toInt()
-            val off = (size - inner) / 2
-            g.drawImage(src, off, off, inner, inner, null)
-            g.dispose()
-            val out = java.io.ByteArrayOutputStream()
-            javax.imageio.ImageIO.write(img, "png", out)
-            return out.toByteArray()
-        }
-        listOf(
-            "mdpi" to 48, "hdpi" to 72, "xhdpi" to 96,
-            "xxhdpi" to 144, "xxxhdpi" to 192
-        ).forEach { (density, size) ->
-            val dir = outDir.resolve("mipmap-$density")
-            dir.mkdirs()
-            dir.resolve("ic_launcher_img.png")
-                .writeBytes(scaled(size, 1.0))
-            val fg = outDir.resolve("drawable-$density")
-            fg.mkdirs()
-            fg.resolve("ic_launcher_fg.png")
-                .writeBytes(scaled(size * 2, 0.72))
-        }
+        // adaptive-icon foreground + per-density mipmaps, so
+        // every launcher shows his exact eagle.
+        listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
+            .forEach { density ->
+                val dir = outDir.resolve("mipmap-$density")
+                dir.mkdirs()
+                dir.resolve("ic_launcher_img.png").writeBytes(bytes)
+                val fg = outDir.resolve("drawable-$density")
+                fg.mkdirs()
+                fg.resolve("ic_launcher_fg.png").writeBytes(bytes)
+            }
         // Same eagle emblem inside the app (welcome screen logo).
         val assetsDir = layout.buildDirectory
             .dir("generated/assets").get().asFile
