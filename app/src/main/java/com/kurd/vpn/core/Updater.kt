@@ -18,15 +18,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HttpsURLConnection
 
 /**
@@ -136,9 +146,13 @@ object Updater {
             info.versionName) return
         Prefs.setStr("update_notified_version", info.versionName)
         val nm = ctx.getSystemService(NotificationManager::class.java)
+        // v6.13.5 (akma): update notifications make NO sound at
+        // all — delete the old sounding channel too.
+        nm.deleteNotificationChannel("updates")
         nm.createNotificationChannel(NotificationChannel(
             "updates_silent", "به‌روزرسانی",
-            NotificationManager.IMPORTANCE_LOW))
+            NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null); enableVibration(false) })
         val open = PendingIntent.getActivity(ctx, 7,
             Intent(ctx, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -147,7 +161,7 @@ object Updater {
             .setContentText("برای دانلود و نصب بزن")
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentIntent(open).setAutoCancel(true)
-            .setOnlyAlertOnce(true).build()
+            .setSound(null).setOnlyAlertOnce(true).build()
         nm.notify(7001, n)
     }
 
@@ -173,13 +187,165 @@ object Updater {
         }.toSet()
     }
 
+    // ---- v6.13.5 (akma): resumable parallel download ----
+    // His update died with "Software caused connection abort" on
+    // LTE and was very slow. Now: 4 parallel Range chunks when the
+    // server supports it (GitHub's CDN does), each chunk resumes
+    // from its partial file, every retry re-resolves the release
+    // asset URL (the signed redirect expires), backoff between
+    // retries, and the assembled file still must pass SHA-256 +
+    // signing-cert checks before install. No Range support ->
+    // single resumable stream fallback.
+
+    private class DlProgress(
+        val total: Long, val done: AtomicLong,
+        val onProgress: (Int, Long) -> Unit,
+    ) {
+        @Volatile private var lastAt = 0L
+        @Volatile private var lastDone = 0L
+        @Volatile private var speed = 0L
+        @Synchronized fun report(force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            val d = done.get()
+            if (!force && now - lastAt < 400) return
+            if (lastAt > 0 && now > lastAt) {
+                val inst = (d - lastDone) * 1000 / (now - lastAt)
+                speed = if (speed == 0L) inst
+                    else (speed * 2 + inst) / 3
+            }
+            lastAt = now; lastDone = d
+            val pct = if (total > 0)
+                (d * 100 / total).toInt().coerceIn(0, 100) else 0
+            onProgress(pct, speed)
+        }
+    }
+
+    private fun openConn(url: String, range: String?): HttpsURLConnection {
+        val conn = URL(url).openConnection() as HttpsURLConnection
+        conn.instanceFollowRedirects = true
+        conn.connectTimeout = 20000; conn.readTimeout = 60000
+        conn.setRequestProperty("User-Agent", "KURD-VPN")
+        conn.setRequestProperty("Accept-Encoding", "identity")
+        if (range != null) conn.setRequestProperty("Range", range)
+        return conn
+    }
+
+    /** Fresh asset URL for a retry (signed redirects expire). */
+    private suspend fun freshUrl(info: Info): String =
+        check().getOrNull()
+            ?.takeIf { it.versionName == info.versionName }
+            ?.apkUrl?.takeIf { isTrustedDownloadUrl(it) }
+            ?: info.apkUrl
+
+    private suspend fun downloadRange(
+        info: Info, file: File, start: Long, end: Long,
+        prog: DlProgress,
+    ) {
+        val want = end - start + 1
+        var attempt = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val have = if (file.exists()) file.length() else 0L
+            if (have >= want) return
+            try {
+                val url = if (attempt == 0) info.apkUrl
+                    else freshUrl(info)
+                val conn = openConn(url,
+                    "bytes=${start + have}-$end")
+                val code = conn.responseCode
+                if (code == 416 && have >= want) {
+                    conn.disconnect(); return
+                }
+                if (code != 206) {
+                    conn.disconnect()
+                    throw IOException("HTTP $code")
+                }
+                val cr = conn.getHeaderField("Content-Range") ?: ""
+                if (!cr.startsWith("bytes ${start + have}-")) {
+                    conn.disconnect()
+                    throw IOException("بازهٔ دانلود نمی‌خواند")
+                }
+                conn.inputStream.use { input ->
+                    BufferedOutputStream(
+                        FileOutputStream(file, true),
+                        256 * 1024).use { output ->
+                        val buf = ByteArray(256 * 1024)
+                        var n: Int
+                        while (input.read(buf).also { n = it } > 0) {
+                            currentCoroutineContext().ensureActive()
+                            output.write(buf, 0, n)
+                            prog.done.addAndGet(n.toLong())
+                            prog.report()
+                        }
+                    }
+                }
+                conn.disconnect()
+                if (file.length() >= want) { prog.report(true); return }
+                throw IOException("اتصال وسط دانلود قطع شد")
+            } catch (e: CancellationException) { throw e
+            } catch (t: Throwable) {
+                attempt++
+                if (attempt >= 10) throw t
+                delay(minOf(30_000L, 1000L shl minOf(attempt, 5)))
+            }
+        }
+    }
+
+    private suspend fun downloadSingle(
+        info: Info, file: File, total: Long, prog: DlProgress,
+    ) {
+        var attempt = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val have = if (file.exists()) file.length() else 0L
+            if (total > 0 && have >= total) return
+            try {
+                val url = if (attempt == 0) info.apkUrl
+                    else freshUrl(info)
+                val conn = openConn(url,
+                    if (have > 0) "bytes=$have-" else null)
+                val code = conn.responseCode
+                val append = code == 206 && have > 0
+                if (code != 200 && code != 206) {
+                    conn.disconnect(); throw IOException("HTTP $code")
+                }
+                if (!append) prog.done.set(0)
+                conn.inputStream.use { input ->
+                    BufferedOutputStream(
+                        FileOutputStream(file, append),
+                        256 * 1024).use { output ->
+                        val buf = ByteArray(256 * 1024)
+                        var n: Int
+                        while (input.read(buf).also { n = it } > 0) {
+                            currentCoroutineContext().ensureActive()
+                            output.write(buf, 0, n)
+                            prog.done.addAndGet(n.toLong())
+                            prog.report()
+                        }
+                    }
+                }
+                conn.disconnect()
+                if (total <= 0 || file.length() >= total) {
+                    prog.report(true); return
+                }
+                throw IOException("اتصال وسط دانلود قطع شد")
+            } catch (e: CancellationException) { throw e
+            } catch (t: Throwable) {
+                attempt++
+                if (attempt >= 10) throw t
+                delay(minOf(30_000L, 1000L shl minOf(attempt, 5)))
+            }
+        }
+    }
+
     /**
      * Download the APK (user-initiated) and hand it to the system
      * installer — only after the install permission, the trusted-URL,
      * SHA-256 and signing-certificate checks all pass.
+     * onProgress(percent, bytesPerSecond).
      */
     suspend fun downloadOnly(
-        ctx: Context, info: Info, onProgress: (Int) -> Unit,
+        ctx: Context, info: Info, onProgress: (Int, Long) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
             if (!isTrustedDownloadUrl(info.apkUrl)) {
@@ -205,37 +371,98 @@ object Updater {
             val dir = File(ctx.getExternalFilesDir(null), "updates")
                 .apply { mkdirs() }
             val tmp = File(dir, "kurd-vpn-update.apk.tmp")
-                .apply { delete() }
             val out = File(dir, "kurd-vpn-update.apk")
-            val conn = URL(info.apkUrl).openConnection() as HttpsURLConnection
-            conn.instanceFollowRedirects = true
-            conn.connectTimeout = 20000; conn.readTimeout = 60000
-            conn.setRequestProperty("User-Agent", "KURD-VPN")
-            if (conn.responseCode != 200) {
-                val code = conn.responseCode; conn.disconnect()
-                return@withContext Result.failure(
-                    IllegalStateException("HTTP $code"))
-            }
-            val total = conn.contentLengthLong
-            val digest = MessageDigest.getInstance("SHA-256")
-            conn.inputStream.use { input ->
-                tmp.outputStream().use { output ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L; var n: Int
-                    while (input.read(buf).also { n = it } > 0) {
-                        output.write(buf, 0, n)
-                        digest.update(buf, 0, n)
-                        done += n
-                        if (total > 0) onProgress(
-                            (done * 100 / total).toInt().coerceIn(0, 100))
-                    }
+            // Probe Range support + total size (1 byte).
+            var total = -1L; var rangeOk = false
+            var probeAttempt = 0
+            while (true) {
+                try {
+                    val url = if (probeAttempt == 0) info.apkUrl
+                        else freshUrl(info)
+                    val conn = openConn(url, "bytes=0-0")
+                    val code = conn.responseCode
+                    if (code == 206) {
+                        rangeOk = true
+                        total = (conn.getHeaderField("Content-Range")
+                            ?: "").substringAfterLast("/")
+                            .toLongOrNull() ?: -1L
+                    } else if (code == 200) {
+                        total = conn.contentLengthLong
+                    } else throw IOException("HTTP $code")
+                    conn.disconnect(); break
+                } catch (e: CancellationException) { throw e
+                } catch (t: Throwable) {
+                    probeAttempt++
+                    if (probeAttempt >= 6) throw t
+                    delay(minOf(20_000L,
+                        1000L shl minOf(probeAttempt, 4)))
                 }
             }
-            conn.disconnect()
+            val partsDir = File(dir,
+                "parts-${info.versionName}-${expectedSha.take(8)}")
+                .apply { mkdirs() }
+            try {
+                if (rangeOk && total > 8L * 1024 * 1024) {
+                    val chunks = 4
+                    val size = (total + chunks - 1) / chunks
+                    val files = (0 until chunks).map { i ->
+                        File(partsDir, "part$i") }
+                    val already = files.sumOf {
+                        if (it.exists()) it.length() else 0L }
+                    val prog = DlProgress(total,
+                        AtomicLong(already), onProgress)
+                    prog.report(true)
+                    coroutineScope {
+                        files.mapIndexed { i, f ->
+                            async(Dispatchers.IO) {
+                                val s = i * size
+                                val e = minOf(total - 1,
+                                    s + size - 1)
+                                downloadRange(info, f, s, e, prog)
+                            }
+                        }.awaitAll()
+                    }
+                    // Assemble in order.
+                    BufferedOutputStream(FileOutputStream(tmp),
+                        256 * 1024).use { output ->
+                        for (f in files) f.inputStream().use { input ->
+                            input.copyTo(output, 256 * 1024) }
+                    }
+                } else {
+                    val part = File(partsDir, "part0")
+                    val already = if (part.exists())
+                        part.length() else 0L
+                    val prog = DlProgress(total,
+                        AtomicLong(already), onProgress)
+                    prog.report(true)
+                    downloadSingle(info, part, total, prog)
+                    if (tmp.exists()) tmp.delete()
+                    if (!part.renameTo(tmp)) {
+                        part.copyTo(tmp, overwrite = true)
+                        part.delete()
+                    }
+                }
+            } catch (e: CancellationException) { throw e
+            } catch (t: Throwable) {
+                // Partials stay on disk: next tap resumes.
+                return@withContext Result.failure(IllegalStateException(
+                    "دانلود بعد از چند بار تلاش نشد؛ اینترنتت قطع و وصل می‌شود. " +
+                    "دوباره «بروزرسانی برنامه» را بزن، از همان‌جا ادامه می‌دهد."))
+            }
+            if (total > 0 && tmp.length() != total) {
+                return@withContext Result.failure(IllegalStateException(
+                    "دانلود کامل نشد؛ دوباره بزن، از همان‌جا ادامه می‌دهد."))
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            tmp.inputStream().use { input ->
+                val buf = ByteArray(256 * 1024); var n: Int
+                while (input.read(buf).also { n = it } > 0)
+                    digest.update(buf, 0, n)
+            }
             val actualSha = digest.digest()
                 .joinToString("") { "%02x".format(it) }
             if (actualSha != expectedSha) {
-                tmp.delete()
+                tmp.delete(); partsDir.deleteRecursively()
                 return@withContext Result.failure(IllegalStateException(
                     "فایل دانلودشده خراب یا دستکاری شده است (کد صحتش نمی‌خواند)؛ نصب نشد. دوباره امتحان کن."))
             }
@@ -243,10 +470,11 @@ object Updater {
             val newSigs = signingCertSha256(ctx, tmp.absolutePath)
             if (currentSigs.isEmpty() || newSigs.isEmpty() ||
                 currentSigs != newSigs) {
-                tmp.delete()
+                tmp.delete(); partsDir.deleteRecursively()
                 return@withContext Result.failure(IllegalStateException(
                     "امضای فایل دانلودشده با امضای KURD VPN یکی نیست؛ برای امنیت نصب نشد."))
             }
+            partsDir.deleteRecursively()
             if (out.exists()) out.delete()
             if (!tmp.renameTo(out)) {
                 tmp.copyTo(out, overwrite = true); tmp.delete()
@@ -270,7 +498,7 @@ object Updater {
     }
 
     suspend fun downloadAndInstall(
-        ctx: Context, info: Info, onProgress: (Int) -> Unit,
+        ctx: Context, info: Info, onProgress: (Int, Long) -> Unit,
     ): Result<Unit> = downloadOnly(ctx, info, onProgress).map { file ->
         ctx.startActivity(installIntent(ctx, file))
     }
@@ -291,6 +519,7 @@ object UpdateManager {
         val checking: Boolean = false,
         val info: Updater.Info? = null,
         val downloading: Int = -1,
+        val speedBps: Long = 0,
         val status: String = "",
         val readyPath: String = "",
     )
@@ -337,8 +566,9 @@ object UpdateManager {
         }
     }
 
-    internal fun onProgress(pct: Int) {
-        _state.value = _state.value.copy(downloading = pct)
+    internal fun onProgress(pct: Int, speedBps: Long) {
+        _state.value = _state.value.copy(
+            downloading = pct, speedBps = speedBps)
     }
 
     internal fun onDone(file: File) {
@@ -368,18 +598,16 @@ class UpdateDownloadService : Service() {
             intent?.getStringExtra("notes") ?: "",
             intent?.getStringExtra("sha256") ?: "")
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(
-            "updates", "به‌روزرسانی",
-            NotificationManager.IMPORTANCE_DEFAULT))
-        // v6.13.0 (akma): sound only the first time; progress
-        // updates are silent (low channel + onlyAlertOnce).
+        // v6.13.5 (akma): update notification sound OFF
+        // completely — first, progress, completion, new version.
+        nm.deleteNotificationChannel("updates")
         nm.createNotificationChannel(NotificationChannel(
             "updates_silent", "به‌روزرسانی (بی‌صدا)",
-            NotificationManager.IMPORTANCE_LOW))
-        fun note(text: String, pct: Int, tap: PendingIntent? = null,
-                 first: Boolean = false) =
-            Notification.Builder(this,
-                if (first) "updates" else "updates_silent")
+            NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null); enableVibration(false) })
+        fun note(text: String, pct: Int, tap: PendingIntent? = null) =
+            Notification.Builder(this, "updates_silent")
+                .setSound(null)
                 .setOnlyAlertOnce(true)
                 .setContentTitle("بروزرسانی KURD VPN ${info.versionName}")
                 .setContentText(text)
@@ -389,18 +617,22 @@ class UpdateDownloadService : Service() {
                     if (pct in 0..100) setProgress(100, pct, false)
                     if (tap != null) setContentIntent(tap)
                 }.build()
-        val fg = note("در حال دانلود…", 0, first = true)
+        val fg = note("در حال دانلود…", 0)
         if (Build.VERSION.SDK_INT >= 29) startForeground(
             7002, fg, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(7002, fg)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             var lastPct = -1
             val result = Updater.downloadOnly(
-                this@UpdateDownloadService, info) { pct ->
-                UpdateManager.onProgress(pct)
+                this@UpdateDownloadService, info) { pct, bps ->
+                UpdateManager.onProgress(pct, bps)
                 if (pct != lastPct) {
                     lastPct = pct
-                    nm.notify(7002, note("در حال دانلود… ٪$pct", pct))
+                    val spd = if (bps > 0) " · " +
+                        String.format("%.1f مگابایت/ثانیه",
+                            bps / 1048576.0) else ""
+                    nm.notify(7002,
+                        note("در حال دانلود… ٪$pct$spd", pct))
                 }
             }
             result.fold(

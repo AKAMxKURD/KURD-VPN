@@ -213,7 +213,11 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit) {
                     ) {
                         Text(when {
                             update.downloading >= 0 -> tr(
-                                "در حال دانلود… ٪${update.downloading}",
+                                "در حال دانلود… ٪${update.downloading}" +
+                                    if (update.speedBps > 0) " · " +
+                                        String.format("%.1f مگابایت/ثانیه",
+                                            update.speedBps / 1048576.0)
+                                    else "",
                                 "Downloading… ${update.downloading}%",
                                 "دادەگیرێت… ٪${update.downloading}")
                             update.readyPath.isNotBlank() -> tr(
