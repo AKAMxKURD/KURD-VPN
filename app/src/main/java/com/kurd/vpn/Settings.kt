@@ -94,8 +94,7 @@ internal fun SectionCard(
                     ) { Text(value, fontSize = 12.5.sp) }
                     Spacer(Modifier.size(8.dp))
                 }
-                Text(if (open) "▲" else "▼", fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.primary)
+                if (open) KurdIconChevronDown(MaterialTheme.colorScheme.primary, 15.dp) else KurdIconChevronLeft(KurdColors.TextDim, 14.dp)
             }
             if (open) content()
         }
@@ -110,7 +109,7 @@ internal fun SwitchLine(title: String, key: String, def: Boolean = false, sub: S
             if (sub.isNotBlank()) Text(sub, fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
         }
-        Switch(prefBool(key, def), { Prefs.setBool(key, it) })
+        KurdSwitch(checked = prefBool(key, def), onCheckedChange = { Prefs.setBool(key, it) }, accent = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -189,7 +188,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "head") {
-            ScreenHeader(L("settings"), back)
+            KurdPageHeader(title = L("settings"), accent = accent, onBack = back)
         }
         if (update.info != null || update.downloading >= 0 ||
             update.readyPath.isNotBlank()) {
@@ -221,13 +220,13 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                     ) {
                         Text(when {
                             update.downloading >= 0 -> tr(
-                                "در حال دانلود… ٪${update.downloading}" +
+                                "در حال دانلود… ${update.downloading}%" +
                                     if (update.speedBps > 0) " · " +
                                         String.format(java.util.Locale.US, "%.1f مگابایت/ثانیه",
                                             update.speedBps / 1048576.0)
                                     else "",
                                 "Downloading… ${update.downloading}%",
-                                "دادەگیرێت… ٪${update.downloading}")
+                                "دادەگیرێت… ${update.downloading}%")
                             update.readyPath.isNotBlank() -> tr(
                                 "نصب بروزرسانی", "Install update",
                                 "دامەزراندنی نوێکردنەوە")

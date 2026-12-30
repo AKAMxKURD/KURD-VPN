@@ -66,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -323,15 +324,7 @@ fun PingBadge(pingMs: Long?, testing: Boolean = false) {
                     RoundedCornerShape(999.dp))
                 .padding(horizontal = 8.dp, vertical = 2.dp),
         ) {
-            val bars = when {
-                pingMs == null || testing -> ""
-                pingMs in 1..150 -> " ▂▄▆█"
-                pingMs in 151..400 -> " ▂▄▆"
-                pingMs in 401..900 -> " ▂▄"
-                pingMs > 900 -> " ▂"
-                else -> ""
-            }
-            Text(if (pingMs != null && !testing) "$label ms$bars" else label,
+            Text(if (pingMs != null && !testing) "$label ms" else label,
                 fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, softWrap = false, color = color)
         }
@@ -536,52 +529,12 @@ object SectionScroll {
 
 @Composable
 fun ScreenHeader(title: String, back: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (back != null) {
-            Box(
-                Modifier.size(46.dp)
-                    .shadow(10.dp, CircleShape, clip = false,
-                        spotColor = Color(0xFFE53935).copy(alpha = 0.45f))
-                    .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(
-                        Color(0xFF241114), Color(0xFF0D0D10))))
-                    .border(1.dp, Color(0xFFE53935).copy(alpha = 0.55f),
-                        CircleShape)
-                    .clickable { back() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("›", fontSize = 28.sp, fontWeight = FontWeight.Bold,
-                    color = Color.White)
-            }
-            Spacer(Modifier.width(14.dp))
-        }
-        Text(title, fontSize = 29.sp, fontWeight = FontWeight.Bold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f))
-        Text("KURD VPN", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            letterSpacing = 3.sp, maxLines = 1, softWrap = false,
-            color = Color(0xFFFF8A80).copy(alpha = 0.85f))
-    }
+    KurdPageHeader(title = title, onBack = back)
 }
 
-/** Round ✕ close button (protocol settings / group page top). */
 @Composable
 fun CloseButton(onClose: () -> Unit) {
-    Box(
-        Modifier.size(38.dp).shadow(4.dp, CircleShape, clip = false)
-            .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(
-                MaterialTheme.colorScheme.surface,
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))))
-            .border(1.dp, Gold.copy(alpha = 0.4f), CircleShape)
-            .clickable { onClose() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("✕", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-    }
+    KurdBackButton(onClick = onClose, sizeDp = 38.dp)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -3177,7 +3130,7 @@ fun GephBody() {
                         regBusy = true; regMsg = "در حال ساخت حساب… صبر کن"
                         scope.launch {
                             val r = GephEngine.registerFreeAccount(ctx) { pct ->
-                                regMsg = "در حال ساخت حساب… $pct٪"
+                                regMsg = "در حال ساخت حساب… $pct%"
                             }
                             regBusy = false
                             if (r.isSuccess) {
