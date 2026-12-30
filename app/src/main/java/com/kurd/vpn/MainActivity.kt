@@ -663,7 +663,7 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
                 Color.White.copy(alpha = 0.22f),
                 rim.copy(alpha = 0.5f),
                 Color.White.copy(alpha = 0.04f))), CardShape)
-            .padding(20.dp)
+            .padding(16.dp)
     ) { content() }
 }
 
@@ -900,21 +900,21 @@ fun MainScaffold(accent: Color) {
                         Modifier.weight(1f)) {
                         goTab("home")
                     }
-                    DockItem("≋", tr("پروتکل‌ها", "Protocols",
+                    DockItem("▦", tr("پروتکل‌ها", "Protocols",
                         "پڕۆتۆکۆڵەکان"),
                         tab == "protocols" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
                         goTab("protocols")
                     }
-                    DockItem("◔", tr("تست نت", "Net test",
+                    DockItem("◐", tr("تست نت", "Net test",
                         "تاقیکردنەوەی نێت"),
                         tab == "speed" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
                         goTab("speed")
                     }
-                    DockItem("⧉", L("settings"),
+                    DockItem("☰", L("settings"),
                         tab == "settings" && subPage.isEmpty() &&
                             detailId.isEmpty(), accent,
                         Modifier.weight(1f)) {
@@ -1029,8 +1029,8 @@ fun HomeScreen(
     // Compact one-screen Home (akma): no scrolling top-to-bottom.
     Column(
         modifier = Modifier.fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         run {
@@ -1038,20 +1038,20 @@ fun HomeScreen(
                 Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 CompositionLocalProvider(
                     LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("KURD ", fontSize = 27.sp,
+                        Text("KURD ", fontSize = 32.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White, maxLines = 1,
                             softWrap = false)
-                        Text("VPN", fontSize = 27.sp,
+                        Text("VPN", fontSize = 32.sp,
                             fontWeight = FontWeight.Bold, color = accent,
                             maxLines = 1, softWrap = false)
                     }
                 }
-                Text("هەر بژی کورد", fontSize = 15.sp,
+                Text("هەر بژی کورد", fontSize = 16.sp,
                     color = MaterialTheme.colorScheme.onBackground
                         .copy(alpha = 0.85f),
                     maxLines = 1, softWrap = false)
@@ -1424,15 +1424,15 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
             label = "pulse",
         )
     } else null
-    Box(Modifier.size(218.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
+    Box(Modifier.size(184.dp).clickable { onClick() }, contentAlignment = Alignment.Center) {
         // warm halo behind the button (static radial gradient, no blur)
-        Box(Modifier.size(218.dp).clip(CircleShape).background(
+        Box(Modifier.size(184.dp).clip(CircleShape).background(
             Brush.radialGradient(listOf(
                 accent.copy(alpha = 0.30f), Color.Transparent))))
-        Box(Modifier.size(214.dp).clip(CircleShape)
+        Box(Modifier.size(180.dp).clip(CircleShape)
             .border(1.dp, accent.copy(alpha = 0.35f), CircleShape))
         Box(
-            Modifier.size(190.dp)
+            Modifier.size(158.dp)
                 .shadow(40.dp, CircleShape, clip = false,
                     spotColor = accent.copy(alpha = 0.9f))
                 .graphicsLayer {
@@ -1449,13 +1449,13 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             // glass highlight, top
-            Box(Modifier.size(190.dp).clip(CircleShape).background(
+            Box(Modifier.size(158.dp).clip(CircleShape).background(
                 Brush.radialGradient(
                     colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent),
                     center = androidx.compose.ui.geometry.Offset(270f, 90f),
                     radius = 225f)))
             // glowing arc along the bottom
-            Canvas(Modifier.size(168.dp)) {
+            Canvas(Modifier.size(140.dp)) {
                 drawArc(
                     color = stateColor.copy(alpha = 0.85f),
                     startAngle = 25f, sweepAngle = 130f, useCenter = false,
@@ -1465,8 +1465,8 @@ fun Orb(accent: Color, state: ConnState, label: String, onClick: () -> Unit) {
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("K", fontSize = 86.sp, fontWeight = FontWeight.Bold,
-                    lineHeight = 86.sp, color = Color.White)
+                Text("K", fontSize = 70.sp, fontWeight = FontWeight.Bold,
+                    lineHeight = 70.sp, color = Color.White)
                 Text(label, fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp)
             }
@@ -1609,12 +1609,12 @@ fun HomeStatusCard(defId: String, openSettings: () -> Unit = {}) {
             .background(Color.White.copy(alpha = 0.09f)))
     }
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Sample home: protocol | country+flag in one card.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable { openSettings() },
                     verticalAlignment = Alignment.CenterVertically) {
-                    MethodGlyph(def, 44)
+                    MethodGlyph(def, 40)
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(tr("پروتکل", "Protocol", "پڕۆتۆکۆڵ"),
@@ -1710,7 +1710,7 @@ fun RouteMapCard() {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("مسیر اتصال", "Connection route", "ڕێگای پەیوەندی"),
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Canvas(Modifier.fillMaxWidth().height(116.dp)) {
+            Canvas(Modifier.fillMaxWidth().height(132.dp)) {
                 fun pt(lon: Float, lat: Float) =
                     androidx.compose.ui.geometry.Offset(
                         (lon + 180f) / 360f * size.width,

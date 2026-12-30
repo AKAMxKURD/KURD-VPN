@@ -161,7 +161,7 @@ internal fun TextLine(title: String, key: String, def: String, numeric: Boolean 
 fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var open by remember { mutableStateOf("") }
+    var open by remember { mutableStateOf("theme") }
     // v6.11.19: update state is app-level (UpdateManager); this
     // screen only reads it. Card appears ONLY when a newer release
     // really exists or a download is running/finished.
@@ -190,8 +190,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
     ) {
         item(key = "head") {
             ScreenHeader(L("settings"), back)
-            Text("KURD VPN ${BuildConfig.VERSION_NAME}",
-                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
         }
         if (update.info != null || update.downloading >= 0 ||
             update.readyPath.isNotBlank()) {
@@ -259,13 +257,13 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                     ).forEach { (id, color) ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
-                                Modifier.size(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                Modifier.size(62.dp)
+                                    .clip(RoundedCornerShape(20.dp))
                                     .border(
                                         if (themeId == id) 2.5.dp else 1.dp,
                                         if (themeId == id) Color.White
                                         else Color.White.copy(alpha = 0.18f),
-                                        RoundedCornerShape(14.dp))
+                                        RoundedCornerShape(20.dp))
                                     .background(
                                         if (id == "custom")
                                             androidx.compose.ui.graphics.Brush
@@ -510,6 +508,16 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                         "    ↑ " + tr("آپلود: ", "Upload: ",
                             "بارکردن: ") + fmtBytes(u),
                         fontSize = 14.sp)
+                    Box(Modifier.fillMaxWidth().height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.White.copy(alpha = 0.10f))) {
+                        Box(Modifier.fillMaxWidth(
+                            ((d + u).toFloat() / (1024f * 1024f * 1024f))
+                                .coerceIn(0.02f, 1f)).height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Brush.horizontalGradient(
+                                listOf(Color(0xFFB71C1C), Color(0xFFFF5252)))))
+                    }
                     Text(tr("فقط ترافیکی که از داخل فیلترشکن رد شده؛ " +
                             "از امروز شروع به شمردن می‌کند.",
                             "Only traffic through the VPN; counting " +

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -274,7 +275,7 @@ fun GlassPanel(
             onClick()
         }
     }
-    Box(m.padding(20.dp)) { content() }
+    Box(m.padding(16.dp)) { content() }
 }
 
 /** Small pill button (test / guide / settings on a tile). */
@@ -293,9 +294,9 @@ fun SmallChip(text: String, enabled: Boolean = true, onClick: () -> Unit) {
                 Color.White.copy(alpha = 0.35f),
                 Gold.copy(alpha = 0.55f))), RoundedCornerShape(24.dp))
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 13.dp, vertical = 8.dp),
+            .padding(horizontal = 11.dp, vertical = 7.dp),
     ) {
-        Text(text, fontSize = 13.sp, maxLines = 1, softWrap = false,
+        Text(text, fontSize = 12.5.sp, maxLines = 1, softWrap = false,
             color = MaterialTheme.colorScheme.onSurface.copy(
                 alpha = if (enabled) 1f else 0.45f))
     }
@@ -686,6 +687,8 @@ fun MethodDetailScreen(
             ) {
                 CloseButton(back)
                 Spacer(Modifier.width(12.dp))
+                MethodGlyph(def, 54)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(methodName(def),
                         fontSize = 20.sp, fontWeight = FontWeight.Bold,
@@ -954,7 +957,7 @@ fun ModeChip(text: String, on: Boolean, onClick: () -> Unit) {
                 else Color.White.copy(alpha = 0.14f),
                 RoundedCornerShape(999.dp))
             .clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
     ) { Text(text, fontSize = 14.5.sp,
         fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
         color = if (on) Color.White
@@ -2857,11 +2860,25 @@ fun FreeProxyBody(def: MethodDef) {
                 val region = prefStr("opera_region", "")
                 Text(tr("منطقهٔ خروجی", "Exit region", "ناوچەی دەرچوون"),
                     fontSize = 14.sp)
-                ChoiceChips(
-                    listOf("" to L("auto"), "EU" to "اروپا",
-                        "AM" to "آمریکا", "AS" to "آسیا"),
-                    region,
-                ) { Prefs.setStr("opera_region", it) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("" to ("🌐" to L("auto")), "EU" to ("🇪🇺" to "اروپا"),
+                        "AM" to ("🇺🇸" to "آمریکا"), "AS" to ("🌏" to "آسیا"))
+                        .forEach { (id, gl) ->
+                            val sel = region == id
+                            Column(Modifier.weight(1f).height(118.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(if (sel) Brush.verticalGradient(listOf(Color(0xFFFF5252), Color(0xFFB71C1C))) else Brush.verticalGradient(listOf(Color(0xFF241114), Color(0xFF0D0D10))))
+                                .border(1.dp, Color(0xFFE53935).copy(alpha = if (sel) 0.9f else 0.35f), RoundedCornerShape(22.dp))
+                                .clickable { Prefs.setStr("opera_region", id) }
+                                .padding(vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween) {
+                                Text(gl.first, fontSize = 34.sp)
+                                Text(gl.second, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                Text(if (sel) "✓" else " ", fontSize = 15.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                }
                 Text(tr("کشور دقیق داخل منطقه را سرور انتخاب می‌کند؛ کشور واقعی بعد از اتصال با آی‌پی خروجی نشان داده می‌شود. حساب و کانفیگ لازم نیست.",
                     "The server picks the exact country inside the region; the real country is shown from the exit IP after connecting. No account or config needed.",
                     "وڵاتی ڕاستەقینە دوای پەیوەندی دەردەکەوێت."),
@@ -4867,10 +4884,9 @@ fun SavedAetherConfigsSection(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FlowRowChips(content: @Composable () -> Unit) {
-    FlowRow(
-        Modifier.fillMaxWidth(),
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) { content() }
 }
 
@@ -6098,11 +6114,11 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement =
                         Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(52.dp)
-                        .shadow(10.dp, RoundedCornerShape(16.dp),
+                    Box(Modifier.size(64.dp)
+                        .shadow(10.dp, RoundedCornerShape(20.dp),
                             clip = false,
                             spotColor = Color(0xFFE53935))
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(
                             androidx.compose.ui.graphics.Brush
                                 .verticalGradient(listOf(
@@ -6112,21 +6128,10 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                         Text("⚡", fontSize = 24.sp,
                             color = Color.White)
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("اتصال خودکار", "Auto-connect",
-                                "پەیوەندی خۆکار"),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                        Text(tr("بهترین پروتکل اینترنتت را خودش " +
-                                "پیدا می‌کند؛ بزن و از خانه وصل شو",
-                                "Finds the best protocol itself; " +
-                                "tap, then connect from Home",
-                                "باشترین پرۆتۆکۆڵ خۆی دەدۆزێتەوە"),
-                            fontSize = 12.5.sp, maxLines = 2,
-                            color = MaterialTheme.colorScheme
-                                .onSurface.copy(alpha = 0.7f))
-                    }
+                    Text(tr("اتصال خودکار", "Auto-connect", "پەیوەندی خۆکار"),
+                        Modifier.weight(1f), fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
                     if (selectedId == "quick") Text("✓",
                         color = Color(0xFF69F0AE), fontSize = 20.sp,
                         fontWeight = FontWeight.Bold)
@@ -6141,12 +6146,11 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
                     profile = ""; showFilters = !showFilters
                 }
                 listOf(
-                    "game" to tr("🎮 بازی", "🎮 Game", "🎮 یاری"),
-                    "ai" to tr("🤖 AI", "🤖 AI", "🤖 AI"),
-                    "download" to tr("⬇️ دانلود", "⬇️ Download",
-                        "⬇️ داگرتن"),
-                    "social" to tr("📱 اینستاگرام و یوتیوب",
-                        "📱 Instagram & YouTube", "📱 ئینستاگرام"),
+                    "game" to tr("بازی", "Game", "یاری"),
+                    "ai" to tr("AI", "AI", "AI"),
+                    "download" to tr("دانلود", "Download", "داگرتن"),
+                    "social" to tr("اینستاگرام و یوتیوب",
+                        "Instagram & YouTube", "ئینستاگرام"),
                 ).forEach { (id, label) ->
                     ModeChip(label, profile == id) {
                         profile = if (profile == id) "" else id
@@ -6335,11 +6339,11 @@ fun ProtocolCard(
     GlassPanel(modifier.fillMaxWidth(), selected = selected,
         selectedRed = selectedRed, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MethodGlyph(m, 70)
+            MethodGlyph(m, 62)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(methodName(m), fontSize = 21.sp,
+                Text(methodName(m), fontSize = 19.sp,
                     fontWeight = FontWeight.Bold, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
                 if (showTest) PingBadge(pingMs, testingThis)
@@ -6358,19 +6362,15 @@ fun ProtocolCard(
                 SelectedCheck()
                 Spacer(Modifier.width(10.dp))
             }
-            Column(horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (showTest) SmallChip(
-                        if (testingThis) "…" else L("test"),
-                        enabled = testEnabled && !testingThis,
-                    ) { onTest() }
-                    SmallChip("؟") { onGuide() }
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (showTest) SmallChip(
+                    if (testingThis) "…" else L("test"),
+                    enabled = testEnabled && !testingThis,
+                ) { onTest() }
+                SmallChip("؟") { onGuide() }
                 if (onSettings != null) SmallChip(
-                    if (configOnly) tr("کانفیگ", "Config", "کانفیگ")
-                    else "⚙ " + L("settings"),
-                ) { onSettings() }
+                    if (configOnly) "▤" else "⚙") { onSettings() }
             }
         }
     }
@@ -6395,7 +6395,7 @@ fun GroupCard(
     GlassPanel(Modifier.fillMaxWidth(), selected = selected,
         onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MethodGlyph(AetherGroupDef, 70)
+            MethodGlyph(AetherGroupDef, 62)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -6417,16 +6417,12 @@ fun GroupCard(
                 SelectedCheck()
                 Spacer(Modifier.width(10.dp))
             }
-            Column(horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallChip(if (testing) "…" else L("test"),
-                        enabled = testEnabled && !testing) { onTest() }
-                    if (onGuide != null) SmallChip("؟") { onGuide() }
-                }
-                SmallChip(tr("باز کردن ›", "Open ›", "کردنەوە ›")) {
-                    onClick()
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                SmallChip(if (testing) "…" else L("test"),
+                    enabled = testEnabled && !testing) { onTest() }
+                if (onGuide != null) SmallChip("؟") { onGuide() }
+                SmallChip("‹") { onClick() }
             }
         }
     }

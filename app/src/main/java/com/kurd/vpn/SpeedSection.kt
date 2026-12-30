@@ -299,7 +299,7 @@ private fun NetGauge(downBps: Long, running: Boolean) {
     val animated by animateFloatAsState(
         targetValue = if (running) 0.35f else frac,
         animationSpec = tween(900), label = "gauge")
-    Box(Modifier.size(210.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val stroke = 20.dp.toPx()
             val inset = stroke / 2 + 6.dp.toPx()
@@ -314,12 +314,26 @@ private fun NetGauge(downBps: Long, running: Boolean) {
                     NetRedDark, NetRed, Color(0xFFFF8A65), NetRed)),
                 135f, 270f * animated, false, topLeft, arcSize,
                 style = Stroke(stroke, cap = StrokeCap.Round))
+            val ang = Math.toRadians(135.0 + 270.0 * animated)
+            val cx = size.width / 2f; val cy = size.height / 2f
+            val r = size.width / 2f - inset - 14.dp.toPx()
+            drawLine(Color.White,
+                androidx.compose.ui.geometry.Offset(cx, cy),
+                androidx.compose.ui.geometry.Offset(
+                    cx + r * kotlin.math.cos(ang).toFloat(),
+                    cy + r * kotlin.math.sin(ang).toFloat()),
+                strokeWidth = 7f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawCircle(NetRed, 16f,
+                androidx.compose.ui.geometry.Offset(cx, cy))
+            drawCircle(Color.White, 6f,
+                androidx.compose.ui.geometry.Offset(cx, cy))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (running) "…" else mbps(downBps),
-                fontSize = 46.sp, fontWeight = FontWeight.Bold,
+                fontSize = 52.sp, fontWeight = FontWeight.Bold,
                 color = Color.White)
-            Text("Mbps دانلود", fontSize = 13.sp,
+            Text("Mbps\nسرعت فعلی", fontSize = 13.sp,
                 color = Color.White.copy(alpha = 0.65f))
         }
     }
@@ -527,9 +541,7 @@ fun SignalFinderCard() {
     }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr("📶 سیگنال‌یاب سرعت اینترنت",
-                    "📶 Internet speed finder",
-                    "📶 دۆزەرەوەی خێرایی ئینتەرنێت"),
+            Text(tr("سیگنال‌یاب", "Signal finder", "دۆزەرەوەی سیگناڵ"),
                 fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Text(tr("گوشی را آرام جابه‌جا کن؛ سرعت واقعی اینترنت " +
                     "همین‌جا زنده نشان داده می‌شود. هرجا عدد " +
@@ -876,7 +888,7 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                         fontSize = 13.5.sp,
                         color = Color.White.copy(alpha = 0.75f))
                     NetGauge(down, running)
-                    Box(Modifier.fillMaxWidth(0.82f).height(56.dp)
+                    Box(Modifier.fillMaxWidth().height(56.dp)
                         .shadow(10.dp, RoundedCornerShape(28.dp),
                             clip = false)
                         .clip(RoundedCornerShape(28.dp))
@@ -889,7 +901,7 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                             runFullTest() },
                         contentAlignment = Alignment.Center) {
                         Text(if (running) "در حال تست…"
-                            else "⚡ شروع تست نت",
+                            else "شروع تست",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White)
@@ -1022,8 +1034,7 @@ fun SpeedSectionScreen(accent: Color, goHome: () -> Unit, back: () -> Unit = goH
                 Button(onClick = { showSignal = !showSignal },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(16.dp)) {
-                    Text(tr("📶 سیگنال‌یاب", "📶 Signal finder",
-                            "📶 دۆزەرەوەی سیگناڵ"),
+                    Text(tr("سیگنال‌یاب", "Signal finder", "دۆزەرەوەی سیگناڵ"),
                         fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
                 if (showSignal) {
