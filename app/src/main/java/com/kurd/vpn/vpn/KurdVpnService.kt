@@ -1105,8 +1105,10 @@ class KurdVpnService : VpnService() {
     private fun canRecover(def: MethodDef, opts: Opts): Boolean =
         opts.depth != TestDepth.FAST && def.id != "smart" &&
             (isAetherFamily(def) || def.id in listOf(
-                "lantern", "geph", "wayout", "free", "opera", "veepn",
-                "firefox", "vpngate")) &&
+                "lantern", "geph", "wayout", "free", "opera", "veepn")) &&
+            // firefox/vpngate do their own carrier/server cycling
+            // inside; a whole-method HTTP/3 retry only repeats
+            // captcha triggers / the same dead server.
             (!opts.testMode || opts.remainingMs() > 8_000L)
 
     /** Methods whose core keeps making progress past 180s. */
@@ -2799,11 +2801,13 @@ class KurdVpnService : VpnService() {
     private fun firefoxTerminal(error: Throwable?): Boolean {
         if (error == null) return false
         val name = error.javaClass.simpleName.lowercase()
-        if (listOf("captcha", "wrongpassword", "emaillink",
+        // Captcha is carrier-fixable (flagged exit), NOT terminal:
+        // switch to a cleaner exit and retry; user never types it.
+        if (listOf("wrongpassword", "emaillink",
                 "needcode", "terminal").any { it in name }) return true
         val msg = (error.message ?: "").lowercase()
-        return listOf("captcha", "need_captcha", "need_email_link",
-            "email_link", "wrong_password", "کپچا", "تأیید انسانی",
+        return listOf("need_email_link",
+            "email_link", "wrong_password",
             "ایمیل یا رمز موزیلا درست نیست", "کد تأیید می‌خواهد",
             "ایمیل و رمز", "داخل این نسخه نیست")
             .any { it.lowercase() in msg }
@@ -2814,38 +2818,23 @@ class KurdVpnService : VpnService() {
         dnsOverride: String, deadlineMs: Long, opts: Opts,
     ): Result<Unit> {
         VpnState.setActiveEngine(EngineId.FIREFOX.name)
-        try {
-            LogStore.net("فایرفاکس: ورود مستقیم به حساب موزیلا…")
-            val direct = com.kurd.vpn.core.FirefoxEngine.start(
-                this, port, 0, cancelled, dnsOverride, deadlineMs)
-            if (direct.isSuccess) return direct
-            if (cancelled()) return direct
-            val msg = direct.exceptionOrNull()?.message.orEmpty()
-            // CAPTCHA / wrong password / email link / missing
-            // account or code will not heal via a tunnel: stop
-            // now, do not burn every carrier on it.
-            if (firefoxTerminal(direct.exceptionOrNull())) {
-                com.kurd.vpn.core.FirefoxEngine.stop()
-                SingBox.stop()
-                return direct
-            }
-            LogStore.error("NET", "فایرفاکس: مستقیم نشد ($msg)؛ " +
-                "ورود از داخل تونل خارجی امتحان می‌شود")
-            SingBox.stop()
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            if (cancelled()) return Result.failure(
-                IllegalStateException("اتصال لغو شد"))
-            LogStore.error("NET", "فایرفاکس: مستقیم نشد " +
-                "(${t.message})؛ تونل خارجی امتحان می‌شود")
-            SingBox.stop()
-        }
+        // Captcha avoidance (akma: never show/type captcha):
+        // sign-in goes through the cleanest foreign exits first
+        // (Psiphon+WG US = the proven AI exit, Tor, Geph, Lantern
+        // last because its datacenter exit got captcha-flagged).
+        // A captcha answer means that exit is flagged: stop the
+        // core and retry sign-in on the NEXT carrier automatically.
+        // Direct (Iran exit) is last; it only burns attempts and
+        // can trigger the captcha. Once signed in, the core's
+        // saved account is reused and sign-in is skipped entirely.
         val entryPort = port + 10
         var lastError = ""
-        for (carrier in listOf("psiphon", "geph", "lantern")) {
-            // Stop the Firefox core + sing-box between carriers so
-            // no stale core holds 10810/10820 or the main port.
+        var captchaExits = 0
+        val remembered = Prefs.str("firefox_carrier_ok", "")
+        val carriers = (listOf(remembered, "psiphon_wg", "tor",
+            "geph", "lantern", "direct"))
+            .filter { it.isNotBlank() }.distinct()
+        for (carrier in carriers) {
             com.kurd.vpn.core.FirefoxEngine.stop()
             SingBox.stop()
             if (cancelled()) {
@@ -2861,63 +2850,86 @@ class KurdVpnService : VpnService() {
                 else 180_000L
             if (slice <= 5_000L) continue
             val label = when (carrier) {
-                "psiphon" -> "سایفون (خروجی خارجی)"
-                "geph" -> "گف (خروجی خارجی)"
-                else -> "لنترن (خروجی خارجی)"
+                "psiphon_wg" -> "سایفون + وایرگارد (آمریکا)"
+                "tor" -> "تور"
+                "geph" -> "گف"
+                "lantern" -> "لنترن"
+                else -> "مستقیم"
             }
             fun stopCarrier() {
                 when (carrier) {
                     "geph" -> com.kurd.vpn.core.GephEngine.stop()
                     "lantern" ->
                         com.kurd.vpn.core.LanternEngine.stop()
+                    "direct" -> Unit
                     else -> Aether.stop()
                 }
             }
-            LogStore.net("فایرفاکس: ساخت تونل ورود با $label…")
-            val entry = when (carrier) {
-                "psiphon" -> Aether.start(this,
-                    Catalog.method("psiphon"), "",
-                    entryPort, deadlineMs = slice,
-                    cancelled = cancelled, scanOverride = null)
-                "geph" -> com.kurd.vpn.core.GephEngine.start(
-                    this, entryPort, "", cancelled, slice)
-                else -> com.kurd.vpn.core.LanternEngine.start(
-                    this, entryPort, cancelled, slice)
+            var useEntryPort = entryPort
+            if (carrier == "direct") {
+                useEntryPort = 0
+                LogStore.net("فایرفاکس: ورود مستقیم (آخرین راه)…")
+            } else {
+                LogStore.net("فایرفاکس: ساخت تونل ورود با $label…")
+                val entry = when (carrier) {
+                    "psiphon_wg" -> Aether.start(this,
+                        Catalog.method("psiphon_wg"), "US",
+                        entryPort, deadlineMs = slice,
+                        cancelled = cancelled, scanOverride = null)
+                    "tor" -> Aether.start(this,
+                        Catalog.method("tor"), "",
+                        entryPort, deadlineMs = slice,
+                        cancelled = cancelled, scanOverride = null)
+                    "geph" -> com.kurd.vpn.core.GephEngine.start(
+                        this, entryPort, "", cancelled, slice)
+                    else -> com.kurd.vpn.core.LanternEngine.start(
+                        this, entryPort, cancelled, slice)
+                }
+                if (entry.isFailure) {
+                    lastError = entry.exceptionOrNull()?.message ?: ""
+                    LogStore.error("NET",
+                        "فایرفاکس: تونل ورود $label نشد؛ $lastError")
+                    stopCarrier()
+                    if (!waitPortsFree(listOf(entryPort), 2_500L)) break
+                    continue
+                }
+                val info = NetTools.exitInfoFull(entryPort,
+                    timeoutMs = 12_000)
+                val cc = info?.loc?.uppercase().orEmpty()
+                if (cc == "IR") {
+                    lastError = "خروجی $label ایران بود"
+                    LogStore.error("NET", "فایرفاکس: خروجی $label " +
+                        "ایران است؛ موزیلا قبول نمی‌کند، حامل بعدی…")
+                    stopCarrier()
+                    if (!waitPortsFree(listOf(entryPort), 2_500L)) break
+                    continue
+                }
+                LogStore.net("فایرفاکس: خروجی $label: " +
+                    if (cc.isNotBlank()) cc else "نامشخص (ادامه می‌دهیم)")
             }
-            if (entry.isFailure) {
-                lastError = entry.exceptionOrNull()?.message ?: ""
-                LogStore.error("NET",
-                    "فایرفاکس: تونل ورود $label نشد؛ $lastError")
-                stopCarrier()
-                if (!waitPortsFree(listOf(entryPort), 2_500L)) break
-                continue
-            }
-            val info = NetTools.exitInfoFull(entryPort,
-                timeoutMs = 12_000)
-            val cc = info?.loc?.uppercase().orEmpty()
-            if (cc == "IR") {
-                lastError = "خروجی $label ایران بود"
-                LogStore.error("NET", "فایرفاکس: خروجی $label " +
-                    "ایران است؛ موزیلا قبول نمی‌کند، حامل بعدی…")
-                stopCarrier()
-                if (!waitPortsFree(listOf(entryPort), 2_500L)) break
-                continue
-            }
-            LogStore.net("فایرفاکس: خروجی $label: " +
-                if (cc.isNotBlank()) cc else "نامشخص (ادامه می‌دهیم)")
             VpnState.setActiveEngine(EngineId.FIREFOX.name)
             try {
                 val chained = com.kurd.vpn.core.FirefoxEngine.start(
-                    this, port, entryPort, cancelled, dnsOverride,
+                    this, port, useEntryPort, cancelled, dnsOverride,
                     deadlineMs)
                 if (chained.isSuccess) {
+                    Prefs.setStr("firefox_carrier_ok", carrier)
                     LogStore.net("فایرفاکس: زنجیره کامل شد " +
                         "(ورود $label ← خروجی موزیلا)")
                     return chained
                 }
                 lastError = chained.exceptionOrNull()?.message ?: ""
-                LogStore.error("NET",
-                    "فایرفاکس: از داخل تونل ورود هم نشد؛ $lastError")
+                val isCaptcha = (chained.exceptionOrNull() as?
+                    com.kurd.vpn.core.FirefoxException)?.kind ==
+                    com.kurd.vpn.core.FirefoxFailKind.CAPTCHA
+                if (isCaptcha) {
+                    captchaExits++
+                    LogStore.error("NET", "فایرفاکس: خروجی $label " +
+                        "کپچا خواست؛ خودکار حامل بعدی، بدون کپچا…")
+                } else {
+                    LogStore.error("NET",
+                        "فایرفاکس: از داخل $label هم نشد؛ $lastError")
+                }
                 if (firefoxTerminal(chained.exceptionOrNull())) {
                     com.kurd.vpn.core.FirefoxEngine.stop()
                     SingBox.stop()
@@ -2929,7 +2941,7 @@ class KurdVpnService : VpnService() {
             } catch (t: Throwable) {
                 lastError = t.message ?: ""
                 LogStore.error("NET",
-                    "فایرفاکس: از داخل تونل ورود هم نشد؛ $lastError")
+                    "فایرفاکس: از داخل $label هم نشد؛ $lastError")
             }
             SingBox.stop(); stopCarrier()
             if (cancelled()) return Result.failure(
@@ -2937,7 +2949,11 @@ class KurdVpnService : VpnService() {
             if (!waitPortsFree(listOf(entryPort, port), 2_500L)) break
         }
         return Result.failure(IllegalStateException(
-            "فایرفاکس وصل نشد؛ مستقیم، سایفون، گف و لنترن " +
+            if (captchaExits > 0)
+                "فایرفاکس وصل نشد؛ موزیلا روی $captchaExits خروجی " +
+                    "کپچا خواست و همهٔ خروجی‌های تمیز امتحان شدند. " +
+                    "کمی بعد دوباره بزن تا خروجی عوض شود."
+            else "فایرفاکس وصل نشد؛ سایفون، تور، گف و لنترن " +
                 "امتحان شدند. ${lastError.take(160)}"))
     }
 

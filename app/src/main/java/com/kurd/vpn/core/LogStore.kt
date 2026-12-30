@@ -73,9 +73,23 @@ object LogStore {
     fun add(tag: String, text: String, level: String = "info") {
         val now = fmt.format(Date())
         val method = currentMethod
-        text.lineSequence().filter { it.isNotBlank() }.forEach { line ->
-            appendLocked(LogLine(seq.incrementAndGet(), now, tag,
-                level, line.take(400), method))
+        text.lineSequence().filter { it.isNotBlank() }.forEach { raw ->
+            // Strip ANSI colours; drop known core spam (Lantern
+            // build-dep/DNS-race debug, sing-box endpoint-not-ready
+            // repeats) — our own summary lines say the outcome.
+            val line = raw.replace(Regex("\u001B\\[[0-9;]*m"), "")
+            val spam = line.contains("endpoint is not ready yet") ||
+                line.contains("build dep") ||
+                line.contains("run DNS:") ||
+                line.contains("got DNS:") ||
+                line.contains("selected DNS resolver") ||
+                line.contains("running test:") ||
+                line.contains("outbound connection to") ||
+                line.contains("inbound connection") ||
+                line.contains("samizdat transport") ||
+                line.contains("race_transport")
+            if (!spam) appendLocked(LogLine(seq.incrementAndGet(),
+                now, tag, level, line.take(400), method))
         }
         dirty = true
         val t = System.currentTimeMillis()

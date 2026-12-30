@@ -561,35 +561,94 @@ object VpnGateEngine {
         LogStore.net("VPN Gate: ${servers.size} سرور در لیست " +
             "($source)؛ بهترین‌ها امتحان می‌شوند" +
             if (want.isNotBlank()) " (کشور $want)" else "")
-        val ranked = pretestRank(pool)
+        val rankedAll = pretestRank(pool)
+        // Diverse order for auto: best server of each country
+        // first, so one dead country cannot burn every try.
+        val ranked = if (want.isNotBlank()) rankedAll else {
+            val seen = mutableSetOf<String>()
+            rankedAll.filter { seen.add(it.countryShort) } +
+                rankedAll.filter { it.countryShort in seen }
+        }
         var lastError = ""
-        for (server in ranked.take(5)) {
+        var tried = 0
+        for (server in ranked.take(8)) {
             if (cancelled()) return@withContext Result.failure(
                 IllegalStateException("اتصال لغو شد"))
-            LogStore.net("VPN Gate: سرور ${server.countryLong} " +
-                "(${server.countryShort}) ${server.ip} " +
-                "پینگ لیست ${server.pingMs}ms امتحان می‌شود…")
+            tried++
+            LogStore.net("VPN Gate: سرور $tried از 8: " +
+                "${server.countryLong} (${server.countryShort}) " +
+                "${server.ip} امتحان می‌شود…")
             val parsed = SingBox.parseAny(server.config)
                 ?.takeIf { it.protocol == "openvpn" }
             if (parsed == null) {
                 lastError = "کانفیگ سرور ${server.ip} خوانده نشد"
                 continue
             }
+            // VPN Gate servers demand the public username/password
+            // vpn/vpn even though the profile carries no
+            // auth-user-pass line (akma log 2026-12-30: creds=false
+            // and the endpoint stayed "not ready" forever).
+            parsed.endpoint?.let { ep ->
+                if (ep.optString("username").isBlank())
+                    ep.put("username", "vpn")
+                if (ep.optString("password").isBlank())
+                    ep.put("password", "vpn")
+            }
             val r = SingBox.start(ctx, parsed, port, cancelled,
                 dnsOverride = dnsOverride, deadlineMs = deadlineMs,
                 internalMethod = "vpngate", skipCheck = true)
-            if (r.isSuccess) {
+            if (r.isFailure) {
+                lastError = r.exceptionOrNull()?.message ?: ""
+                LogStore.error("NET",
+                    "VPN Gate: سرور ${server.ip} شروع نشد؛ بعدی…")
+                SingBox.stop()
+                continue
+            }
+            // SOCKS up is NOT connected: the OpenVPN endpoint
+            // still handshakes/auths. Prove real traffic + exit
+            // country HERE, up to ~30s, terminal error = next
+            // server at once. Only a proven server returns.
+            val proofDeadline = System.currentTimeMillis() + 30_000L
+            var proven = false
+            var exitLoc = ""
+            while (System.currentTimeMillis() < proofDeadline) {
+                if (cancelled()) {
+                    SingBox.stop()
+                    return@withContext Result.failure(
+                        IllegalStateException("اتصال لغو شد"))
+                }
+                if (SingBox.openVpnTerminalError != null) break
+                val ping = NetTools.pingThroughSocks(port,
+                    timeoutMs = 4_000)
+                if (ping >= 0) {
+                    val exit = NetTools.exitInfoFull(port, 6_000)
+                    exitLoc = exit?.loc?.uppercase().orEmpty()
+                    if (exitLoc.isNotBlank() &&
+                        exitLoc != server.countryShort &&
+                        want.isNotBlank()) break
+                    proven = true
+                    break
+                }
+                kotlinx.coroutines.delay(1_500)
+            }
+            if (proven) {
                 LogStore.net("VPN Gate: سرور ${server.countryLong} " +
-                    "وصل شد؛ کشور خروجی واقعی اثبات می‌شود")
+                    "وصل شد و ترافیک اثبات شد" +
+                    if (exitLoc.isNotBlank())
+                        " (خروجی واقعی: $exitLoc)" else "")
                 return@withContext r
             }
-            lastError = r.exceptionOrNull()?.message ?: ""
+            lastError = when (SingBox.openVpnTerminalError) {
+                "cipher" -> "رمزگذاری سرور ${server.ip} توافق نشد"
+                "auth" -> "سرور ${server.ip} ورود را قبول نکرد"
+                else -> "سرور ${server.ip} در 30 ثانیه آماده نشد"
+            }
             LogStore.error("NET",
-                "VPN Gate: سرور ${server.ip} نشد؛ سرور بعدی…")
+                "VPN Gate: $lastError؛ سرور بعدی…")
             SingBox.stop()
         }
         Result.failure(IllegalStateException(
-            "VPN Gate وصل نشد؛ 5 سرور بهترین لیست امتحان شدند. " +
+            "VPN Gate وصل نشد؛ $tried سرور از لیست امتحان شدند و هیچ‌کدام ترافیک ندادند. " +
                 lastError.take(160)))
     }
 }

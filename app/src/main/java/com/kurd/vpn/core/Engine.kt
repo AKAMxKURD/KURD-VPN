@@ -1050,7 +1050,7 @@ task_limit: null
         }
         if (secret.isBlank()) {
             return@withContext Result.failure(IllegalStateException(
-                "اول دکمهٔ «ساخت حساب رایگان گف» را در همین صفحه بزن " +
+                "اول دکمهٔ «ساخت حساب رایگان گف» را در صفحهٔ گف بزن " +
                     "یا کلید حساب خودت را بچسبان، بعد اتصال را بزن."))
         }
         stop()

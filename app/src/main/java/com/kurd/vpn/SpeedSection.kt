@@ -206,7 +206,6 @@ fun connectionInfoLines(ctx: Context): List<String> {
             try {
                 val tm = ctx.getSystemService(android.telephony.TelephonyManager::class.java)
                 val op = tm.networkOperatorName ?: ""
-                if (op.isNotBlank()) out += "اپراتور: $op"
                 val gen = try {
                     when (tm.dataNetworkType) {
                         android.telephony.TelephonyManager.NETWORK_TYPE_LTE -> "4G"
@@ -1531,7 +1530,7 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
         "wifi" to tr("وای‌فای", "Wi-Fi", "وای‌فای"),
     )
 
-    var selectedOp by remember { mutableStateOf(Prefs.str("diag_operator", "all")) }
+    val selectedOp = "all" // operator picker removed by order; always all, never shown
     var opMenuOpen by remember { mutableStateOf(false) }
     var protoMenuOpen by remember { mutableStateOf(false) }
     var targetId by remember { mutableStateOf(if (active.isNotBlank()) active else selectedPref.ifBlank { "masque" }) }
@@ -1588,13 +1587,7 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
                 mainFix = f.fix
             }
             if (mainIssue.isEmpty()) {
-                val opHint = when (selectedOp) {
-                    "mci" -> "روی همراه اول، اگر وایرگارد وصل نشد ماسک HTTP/2 یا سایفون را بزن."
-                    "irancell" -> "روی ایرانسل، ماسک با اسکن خودکار یا اتصال خودکار معمولاً بهتر عمل می‌کند."
-                    "rightel" -> "روی رایتل، بین ماسک و سایفون یا Geph جابه‌جا شو."
-                    "wifi" -> "روی وای‌فای، DNS را چک کن و وایرگارد یا ماسک را تست کن."
-                    else -> "پروتکل فعلی را با دکمه اتصال مجدد یا پروتکل دیگری تست کن."
-                }
+                val opHint = "پروتکل فعلی را با دکمه اتصال مجدد یا پروتکل دیگری تست کن."
                 mainIssue = if (live) "اتصال برقرار است و خطای فوری در لاگ دیده نشد." else "اینترنت گوشی سالم است ولی ${methodName(targetDef)} هنوز متصل نشده."
                 mainFix = opHint
             }
@@ -1621,86 +1614,29 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
         )
 
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item(key = "operator") {
+            item(key = "proto") {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.weight(1f)) {
-                                KurdSmallIconBadge(38.dp, accent) { KurdIconAntenna(lerp(accent, Color(0xFFFF4D62), 0.3f), 20.dp) }
-                                Column {
-                                    Text(tr("اپراتور", "Operator", "ئۆپەراتۆر"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                    Text(tr("انتخاب اپراتور برای اتصال بهتر", "Pick operator for better tips", "ئۆپەراتۆر هەڵبژێرە"), fontSize = 11.sp, color = KurdColors.TextDim)
-                                }
-                            }
-                            Box {
-                                Row(
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF280D12))
-                                        .border(1.dp, accent.copy(alpha = 0.65f), CircleShape)
-                                        .clickable { opMenuOpen = true }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Text(if (selectedOp == "all") tr("همه اپراتورها", "All operators", "هەموو") else (operators.firstOrNull { it.first == selectedOp }?.second ?: ""), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                                    KurdIconChevronDown(Color.White, 12.dp)
-                                }
-                                DropdownMenu(expanded = opMenuOpen, onDismissRequest = { opMenuOpen = false }) {
-                                    operators.forEach { (id, label) ->
-                                        DropdownMenuItem(text = { Text(label) }, onClick = { selectedOp = id; Prefs.setStr("diag_operator", id); opMenuOpen = false })
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            operators.forEach { (id, label) ->
-                                val sel = selectedOp == id
-                                val shape = RoundedCornerShape(14.dp)
-                                Row(
-                                    Modifier
-                                        .shadow(if (sel) 12.dp else 4.dp, shape, clip = false, spotColor = accent.copy(alpha = if (sel) 0.65f else 0.1f))
-                                        .clip(shape)
-                                        .background(
-                                            if (sel) Brush.verticalGradient(listOf(lerp(accent, Color(0xFFFF4D62), 0.25f), accent, lerp(accent, Color.Black, 0.36f)))
-                                            else Brush.verticalGradient(listOf(Color(0xFF1F1618), Color(0xFF120C0E)))
-                                        )
-                                        .border(1.dp, if (sel) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.16f), shape)
-                                        .clickable { selectedOp = id; Prefs.setStr("diag_operator", id) }
-                                        .padding(horizontal = 13.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    if (id == "all") KurdIconAntenna(if (sel) Color.White else KurdColors.TextDim, 14.dp)
-                                    else KurdIconSignalBars(bars = if (sel) 3 else 2, barCount = 3, activeColor = if (sel) Color.White else KurdColors.TextDim, heightDp = 11.dp)
-                                    Text(label, fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal, color = Color.White, maxLines = 1)
-                                }
-                            }
-                        }
-
-                        Box {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.05f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                                    .clickable { protoMenuOpen = true }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(tr("پروتکل مورد بررسی: ", "Checking protocol: ", "پرۆتۆکۆڵ: ") + methodName(targetDef), fontSize = 12.sp, color = Color.White)
-                                KurdIconChevronDown(KurdColors.TextDim, 14.dp)
-                            }
-                            DropdownMenu(expanded = protoMenuOpen, onDismissRequest = { protoMenuOpen = false }) {
-                                methods.forEach { m ->
-                                    DropdownMenuItem(text = { Text(methodName(m)) }, onClick = { targetId = m.id; protoMenuOpen = false })
-                                }
-                            }
+                Box {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                            .clickable { protoMenuOpen = true }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(tr("پروتکل مورد بررسی: ", "Checking protocol: ", "پرۆتۆکۆڵ: ") + methodName(targetDef), fontSize = 12.sp, color = Color.White)
+                        KurdIconChevronDown(KurdColors.TextDim, 14.dp)
+                    }
+                    DropdownMenu(expanded = protoMenuOpen, onDismissRequest = { protoMenuOpen = false }) {
+                        methods.forEach { m ->
+                            DropdownMenuItem(text = { Text(methodName(m)) }, onClick = { targetId = m.id; protoMenuOpen = false })
                         }
                     }
+                }
                 }
             }
 

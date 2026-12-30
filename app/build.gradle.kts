@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 115
-        versionName = "6.13.41"
+        versionCode = 116
+        versionName = "6.13.42"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -89,7 +89,8 @@ val generateLauncherIcon by tasks.registering {
             .forEach { density ->
                 val dir = outDir.resolve("mipmap-$density")
                 dir.mkdirs()
-                dir.resolve("ic_launcher_img.png").writeBytes(bytes)
+                dir.resolve("ic_launcher.png").writeBytes(bytes)
+                dir.resolve("ic_launcher_round.png").writeBytes(bytes)
                 val fg = outDir.resolve("drawable-$density")
                 fg.mkdirs()
                 fg.resolve("ic_launcher_fg.png").writeBytes(bytes)

@@ -2630,10 +2630,13 @@ fun RouteMapCard(
             }
 
             val irPoly = CountryShapes["IR"]!!
-            val irLeft = if (hasDest) w * 0.63f else w * 0.34f
-            val irWidth = w * 0.32f
+            // Inset boxes stay in the upper ~58% so shapes never
+            // overlap the bottom labels (akma screenshot bug:
+            // huge Iran over the route text).
+            val irLeft = if (hasDest) w * 0.65f else w * 0.37f
+            val irWidth = if (hasDest) w * 0.30f else w * 0.26f
             val irCenter = drawCountryInset(
-                irPoly, irLeft, h * 0.08f, irWidth, h * 0.64f,
+                irPoly, irLeft, h * 0.04f, irWidth, h * 0.54f,
                 if (hasDest) accent else Color.White.copy(alpha = 0.45f),
             )
             val irAnchor = if (hasDest) Offset(irCenter.x - irWidth * 0.34f, irCenter.y - h * 0.02f) else irCenter
@@ -2645,9 +2648,9 @@ fun RouteMapCard(
             if (hasDest) {
                 val dPoly = CountryShapes[code]
                 val destLeft = w * 0.04f
-                val destWidth = w * 0.32f
+                val destWidth = w * 0.30f
                 val destCenter = if (dPoly != null) {
-                    drawCountryInset(dPoly, destLeft, h * 0.08f, destWidth, h * 0.64f, accent)
+                    drawCountryInset(dPoly, destLeft, h * 0.04f, destWidth, h * 0.54f, accent)
                 } else {
                     val c = Offset(destLeft + destWidth / 2f, h * 0.40f)
                     drawCircle(accent.copy(alpha = 0.22f), h * 0.24f, c)

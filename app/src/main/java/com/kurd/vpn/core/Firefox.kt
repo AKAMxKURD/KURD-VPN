@@ -65,8 +65,12 @@ class FirefoxException(
     val fastBreak: Boolean get() = kind in FAST_BREAK_KINDS
 
     companion object {
+        // CAPTCHA is NOT fast-break: it is the exit IP being
+        // flagged, so the service switches to a cleaner carrier
+        // exit and retries sign-in there. The user never sees or
+        // types a captcha (akma order 2026-12-30).
         val FAST_BREAK_KINDS = setOf(
-            FirefoxFailKind.CAPTCHA, FirefoxFailKind.EMAIL_LINK,
+            FirefoxFailKind.EMAIL_LINK,
             FirefoxFailKind.WRONG_PASSWORD,
             FirefoxFailKind.NO_ACCOUNT,
             FirefoxFailKind.NEED_CODE,
@@ -574,10 +578,8 @@ object FirefoxEngine : Engine {
                                     "حساب بساز."
                         "need_captcha", "captcha" ->
                             FirefoxFailKind.CAPTCHA to
-                                "موزیلا تأیید انسانی (کپچا) " +
-                                    "می‌خواهد؛ یک بار با مرورگر " +
-                                    "وارد حسابت شو، بعد اینجا " +
-                                    "دوباره وصل شو."
+                                "این خروجی کپچا خواست؛ خروجی " +
+                                    "تمیز بعدی امتحان می‌شود."
                         "need_email_link", "email_link" ->
                             FirefoxFailKind.EMAIL_LINK to
                                 "موزیلا لینک تأیید به ایمیل " +
@@ -634,12 +636,13 @@ object FirefoxEngine : Engine {
                     SecretStore.put("firefox_code", "")
                 }
                 "need_captcha" -> {
-                    logApiFailure("کپچای موزیلا", c, t)
+                    // Never log the captcha image/data and never
+                    // show it: this exit is flagged, switch carrier.
+                    LogStore.error("NET", "Firefox: این خروجی " +
+                        "کپچا خواست؛ حامل تمیز بعدی…")
                     return fail(FirefoxFailKind.CAPTCHA,
-                        "موزیلا تأیید انسانی (کپچا) می‌خواهد که " +
-                            "داخل برنامه نمی‌شود. یک بار با " +
-                            "مرورگر وارد حسابت شو، بعد اینجا " +
-                            "دوباره وصل شو.", c)
+                        "این خروجی کپچا خواست؛ خروجی تمیز بعدی " +
+                            "امتحان می‌شود.", c)
                 }
                 "need_email_link" -> {
                     logApiFailure("لینک ایمیل موزیلا", c, t)

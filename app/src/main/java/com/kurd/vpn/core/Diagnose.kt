@@ -47,11 +47,11 @@ object Diagnose {
         if (isFirefox && has("need_captcha", "captcha", "کپچا",
                 "تأیید انسانی"))
             out += Finding(
-                "موزیلا برای ورود تأیید انسانی (کپچا) خواسته؛ این " +
-                    "مرحله داخل برنامه انجام نمی‌شود و با تونل " +
-                    "دیگر هم درست نمی‌شود.",
-                "یک بار با مرورگر وارد حساب موزیلا شو تا کپچا " +
-                    "رد شود، بعد اینجا دوباره وصل شو.",
+                "موزیلا روی خروجی‌های امتحان‌شده کپچا خواسته؛ " +
+                    "آن خروجی‌ها علامت‌خورده‌اند. کپچا به تو " +
+                    "نشان داده نمی‌شود.",
+                "کمی بعد دوباره بزن تا برنامه با خروجی تمیز " +
+                    "دیگری وارد شود؛ لازم نیست چیزی بنویسی.",
                 stage = "ورود به حساب موزیلا (کپچا)")
         if (isFirefox && has("need_email_link", "email_link",
                 "لینک ایمیل"))
@@ -110,8 +110,8 @@ object Diagnose {
 
         // ---------- VPN Gate ----------
         if (isVpnGate && has("لیست سرورهای VPN Gate گرفته نشد",
-                "لیست سرورهای VPN Gate خالی", "fetch", "mirror",
-                "آینه") && has("نشد", "خالی", "failed", "timeout"))
+                "لیست سرورهای VPN Gate خالی",
+                "هیچ منبعی جواب نداد"))
             out += Finding(
                 "لیست سرورهای VPN Gate گرفته نشده؛ سایت رسمی و " +
                     "آینه‌هایش روی این اینترنت جواب نداده‌اند. " +
@@ -122,14 +122,6 @@ object Diagnose {
                     "از همان استفاده می‌کند. با اینترنت دیگر " +
                     "یا کمی بعد دوباره بزن.",
                 stage = "گرفتن لیست سرور VPN Gate")
-        if (isVpnGate && has("داوطلب", "volunteer"))
-            out += Finding(
-                "سرورهای VPN Gate را داوطلب‌ها (آدم‌های معمولی) " +
-                    "می‌چرخانند؛ صاحب سرور می‌تواند ترافیک را " +
-                    "ببیند و سرور هر لحظه ممکن است خاموش شود.",
-                "برای کار حساس (بانک، رمز، حساب مهم) از " +
-                    "VPN Gate استفاده نکن؛ پروتکل دیگری بزن.",
-                stage = "هشدار سرور داوطلب")
         if (isVpnGate && has("سرور") &&
             has("نشد", "جواب نداد", "failed", "timeout") &&
             !has("لیست"))
@@ -393,7 +385,18 @@ object Diagnose {
                 "یک بار برنامه را ببند و باز کن و دوباره وصل شو؛ " +
                     "VPN دیگر روی گوشی را هم قطع کن.",
                 stage = "پورت داخلی برنامه")
-        return out
+        // Only findings for THIS method, max 3, most specific
+        // first. Generic rules (Opera/country/port/TLS) must not
+        // pollute a Firefox captcha or VPN Gate server failure.
+        val scoped = when {
+            isFirefox -> out.filter {
+                it.stage.contains("موزیلا") ||
+                    it.stage.contains("فایرفاکس") }
+            isVpnGate -> out.filter {
+                it.stage.contains("VPN Gate") }
+            else -> out
+        }
+        return scoped.distinctBy { it.stage }.take(3)
     }
 
     /** Plain lines for the protocol's own log / health screen. */
