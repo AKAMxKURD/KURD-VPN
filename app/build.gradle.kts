@@ -104,6 +104,15 @@ val generateLauncherIcon by tasks.registering {
             .dir("generated/assets").get().asFile
         assetsDir.mkdirs()
         assetsDir.resolve("icon.png").writeBytes(bytes)
+        // v6.13.56: flying red eagle (transparent) for loading.
+        val flyFile = layout.projectDirectory
+            .file("loading_eagle.b64").asFile
+        if (flyFile.exists()) {
+            val flyBytes = Base64.getDecoder().decode(
+                flyFile.readText().replace(Regex("\\s"), ""))
+            assetsDir.resolve("loading_eagle.png")
+                .writeBytes(flyBytes)
+        }
     }
 }
 tasks.named("preBuild") { dependsOn(generateLauncherIcon) }

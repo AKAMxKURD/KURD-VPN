@@ -419,7 +419,7 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
             val splashCtx = LocalContext.current
             val eagle = remember {
                 runCatching {
-                    splashCtx.assets.open("icon.png").use {
+                    splashCtx.assets.open("loading_eagle.png").use {
                         android.graphics.BitmapFactory.decodeStream(it)
                     }?.asImageBitmap()
                 }.getOrNull()
@@ -427,9 +427,9 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             BoxWithConstraints(Modifier.fillMaxWidth().height(238.dp)) {
                 val trackW = maxWidth
-                val eagleSize = 128.dp
+                val eagleSize = 104.dp
                 val travel = (trackW - eagleSize).coerceAtLeast(0.dp)
-                val bob = kotlin.math.sin(t * 18f) * 4f
+                val bob = 0f
                 // Soft red glow following the eagle
                 Box(
                     Modifier
@@ -447,10 +447,7 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
                         contentDescription = "KURD VPN",
                         modifier = Modifier
                             .offset(x = travel * t, y = (82 + bob).dp)
-                            .size(eagleSize)
-                            .shadow(22.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.75f))
-                            .clip(CircleShape)
-                            .border(2.dp, accent.copy(alpha = 0.65f), CircleShape),
+                            .size(eagleSize),
                     )
                 }
                 // Red progress line under the eagle, start to end
