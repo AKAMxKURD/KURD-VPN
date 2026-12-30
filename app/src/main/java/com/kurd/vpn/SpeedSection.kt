@@ -72,6 +72,7 @@ import com.kurd.vpn.core.SecretStore
 import com.kurd.vpn.core.VpnState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -444,44 +445,43 @@ fun SignalFinderCard() {
         if (!running) return@LaunchedEffect
         while (true) {
             val (m, pg) = withContext(Dispatchers.IO) {
-                var ping = -1L
-                try {
-                    val t0 = System.currentTimeMillis()
-                    val c = java.net.URL(
-                        "https://www.gstatic.com/generate_204")
-                        .openConnection() as
-                        javax.net.ssl.HttpsURLConnection
-                    c.connectTimeout = 4_000; c.readTimeout = 4_000
-                    c.responseCode; c.disconnect()
-                    ping = System.currentTimeMillis() - t0
-                } catch (_: Throwable) { }
-                var speed = -1.0
-                // Deadline measure: count real bytes for up to
-                // 2.5s from the first source that answers;
-                // partial bytes count (weak net still moves
-                // the gauge). Old code waited for full 1.2MB
-                // per source and rejected the 204 source, so
-                // the gauge could stay empty forever.
-                val sources = listOf(
-                    "https://speed.cloudflare.com/__down?bytes=3000000",
-                    "https://proof.ovh.net/files/10Mb.dat",
-                    "https://speed.hetzner.de/10MB.bin",
-                )
-                for (src in sources) {
-                    if (speed >= 0) break
-                    try {
+                // Real measurement (akma): 3 sources race in
+                // parallel, first real bytes win; 1.4s deadline,
+                // partial bytes counted. Ping = median of 3 real
+                // 204 round-trips. Nothing is invented: no bytes
+                // = failed round, gauge keeps last real value.
+                val pingJob = async {
+                    val samples = mutableListOf<Long>()
+                    repeat(3) {
+                        try {
+                            val t0 = System.currentTimeMillis()
+                            val c = java.net.URL(
+                                "https://www.gstatic.com/generate_204")
+                                .openConnection() as
+                                javax.net.ssl.HttpsURLConnection
+                            c.connectTimeout = 2_500
+                            c.readTimeout = 2_500
+                            c.responseCode; c.disconnect()
+                            samples += System.currentTimeMillis() - t0
+                        } catch (_: Throwable) { }
+                    }
+                    if (samples.isEmpty()) -1L
+                    else samples.sorted()[samples.size / 2]
+                }
+                fun measure(src: String): Double {
+                    return try {
                         val c = java.net.URL(src)
                             .openConnection() as
                             javax.net.ssl.HttpsURLConnection
-                        c.connectTimeout = 3_000
-                        c.readTimeout = 3_000
+                        c.connectTimeout = 2_500
+                        c.readTimeout = 2_500
                         c.setRequestProperty("User-Agent", "KURD-VPN")
                         val input = c.inputStream
                         val t0 = System.nanoTime()
                         var got = 0L
                         val buf = ByteArray(32 * 1024)
                         while (true) {
-                            if ((System.nanoTime() - t0) / 1e9 > 2.5)
+                            if ((System.nanoTime() - t0) / 1e9 > 1.4)
                                 break
                             val n = input.read(buf)
                             if (n < 0) break
@@ -492,20 +492,37 @@ fun SignalFinderCard() {
                         c.disconnect()
                         val sec = (System.nanoTime() - t0) / 1e9
                         if (got > 8_000 && sec > 0.05)
-                            speed = got * 8.0 / sec / 1_000_000.0
-                    } catch (_: Throwable) { }
+                            got * 8.0 / sec / 1_000_000.0 else -1.0
+                    } catch (_: Throwable) { -1.0 }
                 }
-                speed to ping
+                val sources = listOf(
+                    "https://speed.cloudflare.com/__down?bytes=3000000",
+                    "https://proof.ovh.net/files/10Mb.dat",
+                    "https://speed.hetzner.de/10MB.bin",
+                )
+                val jobs = sources.map { async { measure(it) } }
+                // Parallel sources share the link, so total real
+                // speed = sum of the real per-source rates.
+                var speed = -1.0
+                var total = 0.0
+                for (j in jobs) {
+                    val v = j.await()
+                    if (v > 0) total += v
+                }
+                if (total > 0) speed = total
+                speed to pingJob.await()
             }
             if (m >= 0) {
-                mbps = m
-                if (m > best) best = m
+                // Smoothing = average with last REAL value only
+                // (0.55 new / 0.45 old); never invents movement.
+                mbps = if (mbps < 0) m else mbps * 0.45 + m * 0.55
+                if (mbps > best) best = mbps
                 Prefs.setStr("signal_live_mbps",
                     String.format(java.util.Locale.US, "%.2f", m))
             }
             if (pg >= 0) pingMs = pg
             failed = m < 0
-            kotlinx.coroutines.delay(400)
+            kotlinx.coroutines.delay(250)
         }
     }
     GlassPanel(Modifier.fillMaxWidth()) {
