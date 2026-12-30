@@ -916,15 +916,22 @@ tasks.matching { it.name.startsWith("merge") && it.name.contains("JniLib") }
 
 // Diagnostic: surface compiler errors as GitHub annotations
 // (public API) since the full Actions log needs sign-in.
-val diagMsgs = StringBuilder()
-logging.addStandardOutputListener { diagMsgs.append(it) }
-logging.addStandardErrorListener { diagMsgs.append(it) }
 gradle.buildFinished {
     if (failure != null) {
-        val lines = diagMsgs.toString().lines()
-            .filter { it.contains("error:") || it.startsWith("e: ") }
-            .take(12).joinToString(" | ")
-        println("::error title=KURD_COMPILE_ERRORS::" +
-            lines.replace("%", "%25").take(1800))
+        try {
+            val daemonDir = File(System.getProperty("user.home"),
+                ".gradle/daemon")
+            val logs = daemonDir.walkTopDown()
+                .filter { it.isFile && it.name.endsWith(".out.log") }
+                .sortedByDescending { it.lastModified() }.toList()
+            val text = logs.firstOrNull()?.readText() ?: ""
+            val lines = text.lines()
+                .filter { it.contains("error:") || it.startsWith("e: ") }
+                .distinct().take(12).joinToString(" | ")
+            println("::error title=KURD_COMPILE_ERRORS::" +
+                lines.replace("%", "%25").take(1800))
+        } catch (t: Throwable) {
+            println("::error title=KURD_DIAG_FAIL::" + t.message)
+        }
     }
 }
