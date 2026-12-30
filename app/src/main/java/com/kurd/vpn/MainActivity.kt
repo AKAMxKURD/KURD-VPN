@@ -2390,7 +2390,7 @@ fun HomeStatusCard(
                         )
                     }
                     KurdSmallIconBadge(40.dp, accent) {
-                        KurdIconShield(lerp(accent, Color(0xFFFF4D62), 0.30f), 21.dp)
+                        KurdIconGear(lerp(accent, Color(0xFFFF4D62), 0.30f), 22.dp)
                     }
                 }
                 Spacer(Modifier.width(10.dp))
@@ -2998,6 +2998,24 @@ fun KurdIconShield(color: Color, size: Dp) = Canvas(Modifier.size(size)) {
     }
     drawPath(p, color, style = Stroke(w * 0.09f, join = StrokeJoin.Round))
     drawCircle(color, w * 0.08f, Offset(w * 0.50f, h * 0.48f))
+}
+
+@Composable
+fun KurdIconGear(color: Color, size: Dp) = Canvas(Modifier.size(size)) {
+    val w = this.size.width; val h = this.size.height
+    val c = Offset(w * 0.5f, h * 0.5f)
+    // 8 teeth
+    for (i in 0 until 8) {
+        val a = i * Math.PI / 4.0
+        val x1 = c.x + (kotlin.math.cos(a) * w * 0.30f).toFloat()
+        val y1 = c.y + (kotlin.math.sin(a) * h * 0.30f).toFloat()
+        val x2 = c.x + (kotlin.math.cos(a) * w * 0.44f).toFloat()
+        val y2 = c.y + (kotlin.math.sin(a) * h * 0.44f).toFloat()
+        drawLine(color, Offset(x1, y1), Offset(x2, y2),
+            w * 0.13f, StrokeCap.Round)
+    }
+    drawCircle(color, w * 0.30f, c, style = Stroke(w * 0.11f))
+    drawCircle(color, w * 0.10f, c)
 }
 
 @Composable

@@ -661,6 +661,30 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 SwitchLine(tr("بررسی خودکار بروزرسانی", "Auto-check for updates", "پشکنینی خۆکاری نوێکردنەوە"), "auto_update_check", true, tr("نسخه جدید هنگام باز کردن برنامه بررسی می‌شود.", "Checks on startup.", "پشکنین کاتی کردنەوە."))
                 SwitchLine(tr("رفرش خودکار IP بعد از اتصال", "Auto-refresh IP after connect", "نوێکردنەوەی خۆکاری IP"), "auto_ip_refresh", true)
                 SwitchLine(tr("لرزش هنگام وصل و قطع VPN", "Vibrate on connect/disconnect", "لەرین کاتی پەیوەندی و بڕین"), "vibrate_on_toggle", true)
+                // MTU main control (Akam): empty = auto
+                run {
+                    var mtuText by androidx.compose.runtime.remember {
+                        androidx.compose.runtime.mutableStateOf(
+                            prefStr("mtu_general", ""))
+                    }
+                    OutlinedTextField(
+                        value = mtuText,
+                        onValueChange = { v ->
+                            val clean = v.filter { it.isDigit() }
+                                .take(4)
+                            mtuText = clean
+                            com.kurd.vpn.core.Prefs.setStr(
+                                "mtu_general", clean)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(tr(
+                            "MTU (خالی = خودکار، مثلاً 1280)",
+                            "MTU (empty = auto, e.g. 1280)",
+                            "MTU (بەتاڵ = خۆکار)")) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                }
                 SwitchLine(tr("نگهبان باتری", "Battery guard", "پارێزەری پاتری"), "battery_guard", true, tr("۲ دقیقه بعد از بستن برنامه موتورهای اضافه خاموش می‌شوند؛ وقتی VPN وصل است هرگز.", "Kills leftover engines 2 min after app close; never while connected.", "دوای داخستنی بەرنامە مۆتۆرەکان دەکوژێنەوە."))
             }
         }

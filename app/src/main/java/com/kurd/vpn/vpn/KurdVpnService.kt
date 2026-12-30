@@ -3926,6 +3926,12 @@ class KurdVpnService : VpnService() {
             LogStore.vpn("MTU این پروتکل: $perMethod (تنظیم خودت)")
             return perMethod
         }
+        val general = Prefs.str("mtu_general", "").trim()
+            .toIntOrNull()?.takeIf { it in 1200..1500 }
+        if (general != null) {
+            LogStore.vpn("MTU تنظیمات عمومی: $general")
+            return general
+        }
         // v6.11.12: v2kurd/free MTU setting (only when the user
         // actually wrote it; the untouched 1500 default keeps auto).
         val scope = V2Settings.activeScope
