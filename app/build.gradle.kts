@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 127
-        versionName = "6.13.53"
+        versionCode = 128
+        versionName = "6.13.54"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -914,3 +914,20 @@ tasks.named("preBuild") { dependsOn(fetchCores) }
 tasks.matching { it.name.startsWith("merge") && it.name.contains("JniLib") }
     .configureEach { dependsOn(fetchCores) }
 
+// Diagnostic: surface the real failure as a GitHub annotation
+// (public API) since the full Actions log needs sign-in.
+gradle.buildFinished {
+    val f = failure
+    if (f != null) {
+        var e: Throwable? = f
+        val sb = StringBuilder()
+        while (e != null) {
+            sb.append(e.javaClass.name).append(": ")
+                .append(e.message ?: "").append(" <- ")
+            e = e.cause
+        }
+        println("::error title=KURD_BUILD_FAILURE::" +
+            sb.toString().replace("%", "%25")
+                .replace("\n", " ").take(900))
+    }
+}
