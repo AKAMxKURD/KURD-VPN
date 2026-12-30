@@ -162,7 +162,7 @@ object SoftEtherEngine : Engine {
             pb.redirectErrorStream(true)
             val p = pb.start()
             proc = p
-            CoreProcesses.registerLive(p)
+            CoreProcesses.protect(p)
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
