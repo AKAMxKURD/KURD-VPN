@@ -345,6 +345,8 @@ fun SpeedSectionScreen(
     fun runFullTest() {
         if (running) return
         running = true
+        com.kurd.vpn.core.TaskFg.acquire(ctx,
+            "تست نت در پس‌زمینه ادامه دارد")
         phase = TestPhase.PING
         down = 0L
         up = 0L
@@ -450,6 +452,7 @@ fun SpeedSectionScreen(
             detailLines = out
             phase = TestPhase.DONE
             running = false
+                com.kurd.vpn.core.TaskFg.release()
             tick++
         }
     }
@@ -1237,6 +1240,8 @@ object SignalBg {
             kotlinx.coroutines.Dispatchers.IO)
     fun start() {
         if (job?.isActive == true) return
+        com.kurd.vpn.core.TaskFg.acquire(null,
+            "سیگنال‌یاب در پس‌زمینه ادامه دارد")
         _st.value = _st.value.copy(running = true)
         job = scope.launch {
             val sources = listOf(
@@ -1310,7 +1315,9 @@ object SignalBg {
             }
         }
     }
-    fun stop() { _st.value = _st.value.copy(running = false)
+    fun stop() { if (_st.value.running)
+            com.kurd.vpn.core.TaskFg.release()
+        _st.value = _st.value.copy(running = false)
         job?.cancel(); job = null }
     fun toggle() { if (_st.value.running) stop() else start() }
 }
@@ -1324,7 +1331,7 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
     val best = sig.best
     val samples = sig.samples
     val sessionBytes = sig.bytes
-    LaunchedEffect(Unit) { SignalBg.start() }
+    // v6.13.55: signal finder starts only on Start button.
     val ctx = LocalContext.current
     val state by VpnState.state.collectAsState()
     val vpnOn = state == ConnState.CONNECTED || state == ConnState.PROXY
@@ -1392,6 +1399,11 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
                 val cellLine = remember(samples.size / 5) { cellSignalLine(ctx) }
                 Text(cellLine, fontSize = 12.sp,
                     color = KurdColors.TextDim, lineHeight = 18.sp)
+                Text(tr("قدرت سلول یعنی چی؟\n1. قدرت آنتن سیم‌کارت تا دکل را نشان می‌دهد.\n2. عدد RSRP به صفر نزدیک‌تر باشد، آنتن بهتر است؛ مثلاً ‎-80‎ خوب و ‎-115‎ ضعیف است.\n3. گوشی را جابه‌جا کن؛ جایی که عدد بهتر و سرعت بالاتر است، بهترین نقطه است.\n4. حجم مصرف این جلسه یعنی همین تست چقدر اینترنت مصرف کرده.",
+                    "Cell power: signal strength to the tower. RSRP closer to 0 is better (-80 good, -115 weak). Move the phone to find the best spot. Session data is what this test used.",
+                    "هێزی سێڵ: هێزی ئانتێنە؛ ژمارەکە نزیکتر لە سفر بێت باشترە."),
+                    fontSize = 11.5.sp, color = KurdColors.TextDim,
+                    lineHeight = 17.sp)
             }
         }
 
@@ -1581,8 +1593,9 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
                 .getInt(ctx.contentResolver,
                     android.provider.Settings.Global.AUTO_TIME, 1) == 1
             } catch (_: Throwable) { true }
+            checks += if (autoTime) "عیب‌یاب ساعت گوشی: ساعت خودکار است ✅"
+                else "عیب‌یاب ساعت گوشی: خودکار نیست ⚠️"
             if (!autoTime) {
-                checks += "ساعت گوشی: خودکار نیست"
                 if (mainIssue.isEmpty()) {
                     mainIssue = "ساعت/تاریخ گوشی خودکار نیست؛ گواهی سرورها رد می‌شود."
                     mainFix = "1. تنظیمات گوشی ← تاریخ و ساعت\n2. «تنظیم خودکار» را روشن کن\n3. دوباره وصل شو."
@@ -1592,8 +1605,10 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
             val pdns = try { android.provider.Settings.Global
                 .getString(ctx.contentResolver, "private_dns_mode")
             } catch (_: Throwable) { null }
+            checks += if (pdns == "hostname")
+                "عیب‌یاب Private DNS: دستی روشن است ⚠️"
+                else "عیب‌یاب Private DNS: خودکار است ✅"
             if (pdns == "hostname") {
-                checks += "Private DNS: دستی روشن است"
                 if (mainIssue.isEmpty()) {
                     mainIssue = "Private DNS دستی ممکن است DNS تونل را خراب کند."
                     mainFix = "1. تنظیمات گوشی ← شبکه ← Private DNS\n2. روی «خودکار» بگذار\n3. دوباره وصل شو."
@@ -1645,6 +1660,9 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
                     val netOk = resultLines.any {
                         it.contains("اینترنت گوشی: فعال") }
                     val vpnOk = live
+                    Text(tr("مسیر ترافیک", "Traffic path", "ڕێڕەوی ترافیک"),
+                        fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        color = Color.White)
                     Row(Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically) {

@@ -260,6 +260,18 @@ object FreeExtras {
         val sources = listOf(
             "https://api.proxyscrape.com/v4/free-proxy-list/get" +
                 "?request=display_proxies&proxy_format=protocolipport" +
+                "&format=text&country=$cc&protocol=socks5" +
+                "&timeout=5000",
+            "https://api.proxyscrape.com/v4/free-proxy-list/get" +
+                "?request=display_proxies&proxy_format=protocolipport" +
+                "&format=text&country=$cc&protocol=http" +
+                "&timeout=5000",
+            "https://www.proxy-list.download/api/v1/get" +
+                "?type=socks5&country=$cc",
+            "https://www.proxy-list.download/api/v1/get" +
+                "?type=http&country=$cc",
+            "https://api.proxyscrape.com/v4/free-proxy-list/get" +
+                "?request=display_proxies&proxy_format=protocolipport" +
                 "&format=text&country=$cc&protocol=socks5,http" +
                 "&timeout=8000",
             "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt",
@@ -293,10 +305,12 @@ object FreeExtras {
         LogStore.net("کشور دلخواه وارپ: ${out.size} پروکسی رایگان " +
             "برای $cc از چند منبع گرفته شد؛ حالا از داخل وارپ " +
             "تست و کشورشان اثبات می‌شود")
-        out.shuffled().sortedBy {
-            if (Prefs.str("warp_country_cache_$cc", "")
-                    .contains("${it.scheme}://${it.host}:${it.port}"))
-                0 else 1
+        // Country-filtered sources were fetched first; keep that
+        // order (worldwide lists last), cached proven first.
+        val cache = Prefs.str("warp_country_cache_$cc", "")
+        out.sortedBy {
+            if (cache.contains(
+                    "${it.scheme}://${it.host}:${it.port}")) 0 else 1
         }
     }
 
@@ -422,23 +436,37 @@ object FreeExtras {
     suspend fun pickProvenProxy(
         entryPort: Int, proxies: List<ChainProxy>, country: String,
         cancelled: () -> Boolean,
-    ): ChainProxy? = coroutineScope {
-        val sem = Semaphore(10)
-        val jobs = proxies.take(90).map { p ->
-            async(Dispatchers.IO) {
-                sem.withPermit {
-                    if (cancelled()) null
-                    else if (proveProxyThroughWarp(
-                            entryPort, p, country)) p else null
-                }
+    ): ChainProxy? {
+        // v6.13.55: batches of 24 in parallel, 5s each, stop at
+        // first proven batch (was: 90 max, 10 parallel, 9s, and
+        // awaitAll waited for every dead proxy). Total cap 55s.
+        val deadline = System.currentTimeMillis() + 55_000L
+        var tested = 0
+        for (batch in proxies.chunked(24)) {
+            if (cancelled() ||
+                System.currentTimeMillis() > deadline) break
+            tested += batch.size
+            val proven = coroutineScope {
+                batch.map { p ->
+                    async(Dispatchers.IO) {
+                        if (cancelled()) null
+                        else if (proveProxyThroughWarp(
+                                entryPort, p, country,
+                                timeoutMs = 5_000)) p else null
+                    }
+                }.awaitAll().filterNotNull().sortedBy { it.ms }
             }
+            val winner = proven.firstOrNull()
+            if (winner != null) {
+                cacheProvenProxy(country, winner)
+                LogStore.net("کشور دلخواه وارپ: پروکسی سالم پیدا " +
+                    "شد؛ خروجی واقعی ${winner.exitCountry} اثبات " +
+                    "شد (${winner.ms} ms، بعد از تست $tested پروکسی)")
+                return winner
+            }
+            LogStore.net("کشور دلخواه وارپ: $tested پروکسی تست " +
+                "شد، هنوز خروجی $country اثبات نشده؛ ادامه…")
         }
-        val proven = jobs.awaitAll().filterNotNull()
-            .sortedBy { it.ms }
-        proven.firstOrNull()?.also { cacheProvenProxy(country, it) }?.also {
-            LogStore.net("کشور دلخواه وارپ: پروکسی سالم پیدا شد؛ " +
-                "خروجی واقعی ${it.exitCountry} اثبات شد " +
-                "(${it.ms} ms)")
-        }
+        return null
     }
 }

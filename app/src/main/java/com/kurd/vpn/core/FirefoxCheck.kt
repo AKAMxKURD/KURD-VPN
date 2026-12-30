@@ -39,8 +39,31 @@ object FirefoxCheck {
             url.ifBlank { "https://accounts.firefox.com/" })
         LogStore.net("فایرفاکس: صفحهٔ بررسی موزیلا داخل برنامه " +
             "از همان خروجی باز می‌شود؛ چیزی ننویس، خودش رد می‌شود…")
-        val ok = withTimeoutOrNull(timeoutMs) { deferred.await() }
-            ?: false
+        // v6.13.55: check page runs in a separate process and
+        // writes its result to a file; poll it alongside the
+        // in-process deferred (skip button).
+        val reqId = _request.value?.id ?: 0L
+        var ok = false
+        val deadline = System.currentTimeMillis() + timeoutMs
+        val resultFile = Prefs.appCtx?.let {
+            java.io.File(it.filesDir, "firefox_check_result.txt") }
+        while (System.currentTimeMillis() < deadline) {
+            if (deferred.isCompleted) {
+                ok = try { deferred.await() } catch (_: Throwable) {
+                    false }
+                break
+            }
+            try {
+                val t = resultFile?.takeIf { it.isFile }
+                    ?.readText()?.trim() ?: ""
+                val parts = t.split(":")
+                if (parts.size == 2 &&
+                    parts[0].toLongOrNull() == reqId) {
+                    ok = parts[1] == "1"; break
+                }
+            } catch (_: Throwable) {}
+            kotlinx.coroutines.delay(700)
+        }
         _request.value = null
         pending = null
         LogStore.net(

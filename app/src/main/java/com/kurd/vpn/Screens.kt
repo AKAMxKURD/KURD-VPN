@@ -925,6 +925,7 @@ fun AccountQuotaLine(def: MethodDef) {
 fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
     goHome: () -> Unit = {}) {
     AccountQuotaLine(def)
+    ConfigSafetyCard(def)
     when {
         def.id == "lantern" -> LanternBody(openSub)
         def.id == "wayout" -> WayoutBody()
@@ -943,6 +944,40 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
         def.id == "telegram" -> TelegramBody()
         def.id in listOf("free") -> PoolBox(def)
         else -> ConfigBox(def)
+    }
+}
+
+
+/** v6.13.55: clearly labelled config safety check (akma asked where). */
+@Composable
+fun ConfigSafetyCard(def: MethodDef) {
+    var result by remember(def.id) { mutableStateOf("") }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("بررسی امنیت کانفیگ", "Config safety check",
+                "پشکنینی سەلامەتی کۆنفیگ"),
+                fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text(tr("کانفیگ ذخیره‌شدهٔ این پروتکل را بررسی می‌کند: رمزنگاری، گواهی سرور و پورت.",
+                "Checks this protocol's saved config.",
+                "کۆنفیگی پاشەکەوتکراو دەپشکنێت."),
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.65f))
+            Button(onClick = {
+                val cfg = listOf("config_${def.id}", "config_v2kurd")
+                    .firstNotNullOfOrNull {
+                        Prefs.str(it, "").takeIf { v -> v.isNotBlank() } }
+                    ?: ""
+                result = if (cfg.isBlank())
+                    tr("اول یک کانفیگ ثبت کن، بعد بررسی را بزن.",
+                        "Save a config first.", "سەرەتا کۆنفیگێک پاشەکەوت بکە.")
+                else com.kurd.vpn.core.ConfigGuard.warnText(cfg)
+                    .ifBlank { tr("✅ مشکلی دیده نشد.",
+                        "No problem found.", "کێشە نەبینرا.") }
+            }) { Text(tr("بررسی کن", "Check", "بپشکنە")) }
+            if (result.isNotBlank()) Text(result, fontSize = 12.5.sp,
+                lineHeight = 19.sp)
+        }
     }
 }
 
@@ -1025,11 +1060,7 @@ fun ProtocolSettingsBody(
         def.kind == Kind.INFO -> InfoBody(def, openSub)
         else -> AutoBody(def)
     }
-    // v6.13.44 (akma): per-protocol MTU for tunnel methods.
-    if (def.kind != Kind.DNS && def.kind != Kind.TOOL &&
-        def.kind != Kind.INFO && def.id != "dns_changer") {
-        MtuCard(def)
-    }
+    // v6.13.55 (akma): MTU only in general Settings, not here.
 }
 
 /** Back-compat combined body: settings + configs of one protocol. */
@@ -5590,7 +5621,7 @@ suspend fun runOneTest(
     var idleWait = 0L
     while (VpnState.state.value != ConnState.IDLE && idleWait < 10_000L &&
         !cancelled()) {
-        delay(200); idleWait += 200
+        delay(100); idleWait += 100
     }
     if (cancelled()) return save("⏹ " + tr("تست متوقف شد", "Test stopped",
         "تاقیکردنەوە وەستا"))
@@ -5613,7 +5644,7 @@ suspend fun runOneTest(
     var result = ""
     var resultPing = 0L
     while (System.currentTimeMillis() < deadline && !cancelled()) {
-        delay(250)
+        delay(120)
         val st = VpnState.state.value
         if (VpnState.activeMethod.value != def.id) continue
         when (st) {
@@ -5622,7 +5653,7 @@ suspend fun runOneTest(
                 // now, through its own tunnel. VpnState.ping is a global
                 // live value (proof/loop of whatever ran last) and
                 // trusting it put other numbers on this card.
-                val ping = withTimeoutOrNull(6_000L) {
+                val ping = withTimeoutOrNull(3_500L) {
                     NetTools.pingThroughSocks(Prefs.localPort)
                 } ?: -1L
                 // -1 = connected, ping unknown (dash, not red 0).
@@ -5657,7 +5688,7 @@ suspend fun runOneTest(
     // Settle after a proven connect before tearing hev/TUN down:
     // rapid native start/stop cycling is the prime crash suspect,
     // and 1.5s of live tunnel also proves stability.
-    if (result.startsWith("✅") && !cancelled()) delay(1_500L)
+    if (result.startsWith("✅") && !cancelled()) delay(700L)
     ConnectionController.stop()
     return save(result, resultPing)
 }
@@ -5828,6 +5859,7 @@ object UiTaskController {
         if (!testGuard.compareAndSet(false, true)) return false
         cancelRequested = false
         _testState.value = TestState(running = true, kind = kind, total = total)
+        com.kurd.vpn.core.TaskFg.acquire(null, "تست پروتکل‌ها در پس‌زمینه ادامه دارد")
         scope.launch {
             val prevSelected = Prefs.selectedMethod
             val prevProxy = Prefs.proxyOnly
@@ -5861,6 +5893,7 @@ object UiTaskController {
                 } catch (_: Throwable) {}
                 _testState.update { it.copy(running = false, testingId = "") }
                 testGuard.set(false)
+                com.kurd.vpn.core.TaskFg.release()
             }
             try { onFinished?.invoke() } catch (_: Throwable) {}
         }

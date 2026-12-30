@@ -201,10 +201,19 @@ fun SubsScreen(scope: String, back: () -> Unit,
                 Button(onClick = {
                     val list = V2Settings.subs(scope)
                     if (editing == null) {
-                        list.add(V2Settings.Sub(
-                            UUID.randomUUID().toString(),
-                            name.ifBlank { "sub${list.size + 1}" },
-                            url.trim()))
+                        if (list.any { it.url == url.trim() }) {
+                            toast(ctx, tr("این اشتراک قبلاً هست.",
+                                "Already added.", "پێشتر هەیە."))
+                        } else {
+                            val ns = V2Settings.Sub(
+                                UUID.randomUUID().toString(),
+                                name.ifBlank {
+                                    V2Settings.nextSubName(scope) },
+                                url.trim())
+                            list.add(ns)
+                            persist(list)
+                            updateOne(ns)
+                        }
                     } else {
                         for (i in list.indices) if (list[i].id == editing.id)
                             list[i] = editing.copy(
@@ -225,11 +234,19 @@ fun SubsScreen(scope: String, back: () -> Unit,
         AlertDialog(onDismissRequest = { deleteSub = null },
             title = { Text(tr("حذف اشتراک؟", "Delete subscription?",
                 "سڕینەوەی بەشداری؟")) },
-            text = { Text(sub.name) },
+            text = { Text(sub.name + tr(
+                "\nکانفیگ‌های این اشتراک هم حذف می‌شوند (ذخیره‌شده‌ها می‌مانند).",
+                "\nIts configs are deleted too (saved stay).",
+                "")) },
             confirmButton = {
                 Button(onClick = {
                     persist(V2Settings.subs(scope)
                         .filter { it.id != sub.id })
+                    if (scope == "v2kurd") {
+                        val kept = V2Store.load()
+                            .filter { it.sub != sub.url || it.saved }
+                        V2Store.save(kept)
+                    }
                     deleteSub = null
                 }) { Text(tr("حذف", "Delete", "سڕینەوە")) }
             },

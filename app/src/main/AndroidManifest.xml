@@ -14,17 +14,22 @@
         android:name=".KurdVpnApp"
         android:allowBackup="false"
         android:extractNativeLibs="true"
-        android:icon="@mipmap/ic_launcher_kurd_eagle2" android:roundIcon="@mipmap/ic_launcher_kurd_eagle2_round"
+        android:icon="@mipmap/ic_launcher_kurd_eagle3" android:roundIcon="@mipmap/ic_launcher_kurd_eagle3_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:hardwareAccelerated="true"
         android:theme="@style/Theme.KurdVpn">
-        <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|locale|layoutDirection">
+        <activity android:name=".MainActivity" android:icon="@mipmap/ic_launcher_kurd_eagle3" android:roundIcon="@mipmap/ic_launcher_kurd_eagle3_round" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|locale|layoutDirection">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".FirefoxCheckActivity"
+            android:exported="false"
+            android:process=":mozilla"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.KurdVpn" />
         <service
             android:name=".vpn.KurdVpnService"
             android:exported="false"
@@ -41,6 +46,10 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
         <!-- v6.11.19: update download keeps running outside the app. -->
+        <service
+            android:name=".core.TaskFgService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <service
             android:name=".core.UpdateDownloadService"
             android:exported="false"

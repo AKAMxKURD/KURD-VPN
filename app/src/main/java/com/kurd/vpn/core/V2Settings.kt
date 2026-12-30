@@ -342,6 +342,21 @@ object V2Settings {
                     o.optBoolean("enabled", true), o.optLong("updatedAt"),
                     o.optString("usage"))
             }
+            // v6.13.55: names sub1/sub2/... in order; fix old
+            // "self"/duplicate/blank names once.
+            var renamed = false
+            val used = mutableSetOf<String>()
+            for (sub in out) {
+                if (sub.name.isBlank() || sub.name == "self" ||
+                    sub.name in used) {
+                    var n = 1
+                    while ("sub$n" in used ||
+                        out.any { it !== sub && it.name == "sub$n" }) n++
+                    sub.name = "sub$n"; renamed = true
+                }
+                used += sub.name
+            }
+            if (renamed) saveSubs(scope, out)
             return out
         } catch (_: Throwable) { }
         // Migration: v2kurd kept plain newline URLs in v2kurd_subs;
@@ -354,10 +369,18 @@ object V2Settings {
         legacy.lines().map { it.trim() }.filter { it.isNotEmpty() }
             .distinct().forEachIndexed { i, url ->
                 out += Sub(UUID.randomUUID().toString(),
-                    if (i == 0) "self" else "sub${i + 1}", url)
+                    "sub${i + 1}", url)
             }
         if (out.isNotEmpty()) saveSubs(scope, out)
         return out
+    }
+
+    /** Next free subN name (max existing + 1, never duplicates). */
+    fun nextSubName(scope: String): String {
+        val names = subs(scope).map { it.name }.toSet()
+        var n = 1
+        while ("sub$n" in names) n++
+        return "sub$n"
     }
 
     fun saveSubs(scope: String, subs: List<Sub>) {

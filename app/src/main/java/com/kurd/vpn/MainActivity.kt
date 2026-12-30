@@ -107,6 +107,7 @@ import com.kurd.vpn.core.VpnState
 import com.kurd.vpn.ui.L
 import com.kurd.vpn.vpn.KurdVpnService
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -564,225 +565,47 @@ fun BatteryDialog() {
     )
 }
 
-/** v6.13.44 item 1: Mozilla browser-check page in-app through
- *  the carrier exit (WebView proxy override to the carrier
- *  SOCKS). The JS check runs itself; the user types nothing and
- *  no captcha is shown to solve. Auto-confirms a few seconds
- *  after the page finishes loading. */
+/** v6.13.55: Mozilla check in a SEPARATE process activity.
+ *  The in-process WebView killed the whole app on Akam's phone;
+ *  now only the check page can die, main app falls back. */
 @Composable
 fun FirefoxCheckDialog() {
     val req by com.kurd.vpn.core.FirefoxCheck.request
         .collectAsState()
     val r = req ?: return
-    var finished by remember(r.id) { mutableStateOf(false) }
-    var failed by remember(r.id) { mutableStateOf(false) }
-    LaunchedEffect(r.id, finished) {
-        if (finished) {
-            kotlinx.coroutines.delay(4_000)
-            com.kurd.vpn.core.FirefoxCheck.complete(true)
-        }
-    }
-    // v6.13.45 crash fix: full-screen Dialog (not AlertDialog,
-    // whose window sizing + WebView renderer killed the app on
-    // Akam's phone), every WebView step guarded, renderer-gone
-    // handled, proxy set BEFORE load, WebView destroyed on exit,
-    // failure falls back to next carrier instead of crashing.
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = {
+    val ctx = LocalContext.current
+    LaunchedEffect(r.id) {
+        try {
+            ctx.startActivity(
+                android.content.Intent(ctx,
+                    FirefoxCheckActivity::class.java)
+                    .putExtra("reqId", r.id)
+                    .putExtra("port", r.entryPort)
+                    .putExtra("url", r.url))
+        } catch (e: Throwable) {
+            com.kurd.vpn.core.LogStore.net(
+                "فایرفاکس: باز شدن صفحهٔ بررسی نشد: " +
+                    (e.message ?: e.javaClass.simpleName))
             com.kurd.vpn.core.FirefoxCheck.complete(false)
-        },
-        properties = androidx.compose.ui.window.DialogProperties(
-            usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF140608),
-        ) {
-            Column(Modifier.fillMaxSize().padding(16.dp)) {
-                Text(
-                    tr("بررسی موزیلا", "Mozilla check",
-                        "پشکنینی مۆزیلا"),
-                    color = Color.White, fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    tr(
-                        "1. موزیلا روی این خروجی بررسی مرورگر خواسته است.\n" +
-                            "2. کپچا ننویس؛ بررسی خودش انجام می‌شود، " +
-                            "شاید فقط یک ضربه لازم شود.\n" +
-                            "3. چند ثانیه صبر کن تا ورود ادامه پیدا کند.",
-                        "1. Mozilla asked for a browser check on " +
-                            "this exit.\n2. Type nothing; the check " +
-                            "runs itself.\n3. Wait a few seconds.",
-                        "1. مۆزیلا پشکنینی وێبگەڕی دەوێت.\n" +
-                            "2. هیچ مەنووسە؛ خۆی تەواو دەبێت."),
-                    color = Color.White.copy(alpha = 0.85f))
-                Spacer(Modifier.height(12.dp))
-                if (failed) {
-                    Text(
-                        tr("صفحهٔ بررسی باز نشد؛ برنامه خودش خروجی بعدی را امتحان می‌کند.",
-                            "Check page failed; trying next exit.",
-                            "پەڕەکە نەکرایەوە."),
-                        color = Color(0xFFFF8A8A))
-                    LaunchedEffect(r.id) {
-                        kotlinx.coroutines.delay(1_500)
-                        com.kurd.vpn.core.FirefoxCheck.complete(false)
-                    }
-                } else {
-                    androidx.compose.ui.viewinterop.AndroidView(
-                        factory = { ctx ->
-                            val wv = try {
-                                android.webkit.WebView(ctx)
-                            } catch (e: Throwable) {
-                                com.kurd.vpn.core.LogStore.net(
-                                    "فایرفاکس: ساخت صفحهٔ بررسی نشد: " +
-                                        (e.message ?: e.javaClass.simpleName))
-                                failed = true
-                                android.widget.TextView(ctx)
-                            }
-                            if (wv is android.webkit.WebView) {
-                                try {
-                                    wv.setLayerType(
-                                        android.view.View.LAYER_TYPE_HARDWARE,
-                                        null)
-                                    wv.settings.apply {
-                                        javaScriptEnabled = true
-                                        domStorageEnabled = true
-                                        allowFileAccess = false
-                                        allowContentAccess = false
-                                        mediaPlaybackRequiresUserGesture = true
-                                        loadsImagesAutomatically = true
-                                    }
-                                    android.webkit.CookieManager
-                                        .getInstance()
-                                        .setAcceptCookie(true)
-                                    try {
-                                        android.webkit.CookieManager
-                                            .getInstance()
-                                            .setAcceptThirdPartyCookies(
-                                                wv, true)
-                                    } catch (_: Throwable) {}
-                                    wv.webChromeClient =
-                                        android.webkit.WebChromeClient()
-                                    wv.webViewClient = object :
-                                        android.webkit.WebViewClient() {
-                                        override fun onPageFinished(
-                                            view: android.webkit.WebView?,
-                                            url: String?,
-                                        ) {
-                                            val title = view?.title ?: ""
-                                            if (!title.contains(
-                                                    "Client Challenge", true))
-                                                finished = true
-                                        }
-                                        override fun onRenderProcessGone(
-                                            view: android.webkit.WebView?,
-                                            detail: android.webkit.RenderProcessGoneDetail?,
-                                        ): Boolean {
-                                            com.kurd.vpn.core.LogStore.net(
-                                                "فایرفاکس: موتور صفحهٔ بررسی بسته شد؛ " +
-                                                    "برنامه نمی‌بندد، خروجی بعدی…")
-                                            failed = true
-                                            return true
-                                        }
-                                        override fun onReceivedError(
-                                            view: android.webkit.WebView?,
-                                            request: android.webkit.WebResourceRequest?,
-                                            error: android.webkit.WebResourceError?,
-                                        ) {
-                                            if (request?.isForMainFrame == true) {
-                                                com.kurd.vpn.core.LogStore.net(
-                                                    "فایرفاکس: صفحهٔ بررسی خطا داد: " +
-                                                        (error?.description ?: ""))
-                                            }
-                                        }
-                                    }
-                                    // Proxy FIRST, load only in its
-                                    // callback (race before could load
-                                    // direct and crash/challenge).
-                                    var loaded = false
-                                    fun loadOnce() {
-                                        if (!loaded) {
-                                            loaded = true
-                                            try { wv.loadUrl(r.url) }
-                                            catch (e: Throwable) {
-                                                failed = true
-                                            }
-                                        }
-                                    }
-                                    try {
-                                        if (androidx.webkit.WebViewFeature
-                                                .isFeatureSupported(
-                                                    androidx.webkit
-                                                        .WebViewFeature
-                                                        .PROXY_OVERRIDE)) {
-                                            val cfg = androidx.webkit
-                                                .ProxyConfig.Builder()
-                                                .addProxyRule(
-                                                    "socks5://127.0.0.1:" +
-                                                        r.entryPort)
-                                                .build()
-                                            androidx.webkit.ProxyController
-                                                .getInstance()
-                                                .setProxyOverride(cfg,
-                                                    { cmd ->
-                                                        android.os.Handler(
-                                                            android.os.Looper
-                                                                .getMainLooper())
-                                                            .post { cmd.run(); loadOnce() }
-                                                    },
-                                                    { loadOnce() })
-                                        } else loadOnce()
-                                    } catch (_: Throwable) { loadOnce() }
-                                } catch (e: Throwable) {
-                                    com.kurd.vpn.core.LogStore.net(
-                                        "فایرفاکس: صفحهٔ بررسی خطا: " +
-                                            (e.message ?: e.javaClass.simpleName))
-                                    failed = true
-                                }
-                            }
-                            wv
-                        },
-                        onRelease = { view ->
-                            try {
-                                if (view is android.webkit.WebView) {
-                                    view.stopLoading()
-                                    view.webChromeClient = null
-                                    view.destroy()
-                                }
-                            } catch (_: Throwable) {}
-                            try {
-                                if (androidx.webkit.WebViewFeature
-                                        .isFeatureSupported(
-                                            androidx.webkit.WebViewFeature
-                                                .PROXY_OVERRIDE)) {
-                                    androidx.webkit.ProxyController
-                                        .getInstance()
-                                        .clearProxyOverride(
-                                            { it.run() }, {})
-                                }
-                            } catch (_: Throwable) {}
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                            .weight(1f),
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    TextButton(onClick = {
-                        com.kurd.vpn.core.FirefoxCheck.complete(false)
-                    }) { Text(tr("رد کن", "Skip", "بپەڕە")) }
-                    TextButton(onClick = {
-                        com.kurd.vpn.core.FirefoxCheck.complete(true)
-                    }) { Text(tr("تمام شد، ادامه بده",
-                        "Done, continue", "تەواو بوو")) }
-                }
-            }
         }
     }
+    AlertDialog(
+        onDismissRequest = {
+            com.kurd.vpn.core.FirefoxCheck.complete(false) },
+        title = { Text(tr("بررسی موزیلا", "Mozilla check",
+            "پشکنینی مۆزیلا")) },
+        text = { Text(tr(
+            "1. صفحهٔ بررسی موزیلا باز شد؛ کپچا ننویس.\n" +
+                "2. خودش تمام می‌شود و ورود ادامه پیدا می‌کند.\n" +
+                "3. اگر صفحه بسته شد، برنامه خروجی بعدی را امتحان می‌کند.",
+            "Mozilla check page opened; type nothing. It finishes by itself.",
+            "پەڕەی پشکنین کرایەوە؛ هیچ مەنووسە.")) },
+        confirmButton = {
+            TextButton(onClick = {
+                com.kurd.vpn.core.FirefoxCheck.complete(false)
+            }) { Text(tr("رد کن", "Skip", "بپەڕە")) }
+        },
+    )
 }
 
 @Composable
@@ -1834,7 +1657,11 @@ fun HomeScreen(
                     },
                     sizeDp = orbSize,
                 ) { toggle() }
-                StatusPill()
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusPill()
+                    PingCapsule(def.id, accent)
+                }
                 CompactConnectTimer()
                 val healthStage by VpnState.healthStage.collectAsState()
                 if (healthStage.isNotBlank() && healthStage != "قطع") {
@@ -1864,6 +1691,55 @@ fun HomeScreen(
                 RouteMapCard(accent = accent, mapHeight = mapHeight)
             }
         }
+    }
+}
+
+
+/** v6.13.55: ping capsule beside connect (like v2rayNG bottom panel).
+ *  Tap = re-ping current protocol/config through tunnel if connected,
+ *  else direct line ping. Honest result only. */
+@Composable
+fun PingCapsule(methodId: String, accent: Color) {
+    val state by VpnState.state.collectAsState()
+    var text by remember(methodId) {
+        mutableStateOf(savedPingMs(methodId)?.takeIf { it > 0 }
+            ?.let { "$it ms" } ?: "پینگ")
+    }
+    var busy by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    Box(
+        Modifier.clip(CircleShape)
+            .background(Brush.verticalGradient(
+                listOf(Color(0xFF281F21), Color(0xFF171213))))
+            .border(1.dp, accent.copy(alpha = 0.55f), CircleShape)
+            .clickable(enabled = !busy) {
+                busy = true; text = "…"
+                scope.launch {
+                    val connected = state == ConnState.CONNECTED ||
+                        state == ConnState.PROXY
+                    val port = if (connected) Prefs.localPort else 0
+                    val samples = mutableListOf<Long>()
+                    repeat(3) {
+                        val v = try {
+                            com.kurd.vpn.core.NetTools
+                                .pingThroughSocks(port, timeoutMs = 3_000)
+                        } catch (_: Throwable) { -1L }
+                        if (v >= 0) samples += v
+                    }
+                    val med = if (samples.isEmpty()) -1L
+                        else samples.sorted()[samples.size / 2]
+                    text = if (med >= 0) "$med ms" else "—"
+                    if (med > 0 && connected) {
+                        Prefs.setLong("test_ping_$methodId", med)
+                    }
+                    busy = false
+                }
+            }
+            .padding(horizontal = 14.dp, vertical = 5.dp),
+    ) {
+        Text("⚡ $text", fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold, color = Color.White,
+            maxLines = 1)
     }
 }
 

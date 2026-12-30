@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -197,6 +199,27 @@ object V2Store {
         // Free-form config (Brook args, JSON, .ovpn…):
         // keep the whole text as one entry; engine routing decides.
         return if (body.isNotBlank()) listOf(body) else emptyList()
+    }
+
+    /** v6.13.55 auto-detect: "sub" / "config" / "invalid". */
+    fun classifyInput(text: String): String {
+        val t = text.trim()
+        if (t.isBlank()) return "invalid"
+        val lines = t.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.size == 1 && (lines[0].startsWith("http://") ||
+                lines[0].startsWith("https://")) &&
+            linkPrefixes.none { lines[0].startsWith(it) }) return "sub"
+        if (t.contains("[Interface]") ||
+            linkPrefixes.any { t.contains(it) }) return "config"
+        // base64 subscription body pasted directly
+        try {
+            val d = String(Base64.decode(
+                t.replace(Regex("\\s"), ""), Base64.DEFAULT))
+            if (linkPrefixes.any { d.contains(it) }) return "config"
+        } catch (_: Throwable) {}
+        if (t.startsWith("{") || t.contains("client") ||
+            t.contains("[peer]")) return "config"
+        return "invalid"
     }
 
     /** Display info: name / protocol / address:port from the real parsers. */
@@ -406,6 +429,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     var entries by remember { mutableStateOf<List<V2Entry>>(V2Store.load()) }
     var busy by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
+    var filterSub by remember { mutableStateOf("") } // ""=all "manual" "saved" or sub url
     var page by remember { mutableStateOf("") }
     var editEntry by remember { mutableStateOf<V2Entry?>(null) }
     var deleteEntry by remember { mutableStateOf<V2Entry?>(null) }
@@ -476,19 +500,22 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         busy = "subs"
         scope.launch {
             var added = 0
+            var failed = 0
             var current = entries
             for (sub in subs) {
-                val (body, usage) = V2Store.fetchSub(sub.url, ctx) ?: continue
+                val fetchedSub = V2Store.fetchSub(sub.url, ctx)
+                if (fetchedSub == null) { failed++; continue }
+                val (body, usage) = fetchedSub
                 if (usage.isNotBlank()) sub.usage = usage
                 val texts = V2Store.extract(body)
                 if (texts.isEmpty()) continue
                 val kept = current.filter { it.sub != sub.url || it.saved }
+                val oldByText = current.associateBy { it.text }
                 val fresh = texts.filter { t -> kept.none { it.text == t } }
-                    .map { t ->
-                        V2Entry(UUID.randomUUID().toString(), "", t,
+                    .map { t -> oldByText[t]?.copy(sub = sub.url)
+                        ?: V2Entry(UUID.randomUUID().toString(), "", t,
                             sub = sub.url).also {
-                            it.name = V2Store.info(it).first }
-                    }
+                            it.name = V2Store.info(it).first } }
                 current = fresh + kept
                 added += fresh.size
                 sub.updatedAt = System.currentTimeMillis()
@@ -497,9 +524,55 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             }
             persist(current)
             busy = ""
-            toast(ctx, tr("اشتراک‌ها به‌روز شد: $added کانفیگ تازه",
-                "Subscriptions updated: $added new configs",
-                "بەشدارییەکان نوێکرانەوە: $added"))
+            toast(ctx, tr(
+                "اشتراک‌ها: $added کانفیگ تازه" +
+                    if (failed > 0) " · $failed اشتراک دانلود نشد" else "",
+                "Subs: $added new" +
+                    if (failed > 0) " · $failed failed" else "",
+                "بەشدارییەکان: $added"))
+        }
+    }
+
+
+    fun addSubscription(urlIn: String) {
+        val url = urlIn.trim()
+        val subs = V2Settings.subs("v2kurd")
+        val existing = subs.firstOrNull { it.url == url }
+        val subName = existing?.name ?: V2Settings.nextSubName("v2kurd")
+        if (existing == null) {
+            subs.add(V2Settings.Sub(UUID.randomUUID().toString(),
+                subName, url))
+            V2Settings.saveSubs("v2kurd", subs)
+        }
+        busy = "subs"
+        com.kurd.vpn.core.TaskFg.acquire(ctx,
+            "دانلود اشتراک در پس‌زمینه ادامه دارد")
+        scope.launch {
+            try {
+                val fetched = V2Store.fetchSub(url, ctx)
+                val body = fetched?.first
+                if (fetched != null && fetched.second.isNotBlank()) {
+                    val all = V2Settings.subs("v2kurd")
+                    all.firstOrNull { it.url == url }?.let {
+                        it.usage = fetched.second
+                        it.updatedAt = System.currentTimeMillis()
+                        V2Settings.saveSubs("v2kurd", all)
+                    }
+                }
+                if (body == null) toast(ctx, tr(
+                    "اشتراک $subName دانلود نشد؛ لینک را چک کن.",
+                    "Subscription $subName download failed.",
+                    "بەشدارییەکە دانەگیرا."))
+                else {
+                    val n = addTexts(V2Store.extract(body), sub = url)
+                    toast(ctx, tr(
+                        "اشتراک $subName: $n کانفیگ آمد",
+                        "$subName: $n configs", "$subName: $n کانفیگ"))
+                }
+            } finally {
+                busy = ""
+                com.kurd.vpn.core.TaskFg.release()
+            }
         }
     }
 
@@ -511,6 +584,9 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                     ctx.contentResolver.openInputStream(uri)
                         ?.bufferedReader()?.readText() ?: ""
                 } catch (_: Throwable) { "" }
+            }
+            if (V2Store.classifyInput(text) == "sub") {
+                addSubscription(text.trim()); return@launch
             }
             val n = addTexts(V2Store.extract(text))
             toast(ctx, tr("$n کانفیگ از فایل اضافه شد",
@@ -530,9 +606,13 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                 "No QR code found in that image",
                 "لەم وێنەیەدا QR نەدۆزرایەوە"))
             else {
+                if (V2Store.classifyInput(decoded) == "sub") {
+                    addSubscription(decoded.trim())
+                } else {
                 val n = addTexts(V2Store.extract(decoded))
                 toast(ctx, tr("$n کانفیگ از QR اضافه شد",
                     "$n configs added from QR", "$n کانفیگ زیاد کرا"))
+                }
             }
         }
     }
@@ -540,42 +620,23 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     if (showAdd) AddConfigDialog(
         onClose = { showAdd = false },
         onAddText = { text ->
-            val n = addTexts(V2Store.extract(text)); showAdd = false
-            toast(ctx, tr("$n کانفیگ اضافه شد", "$n configs added",
-                "$n کانفیگ زیاد کرا"))
-        },
-        onAddSub = { url ->
             showAdd = false
-            val subs = V2Settings.subs("v2kurd")
-            if (subs.none { it.url == url.trim() }) {
-                subs.add(V2Settings.Sub(UUID.randomUUID().toString(),
-                    "self", url.trim()))
-                V2Settings.saveSubs("v2kurd", subs)
-            }
-            busy = "subs"
-            scope.launch {
-                val fetched = V2Store.fetchSub(url, ctx)
-                val body = fetched?.first
-                if (fetched != null && fetched.second.isNotBlank()) {
-                    val all = V2Settings.subs("v2kurd")
-                    all.firstOrNull { it.url == url.trim() }?.let {
-                        it.usage = fetched.second
-                        V2Settings.saveSubs("v2kurd", all)
-                    }
+            when (V2Store.classifyInput(text)) {
+                "sub" -> addSubscription(text.trim())
+                "config" -> {
+                    val n = addTexts(V2Store.extract(text))
+                    toast(ctx, tr("$n کانفیگ اضافه شد",
+                        "$n configs added", "$n کانفیگ زیاد کرا"))
                 }
-                busy = ""
-                if (body == null) toast(ctx, tr(
-                    "اشتراک دانلود نشد", "Subscription download failed",
-                    "بەشدارییەکە دانەگیرا"))
-                else {
-                    val n = addTexts(V2Store.extract(body), sub = url)
-                    toast(ctx, tr("$n کانفیگ از اشتراک آمد",
-                        "$n configs from subscription", "$n کانفیگ هات"))
-                }
+                else -> toast(ctx, tr(
+                    "این متن کانفیگ یا لینک اشتراک نیست؛ چیزی اضافه نشد.",
+                    "Not a config or subscription link.",
+                    "ئەمە کۆنفیگ یان بەستەری بەشداری نییە."))
             }
         },
-        onPickFile = { fileLauncher.launch(arrayOf("*/*")) },
-        onScanQr = { qrLauncher.launch(arrayOf("image/*")) },
+        onAddSub = { url -> addSubscription(url) },
+        onPickFile = { showAdd = false; fileLauncher.launch(arrayOf("*/*")) },
+        onScanQr = { showAdd = false; qrLauncher.launch(arrayOf("image/*")) },
     )
     when (page) {
         "menu" -> { V2MenuScreen("v2kurd", "v2kurd",
@@ -590,9 +651,12 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             }
             val texts = V2Store.extract(body)
             val kept = entries.filter { it.sub != sub.url || it.saved }
+            val oldByText = entries.associateBy { it.text }
             val fresh = texts.filter { t -> kept.none { it.text == t } }
-                .map { t -> V2Entry(UUID.randomUUID().toString(), "", t,
-                    sub = sub.url).also { it.name = V2Store.info(it).first } }
+                .map { t -> oldByText[t]?.copy(sub = sub.url)
+                    ?: V2Entry(UUID.randomUUID().toString(), "", t,
+                        sub = sub.url).also {
+                        it.name = V2Store.info(it).first } }
             persist(fresh + kept); fresh.size
         }; return }
         "routing" -> { RoutingScreen("v2kurd",
@@ -633,7 +697,14 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         )
     }
 
-    val shown = entries
+    val subList = remember(entries.size, busy) {
+        V2Settings.subs("v2kurd") }
+    val shown = when (filterSub) {
+        "" -> entries
+        "manual" -> entries.filter { it.sub.isBlank() }
+        "saved" -> entries.filter { it.saved }
+        else -> entries.filter { it.sub == filterSub }
+    }
     val selected = entries.firstOrNull { it.id == selectedId }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -675,7 +746,11 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                         updateSubs()
                     }
                     TopAction("⇅", tr("مرتب", "Sort", "ڕیزکردن")) {
-                        persist(entries.sortedBy {
+                        if (entries.none { it.pingMs > 0 }) toast(ctx, tr(
+                            "اول پینگ بزن؛ هنوز پینگی نیست که مرتب شود.",
+                            "Ping first; nothing to sort yet.",
+                            "سەرەتا پینگ بکە."))
+                        else persist(entries.sortedBy {
                             if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
                         })
                     }
@@ -684,7 +759,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                     TopAction("🗑", tr("حذف بی‌پینگ‌ها", "Delete invalid",
                         "سڕینەوەی بێپینگ")) {
                         val before = entries.size
-                        persist(entries.filter { it.pingMs != 0L || it.saved })
+                        persist(entries.filter { it.pingMs > 0L || it.saved })
                         toast(ctx, tr(
                             "${before - entries.size} کانفیگ بی‌پینگ حذف شد",
                             "${before - entries.size} invalid configs deleted",
@@ -697,6 +772,37 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text(tr("در حال انجام…", "Working…", "لە کاردایە…"),
                 fontSize = 13.sp, color = Color(0xFFFFC107))
+        }
+
+        // v6.13.55: subscriptions separated with names (sub1/sub2…)
+        if (subList.isNotEmpty() || entries.any { it.saved }) {
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = filterSub == "",
+                    onClick = { filterSub = "" },
+                    label = { Text(tr("همه", "All", "هەموو") +
+                        " (${entries.size})") })
+                FilterChip(selected = filterSub == "manual",
+                    onClick = { filterSub = "manual" },
+                    label = { Text(tr("دستی", "Manual", "دەستی") +
+                        " (${entries.count { it.sub.isBlank() }})") })
+                if (entries.any { it.saved }) FilterChip(
+                    selected = filterSub == "saved",
+                    onClick = { filterSub = "saved" },
+                    label = { Text("★ (${entries.count { it.saved }})") })
+                subList.forEach { sub ->
+                    FilterChip(selected = filterSub == sub.url,
+                        onClick = { filterSub = sub.url },
+                        label = { Text(sub.name +
+                            " (${entries.count { it.sub == sub.url }})") })
+                }
+                FilterChip(selected = false,
+                    onClick = { page = "subs" },
+                    label = { Text(tr("اشتراک‌ها", "Subscriptions",
+                        "بەشدارییەکان")) })
+            }
         }
         Spacer(Modifier.height(10.dp))
         QrShareButton {
@@ -778,8 +884,9 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                                     Methods.byId(e.source).fa,
                                     fontSize = 11.5.sp, color = Color(0xFFFFB74D))
                                 if (e.sub.isNotBlank()) Text(
-                                    tr("از اشتراک", "From subscription",
-                                        "لە بەشدارییەوە"),
+                                    tr("اشتراک ", "Subscription ",
+                                        "بەشداری ") + (subList.firstOrNull {
+                                        it.url == e.sub }?.name ?: ""),
                                     fontSize = 11.5.sp,
                                     color = MaterialTheme.colorScheme.onSurface
                                         .copy(alpha = 0.5f))
@@ -866,7 +973,6 @@ fun AddConfigDialog(onClose: () -> Unit, onAddText: (String) -> Unit,
                     onScanQr: () -> Unit = {}) {
     val ctx = LocalContext.current
     var text by remember { mutableStateOf("") }
-    var sub by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(tr("افزودن کانفیگ", "Add config", "زیادکردنی کانفیگ")) },
@@ -881,7 +987,7 @@ fun AddConfigDialog(onClose: () -> Unit, onAddText: (String) -> Unit,
                             textDirection = androidx.compose.ui.text.style
                                 .TextDirection.Ltr),
                         placeholder = {
-                            Text("vless://… / vmess://… / trojan://… / ss://… / tuic://…",
+                            Text("vless://… یا https://…/sub",
                                 maxLines = 2)
                         },
                     )
@@ -901,28 +1007,21 @@ fun AddConfigDialog(onClose: () -> Unit, onAddText: (String) -> Unit,
                             "QR لە گالێری"))
                     }
                 }
-                Ltr {
-                    OutlinedTextField(
-                        value = sub, onValueChange = { sub = it },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
-                        placeholder = { Text("https://…/sub.txt") },
-                    )
-                }
-                Text(tr("لینک اشتراک را بالا بگذار و «افزودن اشتراک» را بزن؛ " +
-                    "با «آپدیت اشتراک» تازه می‌شود.",
-                    "Put a subscription link above and tap Add subscription.",
-                    "بەستەری بەشداری دابنێ."),
-                    fontSize = 12.sp,
+                Text(when (V2Store.classifyInput(text)) {
+                    "sub" -> tr("تشخیص: لینک اشتراک است؛ خودش اشتراک تازه می‌سازد (sub1، sub2…).",
+                        "Detected: subscription link.", "بەستەری بەشدارییە.")
+                    "config" -> tr("تشخیص: کانفیگ است.",
+                        "Detected: config.", "کۆنفیگە.")
+                    else -> tr("کانفیگ یا لینک اشتراک را بچسبان؛ خودش تشخیص می‌دهد.",
+                        "Paste a config or subscription link; auto-detected.",
+                        "کۆنفیگ یان بەستەر بچەسپێنە.")
+                }, fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurface
                         .copy(alpha = 0.65f))
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (sub.isNotBlank()) Button(onClick = {
-                    onAddSub(sub.trim())
-                }) { Text(tr("افزودن اشتراک", "Add subscription",
-                    "زیادکردنی بەشداری")) }
                 Button(onClick = { onAddText(text) },
                     enabled = text.isNotBlank()) {
                     Text(tr("افزودن", "Add", "زیادکردن"))
@@ -1232,6 +1331,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
                 val n = addOwn(V2Store.extract(decoded))
                 toast(ctx, tr("$n کانفیگ از QR اضافه شد",
                     "$n configs added from QR", "$n کانفیگ زیاد کرا"))
+                }
             }
         }
     }
@@ -1252,7 +1352,14 @@ fun FreeConfigsScreen(back: () -> Unit) {
 
     LaunchedEffect(Unit) { if (entries.isEmpty()) update() }
 
-    val shown = entries
+    val subList = remember(entries.size, busy) {
+        V2Settings.subs("v2kurd") }
+    val shown = when (filterSub) {
+        "" -> entries
+        "manual" -> entries.filter { it.sub.isBlank() }
+        "saved" -> entries.filter { it.saved }
+        else -> entries.filter { it.sub == filterSub }
+    }
     val selected = entries.firstOrNull { it.id == selectedId }
     when (page) {
         "menu" -> { V2MenuScreen("free",
@@ -1731,7 +1838,11 @@ fun TelegramProxyScreen(back: () -> Unit) {
                         }
                     }
                     TopAction("⇅", tr("مرتب", "Sort", "ڕیزکردن")) {
-                        persist(entries.sortedBy {
+                        if (entries.none { it.pingMs > 0 }) toast(ctx, tr(
+                            "اول پینگ بزن؛ هنوز پینگی نیست که مرتب شود.",
+                            "Ping first; nothing to sort yet.",
+                            "سەرەتا پینگ بکە."))
+                        else persist(entries.sortedBy {
                             if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
                         })
                     }

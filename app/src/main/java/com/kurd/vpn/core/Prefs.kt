@@ -15,10 +15,12 @@ import java.util.concurrent.ConcurrentHashMap
  * stats). Now each key has its own flow and only readers of that key update.
  */
 object Prefs {
+    @Volatile var appCtx: Context? = null
     private lateinit var sp: SharedPreferences
     private val flows = ConcurrentHashMap<String, MutableStateFlow<Any?>>()
 
     fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
         if (!::sp.isInitialized) {
             sp = ctx.applicationContext.getSharedPreferences("kurd_vpn", Context.MODE_PRIVATE)
             // v5 migration (once): v4's home proxy chip could leave proxy
