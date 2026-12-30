@@ -933,15 +933,44 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
         def.id == "wayout" -> WayoutBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
+        def.id == "outline" -> Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FreeKeysPanel("outline") { imported ->
+                val best = imported.firstOrNull()
+                if (best != null) {
+                    Prefs.setStr("config_outline", best[0] as String)
+                    Prefs.setStr("config_outline_selected_name",
+                        best[3] as String)
+                    Prefs.setSelectedMethod("outline")
+                }
+                imported.size
+            }
+            ServerSpecBody(def)
+            ConfigBox(def)
+        }
         def.id in listOf("brook", "hysteria2", "tuic", "shadowtls", "naiveproxy",
-            "studio", "singbox", "private", "outline", "npv",
+            "studio", "singbox", "private", "npv",
             "fronting") -> Column(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ServerSpecBody(def)
             ConfigBox(def)
         }
         def.id == "aether_manual" -> AetherManualBody(openSub)
-        def.id in listOf("amneziawg", "openvpn", "wireguard_own") ->
+        def.id == "amneziawg" -> Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FreeKeysPanel("amnezia") { imported ->
+                val best = imported.firstOrNull()
+                if (best != null) {
+                    Prefs.setStr("config_amneziawg", best[0] as String)
+                    Prefs.setStr("config_amneziawg_selected_name",
+                        best[3] as String)
+                    Prefs.setSelectedMethod("amneziawg")
+                }
+                imported.size
+            }
+            SavedConfigBody(def)
+        }
+        def.id in listOf("openvpn", "wireguard_own") ->
             SavedConfigBody(def)
         def.id == "telegram" -> TelegramBody()
         def.id in listOf("free") -> PoolBox(def)

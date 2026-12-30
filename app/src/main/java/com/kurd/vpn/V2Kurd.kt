@@ -824,52 +824,6 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "free-keys") {
-                FreeKeysPanel { imported ->
-                    // imported: (link, source, pingMs, label)
-                    val cur = entries.toMutableList()
-                    var fastest: V2Entry? = null
-                    for (row in imported) {
-                        val link = row[0] as String
-                        val source = row[1] as String
-                        val ping = row[2] as Long
-                        val label = row[3] as String
-                        val existing = cur.firstOrNull { it.text == link }
-                        val e = existing ?: V2Entry(
-                            UUID.randomUUID().toString(), label, link,
-                            source = source, pingMs = ping).also {
-                            cur.add(0, it)
-                        }
-                        if (existing != null) existing.pingMs = ping
-                        if (fastest == null || ping < fastest.pingMs)
-                            fastest = e
-                    }
-                    persist(cur)
-                    fastest?.let { select(it) }
-                    imported.size
-                }
-            }
-            if (shown.isEmpty()) item(key = "empty") {
-                GlassPanel(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("◇", fontSize = 44.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                                .copy(alpha = 0.4f))
-                        Text(tr("هیچ کانفیگی وجود ندارد",
-                            "No configs yet", "هیچ کانفیگێک نییە"),
-                            fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text(tr("با دکمهٔ «افزودن» بالای صفحه یکی اضافه کنید.",
-                            "Add one with the Add button above.",
-                            "بە دوگمەی زیادکردن یەکێک زیاد بکە."),
-                            fontSize = 13.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                                .copy(alpha = 0.65f))
-                    }
-                }
-            }
             items(shown, key = { it.id }) { e ->
                 val (name, proto, addr) = remember(e.id, e.text, e.name) {
                     V2Store.info(e)
@@ -2111,6 +2065,7 @@ fun TelegramProxyScreen(back: () -> Unit) {
  */
 @Composable
 fun FreeKeysPanel(
+    kind: String,
     onImport: (List<Array<Any>>) -> Int,
 ) {
     val ctx = LocalContext.current
@@ -2162,7 +2117,7 @@ fun FreeKeysPanel(
                         "(پینگ ${best.delayMs} ms" +
                         (if (best.country.isNotBlank())
                             " · ${best.country}" else "") +
-                        "). دکمهٔ اتصال پایین را بزن.",
+                        "). از خانه دکمهٔ K را بزن.",
                     "✅ $n working; fastest selected. Tap connect.",
                     "✅ $n ڕاژەی ساغ هات؛ خێراترین هەڵبژێردرا.")
             } catch (t: Throwable) {
@@ -2177,28 +2132,22 @@ fun FreeKeysPanel(
                 "ڕاژەی خۆڕایی تاقیکراوە"),
                 fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Text(tr(
-                "1. Outline رایگان و Amnezia رایگان اینجاست (داخل v2kurd).\n" +
+                "1. سرور رایگان همین پروتکل اینجاست.\n" +
                     "2. همه با ترافیک واقعی تست می‌شوند؛ فقط سالم‌ها می‌آیند.\n" +
                     "3. صاحب این سرورها ناشناس/داوطلب است؛ برای بانک و کار حساس استفاده نکن.",
                 "Tested free Outline/Amnezia. Unknown owners; not for sensitive use.",
                 "خاوەنەکانیان نەناسراون؛ بۆ کاری هەستیار بەکاری مەهێنە."),
                 fontSize = 12.5.sp, lineHeight = 19.sp,
                 color = Color(0xFFFFB74D))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = busy.isEmpty(),
-                    onClick = { run("outline") },
-                    modifier = Modifier.weight(1f)) {
-                    Text(if (busy == "outline") "…" else
-                        tr("Outline رایگان", "Free Outline",
-                            "Outline خۆڕایی"), fontSize = 13.sp)
-                }
-                Button(enabled = busy.isEmpty(),
-                    onClick = { run("amnezia") },
-                    modifier = Modifier.weight(1f)) {
-                    Text(if (busy == "amnezia") "…" else
-                        tr("Amnezia رایگان", "Free Amnezia",
-                            "Amnezia خۆڕایی"), fontSize = 13.sp)
-                }
+            Button(enabled = busy.isEmpty(),
+                onClick = { run(kind) },
+                modifier = Modifier.fillMaxWidth()) {
+                Text(if (busy.isNotEmpty()) "…" else
+                    if (kind == "outline")
+                        tr("گرفتن Outline رایگان", "Get free Outline",
+                            "Outline خۆڕایی")
+                    else tr("گرفتن Amnezia رایگان", "Get free Amnezia",
+                        "Amnezia خۆڕایی"), fontSize = 13.sp)
             }
             if (status.isNotBlank()) Text(status, fontSize = 13.sp)
         }

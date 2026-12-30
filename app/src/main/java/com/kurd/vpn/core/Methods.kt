@@ -338,7 +338,7 @@ object Methods {
     val aetherDuplicateIds: Set<String> = emptySet()
 
     val v2kurdHiddenIds: Set<String> = setOf(
-        "studio", "outline", "private", "singbox", "hysteria2", "tuic",
+        "studio", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
         "brook", "chisel",
     )
@@ -438,7 +438,7 @@ object Methods {
         "vpngate", "warp_country" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).
-        "v2kurd", "revive", "studio", "outline", "private", "singbox", "hysteria2", "tuic",
+        "v2kurd", "revive", "studio", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
         "brook",
         // v6.5.0 real engines: AmneziaWG (libawg.so) and the sing-box
