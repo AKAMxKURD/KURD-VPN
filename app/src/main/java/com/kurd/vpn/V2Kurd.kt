@@ -1417,6 +1417,9 @@ fun FreeConfigsScreen(back: () -> Unit) {
     }
 
     LaunchedEffect(Unit) { if (entries.isEmpty()) update() }
+    var filterSub by remember { mutableStateOf("") }
+    var capsulePing by remember { mutableStateOf("") }
+    var capsuleBusy by remember { mutableStateOf(false) }
 
     val subList = remember(entries.size, busy) {
         V2Settings.subs("v2kurd") }
