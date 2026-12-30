@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 116
-        versionName = "6.13.42"
+        versionCode = 117
+        versionName = "6.13.43"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -91,9 +91,14 @@ val generateLauncherIcon by tasks.registering {
                 dir.mkdirs()
                 dir.resolve("ic_launcher.png").writeBytes(bytes)
                 dir.resolve("ic_launcher_round.png").writeBytes(bytes)
+                // v6.13.43: NEW resource names force launcher refresh
+                // (old name stayed cached on his phone).
+                dir.resolve("ic_launcher_eagle.png").writeBytes(bytes)
+                dir.resolve("ic_launcher_eagle_round.png").writeBytes(bytes)
                 val fg = outDir.resolve("drawable-$density")
                 fg.mkdirs()
                 fg.resolve("ic_launcher_fg.png").writeBytes(bytes)
+                fg.resolve("ic_launcher_eagle_fg.png").writeBytes(bytes)
             }
         // Same eagle emblem inside the app (welcome screen logo).
         val assetsDir = layout.buildDirectory

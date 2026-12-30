@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -392,277 +393,88 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
                 color = Color.White.copy(alpha = 0.85f),
             )
             Spacer(Modifier.height(10.dp))
-            Canvas(Modifier.fillMaxWidth().height(210.dp)) {
-                val w = size.width
-                val h = size.height
-                val lineY = h * 0.84f
-                val startX = w * 0.06f
-                val endX = w * 0.94f
-                val run = t.coerceIn(0f, 1f)
-                val rx = startX + (endX - startX) * run
-                val rScale = (minOf(w, h * 2.2f) / 380f).coerceIn(0.75f, 1.35f)
-
-                // Track line
-                drawLine(
-                    color = Color.White.copy(alpha = 0.14f),
-                    start = Offset(startX, lineY),
-                    end = Offset(endX, lineY),
-                    strokeWidth = 10f,
-                    cap = StrokeCap.Round,
+            // v6.13.43: his exact eagle image itself travels the red line,
+            // simple and clean (no drawn shapes, no rabbit, not oversized).
+            val splashCtx = LocalContext.current
+            val eagle = remember {
+                runCatching {
+                    splashCtx.assets.open("icon.png").use {
+                        android.graphics.BitmapFactory.decodeStream(it)
+                    }?.asImageBitmap()
+                }.getOrNull()
+            }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(196.dp)) {
+                val trackW = maxWidth
+                val eagleSize = 102.dp
+                val travel = (trackW - eagleSize).coerceAtLeast(0.dp)
+                val bob = kotlin.math.sin(t * 18f) * 4f
+                // Soft red glow following the eagle
+                Box(
+                    Modifier
+                        .offset(x = travel * t, y = (18 + bob).dp)
+                        .size(eagleSize)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(accent.copy(alpha = 0.42f), Color.Transparent)
+                            )
+                        )
                 )
-                // Red glow halo under progress line
-                drawLine(
-                    color = accent.copy(alpha = 0.35f),
-                    start = Offset(startX, lineY),
-                    end = Offset(rx, lineY),
-                    strokeWidth = 22f,
-                    cap = StrokeCap.Round,
-                )
-                // Main crimson progress line
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        listOf(KurdColors.RedDark, accent, KurdColors.RedBright),
-                        startX = startX,
-                        endX = maxOf(startX + 1f, rx),
-                    ),
-                    start = Offset(startX, lineY),
-                    end = Offset(rx, lineY),
-                    strokeWidth = 10f,
-                    cap = StrokeCap.Round,
-                )
-                // Spark tip
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color.White, accent, Color.Transparent),
-                        center = Offset(rx, lineY),
-                        radius = 22f,
-                    ),
-                    radius = 22f,
-                    center = Offset(rx, lineY),
-                )
-
-                // ---- Detailed shaded swooping crimson eagle with white head ----
-                // Eagle only: flies from the start of the line to its end.
-                val ex = rx - 18f * rScale
-                val ey = lineY - 58f * rScale +
-                    kotlin.math.sin(t * 16f) * 4f * rScale
-                val flap = kotlin.math.sin(t * 32f) * 18f * rScale
-                val eScale = rScale * 1.08f
-                val crimBright = Color(0xFFEF233C)
-                val crimMid = Color(0xFFC1121F)
-                val crimDark = Color(0xFF6B0912)
-                val goldBeak = Color(0xFFFFB703)
-                val goldShade = Color(0xFFD48806)
-
-                // Far wing (darker crimson, layered primary feather tips)
-                val farWing = Path().apply {
-                    moveTo(ex - 4f * eScale, ey - 6f * eScale)
-                    cubicTo(
-                        ex - 26f * eScale, ey - 38f * eScale - flap * 0.9f,
-                        ex - 62f * eScale, ey - 52f * eScale - flap,
-                        ex - 84f * eScale, ey - 40f * eScale - flap,
+                if (eagle != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = eagle,
+                        contentDescription = "KURD VPN",
+                        modifier = Modifier
+                            .offset(x = travel * t, y = (14 + bob).dp)
+                            .size(eagleSize)
+                            .shadow(18.dp, RoundedCornerShape(24.dp), clip = false, spotColor = accent.copy(alpha = 0.65f))
+                            .clip(RoundedCornerShape(24.dp))
+                            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(24.dp)),
                     )
-                    lineTo(ex - 68f * eScale, ey - 28f * eScale - flap * 0.7f)
-                    lineTo(ex - 80f * eScale, ey - 22f * eScale - flap * 0.6f)
-                    lineTo(ex - 60f * eScale, ey - 14f * eScale - flap * 0.4f)
-                    lineTo(ex - 68f * eScale, ey - 6f * eScale - flap * 0.25f)
-                    quadraticBezierTo(ex - 36f * eScale, ey - 2f * eScale, ex - 8f * eScale, ey + 6f * eScale)
-                    close()
                 }
-                drawPath(
-                    farWing,
-                    brush = Brush.linearGradient(
-                        listOf(crimDark, crimMid),
-                        start = Offset(ex - 82f * eScale, ey - 46f * eScale - flap),
-                        end = Offset(ex, ey),
-                    ),
-                )
-
-                // Fanned tail feathers
-                val eTail = Path().apply {
-                    moveTo(ex - 22f * eScale, ey + 8f * eScale)
-                    lineTo(ex - 56f * eScale, ey + 18f * eScale)
-                    lineTo(ex - 46f * eScale, ey + 23f * eScale)
-                    lineTo(ex - 60f * eScale, ey + 30f * eScale)
-                    lineTo(ex - 44f * eScale, ey + 32f * eScale)
-                    lineTo(ex - 52f * eScale, ey + 39f * eScale)
-                    lineTo(ex - 20f * eScale, ey + 24f * eScale)
-                    close()
-                }
-                drawPath(
-                    eTail,
-                    brush = Brush.linearGradient(
-                        listOf(crimDark, crimMid),
-                        start = Offset(ex - 60f * eScale, ey + 35f * eScale),
-                        end = Offset(ex - 20f * eScale, ey + 12f * eScale),
-                    ),
-                )
-
-                // Muscular crimson eagle body
-                val eBody = Path().apply {
-                    moveTo(ex - 28f * eScale, ey + 6f * eScale)
-                    cubicTo(
-                        ex - 16f * eScale, ey - 14f * eScale,
-                        ex + 8f * eScale, ey - 16f * eScale,
-                        ex + 22f * eScale, ey - 8f * eScale,
-                    )
-                    cubicTo(
-                        ex + 30f * eScale, ey + 2f * eScale,
-                        ex + 24f * eScale, ey + 18f * eScale,
-                        ex + 6f * eScale, ey + 22f * eScale,
-                    )
-                    cubicTo(
-                        ex - 14f * eScale, ey + 24f * eScale,
-                        ex - 24f * eScale, ey + 16f * eScale,
-                        ex - 28f * eScale, ey + 6f * eScale,
-                    )
-                    close()
-                }
-                drawPath(
-                    eBody,
-                    brush = Brush.verticalGradient(
-                        listOf(crimBright, crimMid, crimDark),
-                        startY = ey - 16f * eScale,
-                        endY = ey + 24f * eScale,
-                    ),
-                )
-
-                // Near wing with dramatic individual flight feathers
-                val nearWing = Path().apply {
-                    moveTo(ex + 2f * eScale, ey - 6f * eScale)
-                    cubicTo(
-                        ex - 16f * eScale, ey - 46f * eScale - flap,
-                        ex - 48f * eScale, ey - 70f * eScale - flap * 1.1f,
-                        ex - 76f * eScale, ey - 68f * eScale - flap * 1.1f,
-                    )
-                    // Primary feather fingers
-                    lineTo(ex - 54f * eScale, ey - 46f * eScale - flap * 0.8f)
-                    lineTo(ex - 74f * eScale, ey - 46f * eScale - flap * 0.8f)
-                    lineTo(ex - 50f * eScale, ey - 30f * eScale - flap * 0.6f)
-                    lineTo(ex - 68f * eScale, ey - 28f * eScale - flap * 0.5f)
-                    lineTo(ex - 44f * eScale, ey - 16f * eScale - flap * 0.35f)
-                    lineTo(ex - 56f * eScale, ey - 12f * eScale - flap * 0.25f)
-                    lineTo(ex - 34f * eScale, ey - 2f * eScale)
-                    lineTo(ex - 40f * eScale, ey + 6f * eScale)
-                    quadraticBezierTo(ex - 18f * eScale, ey + 12f * eScale, ex - 2f * eScale, ey + 6f * eScale)
-                    close()
-                }
-                drawPath(
-                    nearWing,
-                    brush = Brush.linearGradient(
-                        listOf(Color(0xFFFF3B4E), crimBright, crimMid, crimDark),
-                        start = Offset(ex - 16f * eScale, ey - 44f * eScale - flap),
-                        end = Offset(ex - 68f * eScale, ey + 8f * eScale),
-                    ),
-                )
-                // Inner feather line accents
-                for (i in 0..3) {
-                    val fx = ex - (14f + i * 11f) * eScale
-                    val fy = ey - (16f + i * 8f) * eScale - flap * (0.3f + i * 0.16f)
+                // Red progress line under the eagle, start to end
+                Canvas(Modifier.fillMaxWidth().height(196.dp)) {
+                    val w = size.width
+                    val lineY = size.height - 26f
+                    val startX = w * 0.04f
+                    val endX = w * 0.96f
+                    val rx = startX + (endX - startX) * t.coerceIn(0f, 1f)
                     drawLine(
-                        Color(0xFF4C060E).copy(alpha = 0.5f),
-                        Offset(fx, fy),
-                        Offset(fx - 18f * eScale, fy + 16f * eScale),
-                        strokeWidth = 2.0f * eScale,
+                        color = Color.White.copy(alpha = 0.14f),
+                        start = Offset(startX, lineY),
+                        end = Offset(endX, lineY),
+                        strokeWidth = 9f,
                         cap = StrokeCap.Round,
                     )
+                    drawLine(
+                        color = accent.copy(alpha = 0.32f),
+                        start = Offset(startX, lineY),
+                        end = Offset(rx, lineY),
+                        strokeWidth = 20f,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            listOf(KurdColors.RedDark, accent, KurdColors.RedBright),
+                            startX = startX,
+                            endX = maxOf(startX + 1f, rx),
+                        ),
+                        start = Offset(startX, lineY),
+                        end = Offset(rx, lineY),
+                        strokeWidth = 9f,
+                        cap = StrokeCap.Round,
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(Color.White, accent, Color.Transparent),
+                            center = Offset(rx, lineY),
+                            radius = 20f,
+                        ),
+                        radius = 20f,
+                        center = Offset(rx, lineY),
+                    )
                 }
-
-                // Pure white feathered bald-eagle head & jagged neck ruff
-                val whiteRuff = Path().apply {
-                    moveTo(ex + 10f * eScale, ey - 12f * eScale)
-                    lineTo(ex + 14f * eScale, ey - 19f * eScale)
-                    lineTo(ex + 22f * eScale, ey - 18f * eScale)
-                    cubicTo(
-                        ex + 32f * eScale, ey - 22f * eScale,
-                        ex + 43f * eScale, ey - 16f * eScale,
-                        ex + 44f * eScale, ey - 6f * eScale,
-                    )
-                    cubicTo(
-                        ex + 42f * eScale, ey + 2f * eScale,
-                        ex + 30f * eScale, ey + 6f * eScale,
-                        ex + 20f * eScale, ey + 6f * eScale,
-                    )
-                    lineTo(ex + 14f * eScale, ey + 11f * eScale)
-                    lineTo(ex + 13f * eScale, ey + 3f * eScale)
-                    lineTo(ex + 7f * eScale, ey + 4f * eScale)
-                    close()
-                }
-                drawPath(
-                    whiteRuff,
-                    brush = Brush.verticalGradient(
-                        listOf(Color.White, Color(0xFFECEFF4), Color(0xFFD0D5DF)),
-                        startY = ey - 21f * eScale,
-                        endY = ey + 11f * eScale,
-                    ),
-                )
-
-                // Hooked golden beak & cere
-                val beak = Path().apply {
-                    moveTo(ex + 40f * eScale, ey - 13f * eScale)
-                    cubicTo(
-                        ex + 54f * eScale, ey - 12f * eScale,
-                        ex + 58f * eScale, ey - 2f * eScale,
-                        ex + 54f * eScale, ey + 5f * eScale,
-                    )
-                    cubicTo(
-                        ex + 51f * eScale, ey + 0f * eScale,
-                        ex + 47f * eScale, ey - 3f * eScale,
-                        ex + 39f * eScale, ey - 3f * eScale,
-                    )
-                    close()
-                }
-                drawPath(
-                    beak,
-                    brush = Brush.verticalGradient(
-                        listOf(goldBeak, goldShade),
-                        startY = ey - 13f * eScale,
-                        endY = ey + 5f * eScale,
-                    ),
-                )
-                // Nostril
-                drawCircle(Color(0xFF5A3600), 1.3f * eScale, Offset(ex + 44f * eScale, ey - 8.5f * eScale))
-                // Fierce brow ridge & golden eye
-                drawLine(
-                    Color(0xFF3A3F4B),
-                    Offset(ex + 30f * eScale, ey - 14.5f * eScale),
-                    Offset(ex + 39f * eScale, ey - 12f * eScale),
-                    strokeWidth = 2.6f * eScale,
-                    cap = StrokeCap.Round,
-                )
-                drawCircle(Color(0xFFFFD166), 3.0f * eScale, Offset(ex + 34f * eScale, ey - 10.5f * eScale))
-                drawCircle(Color(0xFF111111), 1.6f * eScale, Offset(ex + 34.4f * eScale, ey - 10.5f * eScale))
-                drawCircle(Color.White, 0.8f * eScale, Offset(ex + 35.1f * eScale, ey - 11.4f * eScale))
-
-                // Reaching feathered thighs & sharp golden talons
-                drawLine(
-                    goldBeak,
-                    Offset(ex + 8f * eScale, ey + 17f * eScale),
-                    Offset(ex + 18f * eScale, ey + 30f * eScale),
-                    strokeWidth = 4.2f * eScale,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    Color.White.copy(alpha = 0.85f),
-                    Offset(ex + 18f * eScale, ey + 30f * eScale),
-                    Offset(ex + 25f * eScale, ey + 32f * eScale),
-                    strokeWidth = 2.2f * eScale,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    goldShade,
-                    Offset(ex - 2f * eScale, ey + 18f * eScale),
-                    Offset(ex + 5f * eScale, ey + 32f * eScale),
-                    strokeWidth = 4.0f * eScale,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    Color.White.copy(alpha = 0.78f),
-                    Offset(ex + 5f * eScale, ey + 32f * eScale),
-                    Offset(ex + 12f * eScale, ey + 34f * eScale),
-                    strokeWidth = 2.0f * eScale,
-                    cap = StrokeCap.Round,
-                )
+            }
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(
@@ -1730,12 +1542,12 @@ fun HomeScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val h = maxHeight
-        val orbSize = (h * 0.285f).coerceIn(156.dp, 224.dp)
-        val mapHeight = (h * 0.155f).coerceIn(104.dp, 134.dp)
+        val orbSize = (h * 0.235f).coerceIn(138.dp, 186.dp)
+        val mapHeight = (h * 0.175f).coerceIn(116.dp, 132.dp)
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(top = if (h < 680.dp) 6.dp else 14.dp, bottom = 2.dp),
+                .padding(top = if (h < 680.dp) 4.dp else 7.dp, bottom = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -1754,7 +1566,7 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    KurdBrandText(fontSizeSp = if (h < 680.dp) 26f else 31f, accent = accent)
+                    KurdBrandText(fontSizeSp = if (h < 680.dp) 25f else 28f, accent = accent)
                     Text(
                         "هەر بژی کورد",
                         fontSize = if (h < 680.dp) 13.5.sp else 15.5.sp,
@@ -2308,9 +2120,9 @@ fun HomeStatusCard(
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         horizontalPaddingDp = 16.dp,
-        verticalPaddingDp = 12.dp,
+        verticalPaddingDp = 9.dp,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // Row 1: Protocol (right) | vertical divider | Country + crisp Flag (left)
             Row(
                 Modifier.fillMaxWidth(),
@@ -2636,7 +2448,7 @@ fun RouteMapCard(
             val irLeft = if (hasDest) w * 0.65f else w * 0.37f
             val irWidth = if (hasDest) w * 0.30f else w * 0.26f
             val irCenter = drawCountryInset(
-                irPoly, irLeft, h * 0.04f, irWidth, h * 0.54f,
+                irPoly, irLeft, h * 0.07f, irWidth, h * 0.52f,
                 if (hasDest) accent else Color.White.copy(alpha = 0.45f),
             )
             val irAnchor = if (hasDest) Offset(irCenter.x - irWidth * 0.34f, irCenter.y - h * 0.02f) else irCenter
@@ -2650,7 +2462,7 @@ fun RouteMapCard(
                 val destLeft = w * 0.04f
                 val destWidth = w * 0.30f
                 val destCenter = if (dPoly != null) {
-                    drawCountryInset(dPoly, destLeft, h * 0.04f, destWidth, h * 0.54f, accent)
+                    drawCountryInset(dPoly, destLeft, h * 0.07f, destWidth, h * 0.52f, accent)
                 } else {
                     val c = Offset(destLeft + destWidth / 2f, h * 0.40f)
                     drawCircle(accent.copy(alpha = 0.22f), h * 0.24f, c)
@@ -2697,26 +2509,6 @@ fun RouteMapCard(
             }
         }
 
-        // Small "Route" pill badge at top-center only when connected to a real destination
-        if (hasDest) {
-            Row(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 7.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF1E1416).copy(alpha = 0.88f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                    .padding(horizontal = 9.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text("Route", fontSize = 9.5.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.82f))
-                }
-                KurdIconGlobe(Color.White.copy(alpha = 0.78f), 10.dp)
-            }
-        }
-
         // Bottom country labels forced LTR to match physical Canvas coordinates (dest LEFT, Iran RIGHT)
         if (hasDest) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -2724,7 +2516,7 @@ fun RouteMapCard(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 7.dp),
+                        .padding(horizontal = 24.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom,
                 ) {
