@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +92,7 @@ import com.kurd.vpn.core.Kind
 import com.kurd.vpn.core.LogStore
 import com.kurd.vpn.core.MethodDef
 import com.kurd.vpn.core.Methods
+import com.kurd.vpn.core.DnsScanner
 import com.kurd.vpn.core.NetTools
 import com.kurd.vpn.core.Pool
 import com.kurd.vpn.core.Prefs
@@ -416,6 +418,42 @@ fun GuideDialog(def: MethodDef, onClose: () -> Unit) {
     )
 }
 
+
+/** Section guide dialog (Home/Protocols/تست نت/Settings/...). */
+@Composable
+fun SectionGuideDialog(sectionKey: String, onClose: () -> Unit) {
+    val title = sectionHelpTitles.firstOrNull { it.first == sectionKey }?.second
+        ?: tr("راهنما", "Guide", "ڕێنمایی")
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Color(0xFF1A1012),
+        title = {
+            Text(tr("راهنمای ", "Guide: ", "ڕێنمایی ") + title,
+                fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Text(
+                sectionHelpText(sectionKey),
+                fontSize = 14.5.sp,
+                lineHeight = 22.sp,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = {
+            Button(onClick = onClose) {
+                Text(tr("فهمیدم", "Got it", "تێگەیشتم"))
+            }
+        },
+    )
+}
+
+/** Small reachable «راهنما» chip in the existing glass style. */
+@Composable
+fun SectionHelpChip(sectionKey: String) {
+    var show by remember(sectionKey) { mutableStateOf(false) }
+    if (show) SectionGuideDialog(sectionKey) { show = false }
+    SmallChip(tr("؟ راهنما", "? Guide", "؟ ڕێنمایی")) { show = true }
+}
 
 /** v6.11.19 (akma): explanatory texts that used to sit above/below
  *  the buttons inside protocol pages now live ONLY in the small
@@ -1514,6 +1552,11 @@ fun DnsChangerBody() {
     var secondary by remember {
         mutableStateOf(Prefs.str("dns_changer_secondary", "1.0.0.1"))
     }
+    val scope = rememberCoroutineScope()
+    var scanRunning by remember { mutableStateOf(false) }
+    var scanResults by remember {
+        mutableStateOf<List<Pair<String, Long>>>(emptyList()) }
+    var scanDone by remember { mutableStateOf(false) }
     val dnsPing by UiTaskController.dnsChangerState.collectAsState()
     val dnsList by UiTaskController.dnsListState.collectAsState()
     val selectedName = remember(tick) {
@@ -1584,6 +1627,66 @@ fun DnsChangerBody() {
                     }
                     dnsPing.primaryMs?.let { PingBadge(it) }
                     dnsPing.secondaryMs?.let { PingBadge(it) }
+                }
+            }
+        }
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("اسکن DNS", "DNS scan", "سکانی DNS"),
+                        Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp)
+                    SectionHelpChip("dns_changer")
+                }
+                Text(tr("1. سریع‌ترین DNSها روی اینترنت خودت پیدا می‌شوند.\n2. روی هر نتیجه بزن تا همان انتخاب و ذخیره شود.",
+                    "1. Fastest DNS on your network.\n2. Tap a result to select and save it.",
+                    "1. خێراترین DNS دەدۆزرێتەوە.\n2. دەست لە ئەنجامەکە بدە بۆ هەڵبژاردن."),
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.65f))
+                Button(enabled = !scanRunning, onClick = {
+                    scanRunning = true; scanDone = false
+                    scope.launch {
+                        scanResults = try {
+                            withContext(Dispatchers.IO) { DnsScanner.run() }
+                        } catch (_: Throwable) { emptyList() }
+                        scanRunning = false; scanDone = true
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (scanRunning)
+                        tr("در حال اسکن DNS…", "Scanning DNS…", "سکانکردن…")
+                    else tr("اسکن DNS", "Scan DNS", "سکانی DNS"))
+                }
+                if (scanDone && scanResults.isEmpty())
+                    Text(tr("DNS سالمی پیدا نشد؛ اینترنت را چک کن و دوباره بزن.",
+                        "No working DNS found; check connection and retry.",
+                        "DNSی ساغ نەدۆزرایەوە."),
+                        fontSize = 12.5.sp, color = Color(0xFFFFB74D))
+                scanResults.forEach { (label, ms) ->
+                    // DnsScanner returns "Name ip" to ms.
+                    val ip = label.substringAfterLast(" ").trim()
+                    val nm = DnsList.firstOrNull { it.ip == ip }?.name
+                        ?: label.substringBeforeLast(" ").trim()
+                            .ifBlank { tr("DNS اسکن‌شده", "Scanned DNS", "DNSی سکانکراو") }
+                    GlassPanel(Modifier.fillMaxWidth(),
+                        selected = primary == ip,
+                        onClick = { selectDns(nm, ip, pairFor(ip)) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(nm, fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.width(8.dp))
+                            Ltr {
+                                Text(ip, Modifier.weight(1f), fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                            PingBadge(if (ms > 0L) ms else null)
+                            if (primary == ip) Text("  ✅", fontSize = 16.sp)
+                        }
+                    }
                 }
             }
         }
@@ -2485,6 +2588,10 @@ fun DnsListScreen(accent: Color, back: () -> Unit) {
     ) {
         item(key = "head") {
             ScreenHeader(tr("لیست DNS", "DNS list", "لیستی DNS"), back)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHelpChip("dns_changer")
+            }
+            Spacer(Modifier.height(8.dp))
             Button(enabled = !testing, onClick = {
                 UiTaskController.startDnsListTest()
             }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
@@ -3897,7 +4004,7 @@ fun PattIntField(label: String, prefKey: String, def: Int) {
             onValueChange = { v ->
                 value = v
                 v.trim().toIntOrNull()?.let { n ->
-                    if (n in 1024..65532) Prefs.setInt(prefKey, n)
+                    if (n in 1024..65520) Prefs.setInt(prefKey, n)
                 }
             },
             modifier = Modifier.fillMaxWidth(),
@@ -4154,7 +4261,9 @@ fun AetherManualBody(
                 Text(tr("ساخت کانفیگ Aether", "Build Aether config",
                     "دروستکردنی کانفیگی Aether"),
                     fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                SectionHelpChip("aether_builder")
             }
             AetherBuilderFields(
                 onRegister = { page = "register" },
@@ -6196,6 +6305,10 @@ fun ProtocolsScreen(
                     onBack = { openGroup = false },
                     showBack = true,
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHelpChip("protocols")
+                }
+                Spacer(Modifier.height(8.dp))
                 if (!testing) {
                     KurdRedButton(
                         tr("تست گروه", "Test group", "تاقیکردنەوەی گروپ"),
@@ -6246,6 +6359,12 @@ fun ProtocolsScreen(
                 onBack = back,
                 showBack = false,
             )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHelpChip("protocols")
+                SectionHelpChip("auto_connect")
+            }
+            Spacer(Modifier.height(10.dp))
 
             // Horizontal filter pills matching Screenshot 1
             Row(
@@ -6760,6 +6879,8 @@ fun CleanIpScreen(back: () -> Unit, goHome: () -> Unit) {
                             .copy(alpha = 0.65f))
                 }
                 MethodGlyph(Methods.byId("clean_ip"), 46)
+                Spacer(Modifier.width(8.dp))
+                SectionHelpChip("clean_ip")
             }
             Spacer(Modifier.height(12.dp))
             GlassPanel(Modifier.fillMaxWidth(),
@@ -6911,6 +7032,10 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
     ) {
         item(key = "head") {
             ScreenHeader(L("country"), back)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHelpChip("countries")
+            }
+            Spacer(Modifier.height(8.dp))
             Button(enabled = !testing, onClick = {
                 UiTaskController.startCountryPing()
             }, modifier = Modifier.fillMaxWidth().height(52.dp)

@@ -118,18 +118,52 @@ object Aether {
      * quickly on akma's network) costs ~25s, never the whole connect.
      * kind = "masque" or "wg". Fresh for 12h.
      */
-    fun cachedGateway(kind: String, net: String): String? {
-        val ep = Prefs.str("last_gw_${kind}_$net", "").trim()
+    /** Generic endpoint cache key: "<prefix>_<kind>_<net>". */
+    fun endpointCacheKey(prefix: String, kind: String, net: String):
+        String = "${prefix}_${kind}_$net"
+
+    /** Generic cached endpoint (ip:port) for [prefix]/[kind] on
+     *  network [net], fresh for [ttlMs]; null when absent, stale
+     *  or not a real ip:port. Other engines can reuse this with
+     *  their own prefix instead of inventing new pref keys. */
+    fun cachedEndpoint(
+        prefix: String, kind: String, net: String,
+        ttlMs: Long = 12L * 3600_000L,
+    ): String? {
+        val key = endpointCacheKey(prefix, kind, net)
+        val ep = Prefs.str(key, "").trim()
         val age = System.currentTimeMillis() -
-            Prefs.long("last_gw_${kind}_${net}_at", 0L)
+            Prefs.long("${key}_at", 0L)
         return if (ep.isNotBlank() && ipPort(ep) &&
-            age in 0L..(12L * 3600_000L)) ep else null
+            age in 0L..ttlMs) ep else null
     }
 
-    fun clearCachedGateway(kind: String, net: String) {
-        Prefs.setStr("last_gw_${kind}_$net", "")
-        Prefs.setLong("last_gw_${kind}_${net}_at", 0L)
+    fun clearCachedEndpoint(prefix: String, kind: String,
+                            net: String) {
+        val key = endpointCacheKey(prefix, kind, net)
+        Prefs.setStr(key, "")
+        Prefs.setLong("${key}_at", 0L)
     }
+
+    /** Save a proven endpoint; invalid values are ignored. */
+    fun saveCachedEndpoint(
+        prefix: String, kind: String, net: String, ep: String,
+    ) {
+        if (!ipPort(ep)) return
+        val key = endpointCacheKey(prefix, kind, net)
+        Prefs.setStr(key, ep)
+        Prefs.setLong("${key}_at", System.currentTimeMillis())
+    }
+
+    fun cachedGateway(kind: String, net: String): String? =
+        cachedEndpoint("last_gw", kind, net)
+
+    fun clearCachedGateway(kind: String, net: String) =
+        clearCachedEndpoint("last_gw", kind, net)
+
+    /** Public save for the gateway cache (same keys as before). */
+    fun saveCachedGateway(kind: String, net: String, ep: String) =
+        saveCachedEndpoint("last_gw", kind, net, ep)
 
     private fun saveGateway(kind: String, ep: String) {
         if (!ipPort(ep)) return
@@ -137,9 +171,7 @@ object Aether {
         if (Prefs.str("last_gw_${kind}_$net", "") != ep) {
             LogStore.net("دروازهٔ سالم برای اتصال سریع بعدی ذخیره شد ($kind/$net): $ep")
         }
-        Prefs.setStr("last_gw_${kind}_$net", ep)
-        Prefs.setLong("last_gw_${kind}_${net}_at",
-            System.currentTimeMillis())
+        saveCachedGateway(kind, net, ep)
     }
 
     /** Log helper presence so a missing helper is visible, not guessed. */
@@ -964,7 +996,16 @@ object Aether {
                 val deadline = System.currentTimeMillis() + timeoutMs
                 while (System.currentTimeMillis() < deadline && found == null) {
                     if (scanCancelled) break
-                    val snapshot = synchronized(lines) { lines.toList() }
+                    // Incremental: drain only NEW lines each poll.
+                    // Re-scanning the whole collected log every
+                    // 700ms was O(n^2) regex work on a weak phone.
+                    // pumpLog appends under the same lock, so the
+                    // drain loses nothing.
+                    val snapshot = synchronized(lines) {
+                        val fresh = lines.toList()
+                        lines.clear()
+                        fresh
+                    }
                     for (line in snapshot) {
                         parseScanLine(line)?.let { ep ->
                             if (needAccept) pending = ep else found = ep
@@ -1111,17 +1152,71 @@ object NetTools {
     ): Long = withContext(Dispatchers.IO) {
         val perSample = timeoutMs.coerceIn(800, 10_000)
         val primary = pingOne(port, url, perSample)
-        if (primary >= 0) return@withContext primary
-        if (url != "https://www.gstatic.com/generate_204")
+        if (primary < 0) {
+            if (url != "https://www.gstatic.com/generate_204")
+                return@withContext -1L
+            for (ep in listOf(
+                "https://cp.cloudflare.com/generate_204",
+                "https://www.google.com/generate_204",
+            )) {
+                val ms = pingOne(port, ep, perSample)
+                if (ms >= 0) return@withContext ms
+            }
             return@withContext -1L
-        for (ep in listOf(
-            "https://cp.cloudflare.com/generate_204",
-            "https://www.google.com/generate_204",
-        )) {
-            val ms = pingOne(port, ep, perSample)
-            if (ms >= 0) return@withContext ms
         }
-        -1L
+        // Warm median: the first sample paid DNS + SOCKS + TLS
+        // warm-up, so take up to two more samples on the SAME
+        // endpoint and return their median (mean of two). The
+        // extra budget is bounded so proof paths are not slowed
+        // much; if warm samples fail, the primary still counts
+        // as proof. A very slow primary (Tor) skips warm samples
+        // instead of doubling an already long wait.
+        if (primary > 4_000) return@withContext primary
+        val warm = mutableListOf<Long>()
+        val extraDeadline = System.currentTimeMillis() +
+            (timeoutMs / 2).coerceIn(1_200, 5_000)
+        while (warm.size < 2) {
+            val remain = (extraDeadline -
+                System.currentTimeMillis()).toInt()
+            if (remain < 400) break
+            val cap = minOf(perSample, remain,
+                (primary * 3 + 500).toInt().coerceAtLeast(800))
+            val ms = pingOne(port, url, cap)
+            if (ms < 0) break
+            warm += ms
+        }
+        when (warm.size) {
+            0 -> primary
+            1 -> warm[0]
+            else -> (warm[0] + warm[1]) / 2
+        }
+    }
+
+    /** Raw ping samples on one endpoint (for jitter): first
+     *  sample is warm-up and included; callers drop it. */
+    suspend fun pingSamples(
+        port: Int, count: Int = 4, timeoutMs: Int = 5_000,
+        url: String = "https://www.gstatic.com/generate_204",
+    ): List<Long> = withContext(Dispatchers.IO) {
+        val out = mutableListOf<Long>()
+        repeat(count.coerceIn(1, 8)) {
+            val ms = pingOne(port, url,
+                timeoutMs.coerceIn(800, 10_000))
+            if (ms >= 0) out += ms
+        }
+        out
+    }
+
+    /** Jitter = mean absolute difference of consecutive warm
+     *  samples; -1 when fewer than two warm samples answered. */
+    fun jitterMs(samples: List<Long>): Long {
+        val warm = if (samples.size > 2) samples.drop(1)
+            else samples
+        if (warm.size < 2) return -1L
+        var sum = 0L
+        for (i in 1 until warm.size)
+            sum += kotlin.math.abs(warm[i] - warm[i - 1])
+        return sum / (warm.size - 1)
     }
 
     suspend fun exitInfoFull(
@@ -1165,11 +1260,24 @@ object NetTools {
         null
     }
 
-    suspend fun exitCountrySecond(
+    /**
+     * Second-source exit (country, city) through the tunnel with
+     * remote DNS. Pure: writes NOTHING to VpnState — the caller
+     * decides what to show (service should call
+     * VpnState.setExitCity(city) itself when it accepts the
+     * result). Country is "" when unknown; city may be "" even
+     * when the country is known.
+     *
+     * API: prefer this Pair version. [exitCountrySecond] below
+     * is the compat wrapper for existing callers and drops the
+     * city; migrate service callers to this and delete it later.
+     */
+    suspend fun exitCountryCitySecond(
         port: Int, timeoutMs: Int = 10_000,
-    ): String = withContext(Dispatchers.IO) {
+    ): Pair<String, String> = withContext(Dispatchers.IO) {
         // Second + third sources, both through the tunnel with
         // remote DNS (same local-DNS poison bug as above).
+        var cityOnly = ""
         for (url in listOf("https://ipapi.co/json/",
             "https://ipwho.is/")) {
             try {
@@ -1192,18 +1300,25 @@ object NetTools {
                 if (!body.isNullOrBlank()) {
                     val jo = JSONObject(body)
                     val city = jo.optString("city", "").trim()
-                    if (city.isNotBlank())
-                        VpnState.setExitCity(city)
+                    if (city.isNotBlank() && cityOnly.isBlank())
+                        cityOnly = city
                     val cc = jo
                         .optString("country_code", "").trim()
                         .uppercase()
                     if (cc.matches(Regex("^[A-Z]{2}$")))
-                        return@withContext cc
+                        return@withContext cc to city
                 }
             } catch (_: Exception) { }
         }
-        ""
+        "" to cityOnly
     }
+
+    /** Compat wrapper: country only, no VpnState write.
+     *  Existing callers keep compiling; new code should use
+     *  [exitCountryCitySecond] and set the city itself. */
+    suspend fun exitCountrySecond(
+        port: Int, timeoutMs: Int = 10_000,
+    ): String = exitCountryCitySecond(port, timeoutMs).first
 
     suspend fun exitInfo(port: Int): String {
         val e = exitInfoFull(port) ?: return ""
@@ -1572,8 +1687,48 @@ object NetTools {
             "user location is not supported",
             "gemini isn't available",
         )
+        fun blockedIn(body: String): Boolean {
+            val lower = body.lowercase()
+            return markers.any { lower.contains(it) }
+        }
+        if (port > 0) {
+            // Remote DNS inside the tunnel via Pool's SOCKS5h
+            // fetch: the old Java Proxy(SOCKS) path resolved
+            // gemini.google.com with the LOCAL (poisoned)
+            // resolver, so AI proof could fail on DNS alone.
+            // Pool.httpGetViaSocks returns the body on HTTP 200
+            // (following redirects) and null otherwise, so the
+            // Gemini page is the decisive probe; the API root
+            // answers 404 to a bare GET even when reachable, so
+            // it is reported in the detail but never vetoes a
+            // Gemini page that really opened. A region-block
+            // marker in either body still fails the check.
+            val geminiBody = try {
+                Pool.httpGetViaSocks("https://gemini.google.com/",
+                    timeoutMs, port, probe = true)
+            } catch (_: Exception) { null }
+            if (geminiBody != null && blockedIn(geminiBody))
+                return@withContext false to
+                    "gemini.google.com مسدود منطقه‌ای"
+            val apiBody = try {
+                Pool.httpGetViaSocks(
+                    "https://generativelanguage.googleapis.com/",
+                    timeoutMs, port, probe = true)
+            } catch (_: Exception) { null }
+            if (apiBody != null && blockedIn(apiBody))
+                return@withContext false to
+                    "generativelanguage.googleapis.com مسدود منطقه‌ای"
+            return@withContext if (geminiBody != null)
+                true to "gemini.google.com از داخل تونل باز شد" +
+                    if (apiBody != null) " · API هم جواب داد"
+                    else " · API جواب قطعی نداد"
+            else
+                false to "gemini.google.com از داخل تونل جواب نداد"
+        }
+        // Direct (no tunnel): plain HTTPS, any HTTP answer counts
+        // except region-block markers.
         fun probe(url: String): Pair<Boolean, String> = try {
-            val conn = URL(url).openConnection(proxyFor(port))
+            val conn = URL(url).openConnection()
                 as HttpsURLConnection
             conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = false
@@ -1591,10 +1746,9 @@ object NetTools {
                 } ?: ""
             } catch (_: Exception) { "" }
             conn.disconnect()
-            val lower = body.lowercase()
-            val blocked = markers.any { lower.contains(it) }
             when {
-                blocked -> false to "$url مسدود منطقه‌ای (HTTP $code)"
+                blockedIn(body) ->
+                    false to "$url مسدود منطقه‌ای (HTTP $code)"
                 code in 200..499 -> true to "$url HTTP $code"
                 else -> false to "$url HTTP $code"
             }
@@ -1637,63 +1791,178 @@ object NetTools {
         }.awaitAll().toMap()
     }
 
+    /** Detailed speed result. [jitterMs]/[pingMs] are -1 when
+     *  the ping samples did not answer. */
+    data class SpeedResult(
+        val downloadBps: Long,
+        val uploadBps: Long,
+        val jitterMs: Long = -1L,
+        val pingMs: Long = -1L,
+    )
+
     /**
      * Real speed test through the core SOCKS (port > 0) or direct
-     * (port = 0): capped download from the Cloudflare speed CDN and a
-     * capped upload POST to the same CDN. Returns (downloadBps,
-     * uploadBps) in bits per second; a leg that fails or moves too
-     * little data to measure honestly returns 0 for that leg.
-     * Hard bounds (v6.2): whole test under withTimeout (25s), each leg
-     * time-capped, reads/writes byte-capped, any Throwable (not just
-     * Exception) becomes 0 for that leg, and cancelling the caller
-     * disconnects the live connection instead of leaving a socket
-     * trickling in the background. Caps: 8 MB / 10 s download,
-     * 2 MB / 10 s upload (write side included).
+     * (port = 0): capped download from the Cloudflare speed CDN
+     * and a capped upload POST to the same CDN.
+     *
+     * - Parallel streams: 4 (2 in data-saver mode) for both legs,
+     *   sharing the same total byte cap as before.
+     * - Per-leg timeouts: each leg is capped on its own
+     *   (download 15s, upload 15s) inside the 40s whole-test cap.
+     * - Partial results are kept: a leg that moved enough data
+     *   before its timeout still reports its measured speed, and
+     *   a finished download is never lost because upload timed
+     *   out (the old whole-test timeout returned 0/0).
+     * - Upload clock starts AFTER the TLS handshake, so connect
+     *   time is not counted as upload time.
+     * - [speedTestDetailed] also measures ping + jitter;
+     *   [speedTest] keeps the old Pair API for existing callers.
      */
     suspend fun speedTest(
         port: Int,
         onLive: ((downBps: Long, upBps: Long) -> Unit)? = null,
     ): Pair<Long, Long> {
-        val result = try {
-            withTimeoutOrNull(35_000L) {
+        val r = speedTestDetailed(port, onLive, measurePing = false)
+        return r.downloadBps to r.uploadBps
+    }
+
+    suspend fun speedTestDetailed(
+        port: Int,
+        onLive: ((downBps: Long, upBps: Long) -> Unit)? = null,
+        measurePing: Boolean = true,
+    ): SpeedResult {
+        var down = 0L
+        var up = 0L
+        var jitter = -1L
+        var ping = -1L
+        try {
+            withTimeoutOrNull(40_000L) {
                 withContext(Dispatchers.IO) {
-                    var down = speedDownload(port, onLive = onLive)
-                    if (down <= 0L) down = speedDownload(port, fallback = true, onLive = onLive)
-                    if (down <= 0L) down = speedDownload(port, small = true, onLive = onLive)
-                    val up = speedUpload(port, onLive)
-                    down to up
+                    if (measurePing) {
+                        val samples = pingSamples(port, count = 4,
+                            timeoutMs = 4_000)
+                        jitter = jitterMs(samples)
+                        val warm = if (samples.size > 2)
+                            samples.drop(1) else samples
+                        if (warm.isNotEmpty())
+                            ping = warm.sorted()[warm.size / 2]
+                    }
+                    down = withTimeoutOrNull(16_000L) {
+                        speedDownload(port, onLive = onLive)
+                    } ?: down
+                    if (down <= 0L) down = withTimeoutOrNull(16_000L) {
+                        speedDownload(port, fallback = true,
+                            onLive = onLive)
+                    } ?: down
+                    if (down <= 0L) down = withTimeoutOrNull(16_000L) {
+                        speedDownload(port, small = true,
+                            onLive = onLive)
+                    } ?: down
+                    up = withTimeoutOrNull(16_000L) {
+                        speedUpload(port, onLive)
+                    } ?: up
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            null
-        } ?: (0L to 0L)
+            // Keep whatever legs already finished (partial result).
+        }
         try {
-            LogStore.net("تست سرعت: دانلود ${result.first / 1000} kbps · " +
-                "آپلود ${result.second / 1000} kbps" +
+            LogStore.net("تست سرعت: دانلود ${down / 1000} kbps · " +
+                "آپلود ${up / 1000} kbps" +
+                if (jitter >= 0) " · jitter $jitter ms" else "" +
                 if (port > 0) " (از داخل اتصال)" else " (مستقیم)")
         } catch (_: Throwable) {}
-        return result
+        return SpeedResult(down, up, jitter, ping)
+    }
+
+    private fun speedStreams(): Int =
+        if (Prefs.bool("data_saver", false)) 2 else 4
+
+    /** Live-rate reporter shared by parallel streams. */
+    private class LiveReporter(
+        private val onLive: ((Long, Long) -> Unit)?,
+        private val upload: Boolean,
+    ) {
+        private val total = java.util.concurrent.atomic.AtomicLong(0)
+        @Volatile private var winStart = System.currentTimeMillis()
+        @Volatile private var winBytes = 0L
+        fun add(n: Long) {
+            total.addAndGet(n)
+            if (onLive == null) return
+            synchronized(this) {
+                winBytes += n
+                val now = System.currentTimeMillis()
+                if (now - winStart >= 250) {
+                    val bps = winBytes * 8 * 1000 /
+                        (now - winStart).coerceAtLeast(1)
+                    winBytes = 0L
+                    winStart = now
+                    if (upload) onLive(0L, bps) else onLive(bps, 0L)
+                }
+            }
+        }
+        fun total(): Long = total.get()
     }
 
     private suspend fun speedDownload(
         port: Int, fallback: Boolean = false, small: Boolean = false,
         onLive: ((Long, Long) -> Unit)? = null,
-    ): Long {
-        var conn: HttpsURLConnection? = null
-        // Disconnect on cancellation so a blocked read/write unblocks
-        // and no socket outlives the test.
-        val cancelHook = currentCoroutineContext()[
-            kotlinx.coroutines.Job]?.invokeOnCompletion { cause -> if (cause is CancellationException)
-            try { conn?.disconnect() } catch (_: Throwable) {}
+    ): Long = coroutineScope {
+        val capBytes = when {
+            small -> 2_000_000L
+            Prefs.bool("data_saver", false) -> 2_000_000L
+            else -> 10_000_000L
         }
-        return try {
-            val capBytes = when {
-                small -> 2_000_000L
-                Prefs.bool("data_saver", false) -> 2_000_000L
-                else -> 10_000_000L
+        // Parallel streams only on the primary CDN (it accepts
+        // ranged-size downloads per stream); fallback/small stay
+        // single-stream as before.
+        val streams = if (fallback || small) 1 else speedStreams()
+        val perStream = capBytes / streams
+        val reporter = LiveReporter(onLive, upload = false)
+        // Clock starts at the first byte received on any stream,
+        // so parallel handshakes are not counted as download time.
+        val firstByteAt =
+            java.util.concurrent.atomic.AtomicLong(0L)
+        val jobs = (0 until streams).map {
+            async(Dispatchers.IO) {
+                downloadStream(port, fallback, perStream, reporter,
+                    firstByteAt)
             }
+        }
+        // Per-leg deadline: streams are socket-timeout bounded;
+        // unfinished ones are dropped, partial bytes still count.
+        val finished = withTimeoutOrNull(14_000L) {
+            jobs.awaitAll()
+        }
+        if (finished == null) jobs.forEach { it.cancel() }
+        val total = reporter.total()
+        val t0 = firstByteAt.get()
+        val elapsed = if (t0 > 0L)
+            (System.currentTimeMillis() - t0).coerceAtLeast(1)
+            else 1L
+        if (total < 32_768) {
+            LogStore.error("NET",
+                "تست سرعت دانلود: فقط $total بایت آمد")
+            0L
+        } else total * 8 * 1000 / elapsed
+    }
+
+    /** One download stream; reports bytes into [reporter] as
+     *  they arrive so a timed-out leg keeps its partial result. */
+    private suspend fun downloadStream(
+        port: Int, fallback: Boolean, capBytes: Long,
+        reporter: LiveReporter,
+        firstByteAt: java.util.concurrent.atomic.AtomicLong,
+    ) {
+        var conn: HttpsURLConnection? = null
+        val cancelHook = currentCoroutineContext()[
+            kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException)
+                try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+        try {
             val url = if (fallback)
                 "https://cachefly.cachefly.net/10mb.test"
             else "https://speed.cloudflare.com/__down?bytes=$capBytes"
@@ -1703,49 +1972,33 @@ object NetTools {
             c.connectTimeout = 8_000; c.readTimeout = 8_000
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
             c.setRequestProperty("Accept-Encoding", "identity")
-            var t0 = System.currentTimeMillis()
             if (c.responseCode != 200) {
                 LogStore.error("NET",
                     "تست سرعت دانلود: جواب HTTP ${c.responseCode}")
-                0L
+                return
             }
-            else {
-                var total = 0L
-                val buf = ByteArray(32_768)
-                // Ookla-style: clock starts at first byte, needle
-                // reports the live window speed while downloading.
-                t0 = System.currentTimeMillis()
-                var winBytes = 0L
-                var winStart = t0
-                c.inputStream.use { inp ->
-                    while (total < capBytes &&
-                        System.currentTimeMillis() - t0 < 12_000) {
-                        currentCoroutineContext().ensureActive()
-                        val want = minOf(buf.size.toLong(), capBytes - total)
-                            .toInt()
-                        val r = inp.read(buf, 0, want)
-                        if (r < 0) break
-                        if (total == 0L) { t0 = System.currentTimeMillis(); winStart = t0 }
-                        total += r; winBytes += r
-                        val now = System.currentTimeMillis()
-                        if (onLive != null && now - winStart >= 250) {
-                            onLive(winBytes * 8 * 1000 / (now - winStart).coerceAtLeast(1), 0L)
-                            winBytes = 0L; winStart = now
-                        }
-                    }
+            var total = 0L
+            val buf = ByteArray(32_768)
+            val t0 = System.currentTimeMillis()
+            c.inputStream.use { inp ->
+                while (total < capBytes &&
+                    System.currentTimeMillis() - t0 < 12_000) {
+                    currentCoroutineContext().ensureActive()
+                    val want = minOf(buf.size.toLong(),
+                        capBytes - total).toInt()
+                    val r = inp.read(buf, 0, want)
+                    if (r < 0) break
+                    firstByteAt.compareAndSet(0L,
+                        System.currentTimeMillis())
+                    total += r
+                    reporter.add(r.toLong())
                 }
-                val elapsed = (System.currentTimeMillis() - t0)
-                    .coerceAtLeast(1)
-                if (total < 32_768) {
-                    LogStore.error("NET", "تست سرعت دانلود: فقط $total بایت آمد")
-                    0L
-                } else total * 8 * 1000 / elapsed
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            LogStore.error("NET", "تست سرعت دانلود نشد: ${e.javaClass.simpleName} ${e.message ?: ""}")
-            0L
+            LogStore.error("NET", "تست سرعت دانلود نشد: " +
+                "${e.javaClass.simpleName} ${e.message ?: ""}")
         } finally {
             cancelHook?.dispose()
             try { conn?.disconnect() } catch (_: Throwable) {}
@@ -1754,14 +2007,48 @@ object NetTools {
 
     private suspend fun speedUpload(
         port: Int, onLive: ((Long, Long) -> Unit)? = null,
-    ): Long {
+    ): Long = coroutineScope {
+        val size = 2_000_000L
+        val streams = speedStreams()
+        val perStream = (size / streams).toInt()
+        val reporter = LiveReporter(onLive, upload = true)
+        // t0 is set by the first stream AFTER its handshake (see
+        // uploadStream); elapsed is measured from the earliest
+        // post-handshake start, never from connect time.
+        val startAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val jobs = (0 until streams).map {
+            async(Dispatchers.IO) {
+                uploadStream(port, perStream, reporter, startAt)
+            }
+        }
+        val finished = withTimeoutOrNull(14_000L) {
+            jobs.awaitAll()
+        }
+        if (finished == null) jobs.forEach { it.cancel() }
+        val sent = reporter.total()
+        val t0 = startAt.get()
+        if (sent < 65_536 || t0 <= 0L) 0L
+        else {
+            val elapsed = (System.currentTimeMillis() - t0)
+                .coerceAtLeast(1)
+            sent * 8 * 1000 / elapsed
+        }
+    }
+
+    /** One upload stream. The clock ([startAt]) starts after
+     *  connect()/handshake, right before the first byte is
+     *  written. Partial bytes are reported as they are written. */
+    private suspend fun uploadStream(
+        port: Int, size: Int, reporter: LiveReporter,
+        startAt: java.util.concurrent.atomic.AtomicLong,
+    ) {
         var conn: HttpsURLConnection? = null
         val cancelHook = currentCoroutineContext()[
-            kotlinx.coroutines.Job]?.invokeOnCompletion { cause -> if (cause is CancellationException)
-            try { conn?.disconnect() } catch (_: Throwable) {}
+            kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException)
+                try { conn?.disconnect() } catch (_: Throwable) {}
         }
-        return try {
-            val size = 2_000_000
+        try {
             val c = URL("https://speed.cloudflare.com/__up")
                 .openConnection(proxyFor(port)) as HttpsURLConnection
             conn = c
@@ -1769,56 +2056,53 @@ object NetTools {
             c.requestMethod = "POST"
             c.doOutput = true
             c.setRequestProperty("User-Agent", "KURD-VPN")
-            c.setRequestProperty("Content-Type", "application/octet-stream")
+            c.setRequestProperty("Content-Type",
+                "application/octet-stream")
             c.setFixedLengthStreamingMode(size)
+            // Handshake first; only then start the upload clock.
+            c.connect()
+            startAt.compareAndSet(0L, System.currentTimeMillis())
             val chunk = ByteArray(32_768)
-            val t0 = System.currentTimeMillis()
-            // Write side is time-capped too: a stalled uplink must not
-            // hang the test (readTimeout does not cover writes).
             var sentBytes = 0
-            var winBytes = 0L
-            var winStart = t0
+            val t0 = System.currentTimeMillis()
             try {
                 c.outputStream.use { out ->
                     while (sentBytes < size) {
                         currentCoroutineContext().ensureActive()
-                        if (System.currentTimeMillis() - t0 >= 12_000) break
+                        if (System.currentTimeMillis() - t0 >=
+                            12_000) break
                         val n = minOf(chunk.size, size - sentBytes)
                         out.write(chunk, 0, n)
-                        sentBytes += n; winBytes += n
-                        val now = System.currentTimeMillis()
-                        if (onLive != null && now - winStart >= 250) {
-                            onLive(0L, winBytes * 8 * 1000 / (now - winStart).coerceAtLeast(1))
-                            winBytes = 0L; winStart = now
-                        }
+                        sentBytes += n
+                        reporter.add(n.toLong())
                     }
                     out.flush()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) { }
-            if (sentBytes in 65_536 until size) {
-                val el = (System.currentTimeMillis() - t0).coerceAtLeast(1)
-                return sentBytes.toLong() * 8 * 1000 / el
-            }
-            val code = c.responseCode
-            // Bounded response read (never readText() unbounded).
-            try {
-                c.inputStream.use { inp ->
-                    val buf = ByteArray(8_192)
-                    var readTotal = 0
-                    while (readTotal < 65_536) {
-                        val r = inp.read(buf, 0,
-                            minOf(buf.size, 65_536 - readTotal))
-                        if (r < 0) break
-                        readTotal += r
+            if (sentBytes >= size) {
+                // Bounded response read (never unbounded).
+                try {
+                    val code = c.responseCode
+                    if (code in 200..399) {
+                        c.inputStream.use { inp ->
+                            val buf = ByteArray(8_192)
+                            var readTotal = 0
+                            while (readTotal < 65_536) {
+                                val r = inp.read(buf, 0,
+                                    minOf(buf.size,
+                                        65_536 - readTotal))
+                                if (r < 0) break
+                                readTotal += r
+                            }
+                        }
                     }
-                }
-            } catch (_: Throwable) {}
-            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1)
-            if (code !in 200..399) 0L else size.toLong() * 8 * 1000 / elapsed
+                } catch (_: Throwable) {}
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            0L
         } finally {
             cancelHook?.dispose()
             try { conn?.disconnect() } catch (_: Throwable) {}

@@ -3,6 +3,7 @@ package com.kurd.vpn.core
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +17,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -79,7 +81,75 @@ object FreeProxy {
         val body: String,
     )
 
-    private val dohCache = mutableMapOf<String, List<String>>()
+    /** DoH answers with timestamp; entries expire after
+     *  [DOH_TTL_MS] and the whole cache is cleared on a network
+     *  change (see [onNetworkChanged] / [noteNetworkKey]). */
+    private val dohCache =
+        ConcurrentHashMap<String, Pair<Long, List<String>>>()
+    private const val DOH_TTL_MS = 10L * 60_000
+
+    @Volatile private var lastNetworkKey: String = ""
+
+    /** Call from the service network watcher when the default
+     *  network changes: stale DoH answers and fast-proxy ranks
+     *  from the old network must not steer the new one. */
+    fun onNetworkChanged() {
+        dohCache.clear()
+        proxyRankCache.clear()
+    }
+
+    /** Record the caller's network key (wifi/cell/...); a change
+     *  clears the DoH + proxy-rank caches. Callers that pass no
+     *  key keep the old behaviour. */
+    fun noteNetworkKey(networkKey: String) {
+        if (networkKey.isBlank()) return
+        if (lastNetworkKey.isNotBlank() &&
+            lastNetworkKey != networkKey) onNetworkChanged()
+        lastNetworkKey = networkKey
+    }
+
+    // Last carrier that really worked, per method. The carrier
+    // LOOP lives in KurdVpnService, not here: the service should
+    // order its carriers with [carriersInOrder] and call
+    // [rememberCarrier] after a proven connect, so the last
+    // working carrier is tried first next time.
+    fun rememberCarrier(methodId: String, carrier: String) {
+        if (methodId.isNotBlank() && carrier.isNotBlank())
+            Prefs.setStr("freeproxy_last_carrier_$methodId", carrier)
+    }
+
+    fun lastCarrier(methodId: String): String =
+        Prefs.str("freeproxy_last_carrier_$methodId", "")
+
+    /** [carriers] with the last proven one first (when present). */
+    fun carriersInOrder(
+        methodId: String, carriers: List<String>,
+    ): List<String> {
+        val last = lastCarrier(methodId)
+        return if (last in carriers)
+            (listOf(last) + carriers).distinct() else carriers
+    }
+
+    /** Identity + rank of a proven-fast proxy. Credentials are
+     *  deliberately NOT cached: Opera/VeePN rotate them on each
+     *  fetch, so the cache only re-orders the fresh server list
+     *  and fresh credentials are always used. */
+    private data class ProxyRank(
+        val host: String, val port: Int, val region: String,
+        val rankMs: Long, val at: Long,
+    )
+    private class ProxyRankEntry(
+        val at: Long, val ranks: List<ProxyRank>,
+    )
+    private val proxyRankCache =
+        ConcurrentHashMap<String, ProxyRankEntry>()
+    private const val PROXY_CACHE_TTL_MS = 15L * 60_000
+
+    private fun proxyCacheKey(
+        label: String, networkKey: String, socksPort: Int,
+    ): String = label + "|" +
+        networkKey.ifBlank { lastNetworkKey } + "|" +
+        if (socksPort > 0) "entry" else "direct"
 
     /** Filtered DNS on his network answers blocked names with
      *  10.10.x.x; any private/reserved answer is fake here. */
@@ -101,7 +171,11 @@ object FreeProxy {
     /** DoH by IP (dns.google / cloudflare-dns / alidns), so the
      *  filtered local resolver never gets a say. */
     private fun dohResolve(host: String): List<String> {
-        dohCache[host]?.let { return it }
+        dohCache[host]?.let { (at, ips) ->
+            if (System.currentTimeMillis() - at < DOH_TTL_MS)
+                return ips
+            dohCache.remove(host)
+        }
         val endpoints = listOf(
             Triple("8.8.8.8", "dns.google",
                 "/resolve?name=$host&type=A"),
@@ -129,7 +203,8 @@ object FreeProxy {
                 }
                 if (ips.isNotEmpty()) {
                     val out = ips.distinct()
-                    dohCache[host] = out
+                    dohCache[host] =
+                        System.currentTimeMillis() to out
                     return out
                 }
             } catch (_: Exception) { }
@@ -243,7 +318,11 @@ object FreeProxy {
         val factory = if (verify)
             SSLContext.getDefault().socketFactory
             else trustAllFactory()
-        val ssl = factory.createSocket(raw, host, port, true)
+        // When verifying, the peer host for hostname checking is
+        // the SNI name — exactly the server_name sing-box will
+        // verify for the same proxy — not a numeric proxy IP.
+        val peerHost = if (verify && sni.isNotBlank()) sni else host
+        val ssl = factory.createSocket(raw, peerHost, port, true)
             as SSLSocket
         ssl.sslParameters = ssl.sslParameters.apply {
             serverNames = if (sni.isEmpty()) emptyList<SNIHostName>()
@@ -552,9 +631,11 @@ object FreeProxy {
     /** Opera servers from ALL regions (chosen first), so one dead
      *  region never ends the connect. socksPort > 0 = through the
      *  proven entry tunnel. */
-    suspend fun operaServers(socksPort: Int = 0):
-        List<FreeProxyServer> = withContext(Dispatchers.IO) {
-            try {
+    suspend fun operaServers(
+        socksPort: Int = 0, networkKey: String = "",
+    ): List<FreeProxyServer> = withContext(Dispatchers.IO) {
+        noteNetworkKey(networkKey)
+        try {
                 operaServersOnce(socksPort)
             } catch (e: Exception) {
                 // v6.13.26 (his log): HTTP 401 after digest = the
@@ -721,9 +802,11 @@ object FreeProxy {
 
     /** VeePN servers from ALL free locations (chosen/optimal
      *  first), so one dead location never ends the connect. */
-    suspend fun veepnServers(socksPort: Int = 0):
-        List<FreeProxyServer> = withContext(Dispatchers.IO) {
-            val guest = VeepnGuest.load()
+    suspend fun veepnServers(
+        socksPort: Int = 0, networkKey: String = "",
+    ): List<FreeProxyServer> = withContext(Dispatchers.IO) {
+        noteNetworkKey(networkKey)
+        val guest = VeepnGuest.load()
             val locations = JSONObject(veepnCall(
                 guest, "GET", "/v3/location/extension/", null,
                 socksPort)).optJSONArray("locations") ?: JSONArray()
@@ -794,28 +877,49 @@ object FreeProxy {
         }
 
     // ---------------- real upstream probe ----------------
-    /** TLS + CONNECT through the proxy to a real host; only a 200
-     *  counts. Probes in parallel batches until one answers. */
+    /**
+     * TLS + CONNECT through the proxy to a real host; only a 200
+     * counts. The TLS to the proxy itself is VERIFIED against
+     * the same server_name sing-box will verify, and the proxy
+     * credentials are sent only after that verified handshake —
+     * the old trust-all probe could leak the guest credentials
+     * to an impostor and "prove" a proxy sing-box then rejects.
+     *
+     * The 3 fastest proven proxies are cached (identity + rank,
+     * [PROXY_CACHE_TTL_MS], keyed by label + networkKey + direct
+     * vs entry) and re-order the next fresh list; ranking uses
+     * probe RTT, refined by a small download through the proxy
+     * (skipped in data-saver mode). Fresh credentials from the
+     * new fetch are always used.
+     */
     suspend fun pickWorking(
         servers: List<FreeProxyServer>, label: String,
-        socksPort: Int = 0,
+        socksPort: Int = 0, networkKey: String = "",
     ): FreeProxyServer = withContext(Dispatchers.IO) {
+        noteNetworkKey(networkKey)
+        val cacheKey = proxyCacheKey(label, networkKey, socksPort)
+        val ordered = orderByCachedRanks(servers, cacheKey)
         var tried = 0
-        for (batch in servers.chunked(8)) {
+        for (batch in ordered.chunked(8)) {
             val results = batch.map { s ->
                 async {
-                    val t0 = System.currentTimeMillis()
-                    val ok = probe(s, socksPort)
-                    Triple(s, ok, System.currentTimeMillis() - t0)
+                    val ms = probe(s, socksPort)
+                    s to ms
                 }
             }.awaitAll()
             tried += batch.size
-            val winner = results.filter { it.second }
-                .minByOrNull { it.third }
-            if (winner != null) {
+            val working = results.filter { it.second >= 0 }
+                .sortedBy { it.second }
+            if (working.isNotEmpty()) {
+                val ranked = rankBySmallDownload(
+                    working.take(3), label, socksPort)
+                cacheRanks(cacheKey, ranked)
+                val winner = ranked.first()
                 LogStore.net("$label: سرور سالم پیدا شد " +
-                    "(${winner.third} ms، منطقه ${winner.first.region}" +
-                    if (socksPort > 0) "، از داخل تونل ورود)" else ")")
+                    "(${winner.second} ms، منطقه " +
+                    winner.first.region +
+                    if (socksPort > 0) "، از داخل تونل ورود)"
+                    else ")")
                 return@withContext winner.first
             }
             LogStore.net("$label: $tried سرور جواب ندادند؛ " +
@@ -825,32 +929,175 @@ object FreeProxy {
             "$label: هیچ‌کدام از $tried سرور جواب ندادند")
     }
 
-    private fun probe(s: FreeProxyServer, socksPort: Int): Boolean =
-        try {
-            val ssl = openTls(s.host, s.port, s.sni, false, socksPort,
+    /** Fresh list re-ordered so cached fast proxies come first
+     *  (matched by host+port+region, fresh credentials kept). */
+    private fun orderByCachedRanks(
+        servers: List<FreeProxyServer>, cacheKey: String,
+    ): List<FreeProxyServer> {
+        val entry = proxyRankCache[cacheKey] ?: return servers
+        if (System.currentTimeMillis() - entry.at >
+            PROXY_CACHE_TTL_MS) {
+            proxyRankCache.remove(cacheKey)
+            return servers
+        }
+        val rankIndex = entry.ranks.withIndex().associate {
+            Triple(it.value.host, it.value.port,
+                it.value.region) to it.index
+        }
+        val (cached, rest) = servers.partition {
+            Triple(it.host, it.port, it.region) in rankIndex
+        }
+        if (cached.isEmpty()) return servers
+        LogStore.net("پروکسی سریع قبلی اول امتحان می‌شود " +
+            "(${cached.size} سرور ذخیره‌شده)")
+        return cached.sortedBy {
+            rankIndex[Triple(it.host, it.port, it.region)] ?: 99
+        } + rest
+    }
+
+    private fun cacheRanks(
+        cacheKey: String,
+        ranked: List<Pair<FreeProxyServer, Long>>,
+    ) {
+        val now = System.currentTimeMillis()
+        proxyRankCache[cacheKey] = ProxyRankEntry(now,
+            ranked.take(3).map { (server, ms) ->
+                ProxyRank(server.host, server.port,
+                    server.region, ms, now)
+            })
+    }
+
+    /**
+     * Refine the RTT order of the top candidates with a small
+     * real download through each proxy (32 KB). A candidate
+     * whose download fails ranks after those that moved data;
+     * if all fail, the RTT order stands. Data-saver: RTT only.
+     */
+    private suspend fun rankBySmallDownload(
+        candidates: List<Pair<FreeProxyServer, Long>>,
+        label: String, socksPort: Int,
+    ): List<Pair<FreeProxyServer, Long>> {
+        if (candidates.size < 2 ||
+            Prefs.bool("data_saver", false)) return candidates
+        val measured = coroutineScope {
+            candidates.map { (server, rtt) ->
+                async(Dispatchers.IO) {
+                    val dl = probe(server, socksPort,
+                        downloadBytes = 32_768)
+                    Triple(server, rtt, dl)
+                }
+            }.awaitAll()
+        }
+        if (measured.none { it.third >= 0 }) return candidates
+        val ranked = measured.sortedWith(
+            compareBy<Triple<FreeProxyServer, Long, Long>> {
+                if (it.third >= 0) 0 else 1
+            }.thenBy { if (it.third >= 0) it.third else it.second })
+        LogStore.net("$label: رتبه‌بندی با دانلود کوچک انجام شد؛ " +
+            "سریع‌ترین سرور انتخاب شد")
+        return ranked.map { it.first to it.second }
+    }
+
+    /**
+     * One real probe: verified TLS to the proxy, CONNECT to a
+     * real host, optional small download through the tunnel.
+     * Returns elapsed ms, or -1. Credentials are sent only
+     * inside the verified TLS to the proxy.
+     */
+    private fun probe(
+        s: FreeProxyServer, socksPort: Int,
+        downloadBytes: Int = 0,
+    ): Long {
+        val t0 = System.currentTimeMillis()
+        return try {
+            val ssl = openTls(s.host, s.port, s.sni, true,
+                socksPort,
                 connectMs = if (socksPort > 0) 8_000 else 5_000)
             ssl.soTimeout = if (socksPort > 0) 10_000 else 6_000
-            val auth = Base64.getEncoder().encodeToString(
-                "${s.user}:${s.pass}".toByteArray(Charsets.UTF_8))
-            val req = "CONNECT connectivitycheck.gstatic.com:443 " +
-                "HTTP/1.1\r\nHost: connectivitycheck.gstatic.com:443\r\n" +
-                "Proxy-Authorization: Basic $auth\r\n" +
-                "Proxy-Connection: close\r\n\r\n"
-            ssl.outputStream.write(req.toByteArray())
-            ssl.outputStream.flush()
-            val input = BufferedInputStream(ssl.inputStream)
-            var status = ""
-            while (!status.endsWith("\r\n")) {
-                val b = input.read()
-                if (b < 0) break
-                status += b.toChar()
-                if (status.length > 200) break
+            try {
+                val target = if (downloadBytes > 0)
+                    "speed.cloudflare.com"
+                    else "connectivitycheck.gstatic.com"
+                val auth = Base64.getEncoder().encodeToString(
+                    "${s.user}:${s.pass}"
+                        .toByteArray(Charsets.UTF_8))
+                val req = "CONNECT $target:443 HTTP/1.1\r\n" +
+                    "Host: $target:443\r\n" +
+                    "Proxy-Authorization: Basic $auth\r\n" +
+                    "Proxy-Connection: close\r\n\r\n"
+                ssl.outputStream.write(req.toByteArray())
+                ssl.outputStream.flush()
+                // Unbuffered: buffered bytes past the CONNECT
+                // headers would be lost to the inner TLS.
+                val input = ssl.inputStream
+                var status = ""
+                while (!status.endsWith("\r\n")) {
+                    val b = input.read()
+                    if (b < 0) break
+                    status += b.toChar()
+                    if (status.length > 200) break
+                }
+                if (!status.contains(" 200")) return -1L
+                // Drain CONNECT response headers line by line
+                // until the empty line; the tunnel bytes follow.
+                var headerBytes = 0
+                while (true) {
+                    var line = ""
+                    while (!line.endsWith("\r\n")) {
+                        val b = input.read()
+                        if (b < 0) break
+                        line += b.toChar()
+                        if (line.length > 8_192) break
+                    }
+                    headerBytes += line.length
+                    if (line == "\r\n" || line.isEmpty() ||
+                        headerBytes > 16_384) break
+                }
+                if (downloadBytes > 0) {
+                    val moved = smallDownload(ssl, target,
+                        downloadBytes)
+                    if (moved < 8_192) return -1L
+                }
+                System.currentTimeMillis() - t0
+            } finally {
+                try { ssl.close() } catch (_: Exception) {}
             }
-            ssl.close()
-            status.contains(" 200")
         } catch (_: Exception) {
-            false
+            -1L
         }
+    }
+
+    /** TLS to [target] inside the CONNECT tunnel + a capped
+     *  GET; returns bytes moved (headers + body). */
+    private fun smallDownload(
+        tunnel: SSLSocket, target: String, bytes: Int,
+    ): Long {
+        val inner = SSLContext.getDefault().socketFactory
+            .createSocket(tunnel, target, 443, false) as SSLSocket
+        inner.sslParameters = inner.sslParameters.apply {
+            serverNames = listOf(SNIHostName(target))
+            endpointIdentificationAlgorithm = "HTTPS"
+        }
+        inner.soTimeout = 8_000
+        inner.startHandshake()
+        val req = "GET /__down?bytes=$bytes HTTP/1.1\r\n" +
+            "Host: $target\r\n" +
+            "User-Agent: KURD-VPN\r\n" +
+            "Accept-Encoding: identity\r\n" +
+            "Connection: close\r\n\r\n"
+        inner.outputStream.write(req.toByteArray())
+        inner.outputStream.flush()
+        var moved = 0L
+        val buf = ByteArray(16_384)
+        val deadline = System.currentTimeMillis() + 8_000
+        while (moved < bytes + 8_192 &&
+            System.currentTimeMillis() < deadline) {
+            val n = inner.inputStream.read(buf)
+            if (n < 0) break
+            moved += n
+        }
+        return moved
+    }
 
     /** sing-box http outbound for one proven proxy server.
      *  entryPort > 0 detours it through the WARP entry tunnel. */

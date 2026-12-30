@@ -28,8 +28,9 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kurd.vpn.core.MethodDef
+import java.math.BigInteger
 import java.net.URLEncoder
-import java.security.KeyPairGenerator
+import java.security.SecureRandom
 
 /**
  * v6.8.7 (akma): «ساخت کانفیگ» — manual config builder like the
@@ -50,17 +51,75 @@ val BuilderMethodIds = setOf(
     "naiveproxy", "studio", "singbox", "private",
 )
 
+/**
+ * Pure-Kotlin X25519 (RFC 7748 Montgomery ladder over
+ * GF(2^255-19), BigInteger). The platform "X25519"
+ * KeyPairGenerator only exists on API 33+, while minSdk is 31, so
+ * it silently failed on API 31-32 phones. The scalar is clamped
+ * BEFORE deriving the public key, so the pair really matches
+ * (clamping after generation, as before, broke that match).
+ * Verified against the RFC 7748 test vector
+ * (scalar 77076d0a... -> public 8520f009...).
+ */
+private fun x25519(scalar: ByteArray, uBytes: ByteArray): ByteArray {
+    val p = BigInteger.ONE.shiftLeft(255)
+        .subtract(BigInteger.valueOf(19))
+    fun decodeLe(b: ByteArray, maskTopBit: Boolean): BigInteger {
+        val c = b.copyOf(32)
+        if (maskTopBit) c[31] = (c[31].toInt() and 127).toByte()
+        return BigInteger(1, c.reversedArray())
+    }
+    val k = decodeLe(scalar, false)
+    val x1 = decodeLe(uBytes, true)
+    var x2 = BigInteger.ONE; var z2 = BigInteger.ZERO
+    var x3 = x1; var z3 = BigInteger.ONE
+    var swap = 0
+    val a24 = BigInteger.valueOf(121665)
+    for (t in 254 downTo 0) {
+        val kt = if (k.testBit(t)) 1 else 0
+        swap = swap xor kt
+        if (swap == 1) {
+            val tx = x2; x2 = x3; x3 = tx
+            val tz = z2; z2 = z3; z3 = tz
+        }
+        swap = kt
+        val a = x2.add(z2).mod(p); val aa = a.multiply(a).mod(p)
+        val b = x2.subtract(z2).mod(p); val bb = b.multiply(b).mod(p)
+        val e = aa.subtract(bb).mod(p)
+        val c = x3.add(z3).mod(p); val d = x3.subtract(z3).mod(p)
+        val da = d.multiply(a).mod(p); val cb = c.multiply(b).mod(p)
+        x3 = da.add(cb).mod(p).let { it.multiply(it).mod(p) }
+        z3 = x1.multiply(
+            da.subtract(cb).mod(p).let { it.multiply(it).mod(p) }
+        ).mod(p)
+        x2 = aa.multiply(bb).mod(p)
+        z2 = e.multiply(aa.add(a24.multiply(e))).mod(p)
+    }
+    if (swap == 1) {
+        val tx = x2; x2 = x3; x3 = tx
+        val tz = z2; z2 = z3; z3 = tz
+    }
+    val result = x2.multiply(
+        z2.modPow(p.subtract(BigInteger.TWO), p)).mod(p)
+    val be = result.toByteArray()
+    val out = ByteArray(32)
+    for (i in be.indices) {
+        val v = be[be.size - 1 - i]
+        if (i < 32) out[i] = v
+    }
+    return out
+}
+
 /** Generate a real WireGuard X25519 keypair (private, public) base64. */
 private fun wgKeyPair(): Pair<String, String>? = try {
-    val kp = KeyPairGenerator.getInstance("X25519").generateKeyPair()
-    // PKCS8 private: last 32 bytes are the raw scalar; X.509 public:
-    // last 32 bytes are the raw public key.
-    val priv = kp.private.encoded.takeLast(32).toByteArray()
-    // WireGuard clamping.
+    val priv = ByteArray(32)
+    SecureRandom().nextBytes(priv)
+    // WireGuard clamping, before deriving the public key.
     priv[0] = (priv[0].toInt() and 248).toByte()
     priv[31] = (priv[31].toInt() and 127).toByte()
     priv[31] = (priv[31].toInt() or 64).toByte()
-    val pub = kp.public.encoded.takeLast(32).toByteArray()
+    val basePoint = ByteArray(32).also { it[0] = 9 }
+    val pub = x25519(priv, basePoint)
     Base64.encodeToString(priv, Base64.NO_WRAP) to
         Base64.encodeToString(pub, Base64.NO_WRAP)
 } catch (_: Throwable) { null }
@@ -204,9 +263,15 @@ fun ConfigBuilderDialog(
                     "hysteria2://${enc(get("pass").trim())}@" +
                         "${get("server").trim()}:" +
                         get("port").trim().ifBlank { "443" } +
-                        "/?sni=" + enc(get("sni").trim()
+                        "?sni=" + enc(get("sni").trim()
                             .ifBlank { get("server").trim() }) +
                         (if (get("insecure") == "1") "&insecure=1"
+                         else "") +
+                        (if (get("mport").isNotBlank())
+                            "&mport=" + enc(get("mport").trim())
+                         else "") +
+                        (if (get("hop").isNotBlank())
+                            "&hop_interval=" + enc(get("hop").trim())
                          else "") + "#" + enc(name)
             }
             "tuic" -> {
@@ -235,7 +300,25 @@ fun ConfigBuilderDialog(
                         get("port").trim().ifBlank { "443" } +
                         "#" + enc(name)
             }
-            // npv / fronting / shadowtls / studio / singbox / private:
+            "shadowtls" -> {
+                // Real shadowtls:// link (the form SingBox parses):
+                // outer password in userinfo, inner Shadowsocks
+                // method/password in the query. Never a vless link.
+                if (!req("server", "pass", "sspass")) null else
+                    "shadowtls://${enc(get("pass").trim())}@" +
+                        "${get("server").trim()}:" +
+                        get("port").trim().ifBlank { "443" } +
+                        "?version=" + get("version").trim()
+                            .toIntOrNull()?.toString().orEmpty()
+                            .ifBlank { "3" } +
+                        "&sni=" + enc(get("sni").trim()
+                            .ifBlank { get("server").trim() }) +
+                        "&method=" + enc(get("method").trim()
+                            .ifBlank { "chacha20-ietf-poly1305" }) +
+                        "&ss-password=" + enc(get("sspass").trim()) +
+                        "#" + enc(name)
+            }
+            // npv / fronting / studio / singbox / private:
             // their own server link fields (vless-style URI builder).
             else -> {
                 if (!req("server", "uuid")) null else
@@ -405,7 +488,9 @@ fun ConfigBuilderDialog(
                             get("port"), { set("port", it) }, "8388")
                         BField(tr("رمز", "Password", "وشەی نهێنی"),
                             get("pass"), { set("pass", it) })
-                        BField(tr("روش رمزنگاری", "Cipher", "شێوازی نهێنی"),
+                        BField(tr("روش رمزنگاری (SS2022 هم می‌شود)",
+                            "Cipher (SS2022 supported)",
+                            "شێوازی نهێنی (SS2022)"),
                             get("method"), { set("method", it) },
                             "chacha20-ietf-poly1305")
                     }
@@ -421,6 +506,15 @@ fun ConfigBuilderDialog(
                             "Self-signed cert? (1 = yes)",
                             "بڕوانامەی خۆواژۆ؟"), get("insecure"),
                             { set("insecure", it) }, "0")
+                        BField(tr("پرش پورت (mport، دلخواه)",
+                            "Port hopping range (mport, optional)",
+                            "مەودای پۆرت (mport)"),
+                            get("mport"), { set("mport", it) },
+                            "20000-30000")
+                        BField(tr("فاصلهٔ پرش (hop_interval، دلخواه)",
+                            "Hop interval (optional)",
+                            "ماوەی گۆڕین (hop_interval)"),
+                            get("hop"), { set("hop", it) }, "30s")
                     }
                     "tuic" -> {
                         BField(tr("سرور", "Server", "ڕاژە"),
@@ -453,6 +547,31 @@ fun ConfigBuilderDialog(
                             { set("user", it) })
                         BField(tr("رمز", "Password", "وشەی نهێنی"),
                             get("pass"), { set("pass", it) })
+                    }
+                    "shadowtls" -> {
+                        BField(tr("سرور", "Server", "ڕاژە"),
+                            get("server"), { set("server", it) })
+                        BField(tr("پورت", "Port", "پۆرت"),
+                            get("port"), { set("port", it) }, "443")
+                        BField(tr("رمز ShadowTLS (بیرونی)",
+                            "ShadowTLS password (outer)",
+                            "وشەی نهێنیی ShadowTLS"),
+                            get("pass"), { set("pass", it) })
+                        BField(tr("دامنهٔ پوششی (SNI)",
+                            "Cover domain (SNI)", "دۆمەینی داپۆشین"),
+                            get("sni"), { set("sni", it) })
+                        BField(tr("نسخه (version)", "Version",
+                            "وەشان"), get("version"),
+                            { set("version", it) }, "3")
+                        BField(tr("روش شادوساکس داخلی (SS2022 هم می‌شود)",
+                            "Inner Shadowsocks cipher (SS2022 supported)",
+                            "شێوازی Shadowsocksی ناوخۆیی"),
+                            get("method"), { set("method", it) },
+                            "chacha20-ietf-poly1305")
+                        BField(tr("رمز شادوساکس داخلی",
+                            "Inner Shadowsocks password",
+                            "وشەی نهێنیی Shadowsocksی ناوخۆیی"),
+                            get("sspass"), { set("sspass", it) })
                     }
                     else -> {
                         BField(tr("پروتکل (vless/vmess/trojan)",

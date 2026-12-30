@@ -59,10 +59,46 @@ object MasqueSni {
         return System.currentTimeMillis() - at < CUT_FORGET_MS
     }
 
+    /** True when the plain internet answers at all right now:
+     *  a TCP connect to any of three public resolver addresses.
+     *  Used so a dead connection (airplane mode, no signal, kill
+     *  switch blackhole) never brands a clean SNI as "cut". */
+    fun hasInternet(): Boolean {
+        val targets = listOf("1.1.1.1", "8.8.8.8", "9.9.9.9")
+        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
+        val threads = targets.map { ip ->
+            Thread {
+                try {
+                    Socket().use {
+                        it.connect(InetSocketAddress(ip, 443), 1_500)
+                    }
+                    ok.set(true)
+                } catch (_: Exception) {}
+            }.apply { isDaemon = true; start() }
+        }
+        val deadline = System.currentTimeMillis() + 1_800
+        for (t in threads) {
+            val remain = deadline - System.currentTimeMillis()
+            if (remain <= 0) break
+            try { t.join(remain) } catch (_: Exception) {}
+            if (ok.get()) break
+        }
+        return ok.get()
+    }
+
     /** Mark a name as cut (connect failed with it first); it moves
-     *  to the back of the order for a few hours, never deleted. */
-    fun markCut(name: String) {
+     *  to the back of the order for a few hours, never deleted.
+     *  Never marks when there is no internet: that failure says
+     *  nothing about the name. [internetOk] lets a caller that
+     *  already knows the network state skip the probe. */
+    fun markCut(name: String, internetOk: Boolean? = null) {
         if (name.isBlank()) return
+        if (internetOk == false ||
+            (internetOk == null && !hasInternet())) {
+            LogStore.net("اسم سرور ماسک $name علامت نخورد؛ " +
+                "اینترنت الان جواب نمی‌دهد و قطع شدن اسم ثابت نشد")
+            return
+        }
         val now = System.currentTimeMillis()
         val kept = cutAt().filterValues { now - it < CUT_FORGET_MS }
             .toMutableMap()

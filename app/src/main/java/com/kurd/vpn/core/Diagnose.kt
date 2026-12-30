@@ -1,19 +1,253 @@
 package com.kurd.vpn.core
 
 /**
- * v6.13.13 (akma): «چرا وصل نمی‌شم؟» diagnosis like reading his
- * log by hand — real rules over the protocol's own log patterns,
- * each with علت (cause) + راه حل (fix) in plain Persian, specific
- * to what the log actually shows. No generic filler: a rule only
- * fires when its pattern is in the log.
+ * «چرا وصل نمی‌شم؟» diagnosis like reading his log by hand — real
+ * rules over the protocol's own log patterns, each with علت (cause)
+ * + راه حل (fix) in plain Persian, specific to what the log actually
+ * shows. No generic filler: a rule only fires when its pattern is
+ * in the log.
+ *
+ * [Finding.stage] is the exact failure stage for the failure card
+ * (e.g. «ورود به حساب», «گرفتن لیست سرور»); it defaults to "" so
+ * existing Finding(cause, fix) callers keep compiling. [stageCard]
+ * returns the first (most specific) finding for that card.
  */
 object Diagnose {
-    data class Finding(val cause: String, val fix: String)
+    data class Finding(
+        val cause: String,
+        val fix: String,
+        val stage: String = "",
+    )
+
+    /** First finding = the exact failure-stage card data, or null
+     *  when the log matches no rule. */
+    fun stageCard(log: String, methodFa: String): Finding? =
+        fromLog(log, methodFa).firstOrNull()
 
     fun fromLog(log: String, methodFa: String): List<Finding> {
         val out = mutableListOf<Finding>()
         fun has(vararg needles: String): Boolean =
             needles.any { log.contains(it, ignoreCase = true) }
+        val isOpera = methodFa.contains("اپرا") ||
+            has("sec-tunnel", "No Available Proxies")
+        val isFirefox = methodFa.contains("فایرفاکس") ||
+            has("Firefox", "موزیلا", "Mozilla")
+        val isVpnGate = methodFa.contains("VPN Gate") ||
+            has("VPN Gate", "vpngate")
+        val isGeph = methodFa.contains("گف") ||
+            has("Geph", "geph", "broker")
+        val isLantern = methodFa.contains("لنترن") ||
+            has("Lantern", "lantern", "radiance")
+        val isOpenVpn = methodFa.contains("OpenVPN") ||
+            has("openvpn", "AUTH_FAILED", "VERIFY ERROR")
+        val isAwg = methodFa.contains("AmneziaWG") ||
+            has("AmneziaWG", "awg", "handshake did not complete")
+
+        // ---------- Firefox / Mozilla ----------
+        if (isFirefox && has("need_captcha", "captcha", "کپچا",
+                "تأیید انسانی"))
+            out += Finding(
+                "موزیلا برای ورود تأیید انسانی (کپچا) خواسته؛ این " +
+                    "مرحله داخل برنامه انجام نمی‌شود و با تونل " +
+                    "دیگر هم درست نمی‌شود.",
+                "یک بار با مرورگر وارد حساب موزیلا شو تا کپچا " +
+                    "رد شود، بعد اینجا دوباره وصل شو.",
+                stage = "ورود به حساب موزیلا (کپچا)")
+        if (isFirefox && has("need_email_link", "email_link",
+                "لینک ایمیل"))
+            out += Finding(
+                "موزیلا لینک تأیید به ایمیل فرستاده و منتظر کلیک " +
+                    "روی همان لینک است؛ کد داخل برنامه کافی نیست.",
+                "ایمیلت را باز کن و روی لینک تأیید موزیلا بزن، " +
+                    "بعد اینجا دوباره وصل شو.",
+                stage = "ورود به حساب موزیلا (لینک ایمیل)")
+        if (isFirefox && has("wrong_password", "no_account",
+                "no_password", "ایمیل یا رمز موزیلا درست نیست"))
+            out += Finding(
+                "موزیلا ایمیل یا رمز را قبول نکرده؛ یا رمز عوض " +
+                    "شده یا حساب با این ایمیل ساخته نشده است.",
+                "در تنظیمات فایرفاکس ایمیل و رمز را دوباره چک " +
+                    "کن؛ اول با مرورگر وارد حسابت شو تا مطمئن شوی.",
+                stage = "ورود به حساب موزیلا (رمز)")
+        if (isFirefox && has("accounts=0", "accounts = 0",
+                "حسابی آماده نیست", "need_email_code", "need_totp",
+                "کد تأیید می‌خواهد"))
+            out += Finding(
+                "هستهٔ فایرفاکس بالا آمده ولی هنوز حسابی واردش " +
+                    "نشده (accounts=0)؛ معمولاً کد تأیید ایمیل یا " +
+                    "برنامهٔ تأیید لازم است.",
+                "کد تازه را در تنظیمات فایرفاکس وارد کن و " +
+                    "دوباره وصل شو؛ کدهای قبلی یک‌بارمصرف‌اند.",
+                stage = "ورود به حساب موزیلا (کد تأیید)")
+        if (isFirefox && has("dashboard", "داشبورد") &&
+            has("never answered", "آماده نشد", "timeout", "نشد"))
+            out += Finding(
+                "هستهٔ فایرفاکس شروع شده ولی داشبورد داخلی‌اش " +
+                    "جواب نداده؛ ورود به حساب اصلاً شروع نشده است.",
+                "یک بار برنامه را ببند و باز کن و دوباره بزن. " +
+                    "اگر باز همین بود، آخرین خط‌های لاگ فایرفاکس " +
+                    "را بفرست.",
+                stage = "آماده شدن هستهٔ فایرفاکس")
+        if (isFirefox && has("451", "قبول نمی‌کند", "blocked",
+                "token_blocked"))
+            out += Finding(
+                "موزیلا این آی‌پی خروجی را قبول نمی‌کند (ایران " +
+                    "یا آی‌پی علامت‌خورده)؛ حساب و رمز مشکل ندارند.",
+                "برنامه خودش ورود را از داخل تونل خارجی " +
+                    "(سایفون/گف/لنترن) می‌برد. اگر باز نشد، " +
+                    "کمی بعد دوباره بزن تا خروجی عوض شود.",
+                stage = "قبول آی‌پی توسط موزیلا")
+        if (isFirefox && has("پروکسی فایرفاکس آماده نشد",
+                "power", "روشن نشد") &&
+            has("نشد", "failed", "HTTP"))
+            out += Finding(
+                "حساب وارد شده ولی پروکسی موزیلا روشن نشده؛ " +
+                    "ممکن است حجم رایگان ماهانه (50 گیگ) تمام " +
+                    "شده یا کشور انتخابی سرور نداشته باشد.",
+                "حجم ماهانهٔ حسابت را چک کن و کشور را " +
+                    "«خودکار» کن و دوباره بزن.",
+                stage = "روشن شدن پروکسی موزیلا")
+
+        // ---------- VPN Gate ----------
+        if (isVpnGate && has("لیست سرورهای VPN Gate گرفته نشد",
+                "لیست سرورهای VPN Gate خالی", "fetch", "mirror",
+                "آینه") && has("نشد", "خالی", "failed", "timeout"))
+            out += Finding(
+                "لیست سرورهای VPN Gate گرفته نشده؛ سایت رسمی و " +
+                    "آینه‌هایش روی این اینترنت جواب نداده‌اند. " +
+                    "اینترنت تو آدرس‌هایشان را با آی‌پی جعلی یا " +
+                    "قطع جواب می‌دهد.",
+                "برنامه آینه‌های HTTPS و بعد سایت رسمی را " +
+                    "امتحان می‌کند و اگر لیست ذخیره‌شده‌ای باشد " +
+                    "از همان استفاده می‌کند. با اینترنت دیگر " +
+                    "یا کمی بعد دوباره بزن.",
+                stage = "گرفتن لیست سرور VPN Gate")
+        if (isVpnGate && has("داوطلب", "volunteer"))
+            out += Finding(
+                "سرورهای VPN Gate را داوطلب‌ها (آدم‌های معمولی) " +
+                    "می‌چرخانند؛ صاحب سرور می‌تواند ترافیک را " +
+                    "ببیند و سرور هر لحظه ممکن است خاموش شود.",
+                "برای کار حساس (بانک، رمز، حساب مهم) از " +
+                    "VPN Gate استفاده نکن؛ پروتکل دیگری بزن.",
+                stage = "هشدار سرور داوطلب")
+        if (isVpnGate && has("سرور") &&
+            has("نشد", "جواب نداد", "failed", "timeout") &&
+            !has("لیست"))
+            out += Finding(
+                "سرورهای داوطلب VPN Gate که امتحان شدند روی " +
+                    "این اینترنت جواب نداده‌اند؛ این سرورها " +
+                    "خانگی‌اند و زیاد خاموش/شلوغ می‌شوند.",
+                "دوباره بزن تا سرورهای بعدی لیست امتحان شوند، " +
+                    "یا کشور را عوض کن/«خودکار» کن.",
+                stage = "اتصال به سرور VPN Gate")
+
+        // ---------- Geph ----------
+        if (isGeph && has("no exits", "خروجی رایگان", "کشور") &&
+            has("نیست", "ندارد", "no ", "قبول"))
+            out += Finding(
+                "گف برای حساب رایگان در کشور انتخابی خروجی " +
+                    "ندارد؛ حساب رایگان فقط چند کشور محدود دارد " +
+                    "(مثل کانادا، لیتوانی، هلند، لهستان) و آمریکا " +
+                    "رایگان نیست.",
+                "کشور را «خودکار» کن یا یکی از کشورهای رایگان " +
+                    "گف را انتخاب کن.",
+                stage = "انتخاب کشور خروجی گف")
+        if (isGeph && has("broker", "بروکر") &&
+            has("failed", "نشد", "timeout", "جواب نداد", "error"))
+            out += Finding(
+                "گف به واسطه‌اش (broker) نرسیده؛ فیلترینگ راه " +
+                    "واسطه را بسته یا خیلی کند کرده است.",
+                "دوباره بزن؛ گف چند راه واسطه را خودش امتحان " +
+                    "می‌کند. اگر همیشه همین است، اینترنت را " +
+                    "عوض کن یا پروتکل دیگری بزن.",
+                stage = "رسیدن گف به واسطه")
+        if (isGeph && has("ساخت حساب", "registration") &&
+            has("نشد", "تمام نشد", "timeout", "failed"))
+            out += Finding(
+                "ساخت حساب رایگان گف تمام نشده؛ این کار روی " +
+                    "گوشی چند دقیقه طول می‌کشد و اینترنت ضعیف " +
+                    "قطعش می‌کند.",
+                "با اینترنت بهتر دوباره دکمهٔ ساخت حساب را " +
+                    "بزن و صبر کن، یا کلید حساب خودت را بچسبان.",
+                stage = "ساخت حساب رایگان گف")
+
+        // ---------- Lantern ----------
+        if (isLantern && has("netlink"))
+            out += Finding(
+                "هستهٔ لنترن روی اندروید شروع نشده (محدودیت " +
+                    "netlink اندروید)؛ مشکل از اینترنت یا حساب " +
+                    "تو نیست و با دوباره زدن درست نمی‌شود.",
+                "پروتکل دیگری بزن (سایفون، گف یا ماسک). این " +
+                    "خطا از خود هسته است.",
+                stage = "شروع هستهٔ لنترن")
+        if (isLantern && has("هسته آماده نشد", "config", "کانفیگ") &&
+            has("400", "نشد", "failed", "error"))
+            out += Finding(
+                "لنترن کانفیگش را از سرور نگرفته یا قبول " +
+                    "نکرده (خطای 400)؛ هسته بالا آمده ولی آمادهٔ " +
+                    "اتصال نشده است.",
+                "یک بار برنامه را ببند و باز کن و دوباره بزن. " +
+                    "اگر باز همین بود، اینترنت را عوض کن.",
+                stage = "گرفتن کانفیگ لنترن")
+        if (isLantern && has("دستور اتصال") &&
+            has("جواب نگرفت", "قبول نکرد", "HTTP 5", "نشد"))
+            out += Finding(
+                "هستهٔ لنترن آماده شده ولی دستور اتصال را قبول " +
+                    "نکرده یا جواب نداده؛ سرورهای رایگانش روی " +
+                    "این اینترنت در دسترس نیستند.",
+                "کمی بعد دوباره بزن یا اینترنت را عوض کن؛ " +
+                    "لنترن کشور و سرور را خودش انتخاب می‌کند.",
+                stage = "دستور اتصال لنترن")
+
+        // ---------- OpenVPN ----------
+        if (isOpenVpn && has("AUTH_FAILED", "authentication failed"))
+            out += Finding(
+                "سرور OpenVPN نام کاربری/رمز کانفیگ را قبول " +
+                    "نکرده؛ یا کانفیگ قدیمی است یا رمز عوض شده.",
+                "کانفیگ تازه از همان سرویس بگیر و دوباره وارد " +
+                    "کن. رمز را به کسی نده.",
+                stage = "ورود OpenVPN")
+        if (isOpenVpn && has("VERIFY ERROR", "certificate verify",
+                "TLS Error", "tls handshake failed"))
+            out += Finding(
+                "گواهی سرور OpenVPN تأیید نشده یا دست‌دادن امن " +
+                    "قطع شده؛ یا کانفیگ دست‌کاری شده یا فیلترینگ " +
+                    "وسط راه است.",
+                "کانفیگ را فقط از منبع رسمی خودش دوباره بگیر. " +
+                    "اگر باز همین بود، شبکهٔ دیگر را امتحان کن.",
+                stage = "دست‌دادن امن OpenVPN")
+        if (isOpenVpn && has("route", "TUN", "TAP") &&
+            has("failed", "error", "نشد"))
+            out += Finding(
+                "OpenVPN وصل شده ولی مسیر ترافیک (route) ساخته " +
+                    "نشده؛ معمولاً از VPN دیگری است که هنوز روی " +
+                    "گوشی روشن است.",
+                "VPN دیگر روی گوشی را قطع کن، یک بار قطع و " +
+                    "وصل کن و دوباره بزن.",
+                stage = "ساخت مسیر OpenVPN")
+
+        // ---------- AmneziaWG ----------
+        if (isAwg && has("handshake did not complete",
+                "no handshake", "دست‌دادن") &&
+            has("نشد", "failed", "timeout", "did not", "no "))
+            out += Finding(
+                "دست‌دادن AmneziaWG کامل نشده؛ سرور کانفیگ روی " +
+                    "این اینترنت جواب نمی‌دهد یا پارامترهای " +
+                    "ضدفیلتر کانفیگ با سرور نمی‌خواند.",
+                "اول همان کانفیگ را در برنامهٔ رسمی AmneziaWG " +
+                    "امتحان کن؛ اگر آنجا هم نشد کانفیگ/سرور " +
+                    "خراب است و کانفیگ تازه لازم است.",
+                stage = "دست‌دادن AmneziaWG")
+        if (isAwg && has("endpoint", "نشانی سرور") &&
+            has("نشد", "invalid", "failed", "جواب نداد"))
+            out += Finding(
+                "نشانی سرور در کانفیگ AmneziaWG خوانده نشده یا " +
+                    "جواب نمی‌دهد؛ ممکن است اسم سرور فیلتر شده " +
+                    "باشد.",
+                "کانفیگ را کامل و بدون تغییر دوباره وارد کن؛ " +
+                    "اگر نشانی اسم است، نسخهٔ آی‌پی‌دار کانفیگ " +
+                    "را از سرویس بگیر.",
+                stage = "نشانی سرور AmneziaWG")
 
         // Filtered/fake DNS answer (his MCI Opera log: 10.10.34.35).
         if (Regex("""\b10\.10\.\d+\.\d+\b""").containsMatchIn(log) ||
@@ -22,19 +256,34 @@ object Diagnose {
                 "فیلترینگ اسم سرور $methodFa را با یک آدرس جعلی " +
                     "(10.10.x.x) جواب داده؛ یعنی اسمش روی اینترنت تو " +
                     "بسته است و مستقیم به سرورش نمی‌رسی.",
-                "برنامه خودش اول آدرس واقعی را از DoH می‌گیرد و اگر " +
-                    "مستقیم نشد، از داخل تونل وارپ وارد می‌شود. اگر باز " +
-                    "نشد، یک بار با وای‌فای یا اینترنت دیگر امتحان کن " +
-                    "یا پروتکل دیگری بزن.")
+                if (isOpera)
+                    "برنامه خودش اول آدرس واقعی را از DoH می‌گیرد " +
+                        "و اگر مستقیم نشد، ورود اپرا را از داخل " +
+                        "تونل خارجی (سایفون/گف/لنترن) می‌برد؛ " +
+                        "وارپ به درد اپرا نمی‌خورد چون خروجی‌اش " +
+                        "ایران است و اپرا قبول نمی‌کند. اگر باز " +
+                        "نشد، با اینترنت دیگر امتحان کن."
+                else
+                    "برنامه خودش اول آدرس واقعی را از DoH می‌گیرد " +
+                        "و اگر مستقیم نشد، از داخل تونل ورود " +
+                        "می‌رود. اگر باز نشد، یک بار با وای‌فای " +
+                        "یا اینترنت دیگر امتحان کن یا پروتکل " +
+                        "دیگری بزن.",
+                stage = "پیدا کردن آدرس واقعی سرور")
         // Opera 801: guest made but no free proxies for this exit
-        // (his 2026-12-29 log through WARP IR exit).
+        // (his 2026-12-29 log through WARP IR exit). This is NOT a
+        // WARP-tunnel problem to retry through WARP: Opera refuses
+        // the Iranian exit itself, so the entry must exit abroad.
         if (has("No Available Proxies", "801"))
             out += Finding(
                 "اپرا حساب مهمان را ساخت ولی برای خروجی فعلی " +
-                    "سرور رایگان نداد؛ خروجی ایران را قبول نمی‌کند.",
+                    "سرور رایگان نداد؛ خروجی ایران را قبول نمی‌کند. " +
+                    "تونل وارپ اینجا کمکی نمی‌کند چون خروجی وارپ " +
+                    "هم ایران است.",
                 "برنامه خودش ورود اپرا را از داخل تونل خارجی " +
-                    "(سایفون/گف/لنترن) می‌برد. اگر باز نشد، کمی " +
-                    "بعد دوباره بزن.")
+                    "(سایفون/گف/لنترن) می‌برد، نه وارپ. اگر باز " +
+                    "نشد، کمی بعد دوباره بزن تا خروجی عوض شود.",
+                stage = "گرفتن سرور رایگان اپرا")
         // Snowflake DataChannel.
         if (has("DataChannel", "snowflake") &&
             has("timeout", "timed out", "8%", "stuck", "قطع"))
@@ -42,7 +291,8 @@ object Diagnose {
                 "مسیر Snowflake روی اینترنت تو بسته است؛ واسطه جواب " +
                     "می‌دهد ولی کانال داده باز نمی‌شود و روی 8% می‌ماند.",
                 "این از گوشی تو نیست. تور تنها یا تور + ماسک را بزن؛ " +
-                    "Snowflake را بعداً روی اینترنت دیگر امتحان کن.")
+                    "Snowflake را بعداً روی اینترنت دیگر امتحان کن.",
+                stage = "کانال دادهٔ Snowflake")
         // MASQUE gateway scan slow.
         if (has("masque", "ماسک") &&
             has("scan", "اسکن", "gateway", "گیت‌وی") &&
@@ -53,7 +303,8 @@ object Diagnose {
                     "سرور ماسک را یاد گرفته است.",
                 "یک بار دیگر بزن تا اسم تمیز بعدی امتحان شود؛ از " +
                     "تنظیمات ماسک «پیدا کردن اسم تمیز» را هم بزن. " +
-                    "وصل شدن اول بعد از آپدیت معمولاً طول می‌کشد.")
+                    "وصل شدن اول بعد از آپدیت معمولاً طول می‌کشد.",
+                stage = "پیدا کردن سرور ماسک")
         // TLS reset / handshake.
         if (has("first record does not look like a TLS handshake",
                 "connection reset", "reset by peer", "handshake failure",
@@ -63,52 +314,85 @@ object Diagnose {
                     "سرور دیده شده ولی راهش بسته شده است.",
                 "دوباره بزن؛ برنامه راه و اسم دیگری امتحان می‌کند. " +
                     "اگر همیشه همین است، روش زنجیره‌ای بزن: سایفون + " +
-                    "ماسک، تور + ماسک یا KURD BRIDGE.")
+                    "ماسک، تور + ماسک یا KURD BRIDGE.",
+                stage = "دست‌دادن امن (TLS)")
         // Auth / key.
         if (has("authentication failed", "auth failed", "401", "403",
                 "unauthorized", "invalid key", "کلید", "رمز") &&
-            has("failed", "نشد", "خطا", "error", "قبول"))
+            has("failed", "نشد", "خطا", "error", "قبول") &&
+            !isFirefox && !isOpenVpn)
             out += Finding(
                 "سرور کلید یا ورود را قبول نکرده؛ کلید قدیمی/تمام‌شده " +
                     "است یا حساب مهمان از کار افتاده.",
                 "از صفحهٔ خود پروتکل کلید/حساب تازه بساز یا کانفیگ " +
-                    "تازه بگیر و دوباره وصل شو. کلید را به کسی نده.")
+                    "تازه بگیر و دوباره وصل شو. کلید را به کسی نده.",
+                stage = "قبول کلید/ورود")
         // Country mismatch.
         if (has("کشور", "country") &&
-            has("نیست", "mismatch", "قبول نمی‌شود", "نامشخص"))
+            has("نیست", "mismatch", "قبول نمی‌شود", "نامشخص") &&
+            !isGeph)
             out += Finding(
                 "اتصال برقرار شده ولی کشور خروجی آن کشوری نیست که " +
                     "انتخاب کرده‌ای، برای همین برنامه قبولش نکرده " +
                     "تا کشور جعلی نشان ندهد.",
                 "دوباره بزن تا سرور دیگری پیدا شود، یا کشور را " +
                     "«خودکار» کن. برای کشور دقیق: تور با انتخاب کشور " +
-                    "یا گف.")
+                    "یا گف.",
+                stage = "اثبات کشور خروجی")
         // Server no-answer (all servers dead).
         if (has("هیچ‌کدام از", "جواب ندادند", "no answer",
                 "servers did not", "همهٔ سرور"))
             out += Finding(
                 "سرورهای رایگان این پروتکل روی اینترنت تو جواب " +
                     "نداده‌اند؛ یا فیلتر شده‌اند یا الان شلوغ/خراب‌اند.",
-                "برنامه همهٔ مکان‌های رایگان را امتحان می‌کند و بعد " +
-                    "از داخل تونل وارپ می‌رود. اگر باز نشد، کمی بعد " +
-                    "دوباره بزن یا پروتکل دیگری انتخاب کن.")
-        // Timeout generic (only if nothing more specific matched).
-        if (out.isEmpty() && has("timeout", "timed out",
-                "در سقف زمانی", "وصل نشد", "failed to connect",
-                "connect timed out", "unreachable"))
+                if (isOpera)
+                    "برنامه همهٔ منطقه‌های رایگان اپرا را امتحان " +
+                        "می‌کند و بعد ورود را از داخل تونل خارجی " +
+                        "(سایفون/گف/لنترن) می‌برد، نه وارپ. اگر " +
+                        "باز نشد، کمی بعد دوباره بزن."
+                else
+                    "برنامه همهٔ مکان‌های رایگان را امتحان می‌کند " +
+                        "و بعد از داخل تونل ورود می‌رود. اگر باز " +
+                        "نشد، کمی بعد دوباره بزن یا پروتکل دیگری " +
+                        "انتخاب کن.",
+                stage = "جواب سرورهای رایگان")
+        // Timeout: stage-specific, and not swallowed just because
+        // another rule matched — but never duplicated when a more
+        // specific stage above already explains the same timeout.
+        val timeoutish = has("timeout", "timed out",
+            "connect timed out", "در سقف زمانی", "unreachable")
+        val alreadyExplained = out.any {
+            it.stage.contains("TLS") || it.stage.contains("Snowflake") ||
+                it.stage.contains("ماسک") || it.stage.contains("واسطه") ||
+                it.stage.contains("دست‌دادن") }
+        if (timeoutish && !alreadyExplained)
             out += Finding(
                 "سرور $methodFa در زمان خودش جواب نداده؛ روی این " +
-                    "اینترنت مسیرش بسته یا خیلی کند است.",
+                    "اینترنت مسیرش بسته یا خیلی کند است. این " +
+                    "«طول کشیدن» با «رد شدن» فرق دارد: سرور اصلاً " +
+                    "جوابی نداده است.",
                 "یک بار دیگر بزن و صبر کن؛ تست حالا سقف زمانی " +
                     "ندارد. اگر نشد، اتصال خودکار را بزن تا بهترین " +
-                    "روش اینترنتت را پیدا کند.")
+                    "روش اینترنتت را پیدا کند، یا اینترنت را " +
+                    "عوض کن (وای‌فای/دیتا).",
+                stage = "زمان جواب سرور (timeout)")
+        else if (out.isEmpty() && has("وصل نشد",
+                "failed to connect"))
+            out += Finding(
+                "اتصال $methodFa برقرار نشده و علت دقیق‌تری در " +
+                    "لاگ نیست؛ سرور یا مسیرش روی این اینترنت " +
+                    "جواب نداده است.",
+                "یک بار دیگر بزن؛ اگر نشد اتصال خودکار را بزن " +
+                    "تا بهترین روش اینترنتت را پیدا کند.",
+                stage = "برقراری اتصال")
         // Port busy.
         if (has("پورت", "address already in use", "bind"))
             out += Finding(
                 "پورت داخلی برنامه گرفته شده بود؛ معمولاً از اتصال " +
                     "قبلی یا برنامهٔ دیگری است.",
                 "یک بار برنامه را ببند و باز کن و دوباره وصل شو؛ " +
-                    "VPN دیگر روی گوشی را هم قطع کن.")
+                    "VPN دیگر روی گوشی را هم قطع کن.",
+                stage = "پورت داخلی برنامه")
         return out
     }
 
@@ -118,8 +402,11 @@ object Diagnose {
         if (findings.isEmpty()) return listOf(
             "مشکل دقیق از لاگ معلوم نیست؛ آخرین خط‌های لاگ را " +
                 "بفرست تا دقیق بگویم.")
-        return findings.flatMapIndexed { i, f -> listOf(
-            "${i + 1}. مشکل: ${f.cause}",
-            "   راه حل: ${f.fix}", "") }
+        return findings.flatMapIndexed { i, f ->
+            val head = if (f.stage.isNotBlank())
+                "${i + 1}. مرحله: ${f.stage} — مشکل: ${f.cause}"
+            else "${i + 1}. مشکل: ${f.cause}"
+            listOf(head, "   راه حل: ${f.fix}", "")
+        }
     }
 }

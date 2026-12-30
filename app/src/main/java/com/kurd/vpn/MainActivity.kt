@@ -1680,17 +1680,6 @@ fun HomeScreen(
     when (def.id) {
         "free", "v2kurd", "telegram" -> {
             Column(Modifier.fillMaxSize()) {
-                OutlinedButton(
-                    onClick = goSpeed,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(44.dp),
-                ) {
-                    Text(
-                        tr("⚡ تست نت", "⚡ Internet speed test", "⚡ تاقیکردنەوەی خێرایی ئینتەرنێت"),
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
                 Box(Modifier.weight(1f)) {
                     when (def.id) {
                         "free" -> FreeConfigsScreen(back = goProtocols)
@@ -1757,6 +1746,9 @@ fun HomeScreen(
                         KurdBackButton(back, 34.dp)
                     }
                 }
+                Box(Modifier.align(Alignment.CenterEnd)) {
+                    SectionHelpChip("home")
+                }
                 Column(
                     Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1791,6 +1783,17 @@ fun HomeScreen(
                 ) { toggle() }
                 StatusPill()
                 CompactConnectTimer()
+                val healthStage by VpnState.healthStage.collectAsState()
+                if (healthStage.isNotBlank() && healthStage != "قطع") {
+                    Text(
+                        tr("مرحلهٔ سلامت تونل: ", "Tunnel health: ",
+                            "قۆناغی تونێل: ") + healthStage,
+                        fontSize = 11.sp,
+                        color = KurdColors.TextDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             // 3. Sleek Unified Glass Status Card (Screenshot 0 horizontal margin ~24dp)

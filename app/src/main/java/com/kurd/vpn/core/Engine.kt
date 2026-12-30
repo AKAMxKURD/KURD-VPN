@@ -834,8 +834,14 @@ task_limit: null
             proc = ProcessBuilder(binary(ctx).absolutePath,
                 "--config", cfg.absolutePath)
                 .directory(dir).redirectErrorStream(true).start()
+            // Protect from the orphan reaper, same as the main
+            // Geph process: registration/query can run for
+            // minutes and killOrphans must never kill them.
+            // killTree in the finally below unprotects.
+            CoreProcesses.protect(proc)
             Thread {
-                try { proc.inputStream.bufferedReader().forEachLine {
+                try { proc.inputStream
+                    .bufferedReader(Charsets.UTF_8).forEachLine {
                     LogStore.net("گف: $it") } } catch (_: Exception) {}
             }.apply { isDaemon = true }.start()
             fun rpc(method: String, params: String): org.json.JSONObject? {
@@ -942,8 +948,14 @@ task_limit: null
             proc = ProcessBuilder(binary(ctx).absolutePath,
                 "--config", cfg.absolutePath)
                 .directory(dir).redirectErrorStream(true).start()
+            // Protect from the orphan reaper, same as the main
+            // Geph process: registration/query can run for
+            // minutes and killOrphans must never kill them.
+            // killTree in the finally below unprotects.
+            CoreProcesses.protect(proc)
             Thread {
-                try { proc.inputStream.bufferedReader().forEachLine {
+                try { proc.inputStream
+                    .bufferedReader(Charsets.UTF_8).forEachLine {
                     LogStore.net("گف: $it") } } catch (_: Exception) {}
             }.apply { isDaemon = true }.start()
             fun rpcOnce(): org.json.JSONObject? {
@@ -1145,25 +1157,34 @@ object LanternEngine : Engine {
      *  non-200 reply used to count as "connect sent"). */
     private fun ipc(dataDir: File, method: String, path: String,
                     body: String?, timeoutMs: Int = 5_000,
-    ): Pair<Int, String>? = try {
+    ): Pair<Int, String>? {
         val sock = android.net.LocalSocket()
-        sock.connect(android.net.LocalSocketAddress(
-            File(dataDir, "lantern.sock").absolutePath,
-            android.net.LocalSocketAddress.Namespace.FILESYSTEM))
-        sock.soTimeout = timeoutMs
-        val payload = body ?: ""
-        val req = "$method $path HTTP/1.1\r\nHost: localhost\r\n" +
-            "Content-Type: application/json\r\n" +
-            "Content-Length: ${payload.toByteArray().size}\r\n" +
-            "Connection: close\r\n\r\n$payload"
-        sock.outputStream.write(req.toByteArray())
-        sock.outputStream.flush()
-        val resp = sock.inputStream.readBytes().toString(Charsets.UTF_8)
-        sock.close()
-        val code = resp.lineSequence().firstOrNull()
-            ?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: -1
-        code to resp.substringAfter("\r\n\r\n", "")
-    } catch (_: Throwable) { null }
+        return try {
+            sock.connect(android.net.LocalSocketAddress(
+                File(dataDir, "lantern.sock").absolutePath,
+                android.net.LocalSocketAddress.Namespace.FILESYSTEM))
+            sock.soTimeout = timeoutMs
+            val payload = body ?: ""
+            val payloadBytes = payload.toByteArray(Charsets.UTF_8)
+            val head = "$method $path HTTP/1.1\r\n" +
+                "Host: localhost\r\n" +
+                "Content-Type: application/json\r\n" +
+                "Content-Length: ${payloadBytes.size}\r\n" +
+                "Connection: close\r\n\r\n"
+            sock.outputStream.write(
+                head.toByteArray(Charsets.US_ASCII))
+            sock.outputStream.write(payloadBytes)
+            sock.outputStream.flush()
+            val resp = sock.inputStream.readBytes()
+                .toString(Charsets.UTF_8)
+            val code = resp.lineSequence().firstOrNull()
+                ?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: -1
+            code to resp.substringAfter("\r\n\r\n", "")
+        } catch (_: Throwable) { null }
+        finally {
+            try { sock.close() } catch (_: Throwable) {}
+        }
+    }
 
     suspend fun start(
         ctx: Context, port: Int,
@@ -1220,7 +1241,8 @@ object LanternEngine : Engine {
             process = p; CoreProcesses.protect(p)
             Thread {
                 try {
-                    p.inputStream.bufferedReader().forEachLine { line ->
+                    p.inputStream.bufferedReader(Charsets.UTF_8)
+                        .forEachLine { line ->
                         val lvl = if (line.contains("error", true) ||
                             line.contains("fail", true)) "error" else "info"
                         LogStore.add("NET", "Lantern: ${lanternLogLine(line)}", lvl)
@@ -1235,19 +1257,42 @@ object LanternEngine : Engine {
                     try {
                         val f = File(logs, "lantern.log")
                         if (f.exists() && f.length() > offset) {
-                            val raf = java.io.RandomAccessFile(f, "r")
-                            raf.seek(offset)
-                            var line = raf.readLine()
-                            while (line != null) {
-                                val lvl = if (line.contains("error", true) ||
-                                    line.contains("fail", true))
-                                    "error" else "info"
-                                LogStore.add("NET",
-                                    "Lantern(file): ${lanternLogLine(line)}", lvl)
-                                line = raf.readLine()
+                            // Read BYTES and decode UTF-8:
+                            // RandomAccessFile.readLine() mangles
+                            // multi-byte text. A trailing partial
+                            // line (no newline yet) is held back
+                            // for the next pass. Closed in
+                            // finally even on error.
+                            var raf: java.io.RandomAccessFile? = null
+                            try {
+                                raf = java.io.RandomAccessFile(f, "r")
+                                raf.seek(offset)
+                                val avail = (raf.length() - offset)
+                                    .coerceIn(0L, 262_144L).toInt()
+                                val bytes = ByteArray(avail)
+                                raf.readFully(bytes)
+                                val lastNl = bytes.lastIndexOf(
+                                    '\n'.code.toByte())
+                                if (lastNl >= 0) {
+                                    val text = String(bytes, 0,
+                                        lastNl + 1, Charsets.UTF_8)
+                                    offset += lastNl + 1
+                                    for (line in text.lineSequence()) {
+                                        if (line.isBlank()) continue
+                                        val lvl =
+                                            if (line.contains("error", true) ||
+                                                line.contains("fail", true))
+                                                "error" else "info"
+                                        LogStore.add("NET",
+                                            "Lantern(file): " +
+                                                lanternLogLine(line),
+                                            lvl)
+                                    }
+                                }
+                            } finally {
+                                try { raf?.close() }
+                                catch (_: Throwable) {}
                             }
-                            offset = raf.filePointer
-                            raf.close()
                         }
                         Thread.sleep(2_000)
                     } catch (_: Throwable) {

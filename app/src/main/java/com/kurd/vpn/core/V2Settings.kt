@@ -2,6 +2,7 @@ package com.kurd.vpn.core
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.NetworkInterface
 import java.util.UUID
 
 /**
@@ -63,6 +64,60 @@ object V2Settings {
      *  the service right before starting a config core; "" = legacy
      *  global behaviour for every other method. */
     @Volatile var activeScope: String = ""
+
+    /** dns_hosts setting ("domain:address,...") as a clean map.
+     *  Address may be IPv6 (colons kept after the first colon). */
+    fun dnsHostMap(scope: String): Map<String, String> {
+        if (scope.isBlank()) return emptyMap()
+        val out = linkedMapOf<String, String>()
+        str(scope, "dns_hosts", "").split(",")
+            .map { it.trim() }.filter { it.contains(":") }
+            .forEach { part ->
+                val d = part.substringBefore(":").trim()
+                    .removePrefix(".").lowercase()
+                val a = part.substringAfter(":").trim()
+                if (d.isNotBlank() && a.isNotBlank() &&
+                    d.none { it.isWhitespace() }) out[d] = a
+            }
+        return out
+    }
+
+    /** Local-proxy credentials, only when LAN sharing is on and a
+     *  username was actually set. Null = no auth (localhost-only
+     *  inbound, or LAN share without credentials as before). */
+    fun lanProxyAuth(scope: String): Pair<String, String>? {
+        if (scope.isBlank() || !bool(scope, "lan_share", false))
+            return null
+        val user = str(scope, "proxy_user", "").trim()
+        if (user.isBlank()) return null
+        return user to str(scope, "proxy_pass", "")
+    }
+
+    /** Private IPv4 addresses of up, non-loopback interfaces
+     *  (Wi-Fi / hotspot). Lets the cores bind an authenticated LAN
+     *  inbound on the LAN address + same port while hev keeps using
+     *  the unauthenticated 127.0.0.1 inbound on that port. */
+    fun lanIpv4Addresses(): List<String> = try {
+        val out = mutableListOf<String>()
+        val ifaces = NetworkInterface.getNetworkInterfaces()
+        while (ifaces.hasMoreElements()) {
+            val ni = ifaces.nextElement()
+            if (!ni.isUp || ni.isLoopback) continue
+            val addrs = ni.inetAddresses
+            while (addrs.hasMoreElements()) {
+                val a = addrs.nextElement()
+                val ip = a.hostAddress ?: continue
+                if (a.isLoopbackAddress || ip.contains(":")) continue
+                val o = ip.split(".").mapNotNull { it.toIntOrNull() }
+                if (o.size != 4) continue
+                val priv = o[0] == 10 ||
+                    (o[0] == 172 && o[1] in 16..31) ||
+                    (o[0] == 192 && o[1] == 168)
+                if (priv && ip !in out) out += ip
+            }
+        }
+        out
+    } catch (_: Throwable) { emptyList() }
 
     // ---------------- routing rules ----------------
     data class Rule(

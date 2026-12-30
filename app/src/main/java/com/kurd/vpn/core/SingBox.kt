@@ -1,7 +1,6 @@
 package com.kurd.vpn.core
 
 import android.content.Context
-import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -65,7 +64,13 @@ object SingBox {
                 t.contains("\"endpoints\""))) ||
             (t.startsWith("ss://") &&
                 (t.contains("plugin=shadow-tls") ||
-                    t.contains("plugin=shadowtls")))
+                    t.contains("plugin=shadowtls") ||
+                    // SS-2022 (2022-blake3-*): sing-box runs it,
+                    // password is a base64 key kept verbatim.
+                    // Parsed (not substring) so base64-encoded
+                    // userinfo is recognised too.
+                    ssMethodOf(t)?.let { Xray.isSs2022Method(it) }
+                        == true))
     }
 
     data class Parsed(
@@ -82,10 +87,23 @@ object SingBox {
 
     // ---------------- link parsing (our own code) ----------------
 
+    /** Method of an ss:// link via the shared Xray parser, or null. */
+    private fun ssMethodOf(link: String): String? = try {
+        Xray.parseLink(link)?.outbound
+            ?.optJSONObject("settings")?.optJSONArray("servers")
+            ?.optJSONObject(0)?.optString("method")
+    } catch (_: Throwable) { null }
+
+    // Flexible Base64 / percent decoding, shared with Xray.
+    private fun b64Decode(raw: String): ByteArray = Xray.b64Decode(raw)
+    private fun pctDecode(raw: String): String = Xray.pctDecode(raw)
+
     private fun queryParams(q: String?): Map<String, String> =
         q.orEmpty().split("&").filter { it.contains("=") }.associate {
             val (k, v) = it.split("=", limit = 2)
-            k to URLDecoder.decode(v, "UTF-8")
+            // pctDecode, not URLDecoder: a raw '+' in a query value
+            // (base64 key/password) is a literal plus, not a space.
+            k to pctDecode(v)
         }
 
     private fun splitLink(link: String, scheme: String): Triple<String, String, Map<String, String>> {
@@ -93,7 +111,11 @@ object SingBox {
         val name = URLDecoder.decode(body.substringAfter("#", ""), "UTF-8")
         val main = body.substringBefore("#")
         val userInfo = main.substringBeforeLast("@", "")
-        val hostPort = main.substringAfterLast("@").substringBefore("?")
+        // "host:443/?sni=..." (hysteria2 style): the slash before
+        // '?' is a path separator, not part of the port. Without
+        // substringBefore("/") the port parse threw NumberFormat.
+        val hostPort = main.substringAfterLast("@")
+            .substringBefore("?").substringBefore("/")
         val host = hostPort.substringBeforeLast(":").trim('[', ']')
         val port = hostPort.substringAfterLast(":").toInt()
         val p = queryParams(main.substringAfter("?", ""))
@@ -168,8 +190,9 @@ object SingBox {
                 }
                 t.startsWith("vmess://") -> {
                     val json = JSONObject(String(
-                        Base64.decode(t.removePrefix("vmess://").substringBefore("#"),
-                            Base64.DEFAULT)))
+                        b64Decode(t.removePrefix("vmess://")
+                            .substringBefore("#").substringBefore("?")),
+                        Charsets.UTF_8))
                     val host = json.optString("add"); val port = json.optInt("port")
                     val p = mapOf(
                         "_host" to host,
@@ -191,7 +214,7 @@ object SingBox {
                     val (name, password, p) = splitLink(t, "trojan://")
                     val host = p["_host"]!!; val port = p["_port"]!!.toInt()
                     val ob = base("trojan", host, port)
-                        .put("password", URLDecoder.decode(password, "UTF-8"))
+                        .put("password", pctDecode(password))
                     tls(p, true)?.let { ob.put("tls", it) }
                     transport(p)?.let { ob.put("transport", it) }
                     Parsed(name.ifBlank { "Trojan" }, "trojan", host, port, ob, null, t)
@@ -239,8 +262,7 @@ object SingBox {
                     val (name, userInfo, p) = splitLink(t, "tuic://")
                     val host = p["_host"]!!; val port = p["_port"]!!.toInt()
                     val uuid = userInfo.substringBefore(":")
-                    val password = URLDecoder.decode(
-                        userInfo.substringAfter(":", ""), "UTF-8")
+                    val password = pctDecode(userInfo.substringAfter(":", ""))
                     val ob = base("tuic", host, port)
                         .put("uuid", uuid).put("password", password)
                         .put("congestion_control",
@@ -256,13 +278,28 @@ object SingBox {
                     val (name, password, p) = splitLink(t, scheme)
                     val host = p["_host"]!!; val port = p["_port"]!!.toInt()
                     val ob = base("hysteria2", host, port)
-                        .put("password", URLDecoder.decode(password, "UTF-8"))
+                        .put("password", pctDecode(password))
                     if (!p["obfs"].isNullOrBlank()) {
                         ob.put("obfs", JSONObject().put("type", p["obfs"])
                             .put("password", p["obfs-password"] ?: p["obfsPassword"] ?: ""))
                     }
                     val ports = p["mport"] ?: p["ports"]
-                    if (!ports.isNullOrBlank()) ob.put("server_ports", JSONArray().put(ports))
+                    if (!ports.isNullOrBlank()) ob.put("server_ports",
+                        JSONArray(ports.split(",")
+                            .map { it.trim() }.filter { it.isNotEmpty() }))
+                    // Port-hopping interval from the link
+                    // (hop_interval=30 / 30s / 1m); invalid = omitted,
+                    // sing-box then uses its own default.
+                    val hop = (p["hop_interval"] ?: p["hopInterval"]
+                        ?: p["hop-interval"] ?: p["hopinterval"])
+                        ?.trim().orEmpty()
+                    val hopNorm = when {
+                        hop.matches(Regex("""^\d+$""")) -> "${hop}s"
+                        hop.matches(Regex("""^\d+(ms|s|m)$""")) -> hop
+                        else -> ""
+                    }
+                    if (hopNorm.isNotBlank())
+                        ob.put("hop_interval", hopNorm)
                     tls(p, true)?.let { ob.put("tls", it) }
                     Parsed(name.ifBlank { "Hysteria2" }, "hysteria2", host, port, ob, null, t)
                 }
@@ -272,8 +309,8 @@ object SingBox {
                     val ob = base("hysteria", host, port)
                         .put("up_mbps", p["upmbps"]?.toIntOrNull() ?: 100)
                         .put("down_mbps", p["downmbps"]?.toIntOrNull() ?: 100)
-                    val authStr = URLDecoder.decode(
-                        p["auth"] ?: auth, "UTF-8")
+                    val authStr = pctDecode(
+                        p["auth"] ?: auth)
                     if (authStr.isNotBlank()) ob.put("auth_str", authStr)
                     if (!p["obfs"].isNullOrBlank()) ob.put("obfs", p["obfs"])
                     val tp = p.toMutableMap()
@@ -286,7 +323,7 @@ object SingBox {
                     val (name, password, p) = splitLink(t, "anytls://")
                     val host = p["_host"]!!; val port = p["_port"]!!.toInt()
                     val ob = base("anytls", host, port)
-                        .put("password", URLDecoder.decode(password, "UTF-8"))
+                        .put("password", pctDecode(password))
                     tls(p, true)?.let { ob.put("tls", it) }
                     Parsed(name.ifBlank { "AnyTLS" }, "anytls", host, port, ob, null, t)
                 }
@@ -300,10 +337,9 @@ object SingBox {
                     val (name, userInfo, p) = splitLink(t, scheme)
                     val host = p["_host"]!!; val port = p["_port"]!!.toInt()
                     val ob = base("naive", host, port)
-                        .put("username", URLDecoder.decode(
-                            userInfo.substringBefore(":"), "UTF-8"))
-                        .put("password", URLDecoder.decode(
-                            userInfo.substringAfter(":", ""), "UTF-8"))
+                        .put("username", pctDecode(
+                            userInfo.substringBefore(":")))
+                        .put("password", pctDecode(userInfo.substringAfter(":", "")))
                         .put("quic", scheme == "naive+quic://" ||
                             p["quic"] == "1" || p["quic"] == "true")
                         // Only server_name is supported in naive TLS
@@ -339,7 +375,7 @@ object SingBox {
                             .put("tag", "shadowtls-out")
                             .put("version", p["version"]?.toIntOrNull() ?: 3)
                             .put("password",
-                                URLDecoder.decode(outer, "UTF-8"))
+                                pctDecode(outer))
                             .put("tls", JSONObject().put("enabled", true)
                                 .put("server_name", cover)
                                 .put("utls", JSONObject()
@@ -410,10 +446,9 @@ object SingBox {
             .put("server", "https://$host" +
                 if (port == 443) "" else ":$port")
             .put("flavor", p["flavor"] ?: "anyconnect")
-            .put("username", URLDecoder.decode(
-                userInfo.substringBefore(":"), "UTF-8"))
-            .put("password", URLDecoder.decode(
-                userInfo.substringAfter(":", ""), "UTF-8"))
+            .put("username", pctDecode(
+                userInfo.substringBefore(":")))
+            .put("password", pctDecode(userInfo.substringAfter(":", "")))
         p["auth_group"]?.let { ep.put("auth_group", it) }
         p["cookie"]?.let { ep.put("cookie", it) }
         if (p["allowInsecure"] == "1" || p["insecure"] == "1")
@@ -435,10 +470,9 @@ object SingBox {
         if (psk.isNotBlank()) {
             ep.put("pre_shared_key", psk)
         } else {
-            ep.put("username", URLDecoder.decode(
-                userInfo.substringBefore(":"), "UTF-8"))
-            ep.put("password", URLDecoder.decode(
-                userInfo.substringAfter(":", ""), "UTF-8"))
+            ep.put("username", pctDecode(
+                userInfo.substringBefore(":")))
+            ep.put("password", pctDecode(userInfo.substringAfter(":", "")))
         }
         p["remote_id"]?.let { ep.put("remote_id", it) }
         p["local_id"]?.let { ep.put("local_id", it) }
@@ -486,10 +520,9 @@ object SingBox {
         val scheme = t.substringBefore("://") + "://"
         val (name, userInfo, p) = splitLink(t, scheme)
         val host = p["_host"]!!; val port = p["_port"]!!.toInt()
-        val user = URLDecoder.decode(
-            userInfo.substringBefore(":"), "UTF-8")
-        val pass = URLDecoder.decode(
-            userInfo.substringAfter(":", ""), "UTF-8")
+        val user = pctDecode(
+            userInfo.substringBefore(":"))
+        val pass = pctDecode(userInfo.substringAfter(":", ""))
         val ob = base(type, host, port)
         if (user.isNotBlank()) ob.put("user", user)
         if (pass.isNotBlank()) ob.put("password", pass)
@@ -772,8 +805,76 @@ object SingBox {
 
     // ---------------- config + process ----------------
 
+    /**
+     * DNS server object from a user spec: "https://host/path",
+     * "tls://host", "quic://host", "tcp://ip", "udp://ip",
+     * "localhost", a plain IP (TCP, never poisonable plain UDP)
+     * or a plain hostname (DoH host). [viaProxy] adds the proxy
+     * detour; dns-direct must NOT detour (it resolves the proxy
+     * server itself) and must never detour to the empty direct
+     * outbound (fatal in sing-box 1.15, v6.8.7 log).
+     */
+    private fun dnsServer(
+        tag: String, raw: String, viaProxy: Boolean,
+    ): JSONObject? {
+        val spec = raw.trim()
+        if (spec.isBlank()) return null
+        if (spec.equals("localhost", true))
+            return JSONObject().put("type", "local").put("tag", tag)
+        fun done(o: JSONObject): JSONObject =
+            if (viaProxy) o.put("detour", "proxy") else o
+        if (spec.contains("://")) {
+            val scheme = spec.substringBefore("://").lowercase()
+            val rest = spec.substringAfter("://")
+            val hostPort = rest.substringBefore("/")
+            val path = "/" + rest.substringAfter("/", "")
+            val host = if (hostPort.startsWith("["))
+                hostPort.substringBefore("]").trim('[', ']')
+            else hostPort.substringBeforeLast(":").trim('[', ']')
+            val port = hostPort.substringAfterLast(":")
+                .toIntOrNull()
+            if (host.isBlank()) return null
+            return when (scheme) {
+                "https", "h3" -> done(JSONObject()
+                    .put("type", scheme).put("tag", tag)
+                    .put("server", host)
+                    .put("server_port", port ?: 443)
+                    .put("path", path.ifBlank { "/dns-query" }
+                        .takeIf { it != "/" } ?: "/dns-query"))
+                "tls", "dot" -> done(JSONObject()
+                    .put("type", "tls").put("tag", tag)
+                    .put("server", host)
+                    .put("server_port", port ?: 853))
+                "quic", "doq" -> done(JSONObject()
+                    .put("type", "quic").put("tag", tag)
+                    .put("server", host)
+                    .put("server_port", port ?: 853))
+                "tcp", "udp" -> done(JSONObject()
+                    .put("type", scheme).put("tag", tag)
+                    .put("server", host)
+                    .put("server_port", port ?: 53))
+                else -> null
+            }
+        }
+        // Plain IPv4 -> TCP DNS; plain hostname -> DoH host.
+        // Optional ":port" suffix on either.
+        val plainHost = spec.substringBeforeLast(":")
+        val plainPort = spec.substringAfterLast(":").toIntOrNull()
+            ?.takeIf { spec.count { c -> c == ':' } == 1 }
+        val hostOnly = if (plainPort != null) plainHost else spec
+        return if (Xray.validDns(hostOnly) == hostOnly)
+            done(JSONObject().put("type", "tcp").put("tag", tag)
+                .put("server", hostOnly)
+                .put("server_port", plainPort ?: 53))
+        else done(JSONObject().put("type", "https").put("tag", tag)
+            .put("server", hostOnly)
+            .put("server_port", plainPort ?: 443)
+            .put("path", "/dns-query"))
+    }
+
     private fun buildConfig(
         parsed: Parsed, port: Int, dnsOverride: String = "",
+        internalMethod: String = "",
     ): JSONObject {
         val scope = V2Settings.activeScope
         val dns = if (dnsOverride.isNotBlank()) Xray.validDns(dnsOverride)
@@ -783,13 +884,30 @@ object SingBox {
         val rules = JSONArray()
             .put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
         if (sniffing) rules.put(JSONObject().put("action", "sniff"))
+        // Opera/VeePN internal HTTP-proxy configs only: block
+        // UDP/443 (QUIC) so apps fall back to TCP through the
+        // proxy instead of leaking/failing UDP. Never for user
+        // configs, which may carry UDP fine. Caller passes
+        // internalMethod = def.id ("opera" / "veepn").
+        if (internalMethod in listOf("opera", "veepn")) {
+            rules.put(JSONObject().put("network", "udp")
+                .put("port", 443).put("outbound", "block"))
+        }
+        // socks_udp off (v2kurd/free): mixed inbound has no UDP
+        // toggle in sing-box, so block UDP at routing (DNS hijack
+        // above still answers). Mirrors Xray socks udp=false.
+        if (scope.isNotBlank() &&
+            !V2Settings.bool(scope, "socks_udp", true)) {
+            rules.put(JSONObject().put("network", "udp")
+                .put("outbound", "block"))
+        }
         val extra = V2Settings.singRules()
         for (i in 0 until extra.length()) rules.put(extra.getJSONObject(i))
         if (scope.isBlank() && Prefs.bool("smart_iran", false)) {
             rules.put(JSONObject().put("domain_suffix",
                 JSONArray().put(".ir")).put("outbound", "direct"))
         }
-        // v6.8.4 root cause (akma's phone, Riseup/OpenVPN): 
+        // v6.8.4 root cause (akma's phone, Riseup/OpenVPN):
         // auto_detect_interface makes the sing-box CLI create a
         // netlink network monitor, which Android bans for normal
         // apps -> core died before any network try. KURD already
@@ -803,42 +921,126 @@ object SingBox {
         val logLevel = if (scope.isBlank())
             Prefs.str("log_level", "warning")
             else V2Settings.str(scope, "log_level", "warning")
+
+        // ---- DNS ----
+        // Remote (through proxy): explicit override, else the
+        // scope remote_dns spec, else global DoH, else vpn_dns,
+        // else general DNS over TCP through the proxy.
+        val remoteDnsRaw = if (scope.isBlank()) ""
+            else V2Settings.str(scope, "remote_dns", "").trim()
+        val vpnDns = if (scope.isBlank()) ""
+            else V2Settings.str(scope, "vpn_dns", "").trim()
+                .takeIf { Xray.validDns(it) == it } ?: ""
+        val remoteServer = when {
+            dnsOverride.isNotBlank() ->
+                dnsServer("dns", dns, viaProxy = true)
+            remoteDnsRaw.isNotBlank() ->
+                dnsServer("dns", remoteDnsRaw, viaProxy = true)
+            Prefs.bool("doh_enabled", false) -> dnsServer("dns",
+                Prefs.str("doh_server", "dns.google")
+                    .ifBlank { "dns.google" }, viaProxy = true)
+            vpnDns.isNotBlank() ->
+                dnsServer("dns", vpnDns, viaProxy = true)
+            else -> dnsServer("dns", dns, viaProxy = true)
+        } ?: dnsServer("dns", "1.1.1.1", viaProxy = true)!!
+        // Direct (no detour; resolves the proxy server hostname):
+        // scope direct_dns when set, else DoH to 1.1.1.1 by IP --
+        // never plain UDP, which filtered networks poison with
+        // fake answers. DNS-only override keeps its chosen server
+        // (over TCP) so sanction/changer DNS is not bypassed.
+        val directDnsRaw = if (scope.isBlank()) ""
+            else V2Settings.str(scope, "direct_dns", "").trim()
+        val directServer = when {
+            directDnsRaw.isNotBlank() ->
+                dnsServer("dns-direct", directDnsRaw, viaProxy = false)
+            dnsOverride.isNotBlank() ->
+                dnsServer("dns-direct", dns, viaProxy = false)
+            else -> JSONObject().put("type", "https")
+                .put("tag", "dns-direct").put("server", "1.1.1.1")
+                .put("server_port", 443).put("path", "/dns-query")
+        } ?: JSONObject().put("type", "https").put("tag", "dns-direct")
+            .put("server", "1.1.1.1").put("server_port", 443)
+            .put("path", "/dns-query")
+        val dnsServers = JSONArray().put(remoteServer).put(directServer)
+        val dnsRules = JSONArray()
+        // dns_hosts: hosts-type DNS server + exact-domain rule.
+        val hostMap = if (dnsOverride.isNotBlank()) emptyMap()
+            else V2Settings.dnsHostMap(scope)
+        if (hostMap.isNotEmpty()) {
+            val predefined = JSONObject()
+            hostMap.forEach { (d, a) ->
+                predefined.put(d, JSONArray().put(a))
+            }
+            dnsServers.put(JSONObject().put("type", "hosts")
+                .put("tag", "dns-hosts").put("predefined", predefined))
+            dnsRules.put(JSONObject()
+                .put("domain", JSONArray(hostMap.keys.toList()))
+                .put("server", "dns-hosts"))
+        }
+        // fakedns: fakeip server for A/AAAA; other types keep the
+        // remote server as final. Default off.
+        if (scope.isNotBlank() && dnsOverride.isBlank() &&
+            V2Settings.bool(scope, "fakedns", false)) {
+            dnsServers.put(JSONObject().put("type", "fakeip")
+                .put("tag", "dns-fake")
+                .put("inet4_range", "198.18.0.0/15")
+                .put("inet6_range", "fc00::/18"))
+            dnsRules.put(JSONObject()
+                .put("query_type", JSONArray().put("A").put("AAAA"))
+                .put("server", "dns-fake"))
+        }
+        val dnsObj = JSONObject().put("servers", dnsServers)
+            .put("final", "dns")
+            .put("strategy",
+                if (scope.isNotBlank() &&
+                    V2Settings.bool(scope, "prefer_ipv6", false))
+                    "prefer_ipv6" else "prefer_ipv4")
+        if (dnsRules.length() > 0) dnsObj.put("rules", dnsRules)
+
+        // ---- inbounds (LAN auth split, same as Xray) ----
+        val lanAuth = V2Settings.lanProxyAuth(scope)
+        val lanIps = if (lanAuth != null)
+            V2Settings.lanIpv4Addresses() else emptyList()
+        if (lanAuth != null && lanIps.isEmpty())
+            LogStore.error("NET",
+                "اشتراک LAN با رمز: آدرس خصوصی LAN پیدا نشد؛ " +
+                    "پروکسی فقط روی خود گوشی (127.0.0.1) ماند.")
+        fun mixedInbound(tag: String, listen: String,
+                         auth: Pair<String, String>?): JSONObject {
+            val o = JSONObject().put("type", "mixed").put("tag", tag)
+                .put("listen", listen).put("listen_port", port)
+            if (auth != null) o.put("users", JSONArray().put(
+                JSONObject().put("username", auth.first)
+                    .put("password", auth.second)))
+            return o
+        }
+        val inbounds = JSONArray().apply {
+            when {
+                lanAuth != null && lanIps.isNotEmpty() -> {
+                    put(mixedInbound("mixed-in", "127.0.0.1", null))
+                    lanIps.forEachIndexed { i, ip ->
+                        put(mixedInbound("lan-in-$i", ip, lanAuth))
+                    }
+                }
+                lan && lanAuth == null ->
+                    put(mixedInbound("mixed-in", "0.0.0.0", null))
+                else -> put(mixedInbound("mixed-in", "127.0.0.1", null))
+            }
+        }
+
         val cfg = JSONObject()
             .put("log", JSONObject().put("level", logLevel))
-            .put("dns", JSONObject()
-                .put("servers", JSONArray()
-                    .put(if (Prefs.bool("doh_enabled", false))
-                        JSONObject().put("type", "https").put("tag", "dns")
-                            .put("server", Prefs.str("doh_server", "dns.google"))
-                            .put("server_port", 443)
-                            .put("path", "/dns-query")
-                            .put("detour", "proxy")
-                    else JSONObject().put("type", "tcp").put("tag", "dns")
-                        .put("server", dns).put("server_port", 53)
-                        .put("detour", "proxy"))
-                    // v6.8.7 (akma's OpenVPN log): detour:"direct" to
-                    // the empty direct outbound is FATAL in sing-box
-                    // 1.15 ("detour to an empty direct outbound makes
-                    // no sense") and killed OpenVPN (and every other
-                    // sing-box path) at start. No detour = dialed
-                    // directly, which is what dns-direct is for.
-                    .put(JSONObject().put("type", "udp").put("tag", "dns-direct")
-                        .put("server", dns)))
-                .put("final", "dns")
-                .put("strategy",
-                    if (scope.isNotBlank() &&
-                        V2Settings.bool(scope, "prefer_ipv6", false))
-                        "prefer_ipv6" else "prefer_ipv4"))
-            .put("inbounds", JSONArray().put(JSONObject()
-                .put("type", "mixed").put("tag", "mixed-in")
-                .put("listen", if (lan) "0.0.0.0" else "127.0.0.1")
-                .put("listen_port", port)))
+            .put("dns", dnsObj)
+            .put("inbounds", inbounds)
             .put("outbounds", JSONArray()
                 .put(JSONObject().put("type", "direct").put("tag", "direct"))
                 .put(JSONObject().put("type", "block").put("tag", "block")))
             .put("route", route)
         if (parsed.outbound != null) {
             val ob = JSONObject(parsed.outbound.toString())
+            // mux_enabled: sing-box multiplex (smux). mux_xudp /
+            // mux_quic are Xray-mux concepts with no sing-box
+            // equivalent and are honestly not applied here.
             if (scope.isNotBlank() &&
                 V2Settings.bool(scope, "mux_enabled", false) &&
                 ob.optString("type") in listOf("vless", "vmess", "trojan",
@@ -861,10 +1063,18 @@ object SingBox {
         return cfg
     }
 
+    /**
+     * [internalMethod]: "opera" / "veepn" for the app's own
+     * internal HTTP-proxy configs (blocks UDP/443 QUIC, see
+     * buildConfig); "" for every user config.
+     * [skipCheck]: skip `sing-box check` for internal configs the
+     * app generated itself; user configs keep the honest check.
+     */
     suspend fun start(
         ctx: Context, parsed: Parsed, port: Int,
         cancelled: () -> Boolean = { false },
         dnsOverride: String = "", deadlineMs: Long = 30_000,
+        internalMethod: String = "", skipCheck: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
         if (!isInstalled(ctx)) {
@@ -878,13 +1088,15 @@ object SingBox {
         lastConfigName = parsed.name
         val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }
         val cfg = File(dir, "config.json")
-        cfg.writeText(buildConfig(parsed, port, dnsOverride).toString())
+        cfg.writeText(buildConfig(parsed, port, dnsOverride,
+            internalMethod).toString())
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
         // Validate before connecting so config errors are honest and early.
         // Output goes to a file and the wait is sliced from the start
         // deadline: readText() before waitFor could block past a test cap.
-        try {
+        // Internal generated configs may skip it (skipCheck).
+        if (!skipCheck) try {
             val checkOut = File(dir, "check.log")
             val check = ProcessBuilder(binary(ctx).absolutePath, "check", "-c",
                 cfg.absolutePath).directory(dir).redirectErrorStream(true)

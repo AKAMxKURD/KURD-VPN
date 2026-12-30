@@ -78,6 +78,43 @@ object Xray {
 
     // ---------------- link parsing ----------------
 
+    /** Flexible Base64: URL-safe alphabet, missing/excess padding,
+     *  whitespace and percent-encoding all accepted. Throws on
+     *  genuinely invalid input; callers already catch. */
+    internal fun b64Decode(raw: String): ByteArray {
+        var t = pctDecode(raw.trim())
+            .replace(Regex("\\s"), "")
+            .replace('-', '+').replace('_', '/')
+            .trimEnd('=')
+        if (t.length % 4 == 1) throw IllegalArgumentException("base64")
+        while (t.length % 4 != 0) t += "="
+        return Base64.decode(t, Base64.DEFAULT)
+    }
+
+    /** Percent-decode only: a raw '+' in a URI userinfo/query is a
+     *  literal plus (e.g. inside a base64 key), not a space. */
+    internal fun pctDecode(raw: String): String {
+        if (!raw.contains('%')) return raw
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            val hex = if (c == '%' && i + 2 < raw.length)
+                raw.substring(i + 1, i + 3).toIntOrNull(16) else null
+            if (hex != null) { out.write(hex); i += 3 }
+            else {
+                out.write(c.toString().toByteArray(Charsets.UTF_8))
+                i++
+            }
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+
+    /** Shadowsocks 2022 methods (2022-blake3-*): sing-box runs
+     *  them; Xray parsing only extracts method/password as-is. */
+    fun isSs2022Method(method: String): Boolean =
+        method.trim().lowercase().startsWith("2022-")
+
     fun parseLink(raw: String): Parsed? {
         val link = raw.trim()
         return try {
@@ -101,7 +138,7 @@ object Xray {
     private fun queryParams(q: String?): Map<String, String> =
         q.orEmpty().split("&").filter { it.contains("=") }.associate {
             val (k, v) = it.split("=", limit = 2)
-            k to URLDecoder.decode(v, "UTF-8")
+            k to pctDecode(v)
         }
 
     private fun streamSettings(
@@ -238,15 +275,19 @@ object Xray {
         val body = link.substringAfter("://")
         val name = URLDecoder.decode(body.substringAfter("#", protocol), "UTF-8")
         val main = body.substringBefore("#").substringBefore("?")
+            .substringBefore("/")
         val userInfo = main.substringBeforeLast("@", "")
         val hostPort = main.substringAfterLast("@")
         val host = hostPort.substringBeforeLast(":").trim('[', ']')
         val port = hostPort.substringAfterLast(":").toInt()
         val server = JSONObject().put("address", host).put("port", port)
         if (userInfo.isNotBlank()) {
-            val cred = try {
-                String(Base64.decode(userInfo, Base64.DEFAULT))
-            } catch (_: Exception) { URLDecoder.decode(userInfo, "UTF-8") }
+            // Plain user:pass (a colon cannot be base64) or base64.
+            val cred = if (userInfo.contains(":"))
+                pctDecode(userInfo)
+            else try {
+                String(b64Decode(userInfo), Charsets.UTF_8)
+            } catch (_: Exception) { pctDecode(userInfo) }
             if (":" in cred) server.put("users", JSONArray().put(
                 JSONObject().put("user", cred.substringBefore(":"))
                     .put("pass", cred.substringAfter(":"))))
@@ -265,6 +306,7 @@ object Xray {
         val main = body.substringBefore("#")
         val uuid = main.substringBefore("@")
         val hostPort = main.substringAfter("@").substringBefore("?")
+            .substringBefore("/")
         val host = hostPort.substringBeforeLast(":").trim('[', ']')
         val port = hostPort.substringAfterLast(":").toInt()
         val p = queryParams(main.substringAfter("?", ""))
@@ -280,7 +322,8 @@ object Xray {
 
     private fun parseVmess(link: String): Parsed {
         val b64 = link.removePrefix("vmess://").substringBefore("#")
-        val json = JSONObject(String(Base64.decode(b64, Base64.DEFAULT)))
+            .substringBefore("?")
+        val json = JSONObject(String(b64Decode(b64), Charsets.UTF_8))
         val host = json.optString("add"); val port = json.optInt("port")
         val p = mapOf(
             "type" to json.optString("net", "tcp"),
@@ -306,8 +349,9 @@ object Xray {
         val body = link.removePrefix("trojan://")
         val name = URLDecoder.decode(body.substringAfter("#", "Trojan"), "UTF-8")
         val main = body.substringBefore("#")
-        val password = URLDecoder.decode(main.substringBefore("@"), "UTF-8")
+        val password = pctDecode(main.substringBefore("@"))
         val hostPort = main.substringAfter("@").substringBefore("?")
+            .substringBefore("/")
         val host = hostPort.substringBeforeLast(":").trim('[', ']')
         val port = hostPort.substringAfterLast(":").toInt()
         val p = queryParams(main.substringAfter("?", ""))
@@ -322,6 +366,7 @@ object Xray {
         val body = link.removePrefix("ss://")
         val name = URLDecoder.decode(body.substringAfter("#", "Shadowsocks"), "UTF-8")
         val main = body.substringBefore("#").substringBefore("?")
+            .substringBefore("/")
         val query = queryParams(body.substringBefore("#").substringAfter("?", ""))
         val pluginRaw = query["plugin"] ?: ""
         val plugin = pluginRaw.substringBefore(";")
@@ -329,14 +374,19 @@ object Xray {
         val (method, password, host, port) = if (main.contains("@")) {
             val userInfo = main.substringBeforeLast("@")
             val hostPort = main.substringAfterLast("@")
-            val decoded = try {
-                String(Base64.decode(userInfo, Base64.DEFAULT or Base64.NO_WRAP))
-            } catch (_: Exception) { URLDecoder.decode(userInfo, "UTF-8") }
+            // SIP002 plain method:password (incl. SS-2022, whose
+            // password is a base64 key kept verbatim) or base64
+            // method:password. A colon cannot occur in base64.
+            val decoded = if (userInfo.contains(":"))
+                pctDecode(userInfo)
+            else try {
+                String(b64Decode(userInfo), Charsets.UTF_8)
+            } catch (_: Exception) { pctDecode(userInfo) }
             listOf(decoded.substringBefore(":"), decoded.substringAfter(":"),
                 hostPort.substringBeforeLast(":").trim('[', ']'),
                 hostPort.substringAfterLast(":"))
         } else {
-            val decoded = String(Base64.decode(main, Base64.DEFAULT or Base64.NO_WRAP))
+            val decoded = String(b64Decode(main), Charsets.UTF_8)
             val cred = decoded.substringBeforeLast("@")
             val hostPort = decoded.substringAfterLast("@")
             listOf(cred.substringBefore(":"), cred.substringAfter(":"),
@@ -346,7 +396,8 @@ object Xray {
         val outbound = JSONObject().put("tag", "proxy").put("protocol", "shadowsocks")
             .put("settings", JSONObject().put("servers", JSONArray().put(
                 JSONObject().put("address", host).put("port", port.toInt())
-                    .put("method", method).put("password", password))))
+                    .put("method", method.trim().lowercase())
+                    .put("password", password))))
         return Parsed(name, "shadowsocks", host, port.toInt(), outbound, link, plugin, pluginOpts)
     }
 
@@ -407,7 +458,16 @@ object Xray {
         val routeOnly = scope.isNotBlank() &&
             V2Settings.bool(scope, "route_only", false)
         val dnsOnly = dnsOverride.isNotBlank()
-        val dns = if (dnsOnly) validDns(dnsOverride) else generalDns()
+        // vpn_dns (v2kurd/free): the core resolves through the same
+        // server the TUN hands to apps, when a valid IPv4 was set.
+        val vpnDns = if (scope.isBlank() || dnsOnly) ""
+            else V2Settings.str(scope, "vpn_dns", "").trim()
+                .takeIf { validDns(it) == it } ?: ""
+        val dns = when {
+            dnsOnly -> validDns(dnsOverride)
+            vpnDns.isNotBlank() -> vpnDns
+            else -> generalDns()
+        }
         val rules = JSONArray()
             .put(JSONObject().put("type", "field")
                 .put("inboundTag", JSONArray().put("dns-in"))
@@ -435,19 +495,42 @@ object Xray {
                 .put("xudpProxyUDP443",
                     V2Settings.str(scope, "mux_quic", "reject")))
         }
-        val socksSettings = JSONObject().put("udp",
-            scope.isBlank() || V2Settings.bool(scope, "socks_udp", true))
-        if (scope.isNotBlank()) {
-            val user = V2Settings.str(scope, "proxy_user", "")
-            val pass = V2Settings.str(scope, "proxy_pass", "")
-            if (user.isNotBlank()) {
-                socksSettings.put("auth", "password").put("accounts",
-                    JSONArray().put(JSONObject().put("user", user)
-                        .put("pass", pass)))
-            }
-        }
+        val socksUdp = scope.isBlank() ||
+            V2Settings.bool(scope, "socks_udp", true)
         val lan = if (scope.isBlank()) Prefs.lanShare
             else V2Settings.bool(scope, "lan_share", false)
+        // proxy_user/proxy_pass protect only the LAN exposure.
+        // Auth on the single 0.0.0.0 inbound also locked out hev
+        // (it connects to 127.0.0.1 without credentials), so with
+        // credentials set the authenticated inbound binds the LAN
+        // address(es) on the same port and 127.0.0.1 stays open
+        // for hev. No private LAN address = nothing to expose;
+        // keep localhost-only and say so in the log.
+        val lanAuth = V2Settings.lanProxyAuth(scope)
+        val lanIps = if (lanAuth != null)
+            V2Settings.lanIpv4Addresses() else emptyList()
+        if (lanAuth != null && lanIps.isEmpty())
+            LogStore.error("NET",
+                "اشتراک LAN با رمز: آدرس خصوصی LAN پیدا نشد؛ " +
+                    "پروکسی فقط روی خود گوشی (127.0.0.1) ماند.")
+        val fakeDns = scope.isNotBlank() && !dnsOnly &&
+            V2Settings.bool(scope, "fakedns", false)
+        fun socksInbound(tag: String, listen: String,
+                         auth: Pair<String, String>?): JSONObject {
+            val settings = JSONObject().put("udp", socksUdp)
+            if (auth != null) settings.put("auth", "password")
+                .put("accounts", JSONArray().put(JSONObject()
+                    .put("user", auth.first).put("pass", auth.second)))
+            return JSONObject().put("tag", tag).put("listen", listen)
+                .put("port", port).put("protocol", "socks")
+                .put("settings", settings)
+                .put("sniffing", JSONObject()
+                    .put("enabled", sniffing)
+                    .put("destOverride", JSONArray().put("http")
+                        .put("tls").put("quic")
+                        .apply { if (fakeDns) put("fakedns") })
+                    .put("routeOnly", routeOnly))
+        }
         val logLevel = if (scope.isBlank())
             Prefs.str("log_level", "warning")
             else V2Settings.str(scope, "log_level", "warning")
@@ -473,29 +556,24 @@ object Xray {
                     .put("geosite:category-ir")))
         }
         val dnsHosts = JSONObject()
-        if (scope.isNotBlank() && !dnsOnly) {
-            V2Settings.str(scope, "dns_hosts", "").split(",")
-                .map { it.trim() }.filter { it.contains(":") }
-                .forEach { part ->
-                    val d = part.substringBefore(":").trim()
-                    val a = part.substringAfter(":").trim()
-                    if (d.isNotBlank() && a.isNotBlank()) dnsHosts.put(d, a)
-                }
-        }
-        val fakeDns = scope.isNotBlank() && !dnsOnly &&
-            V2Settings.bool(scope, "fakedns", false)
+        if (!dnsOnly) V2Settings.dnsHostMap(scope)
+            .forEach { (d, a) -> dnsHosts.put(d, a) }
         return JSONObject()
             .put("log", JSONObject().put("loglevel", logLevel))
-            .put("inbounds", JSONArray().put(JSONObject()
-                .put("tag", "socks-in")
-                .put("listen", if (lan) "0.0.0.0" else "127.0.0.1")
-                .put("port", port)
-                .put("protocol", "socks")
-                .put("settings", socksSettings)
-                .put("sniffing", JSONObject().put("enabled", sniffing)
-                    .put("destOverride", JSONArray().put("http").put("tls").put("quic")
-                        .apply { if (fakeDns) put("fakedns") })
-                    .put("routeOnly", routeOnly))))
+            .put("inbounds", JSONArray().apply {
+                when {
+                    lanAuth != null && lanIps.isNotEmpty() -> {
+                        put(socksInbound("socks-in", "127.0.0.1", null))
+                        lanIps.forEachIndexed { i, ip ->
+                            put(socksInbound("lan-in-$i", ip, lanAuth))
+                        }
+                    }
+                    lan && lanAuth == null ->
+                        put(socksInbound("socks-in", "0.0.0.0", null))
+                    else ->
+                        put(socksInbound("socks-in", "127.0.0.1", null))
+                }
+            })
             .put("outbounds", JSONArray().put(ob)
                 .apply {
                     if (entryPort > 0) put(JSONObject()
@@ -855,7 +933,7 @@ object Pool {
                 ok++
                 LogStore.net("لیست کانفیگ از $host گرفته شد")
                 val text = if (body.contains("://")) body else try {
-                    String(Base64.decode(body.replace("\\s".toRegex(), ""), Base64.DEFAULT))
+                    String(Xray.b64Decode(body), Charsets.UTF_8)
                 } catch (_: Exception) { body }
                 text.lineSequence().map { it.trim() }
                     .filter { it.startsWith("vless://") || it.startsWith("vmess://") ||

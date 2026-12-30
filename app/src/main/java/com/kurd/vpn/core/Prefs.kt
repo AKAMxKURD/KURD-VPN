@@ -284,6 +284,21 @@ object Prefs {
                 e.putBoolean("v61338_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v61341_migrated", false)) {
+                val e = sp.edit()
+                // v6.13.41 (akma): dead keys removed for good —
+                // auto_connect (no such setting), kt_ech_doh (KURD
+                // TUNNEL leftover) and every usage_* total (the
+                // «حجم مصرف امروز» computation/storage is deleted;
+                // session totals in VpnState stay).
+                e.remove("auto_connect")
+                e.remove("kt_ech_doh")
+                for (k in sp.all.keys) {
+                    if (k.startsWith("usage_")) e.remove(k)
+                }
+                e.putBoolean("v61341_migrated", true)
+                e.apply()
+            }
         }
     }
 
@@ -337,6 +352,29 @@ object Prefs {
     fun setStrSet(key: String, v: Set<String>) {
         sp.edit().putStringSet(key, v).apply(); publish(key, v)
     }
+    fun remove(key: String) {
+        sp.edit().remove(key).apply(); publish(key, null)
+    }
+
+    /** v6.13.41 smart-route memory: best proven method per network
+     *  key (operator/Wi-Fi hashed by the service), with success and
+     *  failure counts. Only a proven connect records success. */
+    fun smartRouteBest(netKey: String): String =
+        str("smart_route_${netKey}_best", "")
+    fun recordSmartRoute(netKey: String, methodId: String,
+        success: Boolean) {
+        if (netKey.isBlank() || methodId.isBlank()) return
+        if (success) {
+            setStr("smart_route_${netKey}_best", methodId)
+            setLong("smart_route_${netKey}_ok",
+                long("smart_route_${netKey}_ok", 0L) + 1L)
+            setLong("smart_route_${netKey}_at",
+                System.currentTimeMillis())
+        } else {
+            setLong("smart_route_${netKey}_fail",
+                long("smart_route_${netKey}_fail", 0L) + 1L)
+        }
+    }
 
     fun all(): Map<String, Any?> = sp.all
     fun importAll(map: Map<String, Any?>) {
@@ -378,7 +416,9 @@ object Prefs {
         val v = normalizeMethodId(id); setStr("selected_method", v); setStr("method", v)
     }
     val country: String get() = str("country", "")
-    val localPort: Int get() = int("local_port", 10808).coerceIn(1024, 65532) // +1/+2 chain, +3 secondary-socks
+    // Cap 65520: the widest chain binds port+11 (KURD BRIDGE probe),
+    // so the main port must leave room up to 65531.
+    val localPort: Int get() = int("local_port", 10808).coerceIn(1024, 65520)
     // Engine-internal only in v6.1: DNS/MTU are no longer general
     // Settings items (per-protocol DNS lives in the DNS protocol), but
     // the cores still need a value, so the saved/default one is honored.
@@ -562,6 +602,15 @@ object VpnState {
     val connectStartedAt: StateFlow<Long> = _connectStartedAt.asStateFlow()
     private val _connectStage = MutableStateFlow("")
     val connectStage: StateFlow<String> = _connectStage.asStateFlow()
+    /** v6.13.41 health stage for the Home status line, one of:
+     *  «موتور» (engine starting), «پروکسی» (local SOCKS proof),
+     *  «ترافیک» (real traffic/exit proof), «DNS» (DNS proof),
+     *  «تونل» (TUN building), «متصل» (proven), «خطا», «قطع». */
+    private val _healthStage = MutableStateFlow("قطع")
+    val healthStage: StateFlow<String> = _healthStage.asStateFlow()
+    fun setHealthStage(stage: String) {
+        if (_healthStage.value != stage) _healthStage.value = stage
+    }
     private val _lastConnectSec = MutableStateFlow(0L)
     val lastConnectSec: StateFlow<Long> = _lastConnectSec.asStateFlow()
     /** Session totals in bytes (raw deltas, not the averaged speed). */
@@ -581,6 +630,7 @@ object VpnState {
             _connectedSince.value = 0L
         }
         if (s == ConnState.CONNECTING) {
+            _healthStage.value = "موتور"
             _connectStartedAt.value = System.currentTimeMillis()
             _connectStage.value = "در حال پیدا کردن سرور"
             _lastConnectSec.value = 0L
@@ -594,7 +644,12 @@ object VpnState {
             _exitCountry.value = ""
             _exitCity.value = ""
         }
+        if (s == ConnState.CONNECTED || s == ConnState.PROXY) {
+            _healthStage.value = "متصل"
+        }
         if (s == ConnState.IDLE || s == ConnState.ERROR) {
+            _healthStage.value =
+                if (s == ConnState.ERROR) "خطا" else "قطع"
             _exitIp.value = ""
             _exitCountry.value = ""
             _exitCity.value = ""
@@ -624,18 +679,9 @@ object VpnState {
     fun setConnectStage(stage: String) { _connectStage.value = stage }
     fun setLastConnectSec(sec: Long) { _lastConnectSec.value = sec }
     fun setSessionTotals(downBytes: Long, upBytes: Long) {
-        // Daily usage (Settings «حجم مصرف امروز»): add only the
-        // positive delta of this session to today's totals.
-        val dDown = (downBytes - _sessionDown.value).coerceAtLeast(0L)
-        val dUp = (upBytes - _sessionUp.value).coerceAtLeast(0L)
-        if (dDown > 0 || dUp > 0) {
-            val day = java.text.SimpleDateFormat("yyyyMMdd",
-                java.util.Locale.US).format(java.util.Date())
-            if (dDown > 0) Prefs.setLong("usage_${day}_down",
-                Prefs.long("usage_${day}_down", 0L) + dDown)
-            if (dUp > 0) Prefs.setLong("usage_${day}_up",
-                Prefs.long("usage_${day}_up", 0L) + dUp)
-        }
+        // Session totals only. The daily-usage («حجم مصرف امروز»)
+        // computation/storage was deleted in v6.13.41 (akma) and
+        // must not come back here.
         if (_sessionDown.value != downBytes) _sessionDown.value = downBytes
         if (_sessionUp.value != upBytes) _sessionUp.value = upBytes
     }

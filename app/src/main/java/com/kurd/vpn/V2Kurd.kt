@@ -263,8 +263,10 @@ object V2Store {
     /** REAL delay through each config itself (v6.4.0), never a bare
      *  TCP connect to its server. 0 = the config did not carry
      *  traffic, however open its port was. */
-    suspend fun pingAll(ctx: Context, list: List<V2Entry>) {
-        val results = RealDelay.testAll(ctx, list.map { it.text })
+    suspend fun pingAll(ctx: Context, list: List<V2Entry>,
+        scope: String = "v2kurd") {
+        val results = RealDelay.testAll(ctx, list.map { it.text },
+            scope = scope)
         list.forEach { it.pingMs = results[it.text] ?: 0L }
     }
 }
@@ -287,9 +289,10 @@ fun shareText(ctx: Context, text: String) {
 /** Top action panel item (icon + label), v2rayNG-style. */
 @Composable
 fun TopAction(icon: String, label: String, enabled: Boolean = true,
+              modifier: Modifier = Modifier,
               onClick: () -> Unit) {
     Column(
-        Modifier.clip(RoundedCornerShape(14.dp))
+        modifier.clip(RoundedCornerShape(14.dp))
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -298,6 +301,7 @@ fun TopAction(icon: String, label: String, enabled: Boolean = true,
             color = if (enabled) MaterialTheme.colorScheme.onSurface
                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
         Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             color = if (enabled) MaterialTheme.colorScheme.onSurface
                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
     }
@@ -342,6 +346,25 @@ fun ConnectPill(status: String, sub: String, connected: Boolean,
     }
 }
 
+/** Hidden-protocol source for an edited config text: when the type
+ *  (scheme) changes in edit, source follows the new type. */
+fun sourceForEditedText(text: String, oldSource: String): String {
+    val scheme = text.trim().substringBefore("://", "").lowercase()
+    return when (scheme) {
+        "tuic" -> "tuic"
+        "hysteria2", "hy2", "hysteria" -> "hysteria2"
+        "shadowtls" -> "shadowtls"
+        "naive", "naive+https", "naive+quic" -> "naiveproxy"
+        "brook" -> "brook"
+        "ss" -> if (oldSource == "outline") "outline" else "studio"
+        "vless", "vmess", "trojan", "socks", "socks5" ->
+            if (oldSource in listOf("private", "npv", "fronting"))
+                oldSource else "studio"
+        "anytls" -> "singbox"
+        else -> oldSource
+    }
+}
+
 // ---------------------------------------------------------------------------
 // v2kurd screen
 // ---------------------------------------------------------------------------
@@ -364,6 +387,11 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
 
     fun persist(list: List<V2Entry>) {
         V2Store.save(list); entries = list.toList()
+        if (selectedId.isNotBlank() && list.none { it.id == selectedId }) {
+            Prefs.setStr("v2kurd_selected_id", "")
+            Prefs.setStr("config_v2kurd", "")
+            Prefs.setStr("v2kurd_source", "")
+        }
     }
     fun select(e: V2Entry) {
         Prefs.setStr("v2kurd_selected_id", e.id)
@@ -526,6 +554,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         EditConfigDialog(e, onClose = { editEntry = null }) { name, text ->
             val list = entries.map {
                 if (it.id == e.id) it.copy(name = name, text = text,
+                    source = sourceForEditedText(text, it.source),
                     pingMs = -1) else it
             }
             persist(list)
@@ -573,6 +602,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                     color = MaterialTheme.colorScheme.onBackground
                         .copy(alpha = 0.65f))
             }
+            SectionHelpChip("v2kurd")
         }
         Spacer(Modifier.height(10.dp))
         // Top panel — exact left-to-right order akma asked for:
@@ -1043,6 +1073,10 @@ fun FreeConfigsScreen(back: () -> Unit) {
 
     fun persist(list: List<V2Entry>) {
         FeedStore.save("free_configs_list", list); entries = list.toList()
+        if (selectedId.isNotBlank() && list.none { it.id == selectedId }) {
+            Prefs.setStr("free_selected_id", "")
+            Prefs.setStr("config_free_selected", "")
+        }
     }
     fun select(e: V2Entry) {
         Prefs.setStr("free_selected_id", e.id)
@@ -1084,7 +1118,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
         scope.launch {
             val list = entries.map { it.copy(pingMs = -1) }
             persist(list)
-            V2Store.pingAll(ctx, list)
+            V2Store.pingAll(ctx, list, scope = "free")
             var out = list.toList()
             if (V2Settings.bool("free", "delete_invalid_after_ping", false))
                 out = out.filter { it.pingMs > 0 || it.saved }
@@ -1193,6 +1227,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     color = MaterialTheme.colorScheme.onBackground
                         .copy(alpha = 0.65f))
             }
+            SectionHelpChip("free")
         }
         Spacer(Modifier.height(10.dp))
         GlassPanel(Modifier.fillMaxWidth()) {
@@ -1202,27 +1237,32 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    TopAction("☰", tr("منو", "Menu", "مینو")) {
+                    TopAction("☰", tr("منو", "Menu", "مینو"),
+                        modifier = Modifier.weight(1f)) {
                         page = "menu"
                     }
                     TopAction("⟳", tr("آپدیت 30 تا", "Update 30",
-                        "نوێکردنەوە"), enabled = !busy) { update() }
+                        "نوێکردنەوە"), enabled = !busy,
+                        modifier = Modifier.weight(1f)) { update() }
                     TopAction("⚡", tr("پینگ همه", "Ping all", "پینگ"),
-                        enabled = !busy) { pingAll() }
-                    TopAction("⇅", tr("مرتب", "Sort", "ڕیزکردن")) {
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)) { pingAll() }
+                    TopAction("⇅", tr("مرتب", "Sort", "ڕیزکردن"),
+                        modifier = Modifier.weight(1f)) {
                         persist(entries.sortedBy {
                             if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
                         })
                     }
                     TopAction("▦", tr("QR گالری", "QR gallery",
-                        "QR گالێری")) {
+                        "QR گالێری"), modifier = Modifier.weight(1f)) {
                         qrLauncher.launch(arrayOf("image/*"))
                     }
                     TopAction("▤", tr("از فایل", "From file",
-                        "لە فایلەوە")) {
+                        "لە فایلەوە"), modifier = Modifier.weight(1f)) {
                         fileLauncher.launch(arrayOf("*/*"))
                     }
-                    TopAction("★", tr("ذخیره‌شده‌ها", "Saved", "پاشەکەوتکراوەکان")) {
+                    TopAction("★", tr("ذخیره‌شده‌ها", "Saved", "پاشەکەوتکراوەکان"),
+                        modifier = Modifier.weight(1f)) {
                         toast(ctx, tr(
                             "${entries.count { it.saved }} کانفیگ ذخیره‌شده داری؛ " +
                                 "با آپدیت پاک نمی‌شوند",
@@ -1307,7 +1347,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
                             }
                             SmallChip(tr("تست", "Test", "تاقیکردنەوە")) {
                                 scope.launch {
-                                    val ms = RealDelay.testOne(ctx, e.text)
+                                    val ms = RealDelay.testOne(ctx, e.text, scope = "free")
                                     persist(entries.map {
                                         if (it.id == e.id)
                                             it.copy(pingMs = ms) else it
@@ -1569,6 +1609,7 @@ fun TelegramProxyScreen(back: () -> Unit) {
                     color = MaterialTheme.colorScheme.onBackground
                         .copy(alpha = 0.65f))
             }
+            SectionHelpChip("telegram")
         }
         Spacer(Modifier.height(10.dp))
         GlassPanel(Modifier.fillMaxWidth()) {

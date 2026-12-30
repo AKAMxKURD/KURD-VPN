@@ -366,8 +366,45 @@ object Methods {
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque",
         "tor", "tor_wg", "tor_masque", "tor_snowflake",
         "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
+        // v6.13.41: Firefox (saved Mozilla account) and VPN Gate
+        // (free volunteer list) are testable like Opera/VeePN.
+        "firefox", "vpngate",
     )
     fun isTestable(id: String): Boolean = id in testableIds
+
+    /** v6.13.41 Opera region -> real country set the exit must
+     *  prove (region chosen in opera_region; blank = auto, no set).
+     *  The exact country inside the region is the server's choice
+     *  and is shown from the measured exit, never promised. */
+    fun operaRegionCountries(region: String): Set<String> =
+        when (region.trim().uppercase()) {
+            "EU" -> setOf("AT", "BE", "BG", "HR", "CY", "CZ", "DK",
+                "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV",
+                "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI",
+                "ES", "SE", "GB", "CH", "NO", "IS")
+            "AM" -> setOf("US", "CA", "MX", "BR", "AR", "CL", "CO",
+                "PE", "VE", "EC", "UY", "PY", "BO", "CR", "PA", "GT",
+                "DO", "PR")
+            "AS" -> setOf("JP", "KR", "SG", "HK", "TW", "IN", "ID",
+                "MY", "TH", "VN", "PH", "AU", "NZ", "CN", "PK", "BD",
+                "LK", "NP", "KH", "MM", "LA", "BN", "MO")
+            else -> emptySet()
+        }
+
+    /** v6.13.41 VeePN region -> country code, from the free-location
+     *  map the network itself announced (veepn_free_regions,
+     *  "region=CC,..."). Blank when unmapped: no country promised. */
+    fun veepnRegionCountry(region: String): String {
+        val want = region.trim()
+        if (want.isBlank()) return ""
+        return Prefs.str("veepn_free_regions", "").split(",")
+            .mapNotNull {
+                val kv = it.split("=")
+                if (kv.size == 2) kv[0].trim() to
+                    kv[1].trim().uppercase() else null
+            }.firstOrNull { it.first == want }?.second
+            ?.takeIf { it.matches(Regex("^[A-Z]{2}$")) } ?: ""
+    }
 
     /** Honest readiness label category for [id] (see [Readiness]). */
     fun readiness(id: String): Readiness = when (id) {
@@ -382,7 +419,9 @@ object Methods {
         // v6.6.0: real Radiance engine, free, no account.
         "lantern",
         // v6.13.6: Opera/VeePN guest sign-in, free, no account.
-        "opera", "veepn" -> Readiness.READY
+        "opera", "veepn",
+        // v6.13.41: VPN Gate free volunteer list, no account.
+        "vpngate" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).
         "v2kurd", "studio", "outline", "private", "singbox", "hysteria2", "tuic",

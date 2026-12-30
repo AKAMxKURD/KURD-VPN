@@ -70,7 +70,11 @@ import com.kurd.vpn.core.FreeSocks
 import com.kurd.vpn.core.LogStore
 import com.kurd.vpn.core.MethodDef
 import com.kurd.vpn.core.Methods
+import com.kurd.vpn.core.Aether
+import com.kurd.vpn.core.MtuFinder
 import com.kurd.vpn.core.NetTools
+import com.kurd.vpn.core.NetworkProfiler
+import com.kurd.vpn.core.Pool
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.SecretStore
 import com.kurd.vpn.core.VpnState
@@ -88,6 +92,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 
 object TestHistory {
@@ -250,6 +255,8 @@ private fun speedQualityLabel(speedMbps: Double): String = when {
     else -> tr("ضعیف", "Weak", "لاواز")
 }
 
+enum class TestPhase { IDLE, PING, DOWNLOAD, UPLOAD, LEAK, DONE }
+
 object NetTest {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val runningS = mutableStateOf(false)
@@ -261,6 +268,8 @@ object NetTest {
     val tickS = mutableIntStateOf(0)
     val liveDownS = mutableStateOf(0L)
     val liveUpS = mutableStateOf(0L)
+    val phaseS = mutableStateOf(TestPhase.IDLE)
+    val jitterS = mutableStateOf(-1L)
 }
 
 fun sensitiveVerdict(methodId: String, live: Boolean, leakBad: Boolean?, exitLoc: String): List<String> {
@@ -314,6 +323,8 @@ fun SpeedSectionScreen(
     var tick by NetTest.tickS
     var liveDown by NetTest.liveDownS
     var liveUp by NetTest.liveUpS
+    var phase by NetTest.phaseS
+    var jitter by NetTest.jitterS
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(live, since) {
@@ -323,32 +334,65 @@ fun SpeedSectionScreen(
         }
     }
 
-    val directDown = Prefs.long("direct_speed_down", 0L)
-    val directAt = Prefs.long("direct_speed_at", 0L)
-    val vpnDown = Prefs.long("vpn_speed_down", 0L)
-    val vpnAt = Prefs.long("vpn_speed_at", 0L)
+    // Comparison is per network (wifi/cell): a direct result from
+    // another network is never compared against this one.
+    val netKey = remember(tick) { Aether.networkKey(ctx) }
+    val directDown = Prefs.long("direct_speed_down_$netKey", 0L)
+    val directAt = Prefs.long("direct_speed_at_$netKey", 0L)
+    val vpnDown = Prefs.long("vpn_speed_down_$netKey", 0L)
+    val vpnAt = Prefs.long("vpn_speed_at_$netKey", 0L)
     val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
 
     fun runFullTest() {
         if (running) return
         running = true
+        phase = TestPhase.PING
         down = 0L
         up = 0L
         liveDown = 0L
         liveUp = 0L
         ping = -1L
+        jitter = -1L
         detailLines = listOf("در حال اندازه‌گیری واقعی سرعت و نشتی...")
         scope.launch {
             val out = mutableListOf<String>()
             try {
                 val port = if (live) Prefs.localPort else 0
-                ping = NetTools.pingThroughSocks(port)
-                val (d, u) = NetTools.speedTest(port) { ld, lu ->
-                    if (ld > 0L) { liveDown = ld; down = ld }
-                    if (lu > 0L) { liveUp = lu; up = lu }
+                // Jitter from real repeated ping samples (median ping).
+                val samples = mutableListOf<Long>()
+                repeat(3) {
+                    val ms = NetTools.pingThroughSocks(port)
+                    if (ms > 0L) samples += ms
                 }
+                if (samples.isNotEmpty()) {
+                    ping = samples.sorted()[samples.size / 2]
+                    jitter = if (samples.size > 1)
+                        samples.zipWithNext { a, b -> kotlin.math.abs(b - a) }
+                            .average().toLong() else -1L
+                } else ping = -1L
+                phase = TestPhase.DOWNLOAD
+                val (d, u) = NetTools.speedTest(port) { ld, lu ->
+                    // Live callbacks arrive on IO; gauge state only
+                    // changes on Main. First upload sample resets
+                    // liveDown so the needle follows the upload.
+                    scope.launch {
+                        if (lu > 0L) {
+                            if (phase != TestPhase.UPLOAD) {
+                                phase = TestPhase.UPLOAD
+                                liveDown = 0L
+                            }
+                            liveUp = lu; up = lu
+                        } else if (ld > 0L) {
+                            phase = TestPhase.DOWNLOAD
+                            liveDown = ld; down = ld
+                        }
+                    }
+                }
+                phase = TestPhase.LEAK
                 down = d
                 up = u
+                liveDown = 0L
+                liveUp = 0L
                 val exit = NetTools.exitInfoFull(port)
                 var leakBad: Boolean? = null
                 if (exit != null) {
@@ -372,28 +416,40 @@ fun SpeedSectionScreen(
                     Prefs.setStr("net_exit_loc", exit?.loc ?: "")
                     val dnsMs = NetTools.dnsThroughSocks(port)
                     out += if (dnsMs >= 0) "نشتی DNS: ندارد ($dnsMs ms)" else "نشتی DNS: پاسخی دریافت نشد"
-                    out += "IPv6: نشت نمی‌کند"
+                    val v6 = try {
+                        withContext(Dispatchers.IO) {
+                            Pool.httpGetViaSocks(
+                                "https://api6.ipify.org", 6_000, port,
+                                probe = true)?.trim().orEmpty()
+                        }
+                    } catch (_: Throwable) { "" }
+                    out += when {
+                        v6.contains(":") ->
+                            "IPv6: از داخل تونل جواب داد ($v6)"
+                        else -> "IPv6: بسته/بررسی نشد"
+                    }
                 } else {
                     out += "بررسی نشتی فقط هنگام اتصال VPN انجام می‌شود."
                 }
                 val now = System.currentTimeMillis()
                 if (live) {
                     if (down > 0) {
-                        Prefs.setLong("vpn_speed_down", down)
-                        Prefs.setLong("vpn_speed_up", up)
-                        Prefs.setLong("vpn_speed_at", now)
+                        Prefs.setLong("vpn_speed_down_$netKey", down)
+                        Prefs.setLong("vpn_speed_up_$netKey", up)
+                        Prefs.setLong("vpn_speed_at_$netKey", now)
                         Prefs.setStr("vpn_speed_method", active)
                     }
                     if (active.isNotBlank()) TestHistory.record(active, ping, down, up, qualityTextOf(ping, down))
                 } else if (down > 0) {
-                    Prefs.setLong("direct_speed_down", down)
-                    Prefs.setLong("direct_speed_up", up)
-                    Prefs.setLong("direct_speed_at", now)
+                    Prefs.setLong("direct_speed_down_$netKey", down)
+                    Prefs.setLong("direct_speed_up_$netKey", up)
+                    Prefs.setLong("direct_speed_at_$netKey", now)
                 }
             } catch (t: Throwable) {
                 out += "خطا در تست: ${t.message ?: t.javaClass.simpleName}"
             }
             detailLines = out
+            phase = TestPhase.DONE
             running = false
             tick++
         }
@@ -403,8 +459,9 @@ fun SpeedSectionScreen(
     val durStr = if (durSec >= 0L) String.format(Locale.US, "%02d:%02d:%02d", durSec / 3600L, (durSec % 3600L) / 60L, durSec % 60L) else "—"
     val downMbps = if (down > 0L) down / 1e6 else 0.0
     val liveMbps = when {
-        running && liveUp > 0L && liveDown <= 0L -> liveUp / 1e6
-        running && liveDown > 0L -> liveDown / 1e6
+        running && phase == TestPhase.UPLOAD -> liveUp / 1e6
+        running && phase == TestPhase.DOWNLOAD -> liveDown / 1e6
+        running -> 0.0
         else -> downMbps
     }
     val gaugeMax = maxOf(50.0, liveMbps * 1.15, downMbps * 1.15)
@@ -424,6 +481,13 @@ fun SpeedSectionScreen(
             )
         }
 
+        item(key = "helpchip") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHelpChip("speed")
+                SectionHelpChip("mtu")
+            }
+        }
+
         // Hero speed gauge card (Screenshot 2)
         item(key = "hero") {
             GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 12.dp, verticalPaddingDp = 14.dp) {
@@ -437,7 +501,13 @@ fun SpeedSectionScreen(
                         maxMbps = gaugeMax,
                         running = running,
                         accent = accent,
-                        subtitle = if (running && liveUp > 0L) tr("آپلود...", "Upload...", "بارکردن...") else if (running) tr("دانلود...", "Download...", "داگرتن...") else tr("سرعت فعلی", "Current speed", "خێرایی ئێستا"),
+                        subtitle = when {
+                            running && phase == TestPhase.UPLOAD -> tr("آپلود...", "Upload...", "بارکردن...")
+                            running && phase == TestPhase.PING -> tr("پینگ...", "Ping...", "پینگ...")
+                            running && phase == TestPhase.LEAK -> tr("بررسی نشتی...", "Leak check...", "پشکنینی دزەکردن...")
+                            running -> tr("دانلود...", "Download...", "داگرتن...")
+                            else -> tr("سرعت فعلی", "Current speed", "خێرایی ئێستا")
+                        },
                         sizeDp = 224.dp,
                         displayText = if (running && down <= 0L && up <= 0L) "…" else if (down <= 0L && up <= 0L) "—" else null,
                     )
@@ -525,7 +595,9 @@ fun SpeedSectionScreen(
                     )
                     InfoRowItem(
                         label = tr("پینگ / کیفیت", "Ping / Quality", "پینگ / کوالێتی"),
-                        value = (if (ping > 0L) "$ping ms" else "—") + " · " + qualityTextOf(ping, down),
+                        value = (if (ping > 0L) "$ping ms" else "—") +
+                            (if (jitter >= 0L) " · جیتر $jitter ms" else "") +
+                            " · " + qualityTextOf(ping, down),
                         accent = accent,
                         icon = { KurdIconPulse(KurdColors.TextDim, 14.dp) },
                     )
@@ -606,6 +678,43 @@ fun SpeedSectionScreen(
         ExpiryWatch.warnings().forEach { w ->
             item(key = "warn_$w") {
                 GlassCard(Modifier.fillMaxWidth()) { Text(w, fontSize = 12.5.sp, color = KurdColors.Amber) }
+            }
+        }
+
+        item(key = "mtu") {
+            var mtuRunning by remember { mutableStateOf(false) }
+            var mtuLines by remember { mutableStateOf<List<String>>(emptyList()) }
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("پیدا کردن MTU", "Find MTU", "دۆزینەوەی MTU"),
+                            Modifier.weight(1f), fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold, color = Color.White)
+                        SectionHelpChip("mtu")
+                    }
+                    KurdDarkButton(
+                        if (mtuRunning) tr("در حال پیدا کردن MTU…", "Finding MTU…", "دەدۆزرێتەوە…")
+                        else tr("پیدا کردن MTU", "Find MTU", "دۆزینەوەی MTU"),
+                        Modifier.fillMaxWidth(), 46.dp,
+                    ) {
+                        if (!mtuRunning) {
+                            mtuRunning = true
+                            scope.launch {
+                                mtuLines = try {
+                                    withContext(Dispatchers.IO) { MtuFinder.run() }
+                                } catch (t: Throwable) {
+                                    listOf("1. پیدا کردن MTU نشد: ${t.message ?: t.javaClass.simpleName}")
+                                }
+                                mtuRunning = false
+                            }
+                        }
+                    }
+                    mtuLines.forEach { line ->
+                        Text(line, fontSize = 12.5.sp,
+                            color = Color.White.copy(alpha = 0.90f),
+                            lineHeight = 19.sp)
+                    }
+                }
             }
         }
 
@@ -838,6 +947,9 @@ fun ProtocolHistoryScreen(accent: Color, back: () -> Unit, openDetail: (String) 
             showBack = true,
         )
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHelpChip("history")
+        }
         Spacer(Modifier.height(6.dp))
 
         // 3-segment glass tab bar (Screenshot 4)
@@ -857,6 +969,84 @@ fun ProtocolHistoryScreen(accent: Color, back: () -> Unit, openDetail: (String) 
         }
 
         Spacer(Modifier.height(10.dp))
+
+        // Offline best-hour heatmap from own TestHistory only.
+        run {
+            val entries = remember { TestHistory.all() }
+            val byHour = remember(entries) {
+                val cal = Calendar.getInstance()
+                (0..23).map { h ->
+                    val inHour = entries.filter {
+                        cal.timeInMillis = it.at
+                        cal.get(Calendar.HOUR_OF_DAY) == h
+                    }
+                    val downs = inHour.map { it.downBps }.filter { it > 0L }
+                    val ok = inHour.count {
+                        it.result.startsWith("✅") || it.downBps > 0L }
+                    Triple(h, if (downs.isNotEmpty())
+                        downs.average() else 0.0, ok)
+                }
+            }
+            val bestHour = byHour.filter { it.second > 0.0 }
+                .maxByOrNull { it.second }
+                ?: byHour.filter { it.third > 0 }.maxByOrNull { it.third }
+            val maxScore = byHour.maxOfOrNull {
+                if (it.second > 0.0) it.second else it.third * 1e6
+            } ?: 0.0
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("بهترین ساعت اتصال", "Best connection hour", "باشترین کات"),
+                            Modifier.weight(1f), fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(
+                            if (bestHour == null)
+                                tr("هنوز تست کافی نیست", "Not enough tests yet", "هێشتا تاقیکردنەوە کەمە")
+                            else String.format(Locale.US, "%02d:00", bestHour.first),
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            color = accent)
+                    }
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            byHour.forEach { (h, avg, ok) ->
+                                val score = if (avg > 0.0) avg else ok * 1e6
+                                val frac = if (maxScore > 0.0)
+                                    (score / maxScore).toFloat() else 0f
+                                Column(
+                                    Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth()
+                                            .height((6 + 34 * frac).dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(
+                                                if (bestHour?.first == h) accent
+                                                else accent.copy(
+                                                    alpha = 0.12f + 0.55f * frac))
+                                    )
+                                    if (h % 6 == 0) Text("$h",
+                                        fontSize = 9.sp,
+                                        color = KurdColors.TextDim)
+                                }
+                            }
+                        }
+                    }
+                    Text(tr("1. از تست‌های خودت روی همین گوشی ساخته می‌شود و اینترنت نمی‌خواهد.\n2. ساعت روشن‌تر یعنی سرعت یا اتصال موفق بیشتر در آن ساعت.",
+                        "1. Built offline from your own tests.\n2. Brighter hour = faster or more successful.",
+                        "1. لە تاقیکردنەوەکانی خۆت دروست دەبێت."),
+                        fontSize = 11.5.sp, color = KurdColors.TextDim,
+                        lineHeight = 17.sp)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
 
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (shown.isEmpty()) {
@@ -991,6 +1181,49 @@ private fun HistoryColStat(
 // 3. «سیگنال‌یاب» Screen (Screenshot 5 — fast real needle, NO save button / fake rooms)
 // ===========================================================================
 
+/** Real cell RSRP/RSRQ/band, only with location permission. */
+fun cellSignalLine(ctx: Context): String {
+    val granted = ctx.checkSelfPermission(
+        android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (!granted) return "1. قدرت سلول (RSRP/RSRQ/باند): دسترسی مکان نیست؛ برای دیدنش دسترسی مکان برنامه را روشن کن."
+    return try {
+        val tm = ctx.getSystemService(
+            android.telephony.TelephonyManager::class.java)
+        val info = tm.allCellInfo?.firstOrNull { it.isRegistered }
+            ?: tm.allCellInfo?.firstOrNull()
+        when (info) {
+            is android.telephony.CellInfoLte -> {
+                val ss = info.cellSignalStrength
+                val bands = try {
+                    info.cellIdentity.bands.joinToString(",")
+                } catch (_: Throwable) { "" }
+                "1. سلول LTE: RSRP ${ss.rsrp} dBm · RSRQ ${ss.rsrq} dB" +
+                    if (bands.isNotBlank()) " · باند $bands" else ""
+            }
+            is android.telephony.CellInfoNr -> {
+                val ss = info.cellSignalStrength as?
+                    android.telephony.CellSignalStrengthNr
+                val bands = try {
+                    (info.cellIdentity as?
+                        android.telephony.CellIdentityNr)?.bands
+                        ?.joinToString(",") ?: ""
+                } catch (_: Throwable) { "" }
+                if (ss == null) "1. قدرت سلول: خوانده نشد"
+                else "1. سلول 5G: RSRP ${ss.ssRsrp} dBm · " +
+                    "RSRQ ${ss.ssRsrq} dB" +
+                    if (bands.isNotBlank()) " · باند $bands" else ""
+            }
+            null -> "1. قدرت سلول: سلولی پیدا نشد"
+            else -> "1. قدرت سلول: این نوع شبکه RSRP/RSRQ نمی‌دهد"
+        }
+    } catch (_: SecurityException) {
+        "1. قدرت سلول (RSRP/RSRQ/باند): دسترسی مکان نیست"
+    } catch (_: Throwable) {
+        "1. قدرت سلول: خوانده نشد"
+    }
+}
+
 @Composable
 fun SignalFinderScreen(accent: Color, back: () -> Unit) {
     var running by remember { mutableStateOf(true) }
@@ -998,6 +1231,8 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
     var pingMs by remember { mutableLongStateOf(-1L) }
     var best by remember { mutableStateOf(0.0) }
     var samples by remember { mutableStateOf<List<Double>>(emptyList()) }
+    var sessionBytes by remember { mutableLongStateOf(0L) }
+    val ctx = LocalContext.current
     val state by VpnState.state.collectAsState()
     val vpnOn = state == ConnState.CONNECTED || state == ConnState.PROXY
     val dataSaver = prefBool("data_saver", false)
@@ -1009,14 +1244,12 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
             listOf(
                 "https://speed.cloudflare.com/__down?bytes=400000",
                 "https://cachefly.cachefly.net/1mb.test",
-                "http://speedtest.tele2.net/1MB.zip",
                 "https://proof.ovh.net/files/1Mb.dat",
             )
         } else {
             listOf(
                 "https://speed.cloudflare.com/__down?bytes=1500000",
                 "https://cachefly.cachefly.net/10mb.test",
-                "http://speedtest.tele2.net/10MB.zip",
                 "https://proof.ovh.net/files/10Mb.dat",
             )
         }
@@ -1051,6 +1284,7 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
                     val tStart = System.nanoTime()
                     var lastEmit = tStart
                     var totalBytes = 0L
+                    var countedBytes = 0L
                     val maxSampleBytes = if (dataSaver) 400_000L else 1_500_000L
                     withContext(Dispatchers.IO) {
                         try {
@@ -1065,15 +1299,19 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
                                     if (totalBytes >= 32_000L && elapsed >= 0.08 && (now - lastEmit) >= 120_000_000L) {
                                         val live = totalBytes * 8.0 / elapsed / 1_000_000.0
                                         lastEmit = now
+                                        val delta = totalBytes - countedBytes
+                                        countedBytes = totalBytes
                                         withContext(Dispatchers.Main) {
                                             mbpsLive = live
                                             if (live > best) best = live
+                                            sessionBytes += delta
                                         }
                                     }
                                 }
                             }
                         } finally { conn.disconnect() }
                     }
+                    sessionBytes += totalBytes - countedBytes
                     val totalSec = (System.nanoTime() - tStart) / 1e9
                     if (totalBytes >= 8_000L && totalSec >= 0.04) {
                         val measured = totalBytes * 8.0 / totalSec / 1_000_000.0
@@ -1135,6 +1373,24 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
                 icon = { KurdIconSignalBars(bars = if (mbpsLive >= 15) 4 else if (mbpsLive >= 6) 3 else if (mbpsLive >= 2) 2 else if (mbpsLive > 0) 1 else 0, activeColor = qColor, heightDp = 12.dp) },
             )
             SignalStatTile(tr("بیشترین سرعت", "Peak", "بەرزترین"), if (best > 0.0) String.format(Locale.US, "%.1f Mbps", best) else "—", Color.White, Modifier.weight(1f), icon = { KurdIconTrophy(accent, 14.dp) })
+        }
+
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("حجم مصرف این جلسه", "Session data used", "بەکارهێنانی ئەم دانیشتنە"),
+                        Modifier.weight(1f), fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold, color = Color.White)
+                    SectionHelpChip("signal")
+                }
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(fmtBytes(sessionBytes), fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold, color = accent)
+                }
+                Text(cellSignalLine(ctx), fontSize = 12.sp,
+                    color = KurdColors.TextDim, lineHeight = 18.sp)
+            }
         }
 
         // Real live samples trend card (NO save button, NO fake rooms!)
@@ -1283,6 +1539,9 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
     var showGuide by remember { mutableStateOf(false) }
     if (showGuide) GuideDialog(targetDef) { showGuide = false }
 
+    val whyScope = androidx.compose.runtime.rememberCoroutineScope()
+    var profilerRunning by remember { mutableStateOf(false) }
+    var profilerLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var checking by remember { mutableStateOf(false) }
     var issueText by remember { mutableStateOf("در حال بررسی اتصال و لاگ...") }
     var fixText by remember { mutableStateOf("منتظر پایان بررسی...") }
@@ -1463,6 +1722,44 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
                 ) { KurdIconCheckCircle(lerp(accent, Color(0xFFFF4D62), 0.3f), 19.dp) }
             }
 
+            item(key = "profiler") {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(tr("بررسی شبکه", "Network check", "پشکنینی تۆڕ"),
+                                Modifier.weight(1f), fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold, color = Color.White)
+                            SectionHelpChip("profiler")
+                            Spacer(Modifier.width(8.dp))
+                            SectionHelpChip("why")
+                        }
+                        KurdDarkButton(
+                            if (profilerRunning) tr("در حال بررسی شبکه…", "Checking network…", "دەپشکنرێت…")
+                            else tr("بررسی شبکه", "Check network", "پشکنینی تۆڕ"),
+                            Modifier.fillMaxWidth(), 46.dp,
+                        ) {
+                            if (!profilerRunning) {
+                                profilerRunning = true
+                                whyScope.launch {
+                                    profilerLines = try {
+                                        withContext(Dispatchers.IO) {
+                                            NetworkProfiler.run()
+                                        }
+                                    } catch (t: Throwable) {
+                                        listOf("1. بررسی شبکه نشد: ${t.message ?: t.javaClass.simpleName}")
+                                    }
+                                    profilerRunning = false
+                                }
+                            }
+                        }
+                        profilerLines.forEach { line ->
+                            Text(line, fontSize = 12.5.sp,
+                                color = Color.White.copy(alpha = 0.90f),
+                                lineHeight = 19.sp)
+                        }
+                    }
+                }
+            }
             item(key = "diagActions") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KurdDarkButton(tr("تنظیمات پروتکل", "Protocol settings", "ڕێکخستنی پرۆتۆکۆڵ"), Modifier.weight(1f), 46.dp) { openDetail(targetDef.id) }

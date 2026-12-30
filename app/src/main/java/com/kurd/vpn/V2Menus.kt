@@ -34,6 +34,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,7 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.V2Settings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -76,6 +80,10 @@ fun V2MenuScreen(scope: String, title: String, back: () -> Unit,
             "ڕێکخستنی ڕێڕەوی")) { open("routing") }
         MenuRow("⚙", tr("تنظیمات", "Settings", "ڕێکخستن")) {
             open("settings")
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHelpChip(if (scope == "free") "free" else "v2kurd")
         }
     }
 }
@@ -243,11 +251,6 @@ fun SubsScreen(scope: String, back: () -> Unit,
                         "Update current subscription group",
                         "نوێکردنەوەی گرووپی ئێستا")) },
                         onClick = { menuOpen = false; updateAll() })
-                    DropdownMenuItem(text = { Text(tr(
-                        "به‌روزرسانی گروه فعلی اشتراک (بیشتر)",
-                        "Update current subscription group (more)",
-                        "نوێکردنەوەی گرووپی ئێستا (زیاتر)")) },
-                        onClick = { menuOpen = false; updateAll() })
                 }
             }
         }
@@ -324,6 +327,21 @@ fun RoutingScreen(scope: String, back: () -> Unit) {
     var editRule by remember { mutableStateOf<V2Settings.Rule?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var showQr by remember { mutableStateOf(false) }
+    var qrText by remember { mutableStateOf("") }
+    val qrScope = rememberCoroutineScope()
+    val qrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) qrScope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                QrScan.decode(ctx, uri)
+            }
+            if (decoded.isNullOrBlank()) toast(ctx, tr(
+                "توی این عکس QR پیدا نشد",
+                "No QR code found in that image",
+                "لەم وێنەیەدا QR نەدۆزرایەوە"))
+            else qrText = decoded
+        }
+    }
 
     fun persist(list: List<V2Settings.Rule>) {
         V2Settings.saveRules(scope, list); tick++
@@ -436,23 +454,28 @@ fun RoutingScreen(scope: String, back: () -> Unit) {
             })
     }
     if (showQr) {
-        var text by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { showQr = false },
             title = { Text(tr("وارد کردن مجموعه قوانین از کد QR",
                 "Import rules from QR code", "هێنانی یاساکان لە QR")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tr("اسکنر QR داخل برنامه نیست؛ متن کد QR را اینجا بچسبان.",
-                        "No in-app QR scanner; paste the QR text here.",
-                        "سکانەری QR نییە؛ دەقەکە لێرە بچەسپێنە."),
+                    Text(tr("1. با «QR از گالری» عکس کد را انتخاب کن تا خوانده شود.\n2. یا متن کد QR را اینجا بچسبان.",
+                        "1. Pick the QR image from gallery.\n2. Or paste the QR text here.",
+                        "1. وێنەی QR لە گالێری هەڵبژێرە.\n2. یان دەقەکە بچەسپێنە."),
                         fontSize = 13.sp)
-                    OutlinedTextField(text, { text = it },
+                    Button(onClick = {
+                        qrLauncher.launch(arrayOf("image/*"))
+                    }) {
+                        Text(tr("QR از گالری", "QR from gallery",
+                            "QR لە گالێری"))
+                    }
+                    OutlinedTextField(qrText, { qrText = it },
                         modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    val ok = importJson(text); showQr = false
+                    val ok = importJson(qrText); showQr = false; qrText = ""
                     toast(ctx, if (ok) tr("قوانین وارد شد", "Rules imported",
                         "یاساکان هێنران") else tr("متن قوانین درست نیست",
                         "Invalid rules text", "دەقەکە دروست نییە"))
@@ -616,9 +639,20 @@ private fun TextRow(scope: String, name: String, label: String,
             },
             confirmButton = {
                 Button(onClick = {
-                    value = draft
-                    V2Settings.setStr(scope, name, draft)
-                    show = false; tick()
+                    val n = draft.trim().toIntOrNull()
+                    val ok = when (name) {
+                        "local_port" -> n != null && n in 1024..65520
+                        "mtu" -> draft.isBlank() ||
+                            (n != null && n in 576..1500)
+                        else -> true
+                    }
+                    if (ok) {
+                        value = draft
+                        V2Settings.setStr(scope, name, draft)
+                        if (name == "local_port" && n != null)
+                            Prefs.setInt("local_port", n)
+                        show = false; tick()
+                    }
                 }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
             },
             dismissButton = {
@@ -648,7 +682,8 @@ private fun TextRow(scope: String, name: String, label: String,
 @Composable
 private fun ChoiceRow(scope: String, name: String, label: String,
                       options: List<Pair<String, String>>, def: String,
-                      tick: () -> Unit, enabled: Boolean = true) {
+                      tick: () -> Unit, enabled: Boolean = true,
+                      onPick: ((String) -> Unit)? = null) {
     var value by remember(scope, name) {
         mutableStateOf(V2Settings.str(scope, name, def)) }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -667,6 +702,7 @@ private fun ChoiceRow(scope: String, name: String, label: String,
                         value = v; V2Settings.setStr(scope, name, v)
                         // v6.11.16: language really applies app-wide.
                         if (name == "language") Prefs.setStr("language", v)
+                        onPick?.invoke(v)
                         tick()
                     }
                 }
@@ -697,35 +733,13 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     tr("حذف کانفیگ نیاز به تایید دوم دارد.",
                         "Deleting a config needs a second confirm.",
                         "سڕینەوە پشتڕاستکردنەوەی دەوێت."), true, tick = bump)
-                SwitchRow(scope, "two_columns",
-                    tr("فعال کردن نمایش دو ستون", "Two-column list",
-                        "لیستی دوو ستون"),
-                    tr("فهرست پروفایل‌ها در دو ستون نمایش داده می‌شود.",
-                        "Profiles shown in two columns.",
-                        "پرۆفایلەکان لە دوو ستوندا."), false, enabled = false, tick = bump)
-                SwitchRow(scope, "all_tab",
-                    tr("نمایش زبانهٔ «همه»", "Show All tab",
-                        "پیشاندانی «هەموو»"),
-                    tr("نمایش پروفایل‌های همهٔ گروه‌های اشتراک در یک زبانه.",
-                        "All subscription groups in one tab.",
-                        "هەموو گرووپەکان لە یەک شوێن."), false, enabled = false, tick = bump)
-                SwitchRow(scope, "dynamic_color",
-                    tr("فعال‌سازی رنگ پویا", "Dynamic color",
-                        "ڕەنگی دینامیکی"),
-                    tr("فقط روی اندروید 12+ کار می‌کند.",
-                        "Android 12+ only.", "تەنها ئەندرۆید 12+"),
-                    true, enabled = false, tick = bump)
+
+
+
                 ChoiceRow(scope, "language",
                     tr("زبان", "Language", "زمان"),
                     listOf("fa" to "فارسی", "en" to "English",
                         "ckb" to "کوردی"), "fa", bump)
-                ChoiceRow(scope, "ui_mode",
-                    tr("تنظیمات حالت رابط کاربری", "UI mode",
-                        "دۆخی ڕووکار"),
-                    listOf("system" to tr("پیش‌فرض سیستم", "System",
-                        "سیستەم"), "dark" to tr("تیره", "Dark", "تاریک"),
-                        "light" to tr("روشن", "Light", "ڕووناک")),
-                    "system", bump, enabled = false)
 
                 SectionTitle(tr("تنظیمات VPN", "VPN settings",
                     "ڕێکخستنی VPN"))
@@ -739,12 +753,7 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     tr("هنگام بازیابی نام دامنه، آدرس‌های IPv6 را ترجیح دهید.",
                         "Prefer IPv6 addresses when resolving domains.",
                         "ناونیشانی IPv6 پێش بخە."), false, tick = bump)
-                SwitchRow(scope, "local_dns", tr("فعال کردن DNS محلی",
-                    "Local DNS", "DNSی ناوخۆیی"),
-                    tr("درخواست‌های DNS به هسته وارد و توسط ماژول DNS پردازش می‌شوند.",
-                        "DNS requests go into the core DNS module.",
-                        "داواکاری DNS دەچێتە ناو ناوکەکە."),
-                    true, enabled = false, tick = bump)
+
                 SwitchRow(scope, "fakedns",
                     tr("فعال‌سازی DNS مجازی (FakeDNS)", "FakeDNS",
                         "FakeDNS"),
@@ -754,31 +763,15 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                 TextRow(scope, "vpn_dns",
                     tr("VPN DNS (فقط IPv4/IPv6)", "VPN DNS", "VPN DNS"),
                     "8.8.8.8", bump)
-                SwitchRow(scope, "http_proxy",
-                    tr("پروکسی HTTP را به VPN اضافه کنید",
-                        "Add HTTP proxy to VPN", "پڕۆکسی HTTP زیاد بکە"),
-                    tr("مرورگر و برنامه‌های پشتیبانی‌شده می‌توانند مستقیماً از پروکسی HTTP استفاده کنند (Android 10+).",
-                        "Supported apps can use the HTTP proxy directly (Android 10+).",
-                        "بەرنامەکان دەتوانن ڕاستەوخۆ بەکاری بهێنن."),
-                    false, enabled = false, tick = bump)
-                ChoiceRow(scope, "lan_bypass",
-                    tr("آیا VPN از شبکهٔ محلی عبور می‌کند؟",
-                        "Does VPN bypass LAN?", "VPN لە LAN دەڕوات؟"),
-                    listOf("bypass" to tr("دور زده شود", "Bypass",
-                        "تێپەڕین"), "route" to tr("از VPN برود",
-                        "Route via VPN", "لە VPNەوە")), "bypass", bump, enabled = false)
-                TextRow(scope, "interface_addr",
-                    tr("آدرس واسط VPN", "VPN interface address",
-                        "ناونیشانی VPN"), "x.10.10.14", bump, enabled = false)
+
+
+
                 TextRow(scope, "mtu",
-                    tr("VPN MTU (پیش‌فرض 1500)", "VPN MTU", "VPN MTU"),
-                    "1500", bump)
-                SwitchRow(scope, "hev_tun",
-                    tr("استفاده از Hev TUN", "Use Hev TUN", "Hev TUN"),
-                    tr("پل تونل این برنامه hev-socks5-tunnel است؛ خاموش کردنش تونل را قطع می‌کند و برای همین قفل است.",
-                        "This app's tunnel bridge is hev; disabling it would break the tunnel, so it is locked on.",
-                        "پردی تونێل hevە و قفڵە."),
-                    true, enabled = false, tick = bump)
+                    tr("VPN MTU (خالی = خودکار حدود 1400؛ 576 تا 1500)",
+                        "VPN MTU (blank = auto ~1400; 576-1500)",
+                        "VPN MTU (بەتاڵ = خۆکار نزیکەی 1400)"),
+                    "", bump)
+
                 ChoiceRow(scope, "hev_log",
                     tr("سطح گزارش‌های Hev TUN", "Hev TUN log level",
                         "ئاستی ڕاپۆرتی Hev"),
@@ -803,13 +796,7 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     tr("از نام دامنهٔ شناسایی‌شده فقط برای مسیریابی استفاده کنید.",
                         "Use sniffed domain only for routing.",
                         "تەنها بۆ ڕێڕەوی بەکاربهێنە."), false, tick = bump)
-                SwitchRow(scope, "local_proxy",
-                    tr("فعال‌سازی پروکسی محلی", "Local proxy",
-                        "پڕۆکسی ناوخۆیی"),
-                    tr("پروکسی محلی پل بین تونل و هسته است و همیشه روشن می‌ماند.",
-                        "The local proxy bridges tunnel and core; it stays on.",
-                        "پڕۆکسی ناوخۆیی هەمیشە چالاکە."),
-                    true, enabled = false, tick = bump)
+
                 SwitchRow(scope, "lan_share",
                     tr("اشتراک‌گذاری پروکسی در شبکهٔ محلی (LAN)",
                         "Share proxy on LAN", "هاوبەشکردن لە LAN"),
@@ -817,16 +804,11 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                         "Other devices can use your proxy by entering your IP.",
                         "ئامێرەکانی تر دەتوانن بەکاری بهێنن."),
                     false, tick = bump)
-                SwitchRow(scope, "random_port",
-                    tr("تولید پورت متغیر برای پروکسی محلی",
-                        "Random local proxy port", "پۆرتی هەڕەمەکی"),
-                    tr("با هر بار ایجاد یک کانکشن ورودی، یک پورت تصادفی تولید می‌کند.",
-                        "A random port for each new inbound connection.",
-                        "هەر جارێک پۆرتێکی هەڕەمەکی."),
-                    false, enabled = false, tick = bump)
+
                 TextRow(scope, "local_port",
-                    tr("پورت پروکسی محلی", "Local proxy port",
-                        "پۆرتی پڕۆکسی"), "10808", bump)
+                    tr("پورت پروکسی محلی (1024 تا 65520)",
+                        "Local proxy port (1024-65520)",
+                        "پۆرتی پڕۆکسی (1024 تا 65520)"), "10808", bump)
                 TextRow(scope, "proxy_user",
                     tr("نام کاربری پروکسی محلی (اختیاری)",
                         "Local proxy username (optional)",
@@ -839,9 +821,7 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     tr("احراز هویت SOCKS5 هنگام استفاده از UDP کاملاً ایمن نیست.",
                         "SOCKS5 auth with UDP is not fully safe.",
                         "SOCKS5 UDP"), true, tick = bump)
-                TextRow(scope, "aether_listen",
-                    tr("پورت شنود Aether", "Aether listen port",
-                        "پۆرتی Aether"), "10819", bump, enabled = false)
+
                 TextRow(scope, "remote_dns",
                     tr("DNS راه دور (UDP/TCP/HTTPS/QUIC، اختیاری)",
                         "Remote DNS (optional)", "DNSی دوور"),
@@ -849,15 +829,9 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                 TextRow(scope, "direct_dns",
                     tr("DNS مستقیم (اختیاری)", "Direct DNS (optional)",
                         "DNSی ڕاستەوخۆ"), "localhost", bump)
-                SwitchRow(scope, "dns_parallel", "DNS Parallel Query",
-                    "Query multiple DNS servers in parallel and use the fastest response",
-                    false, enabled = false, tick = bump)
-                SwitchRow(scope, "dns_serve_stale", "DNS Serve Stale",
-                    "When enabled, reduces DNS lookup waits; expired results are still used while the latest result is fetched",
-                    false, enabled = false, tick = bump)
-                SwitchRow(scope, "validate_region", "Validate Region",
-                    "Check the region of local DNS results and fall back to remote DNS on mismatch",
-                    false, enabled = false, tick = bump)
+
+
+
                 TextRow(scope, "dns_hosts",
                     tr("نگاشت‌های میزبان DNS (قالب: domain:address,...)",
                         "DNS host mappings (domain:address,...)",
@@ -867,15 +841,8 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     listOf("warning" to "warning", "info" to "info",
                         "debug" to "debug", "error" to "error"),
                     "warning", bump)
-                ChoiceRow(scope, "outbound_resolve",
-                    tr("روش نام‌گشایی دامنهٔ خروجی (outbound)",
-                        "Outbound domain resolve", "چارەسەری دۆمەین"),
-                    listOf("none" to tr("نام‌گشایی نشود", "Do not resolve",
-                        "چارەسەر مەکە"), "resolve" to tr("نام‌گشایی شود",
-                        "Resolve", "چارەسەر بکە")), "none", bump, enabled = false)
-                TextRow(scope, "port_hopping",
-                    "Port Hopping Interval (seconds or min-max)",
-                    "30", bump, enabled = false)
+
+
                 ChoiceRow(scope, "engine",
                     tr("موتور", "Engine", "مۆتۆر"),
                     listOf("" to tr("خودکار", "Auto", "خۆکار"),
@@ -918,32 +885,19 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                         "skip" to tr("رد شدن", "Skip", "تێپەڕین")),
                     "reject", bump)
 
-                SectionTitle(tr("تنظیمات پایش اتصال (Observatory)",
-                    "Observatory settings", "چاودێری پەیوەندی"))
-                TextRow(scope, "obs_least_ping",
-                    tr("فاصله leastPing", "leastPing interval",
-                        "مەودای leastPing"), "3m", bump, enabled = false)
-                TextRow(scope, "obs_least_load",
-                    tr("فاصله leastLoad", "leastLoad interval",
-                        "مەودای leastLoad"), "5m", bump, enabled = false)
-                ChoiceRow(scope, "obs_method",
-                    tr("روش HTTP برای leastLoad", "leastLoad HTTP method",
-                        "شێوازی HTTP"),
-                    listOf("HEAD" to "HEAD", "GET" to "GET"), "HEAD", bump, enabled = false)
-                TextRow(scope, "obs_sampling",
-                    tr("نمونه‌برداری leastLoad", "leastLoad sampling",
-                        "نموونەگرتن"), "2", bump, enabled = false)
-                TextRow(scope, "obs_timeout",
-                    tr("مهلت زمانی leastLoad", "leastLoad timeout",
-                        "کاتی leastLoad"), "30s", bump, enabled = false)
+
+
+
+
 
                 SectionTitle(tr("تنظیمات پیشرفته", "Advanced settings",
                     "ڕێکخستنی پێشکەوتوو"))
-                Text(tr("مقادیر فعال بالا مستقیم روی کانفیگ هسته اعمال می‌شوند؛ تغییرشان از اتصال بعدی اثر می‌گذارد. گزینه‌های خاکستری «فعلاً فعال نیست» هنوز به هسته وصل نشده‌اند و الکی نیستند.",
-                    "Values above apply directly to the core config from the next connection.",
-                    "بەهاکان لە پەیوەندی داهاتووەوە جێبەجێ دەبن."),
+                Text(tr("1. مقادیر بالا مستقیم روی کانفیگ هسته اعمال می‌شوند و از اتصال بعدی اثر می‌گذارند.\n2. پل تونل همیشه hev و پروکسی محلی همیشه روشن است؛ خاموش کردنشان تونل را قطع می‌کند.\n3. این‌ها فعلاً فعال نیستند و دکمهٔ الکی ندارند: دو ستون، زبانهٔ همه، رنگ پویا، حالت روشن، DNS محلی و موازی، پروکسی HTTP، دورزدن LAN، پورت تصادفی، Observatory و حالت Root (بدون روت کار نمی‌کند).",
+                    "1. Values above apply to the core config from the next connection.\n2. Hev tunnel and local proxy stay on.\n3. Not active yet, no fake switches: two columns, All tab, dynamic color, light mode, local/parallel DNS, HTTP proxy, LAN bypass, random port, Observatory, Root mode.",
+                    "1. بەهاکان لە پەیوەندی داهاتووەوە جێبەجێ دەبن.\n2. هەندێک هەڵبژاردە هێشتا چالاک نین."),
                     fontSize = 12.5.sp, color = MaterialTheme
-                        .colorScheme.onBackground.copy(alpha = 0.65f))
+                        .colorScheme.onBackground.copy(alpha = 0.65f),
+                    lineHeight = 19.sp)
 
                 SectionTitle(tr("تنظیمات حالت", "Mode settings",
                     "ڕێکخستنی دۆخ"))
@@ -951,22 +905,13 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     tr("حالت", "Mode", "دۆخ"),
                     listOf("vpn" to "VPN",
                         "proxy" to tr("پروکسی", "Proxy", "پڕۆکسی")),
-                    "vpn", bump, enabled = false)
-                SwitchRow(scope, "root_mode",
-                    tr("فعال‌سازی حالت Root (کاربران Root)",
-                        "Root mode (root users)", "دۆخی Root"),
-                    tr("بدون روت روی این گوشی کار نمی‌کند و برای همین قفل است.",
-                        "Does not work without root on this phone, so it is locked off.",
-                        "بەبێ ڕووت کار ناکات."),
-                    false, enabled = false, tick = bump)
-                SwitchRow(scope, "root_share",
-                    tr("اشتراک VPN با شبکهٔ محلی / دستگاه‌های متصل (کاربران Root)",
-                        "Share VPN with LAN (root users)",
-                        "هاوبەشکردنی VPN لەگەڵ LAN"),
-                    tr("ترافیک دستگاه‌های متصل به نقطهٔ اتصال Wi-Fi و USB را از VPN عبور می‌دهد؛ نیاز به روت دارد.",
-                        "Routes hotspot/USB devices through VPN; needs root.",
-                        "پێویستی بە ڕووتە."),
-                    false, enabled = false, tick = bump)
+                    if (Prefs.bool("proxy_only", false)) "proxy" else "vpn",
+                    bump,
+                    onPick = { v ->
+                        Prefs.setBool("proxy_only", v == "proxy")
+                    })
+
+
                 Spacer(Modifier.height(24.dp))
             }
         }

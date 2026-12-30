@@ -35,10 +35,18 @@ object RealDelay {
     private const val BASE_PORT = 21_000
     private const val CHUNK = 8
 
-    /** Returns map text -> real delay ms (0 = failed). */
+    /**
+     * Returns map text -> real delay ms (0 = failed).
+     * [scope] is "free" or "v2kurd": it picks that section's
+     * engine preference (engine_<scope>) per config. Default
+     * "v2kurd" keeps old callers compiling/behaving as before.
+     * One bad config never zeroes its chunk: a chunk whose core
+     * fails to start is bisected until the bad config is alone.
+     */
     suspend fun testAll(
         ctx: Context, texts: List<String>,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        scope: String = "v2kurd",
     ): Map<String, Long> = withContext(Dispatchers.IO) {
         val out = mutableMapOf<String, Long>()
         val unique = texts.distinct()
@@ -46,7 +54,8 @@ object RealDelay {
         val xrayItems = mutableListOf<Pair<String, Xray.Parsed>>()
         val singItems = mutableListOf<Pair<String, SingBox.Parsed>>()
         for (t in unique) {
-            val engine = Engines.forConfig("v2kurd", t)
+            val engine = Engines.forConfig(
+                scope.ifBlank { "v2kurd" }, t)
             val sp = if (engine == EngineId.SINGBOX) SingBox.parseAny(t) else null
             val xp = if (sp == null) Xray.parseAny(t) else null
             when {
@@ -58,20 +67,43 @@ object RealDelay {
         var done = unique.size - xrayItems.size - singItems.size
         onProgress(done, unique.size)
         for (chunk in xrayItems.chunked(CHUNK)) {
-            val res = xrayBatch(ctx, chunk)
+            val res = isolate(chunk) { xrayBatch(ctx, it) }
             out.putAll(res); done += chunk.size
             onProgress(done, unique.size)
         }
         for (chunk in singItems.chunked(CHUNK)) {
-            val res = singBatch(ctx, chunk)
+            val res = isolate(chunk) { singBatch(ctx, it) }
             out.putAll(res); done += chunk.size
             onProgress(done, unique.size)
         }
         out
     }
 
-    suspend fun testOne(ctx: Context, text: String): Long =
-        testAll(ctx, listOf(text))[text] ?: 0L
+    suspend fun testOne(
+        ctx: Context, text: String, scope: String = "v2kurd",
+    ): Long = testAll(ctx, listOf(text), scope = scope)[text] ?: 0L
+
+    /**
+     * Bisect isolation: [attempt] returns null when the core
+     * failed to start at all (one bad outbound can kill the whole
+     * batch process). Split the chunk in half and retry each
+     * half; a single config that still fails is honestly 0, its
+     * chunk-mates keep their real measured delays.
+     */
+    private suspend fun <T> isolate(
+        items: List<Pair<String, T>>,
+        attempt: suspend (List<Pair<String, T>>) -> Map<String, Long>?,
+    ): Map<String, Long> {
+        val res = attempt(items)
+        if (res != null) return res
+        if (items.size <= 1)
+            return items.associate { it.first to 0L }
+        val mid = items.size / 2
+        val out = mutableMapOf<String, Long>()
+        out.putAll(isolate(items.subList(0, mid), attempt))
+        out.putAll(isolate(items.subList(mid, items.size), attempt))
+        return out
+    }
 
     private suspend fun httpThroughSocks(port: Int, timeoutMs: Int): Long =
         withContext(Dispatchers.IO) {
@@ -95,18 +127,25 @@ object RealDelay {
             }.awaitAll()
         }
 
-    private suspend fun waitSocks(port: Int, timeoutMs: Long): Boolean {
+    private suspend fun waitSocks(
+        port: Int, timeoutMs: Long, proc: Process? = null,
+    ): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
+            // Core already dead (bad config): fail fast so bisect
+            // isolation does not burn the full timeout per split.
+            if (proc != null && !proc.isAlive) return false
             if (Aether.socksReady(port, 300)) return true
             delay(120)
         }
         return false
     }
 
+    /** Null = core failed to start (caller bisects); a started
+     *  core returns real per-config results, zeros included. */
     private suspend fun xrayBatch(
         ctx: Context, items: List<Pair<String, Xray.Parsed>>,
-    ): Map<String, Long> {
+    ): Map<String, Long>? {
         val out = items.associate { it.first to 0L }.toMutableMap()
         if (!Xray.isInstalled(ctx) || items.isEmpty()) return out
         var proc: Process? = null
@@ -137,8 +176,9 @@ object RealDelay {
                 .put("inbounds", inbounds).put("outbounds", outbounds)
                 .put("routing", JSONObject()
                     .put("domainStrategy", "AsIs").put("rules", rules))
+                // DoH by IP, not plain UDP 1.1.1.1 (poisonable).
                 .put("dns", JSONObject().put("servers",
-                    JSONArray().put("1.1.1.1")))
+                    JSONArray().put("https://1.1.1.1/dns-query")))
             val dir = File(ctx.filesDir, "xray").apply { mkdirs() }
             Xray.ensureGeoAssets(ctx, dir)
             val file = File(dir, "delaytest.json")
@@ -151,21 +191,23 @@ object RealDelay {
             pb.environment()["XRAY_LOCATION_ASSET"] = dir.absolutePath
             proc = pb.start()
             CoreProcesses.protect(proc)
-            if (!waitSocks(BASE_PORT, 6_000)) return out
+            if (!waitSocks(BASE_PORT, 6_000, proc)) return null
             delay(250)
             val results = probeAll(items.indices.map { BASE_PORT + it })
             items.forEachIndexed { i, (text, _) -> out[text] = results[i] }
         } catch (t: Throwable) {
             LogStore.error("NET", "تست واقعی پینگ Xray: ${t.message}")
+            return null
         } finally {
             proc?.let { CoreProcesses.unprotect(it); CoreProcesses.killTree(it) }
         }
         return out
     }
 
+    /** Null = core failed to start (caller bisects). */
     private suspend fun singBatch(
         ctx: Context, items: List<Pair<String, SingBox.Parsed>>,
-    ): Map<String, Long> {
+    ): Map<String, Long>? {
         val out = items.associate { it.first to 0L }.toMutableMap()
         if (!SingBox.isInstalled(ctx) || items.isEmpty()) return out
         var proc: Process? = null
@@ -180,20 +222,30 @@ object RealDelay {
                 var tag = "out-$i"
                 if (parsed.outbound != null) {
                     val ob = JSONObject(parsed.outbound.toString())
-                    // ShadowTLS detour points at its carrier tag; keep
-                    // the carrier but rename both consistently.
+                    // Extra outbounds (ShadowTLS carrier, JSON
+                    // config extras) get unique tags per item so
+                    // two configs cannot collide; detour pointers
+                    // (main and extra-to-extra) are remapped.
                     val detour = ob.optString("detour")
                     ob.put("tag", tag)
                     outbounds.put(ob)
                     parsed.extra?.let { extra ->
+                        val rename = mutableMapOf<String, String>()
+                        for (j in 0 until extra.length()) {
+                            val old = extra.getJSONObject(j)
+                                .optString("tag")
+                            if (old.isNotBlank())
+                                rename[old] = "extra-$i-$j"
+                        }
                         for (j in 0 until extra.length()) {
                             val e = JSONObject(extra.getJSONObject(j).toString())
-                            if (e.optString("tag") == detour)
-                                e.put("tag", "carrier-$i")
+                            rename[e.optString("tag")]
+                                ?.let { e.put("tag", it) }
+                            rename[e.optString("detour")]
+                                ?.let { e.put("detour", it) }
                             outbounds.put(e)
                         }
-                        if (detour.isNotBlank())
-                            ob.put("detour", "carrier-$i")
+                        rename[detour]?.let { ob.put("detour", it) }
                     }
                 } else if (parsed.endpoint != null) {
                     val ep = JSONObject(parsed.endpoint.toString())
@@ -210,9 +262,13 @@ object RealDelay {
             }
             val cfg = JSONObject()
                 .put("log", JSONObject().put("level", "warning"))
+                // DoH by IP, not plain UDP 1.1.1.1 (poisonable).
                 .put("dns", JSONObject().put("servers", JSONArray()
-                    .put(JSONObject().put("type", "udp").put("tag", "dns")
-                        .put("server", "1.1.1.1"))).put("final", "dns"))
+                    .put(JSONObject().put("type", "https")
+                        .put("tag", "dns").put("server", "1.1.1.1")
+                        .put("server_port", 443)
+                        .put("path", "/dns-query")))
+                    .put("final", "dns"))
                 .put("inbounds", inbounds).put("outbounds", outbounds)
                 .put("route", JSONObject().put("rules", rules)
                     .put("final", "direct")
@@ -230,12 +286,14 @@ object RealDelay {
                 .redirectInput(File("/dev/null"))
                 .redirectOutput(File(dir, "delaytest.log")).start()
             CoreProcesses.protect(proc)
-            if (!waitSocks(BASE_PORT + 100, 6_000)) return out
+            if (!waitSocks(BASE_PORT + 100, 6_000, proc))
+                return null
             delay(250)
             val results = probeAll(items.indices.map { BASE_PORT + 100 + it })
             items.forEachIndexed { i, (text, _) -> out[text] = results[i] }
         } catch (t: Throwable) {
             LogStore.error("NET", "تست واقعی پینگ sing-box: ${t.message}")
+            return null
         } finally {
             proc?.let { CoreProcesses.unprotect(it); CoreProcesses.killTree(it) }
         }

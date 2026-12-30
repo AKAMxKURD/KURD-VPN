@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 114
-        versionName = "6.13.40"
+        versionCode = 115
+        versionName = "6.13.41"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -709,9 +709,25 @@ val fetchCores by tasks.registering {
                 retag("internal/desktop/programs_other.go",
                     "//go:build !windows && !linux",
                     "//go:build (!windows && !linux) || android")
-                retag("internal/desktop/programs_linux.go",
-                    "package desktop",
-                    "//go:build linux && !android\n\npackage desktop")
+                // Anchored regex: only the real package clause at
+                // line start is retagged, never a comment/string
+                // mentioning it, and never twice.
+                run {
+                    val f = File(src,
+                        "internal/desktop/programs_linux.go")
+                    if (f.isFile) {
+                        val t = f.readText()
+                        val pkg = Regex("(?m)^package desktop\\b")
+                        if (!t.contains("//go:build linux && !android") &&
+                            pkg.containsMatchIn(t)) {
+                            f.writeText(pkg.replaceFirst(t,
+                                "//go:build linux && !android\n\n" +
+                                    "package desktop"))
+                            println("fetchCores: fox retagged " +
+                                "internal/desktop/programs_linux.go")
+                        }
+                    }
+                }
                 retag("internal/desktop/sysproxy_linux.go",
                     "//go:build linux\n",
                     "//go:build linux && !android\n")
@@ -809,6 +825,11 @@ val fetchCores by tasks.registering {
         // dead AmneziaWG card.
         requireCore(File(outDir, "arm64-v8a/libawg.so"), 500_000,
             "awg arm64-v8a libawg.so (mandatory)")
+        // v6.13.41: Firefox card claims a real Mozilla engine, so
+        // libfox.so is mandatory too — a build without it must fail
+        // loudly, never ship green with a dead Firefox card.
+        requireCore(File(outDir, "arm64-v8a/libfox.so"), 500_000,
+            "fox arm64-v8a libfox.so (mandatory)")
 
         // --- Geph + Lantern engines (v6.6.0, MANDATORY) ---
         // geph5-client (MPL-2.0, Rust) and Lantern Radiance lanternd

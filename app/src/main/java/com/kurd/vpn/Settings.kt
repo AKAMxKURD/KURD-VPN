@@ -68,6 +68,7 @@ import com.kurd.vpn.core.LogStore
 import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.UpdateManager
+import com.kurd.vpn.core.V2Settings
 import com.kurd.vpn.core.Updater
 import com.kurd.vpn.ui.L
 import kotlinx.coroutines.Dispatchers
@@ -166,7 +167,7 @@ internal fun TextLine(title: String, key: String, def: String, numeric: Boolean 
                     value = v
                     if (numeric) {
                         v.trim().toIntOrNull()?.let { n ->
-                            val ok = key != "local_port" || n in 1024..65532
+                            val ok = key != "local_port" || n in 1024..65520
                             if (ok) Prefs.setInt(key, n)
                         }
                     } else {
@@ -214,6 +215,65 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 onBack = back,
                 showBack = false,
             )
+        }
+
+
+        // App update card at the VERY TOP of Settings, only when an update really exists
+        if (update.info != null || update.downloading >= 0 ||
+            update.readyPath.isNotBlank()) item(key = "update") {
+            GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 16.dp, verticalPaddingDp = 14.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        KurdRedIconBox(46.dp, accent) {
+                            KurdIconDownload(if (isLightColor(accent)) Color(0xFF141414) else Color.White, 23.dp)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("بروزرسانی برنامه", "App update", "نوێکردنەوەی بەرنامە"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text("${tr("نسخه", "Version", "وەشان")} ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = KurdColors.TextDim)
+                            }
+                        }
+                    }
+                    if (update.status.isNotBlank()) {
+                        Text(update.status, fontSize = 12.sp, color = Color.White.copy(alpha = 0.85f))
+                    }
+                    KurdRedButton(
+                        text = when {
+                            update.downloading >= 0 -> {
+                                val spd = if (update.speedBps > 0L) " · ${String.format(Locale.US, "%.1f", update.speedBps / 1048576.0)} MB/s" else ""
+                                "${tr("در حال دانلود...", "Downloading...", "دادەگیرێت...")} ${update.downloading}%$spd"
+                            }
+                            update.readyPath.isNotBlank() -> tr("نصب بروزرسانی", "Install update", "دامەزراندنی نوێکردنەوە")
+                            update.info != null -> tr("دانلود بروزرسانی", "Download update", "داگرتنی نوێکردنەوە")
+                            else -> tr("بررسی بروزرسانی", "Check for updates", "پشکنینی نوێکردنەوە")
+                        },
+                        enabled = update.downloading < 0,
+                        heightDp = 48.dp,
+                        accent = accent,
+                    ) {
+                        when {
+                            update.downloading >= 0 -> Unit
+                            update.readyPath.isNotBlank() -> ctx.startActivity(Updater.installIntent(ctx, File(update.readyPath)))
+                            update.info != null -> UpdateManager.startDownload(ctx)
+                            else -> {
+                                UpdateManager.checkQuiet(ctx)
+                                toast(ctx, tr("در حال بررسی نسخه جدید...", "Checking for updates...", "پشکنینی وەشانی نوێ..."))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "helpchip") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHelpChip("settings")
+                SectionHelpChip("update")
+            }
         }
 
         // 1. Theme & appearance (exact match to reference: palette icon + 4 glowing rounded squares + "+ سفارشی" pill)
@@ -554,7 +614,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                     Column(Modifier.weight(1f)) {
                         Text(tr("صرفه‌جویی اینترنت", "Data saver", "پاشەکەوتکردنی ئینتەرنێت"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         Text(
-                            tr("کاهش مصرف حجم تست نت (2 MB به جای 8 MB)", "Net test uses 2 MB instead of 8 MB", "تاقیکردنەوە بە قەبارەی کەمتر (2 MB)"),
+                            tr("کاهش مصرف حجم تست نت (دانلود 2 MB به جای 10 MB)", "Net test download uses 2 MB instead of 10 MB", "تاقیکردنەوە بە قەبارەی کەمتر (2 MB لە جیاتی 10 MB)"),
                             fontSize = 11.5.sp,
                             color = KurdColors.TextDim,
                         )
@@ -569,56 +629,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
             }
         }
 
-        // 6. App Update card: only when an update really exists
-        if (update.info != null || update.downloading >= 0 ||
-            update.readyPath.isNotBlank()) item(key = "update") {
-            GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 16.dp, verticalPaddingDp = 14.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        KurdRedIconBox(46.dp, accent) {
-                            KurdIconDownload(if (isLightColor(accent)) Color(0xFF141414) else Color.White, 23.dp)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(tr("بروزرسانی برنامه", "App update", "نوێکردنەوەی بەرنامە"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text("${tr("نسخه", "Version", "وەشان")} ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = KurdColors.TextDim)
-                            }
-                        }
-                    }
-                    if (update.status.isNotBlank()) {
-                        Text(update.status, fontSize = 12.sp, color = Color.White.copy(alpha = 0.85f))
-                    }
-                    KurdRedButton(
-                        text = when {
-                            update.downloading >= 0 -> {
-                                val spd = if (update.speedBps > 0L) " · ${String.format(Locale.US, "%.1f", update.speedBps / 1048576.0)} MB/s" else ""
-                                "${tr("در حال دانلود...", "Downloading...", "دادەگیرێت...")} ${update.downloading}%$spd"
-                            }
-                            update.readyPath.isNotBlank() -> tr("نصب بروزرسانی", "Install update", "دامەزراندنی نوێکردنەوە")
-                            update.info != null -> tr("دانلود بروزرسانی", "Download update", "داگرتنی نوێکردنەوە")
-                            else -> tr("بررسی بروزرسانی", "Check for updates", "پشکنینی نوێکردنەوە")
-                        },
-                        enabled = update.downloading < 0,
-                        heightDp = 48.dp,
-                        accent = accent,
-                    ) {
-                        when {
-                            update.downloading >= 0 -> Unit
-                            update.readyPath.isNotBlank() -> ctx.startActivity(Updater.installIntent(ctx, File(update.readyPath)))
-                            update.info != null -> UpdateManager.startDownload(ctx)
-                            else -> {
-                                UpdateManager.checkQuiet(ctx)
-                                toast(ctx, tr("در حال بررسی نسخه جدید...", "Checking for updates...", "پشکنینی وەشانی نوێ..."))
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         // 7. App Log card (exact match to reference)
         item(key = "log") {
@@ -683,6 +693,59 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                     )
                 }
                 SwitchLine(tr("اشتراک با شبکه محلی (LAN)", "Share on LAN", "هاوبەشکردن لە LAN"), "lan_share", false, tr("هر دستگاه در شبکه محلی به پروکسی دسترسی دارد.", "Anyone on LAN can use proxy.", "هەرکەس لە LAN دەتوانێت بەکاری بهێنێت."))
+                if (prefBool("lan_share", false)) {
+                    // Random LAN proxy credentials, generated once and
+                    // stored in Prefs proxy_user/proxy_pass (mirrored to
+                    // the v2kurd/free scopes the Xray core reads).
+                    var lanUser by remember { mutableStateOf(Prefs.str("proxy_user", "")) }
+                    var lanPass by remember { mutableStateOf(Prefs.str("proxy_pass", "")) }
+                    fun saveLanCreds(u: String, pw: String) {
+                        lanUser = u; lanPass = pw
+                        Prefs.setStr("proxy_user", u)
+                        Prefs.setStr("proxy_pass", pw)
+                        V2Settings.setStr("v2kurd", "proxy_user", u)
+                        V2Settings.setStr("v2kurd", "proxy_pass", pw)
+                        V2Settings.setStr("free", "proxy_user", u)
+                        V2Settings.setStr("free", "proxy_pass", pw)
+                    }
+                    LaunchedEffect(Unit) {
+                        if (lanUser.isBlank() || lanPass.isBlank())
+                            saveLanCreds(randomLanUser(), randomLanPass())
+                    }
+                    val lanIp = remember { localLanIp() }
+                    val lanPort = Prefs.localPort
+                    val lanText = "socks5://$lanUser:$lanPass@$lanIp:$lanPort"
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHelpChip("lan_share")
+                        }
+                        val bmp = remember(lanText) { qrBitmap(lanText) }
+                        if (bmp != null) Image(bmp.asImageBitmap(),
+                            contentDescription = "LAN QR",
+                            modifier = Modifier.size(220.dp))
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("IP: $lanIp  Port: $lanPort", fontSize = 13.sp, color = Color.White)
+                                Text("User: $lanUser", fontSize = 13.sp, color = Color.White)
+                                Text("Pass: $lanPass", fontSize = 13.sp, color = Color.White)
+                            }
+                        }
+                        Text(tr("1. دستگاه دیگر با اسکن QR یا همین مشخصات به پروکسی وصل می‌شود.\n2. QR و رمز را به کسی نده.\n3. رمز از اتصال بعدی روی مسیر Xray و v2kurd اعمال می‌شود.",
+                            "1. Other device connects by QR or these details.\n2. Do not share the QR or password.\n3. Password applies from next connect on Xray/v2kurd paths.",
+                            "1. ئامێری تر بە QR پەیوەست دەبێت.\n2. QR و وشەی نهێنی مەدە بە کەس."),
+                            fontSize = 11.5.sp, color = KurdColors.TextDim, lineHeight = 17.sp)
+                        KurdDarkButton(tr("ساخت رمز تازه", "New password", "وشەی نهێنی نوێ"), Modifier.fillMaxWidth(), 44.dp) {
+                            saveLanCreds(randomLanUser(), randomLanPass())
+                            toast(ctx, tr("رمز تازه ساخته شد؛ از اتصال بعدی اثر می‌گذارد.",
+                                "New password made; applies from next connect.",
+                                "وشەی نهێنی نوێ دروست کرا."))
+                        }
+                    }
+                }
                 TextLine(tr("پورت محلی", "Local port", "پۆرتی ناوخۆیی"), "local_port", "10808", numeric = true)
                 Text(L("scan"), fontSize = 13.5.sp, color = Color.White)
                 ChoiceChips(
@@ -710,6 +773,45 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
             }
         }
 
+        // Guide for every section, each row opens its numbered help
+        item(key = "helpall") {
+            SectionCard(tr("راهنمای همهٔ بخش‌ها", "Guide for all sections", "ڕێنمایی هەموو بەشەکان"), "", open == "helpall", { toggle("helpall") }) {
+                var helpKey by remember { mutableStateOf("") }
+                if (helpKey.isNotBlank())
+                    SectionGuideDialog(helpKey) { helpKey = "" }
+                sectionHelpTitles.forEach { (key, title) ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { helpKey = key }
+                            .padding(vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(title, Modifier.weight(1f), fontSize = 14.5.sp, color = Color.White)
+                        Text("؟", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = accent)
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(KurdColors.Divider))
+                Text(tr("راهنمای همهٔ پروتکل‌ها", "Guide for all protocols", "ڕێنمایی هەموو پرۆتۆکۆڵەکان"),
+                    fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                var guideDef by remember {
+                    mutableStateOf<com.kurd.vpn.core.MethodDef?>(null) }
+                guideDef?.let { GuideDialog(it) { guideDef = null } }
+                Methods.all.forEach { def ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { guideDef = def }
+                            .padding(vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(methodName(def), Modifier.weight(1f),
+                            fontSize = 14.5.sp, color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text("؟", fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold, color = accent)
+                    }
+                }
+            }
+        }
+
         // 11. Preserved About accordion
         item(key = "about") {
             SectionCard(tr("درباره", "About", "دەربارە"), BuildConfig.VERSION_NAME, open == "about", { toggle("about") }) {
@@ -731,6 +833,29 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
         }
     }
 }
+
+private fun randomLanUser(): String {
+    val chars = "abcdefghjkmnpqrstuvwxyz23456789"
+    val rnd = java.security.SecureRandom()
+    return "kurd" + (1..6).map { chars[rnd.nextInt(chars.length)] }
+        .joinToString("")
+}
+
+private fun randomLanPass(): String {
+    val chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+    val rnd = java.security.SecureRandom()
+    return (1..14).map { chars[rnd.nextInt(chars.length)] }
+        .joinToString("")
+}
+
+/** First site-local IPv4 of this phone, for the LAN share QR. */
+fun localLanIp(): String = try {
+    java.net.NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback }
+        .flatMap { it.inetAddresses.toList() }
+        .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }
+        ?.hostAddress ?: "127.0.0.1"
+} catch (_: Throwable) { "127.0.0.1" }
 
 fun qrBitmap(text: String, sizePx: Int = 720): android.graphics.Bitmap? =
     try {

@@ -11,29 +11,71 @@ import java.util.concurrent.atomic.AtomicLong
 data class LogLine(val id: Long, val time: String, val tag: String, val level: String, val text: String, val method: String = "")
 
 /**
- * In-memory log. v2 lag fix: cap 500 lines (was 2000) and publish at most
- * every 250 ms instead of copying the whole list on every core line.
+ * In-memory log, separated per method.
+ *
+ * Each protocol (and the app itself, method="") owns its OWN bounded
+ * buffer, so a chatty protocol can never wipe another protocol's log
+ * or the Settings summary log — the old single 500-line deque did
+ * exactly that. [flow] publishes the merged view (sorted by id) for
+ * the existing UI; [dump] reads the owning buffer directly.
+ * Publishing is throttled to at most every 250 ms.
+ *
+ * API is unchanged for existing callers. New: [linesFor], [methods].
  */
 object LogStore {
-    private const val MAX = 500
-    private val lines = ArrayDeque<LogLine>()
+    /** Lines kept per protocol buffer. */
+    private const val MAX_PER_METHOD = 400
+    /** Lines kept in the app (Settings summary) buffer. */
+    private const val MAX_APP = 300
+    /** Oldest protocol buffers are dropped beyond this many methods,
+     *  so memory stays bounded however many protocols were tried. */
+    private const val MAX_METHOD_BUFFERS = 16
+
+    // Insertion-ordered: key = method id, "" = app lines.
+    private val buffers = LinkedHashMap<String, ArrayDeque<LogLine>>()
     private val _flow = MutableStateFlow<List<LogLine>>(emptyList())
     val flow: StateFlow<List<LogLine>> = _flow.asStateFlow()
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val seq = AtomicLong(0)
     @Volatile private var lastPublish = 0L
     @Volatile private var dirty = false
-    /** v6.9.0: protocol whose log new lines belong to (set by the
+    /** Protocol whose log new lines belong to (set by the
      *  service/UI when a protocol starts/tests). Per-protocol logs
      *  never mix; app lines keep method="". */
     @Volatile var currentMethod: String = ""
 
+    private fun bufferFor(method: String): ArrayDeque<LogLine> {
+        buffers[method]?.let { return it }
+        if (method.isNotBlank()) {
+            // Bound total buffers: drop the oldest protocol buffer
+            // that is not the one currently being written to.
+            while (buffers.keys.count { it.isNotBlank() } >=
+                MAX_METHOD_BUFFERS) {
+                val victim = buffers.keys.firstOrNull {
+                    it.isNotBlank() && it != currentMethod
+                } ?: break
+                buffers.remove(victim)
+            }
+        }
+        return ArrayDeque<LogLine>().also { buffers[method] = it }
+    }
+
+    private fun capFor(method: String): Int =
+        if (method.isBlank()) MAX_APP else MAX_PER_METHOD
+
+    private fun appendLocked(line: LogLine) {
+        val buf = bufferFor(line.method)
+        while (buf.size >= capFor(line.method)) buf.removeFirst()
+        buf.addLast(line)
+    }
+
     @Synchronized
     fun add(tag: String, text: String, level: String = "info") {
         val now = fmt.format(Date())
+        val method = currentMethod
         text.lineSequence().filter { it.isNotBlank() }.forEach { line ->
-            if (lines.size >= MAX) lines.removeFirst()
-            lines.addLast(LogLine(seq.incrementAndGet(), now, tag, level, line.take(400), currentMethod))
+            appendLocked(LogLine(seq.incrementAndGet(), now, tag,
+                level, line.take(400), method))
         }
         dirty = true
         val t = System.currentTimeMillis()
@@ -46,18 +88,17 @@ object LogStore {
     private fun publishLocked(t: Long) {
         lastPublish = t
         dirty = false
-        _flow.value = lines.toList()
+        _flow.value = buffers.values.flatten().sortedBy { it.id }
     }
 
     fun app(text: String) = add("APP", text)
 
-    /** v6.13.0 (akma): Settings log line — ONLY whether a protocol
-     *  connected or not. The reason/problem stays in that
-     *  protocol's own log, never here. */
+    /** Settings log line — ONLY whether a protocol connected or
+     *  not. The reason/problem stays in that protocol's own log,
+     *  never here. Always lands in the app buffer. */
     @Synchronized
     fun summary(methodFa: String, connected: Boolean) {
-        if (lines.size >= MAX) lines.removeFirst()
-        lines.addLast(LogLine(seq.incrementAndGet(),
+        appendLocked(LogLine(seq.incrementAndGet(),
             fmt.format(Date()), "APP",
             if (connected) "info" else "error",
             methodFa + if (connected) " وصل شد ✅" else " وصل نشد ❌",
@@ -69,40 +110,59 @@ object LogStore {
     fun error(tag: String, text: String) = add(tag, text, "error")
 
     @Synchronized
-    fun clear() { lines.clear(); dirty = false; _flow.value = emptyList() }
+    fun clear() {
+        buffers.clear(); dirty = false; _flow.value = emptyList()
+    }
 
-    /** v6.9.0: protocol logs auto-clear when the app is exited;
+    /** Protocol logs auto-clear when the app is exited;
      *  app-level lines stay for the Settings log. */
     @Synchronized
     fun clearProtocolLogs() {
-        lines.removeAll { it.method.isNotBlank() }
-        dirty = false; _flow.value = lines.toList()
+        buffers.keys.removeAll { it.isNotBlank() }
+        dirty = false; publishLocked(System.currentTimeMillis())
     }
 
     @Synchronized
     fun clearMethod(method: String) {
-        lines.removeAll { it.method == method }
-        dirty = false; _flow.value = lines.toList()
+        buffers.remove(method)
+        dirty = false; publishLocked(System.currentTimeMillis())
     }
 
     @Synchronized
     fun clearApp() {
-        lines.removeAll { it.method.isBlank() }
-        dirty = false; _flow.value = lines.toList()
+        buffers.remove("")
+        dirty = false; publishLocked(System.currentTimeMillis())
     }
 
     @Synchronized
-    fun appCount(): Int = lines.count { it.method.isBlank() }
+    fun appCount(): Int = buffers[""]?.size ?: 0
+
+    /** Lines of one method's own buffer ("" = app), oldest first. */
+    @Synchronized
+    fun linesFor(method: String): List<LogLine> =
+        buffers[method]?.toList() ?: emptyList()
+
+    /** Method ids that currently hold a log buffer. */
+    @Synchronized
+    fun methods(): Set<String> =
+        buffers.keys.filter { it.isNotBlank() }.toSet()
 
     @Synchronized
     fun dump(filter: String = "ALL", method: String = "",
-             appOnly: Boolean = false): String =
-        lines.filter {
-            (if (appOnly) it.method.isBlank()
-             else method.isBlank() || it.method == method) &&
-            (filter == "ALL" || it.tag == filter || (filter == "ERROR" && it.level == "error")) }
+             appOnly: Boolean = false): String {
+        val source: List<LogLine> = when {
+            appOnly -> buffers[""]?.toList() ?: emptyList()
+            method.isNotBlank() -> buffers[method]?.toList()
+                ?: emptyList()
+            else -> buffers.values.flatten().sortedBy { it.id }
+        }
+        return source.filter {
+            filter == "ALL" || it.tag == filter ||
+                (filter == "ERROR" && it.level == "error") }
             .joinToString("\n") { "${it.time} [${it.tag}] ${it.text}" }
+    }
 
+    /** Total lines across all buffers. */
     @Synchronized
-    fun count(): Int = lines.size
+    fun count(): Int = buffers.values.sumOf { it.size }
 }
