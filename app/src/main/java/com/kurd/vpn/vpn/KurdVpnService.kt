@@ -963,8 +963,7 @@ class KurdVpnService : VpnService() {
             // same chosen country = fresh server, auto = next
             // region. Toggle in Psiphon settings, default on.
             if (opts.isPsiphon && !testMode && attempt == 1 &&
-                Prefs.bool("psiphon_speed_switch", true) &&
-                !Prefs.bool("data_saver", false)) {
+                Prefs.bool("psiphon_speed_switch", true)) {
                 val bps = com.kurd.vpn.core.FreeExtras
                     .measureBps(port)
                 if (bps > 0) {

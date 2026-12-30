@@ -1234,24 +1234,15 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
     val ctx = LocalContext.current
     val state by VpnState.state.collectAsState()
     val vpnOn = state == ConnState.CONNECTED || state == ConnState.PROXY
-    val dataSaver = prefBool("data_saver", false)
 
     // Fast continuous real internet speed stream (fixed HttpURLConnection so http:// never throws ClassCastException!)
-    LaunchedEffect(running, dataSaver) {
+    LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
-        val sources = if (dataSaver) {
-            listOf(
-                "https://speed.cloudflare.com/__down?bytes=400000",
-                "https://cachefly.cachefly.net/1mb.test",
-                "https://proof.ovh.net/files/1Mb.dat",
-            )
-        } else {
-            listOf(
+        val sources = listOf(
                 "https://speed.cloudflare.com/__down?bytes=1500000",
                 "https://cachefly.cachefly.net/10mb.test",
-                "https://proof.ovh.net/files/10Mb.dat",
-            )
-        }
+            "https://proof.ovh.net/files/10Mb.dat",
+        )
         while (running) {
             val pg = withContext(Dispatchers.IO) {
                 try {
@@ -1284,7 +1275,7 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
                     var lastEmit = tStart
                     var totalBytes = 0L
                     var countedBytes = 0L
-                    val maxSampleBytes = if (dataSaver) 400_000L else 1_500_000L
+                    val maxSampleBytes = 1_500_000L
                     withContext(Dispatchers.IO) {
                         try {
                             conn.inputStream.use { input ->

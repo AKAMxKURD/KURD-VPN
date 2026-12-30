@@ -190,7 +190,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
     var hotspotExpanded by remember { mutableStateOf(false) }
     var themeOpen by remember { mutableStateOf(false) }
     var langOpen by remember { mutableStateOf(false) }
-    var saverOpen by remember { mutableStateOf(false) }
     val update by UpdateManager.state.collectAsState()
     LaunchedEffect(Unit) { UpdateManager.checkQuiet(ctx) }
 
@@ -199,7 +198,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
     val language = prefStr("language", "fa")
     val splitOn = prefBool("split_enabled", false)
     val hotspotOn = prefBool("hotspot_share", false)
-    val dataSaverOn = prefBool("data_saver", false)
 
     fun toggle(id: String) { open = if (open == id) "" else id }
 
@@ -564,7 +562,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                             KurdIconRadar(if (isLightColor(accent)) Color(0xFF141414) else Color.White, 24.dp)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(tr("اشتراک VPN با هات‌اسپات", "Hotspot VPN sharing", "هاوبەشکردنی VPN بە هۆتسپۆت"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text(tr("اشتراک VPN با هات‌اسپات و USB", "Hotspot & USB VPN sharing", "هاوبەشکردنی VPN بە هۆتسپۆت"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             Text(tr("اتصال همزمان با دستگاه‌های دیگر", "Share tunnel with other devices", "بۆ ئامێرەکانی تر"), fontSize = 11.5.sp, color = KurdColors.TextDim)
                         }
                         if (hotspotExpanded) KurdIconChevronDown(accent, 15.dp)
@@ -585,7 +583,8 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                                 if (sdk >= 31) {
                                     "1. اول با یک پروتکل وصل شو.\n" +
                                         "2. دکمه پایین را بزن و «VPN همیشه روشن» و «مسدودکردن اتصال بدون VPN» را برای KURD VPN روشن کن.\n" +
-                                        "3. هات‌اسپات یا USB را روشن کن و روی دستگاه دیگر IP را چک کن."
+                                        "3. هات‌اسپات یا اشتراک USB را روشن کن و روی دستگاه دیگر IP را چک کن.\n" +
+                                        "4. اگر IP دستگاه دیگر ایران بود، این گوشی اشتراک را از تونل رد نمی‌کند؛ از اشتراک شبکه محلی (LAN) پایین استفاده کن."
                                 } else {
                                     "1. اندروید این گوشی قدیمی‌تر از 12 است؛ از «اشتراک با شبکه محلی (LAN)» داخل تنظیمات اتصال استفاده کن."
                                 },
@@ -602,33 +601,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 }
             }
         }
-
-        // 5. Data saver toggle card (exact match to reference)
-        item(key = "datasaver") {
-            GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 16.dp, verticalPaddingDp = 13.dp) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { saverOpen = !saverOpen },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("صرفه‌جویی اینترنت", "Data saver", "پاشەکەوتکردنی ئینتەرنێت"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text(
-                            tr("کاهش مصرف حجم تست نت (دانلود 2 MB به جای 10 MB)", "Net test download uses 2 MB instead of 10 MB", "تاقیکردنەوە بە قەبارەی کەمتر (2 MB لە جیاتی 10 MB)"),
-                            fontSize = 11.5.sp,
-                            color = KurdColors.TextDim,
-                        )
-                    }
-                    if (saverOpen) KurdSwitch(
-                        checked = dataSaverOn,
-                        onCheckedChange = { Prefs.setBool("data_saver", it) },
-                        accent = accent,
-                    ) else if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 14.dp)
-                    else KurdIconChevronRight(KurdColors.TextDim, 14.dp)
-                }
-            }
-        }
-
 
         // 7. App Log card (exact match to reference)
         item(key = "log") {

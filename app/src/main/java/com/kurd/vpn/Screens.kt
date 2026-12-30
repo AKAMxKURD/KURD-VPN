@@ -455,6 +455,34 @@ fun SectionHelpChip(sectionKey: String) {
     SmallChip(tr("؟ راهنما", "? Guide", "؟ ڕێنمایی")) { show = true }
 }
 
+
+/** One help button combining several sections (Akam). */
+@Composable
+fun SectionHelpChipCombined(keys: List<String>) {
+    var show by remember(keys) { mutableStateOf(false) }
+    if (show) {
+        AlertDialog(
+            onDismissRequest = { show = false },
+            containerColor = Color(0xFF1A1012),
+            title = { Text(tr("راهنمای پروتکل‌ها", "Protocols guide",
+                "ڕێنمایی پرۆتۆکۆڵەکان"), fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    keys.joinToString("\n\n") { sectionHelpText(it) },
+                    fontSize = 14.5.sp, lineHeight = 22.sp,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                Button(onClick = { show = false }) {
+                    Text(tr("فهمیدم", "Got it", "تێگەیشتم"))
+                }
+            },
+        )
+    }
+    SmallChip(tr("؟ راهنما", "? Guide", "؟ ڕێنمایی")) { show = true }
+}
+
 /** v6.11.19 (akma): explanatory texts that used to sit above/below
  *  the buttons inside protocol pages now live ONLY in the small
  *  guide button. Nothing is lost; the pages are tidy. */
@@ -6662,8 +6690,7 @@ fun ProtocolsScreen(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHelpChip("protocols")
-                SectionHelpChip("auto_connect")
+                SectionHelpChipCombined(listOf("protocols", "auto_connect"))
             }
             Spacer(Modifier.height(10.dp))
 

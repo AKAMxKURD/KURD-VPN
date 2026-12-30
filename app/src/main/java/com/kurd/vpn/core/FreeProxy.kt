@@ -977,8 +977,7 @@ object FreeProxy {
         candidates: List<Pair<FreeProxyServer, Long>>,
         label: String, socksPort: Int,
     ): List<Pair<FreeProxyServer, Long>> {
-        if (candidates.size < 2 ||
-            Prefs.bool("data_saver", false)) return candidates
+        if (candidates.size < 2) return candidates
         val measured = coroutineScope {
             candidates.map { (server, rtt) ->
                 async(Dispatchers.IO) {

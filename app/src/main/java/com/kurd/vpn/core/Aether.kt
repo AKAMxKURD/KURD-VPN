@@ -1933,7 +1933,7 @@ object NetTools {
     }
 
     private fun speedStreams(): Int =
-        if (Prefs.bool("data_saver", false)) 2 else 4
+        4
 
     /** Live-rate reporter shared by parallel streams. */
     private class LiveReporter(
@@ -1967,7 +1967,6 @@ object NetTools {
     ): Long = coroutineScope {
         val capBytes = when {
             small -> 2_000_000L
-            Prefs.bool("data_saver", false) -> 2_000_000L
             else -> 10_000_000L
         }
         // Parallel streams only on the primary CDN (it accepts
