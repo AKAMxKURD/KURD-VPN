@@ -925,6 +925,8 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                 fontSize = 12.sp, color = Color(0xFF2ECC71),
                 fontWeight = FontWeight.SemiBold)
         }
+        Spacer(Modifier.height(8.dp))
+        V2LogPanel()
         Spacer(Modifier.height(10.dp))
         ConnectPill(
             status = when {
@@ -2052,6 +2054,50 @@ fun TelegramProxyScreen(back: () -> Unit) {
                 }
             }
             item(key = "foot") { Spacer(Modifier.height(10.dp)) }
+        }
+    }
+}
+
+
+/** v6.13.56: v2kurd protocol log (akma: v2kurd had no log).
+ *  Numbered, secret-redacted by LogStore, auto-clears on app exit. */
+@Composable
+fun V2LogPanel() {
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val lines by com.kurd.vpn.core.LogStore.flow.collectAsState()
+    val mine = lines.filter { it.method == "v2kurd" }.takeLast(40)
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("لاگ پروتکل v2kurd", "v2kurd protocol log",
+                    "لۆگی v2kurd"), Modifier.weight(1f),
+                    fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                TextButton(onClick = { open = !open }) {
+                    Text(if (open) tr("بستن", "Close", "داخستن")
+                        else tr("باز کن", "Open", "بکەرەوە"),
+                        fontSize = 13.sp)
+                }
+                if (open) TextButton(onClick = {
+                    copyText(ctx, "log",
+                        com.kurd.vpn.core.LogStore.dump(method = "v2kurd"))
+                }) { Text(tr("کپی", "Copy", "کۆپی"), fontSize = 13.sp) }
+            }
+            if (open) {
+                if (mine.isEmpty()) Text(tr(
+                    "1. هنوز لاگی نیست؛ اول وصل شو یا پینگ بگیر.\n" +
+                        "2. دلیل وصل شدن یا نشدن اینجا شماره‌دار می‌آید.",
+                    "No log yet; connect or ping first.",
+                    "هێشتا لۆگ نییە."), fontSize = 12.5.sp,
+                    lineHeight = 19.sp)
+                else mine.forEachIndexed { i, line ->
+                    Text("${i + 1}. ${line.time} ${line.text}",
+                        fontSize = 11.5.sp, lineHeight = 17.sp,
+                        color = if (line.level == "error")
+                            Color(0xFFFF8A80)
+                        else Color.White.copy(alpha = 0.88f))
+                }
+            }
         }
     }
 }
