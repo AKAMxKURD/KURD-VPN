@@ -1767,6 +1767,12 @@ class KurdVpnService : VpnService() {
                 def, port, cancelled, dnsOverride, coreDeadline, opts)
             "firefox" -> return startFirefox(
                 port, cancelled, dnsOverride, coreDeadline, opts)
+            "vpngate" -> {
+                VpnState.setActiveEngine(EngineId.SINGBOX.name)
+                return com.kurd.vpn.core.VpnGateEngine.start(
+                    this, port, country, cancelled, dnsOverride,
+                    coreDeadline)
+            }
             "openvpn", "wireguard_own" -> return startEndpointConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)
             "tor_conjure" -> return Result.failure(IllegalStateException(

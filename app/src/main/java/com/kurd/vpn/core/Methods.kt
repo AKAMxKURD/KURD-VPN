@@ -252,6 +252,13 @@ object Methods {
             "firefox", engine = "firefox",
             guideFa = "1) اگر حساب موزیلا نداری با دکمهٔ «ساخت حساب رایگان موزیلا» بساز (ایمیل و رمز، کارت نمی‌خواهد). 2) ایمیل و رمز را در تنظیمات فایرفاکس وارد و ذخیره کن. 3) برگرد صفحهٔ اصلی و وصل شو؛ اگر کد ایمیل یا کد تأیید خواست، کد را در همان تنظیمات وارد کن و دوباره وصل شو. رمزت فقط روی گوشی خودت و رمزنگاری‌شده می‌ماند.",
             group = "firefox", hasConfig = false, hasSettings = true, countries = true),
+        // v6.13.40 (akma): VPN Gate free volunteer OpenVPN servers,
+        // official list, no account. Country = real server country.
+        MethodDef("vpngate", "VPN Gate", "VPN Gate", "VG", 0xFF3BCEC1, Kind.XRAY,
+            "سرورهای رایگان داوطلبانهٔ VPN Gate (ژاپن، کره و چند کشور دیگر) بدون حساب و کانفیگ: برنامه لیست رسمی را می‌گیرد و بهترین سرور را با موتور OpenVPN وصل می‌کند. کشور همان کشور واقعی سرور است و بعد از اتصال اثبات می‌شود. سرورها مال داوطلب‌ها هستند؛ برای کار حساس استفاده نکن.",
+            "vpngate", engine = "singbox",
+            guideFa = "فقط روشنش کن؛ لیست رسمی سرورها گرفته می‌شود و بهترین سرور امتحان می‌شود. اگر کشور خاصی می‌خواهی در تنظیماتش انتخاب کن؛ فقط کشورهایی که سرور دارند قبول می‌شوند.",
+            group = "vpngate", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("openvpn", "OpenVPN", "OpenVPN", "OV", 0xFF3BCEC1, Kind.XRAY,
             "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ موتور واقعی OpenVPN داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
