@@ -184,7 +184,7 @@ internal fun TextLine(title: String, key: String, def: String, numeric: Boolean 
 
 @Composable
 private fun MtuGeneralField() {
-    var mtuText by remember { mutableStateOf(prefStr("mtu_general", "")) }
+    var mtuText by remember { mutableStateOf(com.kurd.vpn.core.Prefs.str("mtu_general", "")) }
     OutlinedTextField(
         value = mtuText,
         onValueChange = { v ->
