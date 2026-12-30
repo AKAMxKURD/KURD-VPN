@@ -323,7 +323,9 @@ fun PingBadge(pingMs: Long?, testing: Boolean = false) {
     val (text, color) = when {
         testing -> "..." to KurdColors.Amber
         pingMs == null -> "—" to KurdColors.TextDim
-        pingMs > 0L -> "$pingMs ms" to KurdColors.Green
+        pingMs in 1..400 -> "$pingMs ms" to KurdColors.Green
+        pingMs in 401..900 -> "$pingMs ms" to KurdColors.Amber
+        pingMs > 900 -> "$pingMs ms" to KurdColors.RedBright
         else -> "0 ms" to KurdColors.RedBright
     }
     Row(

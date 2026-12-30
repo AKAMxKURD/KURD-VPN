@@ -1182,49 +1182,72 @@ private fun HistoryColStat(
 // 3. «سیگنال‌یاب» Screen (Screenshot 5 — fast real needle, NO save button / fake rooms)
 // ===========================================================================
 
-/** Real cell RSRP/RSRQ/band, only with location permission. */
+/** Real cell signal. v6.13.55: TelephonyManager.signalStrength
+ *  works without location on most phones; allCellInfo (band)
+ *  needs fine location. Honest unknown when neither answers. */
 fun cellSignalLine(ctx: Context): String {
+    val tm = try { ctx.getSystemService(
+        android.telephony.TelephonyManager::class.java) }
+        catch (_: Throwable) { null }
+        ?: return "1. قدرت سلول: خوانده نشد"
+    // 1) SignalStrength (no location needed)
+    try {
+        val ss = tm.signalStrength
+        val parts = ss?.cellSignalStrengths.orEmpty()
+        for (c in parts) {
+            when (c) {
+                is android.telephony.CellSignalStrengthLte ->
+                    if (c.rsrp != Int.MAX_VALUE && c.rsrp != 0)
+                        return "1. سلول LTE: RSRP ${c.rsrp} dBm · " +
+                            "RSRQ ${c.rsrq} dB · سطح ${c.level}/4"
+                is android.telephony.CellSignalStrengthNr ->
+                    if (c.ssRsrp != Int.MAX_VALUE && c.ssRsrp != 0)
+                        return "1. سلول 5G: RSRP ${c.ssRsrp} dBm · " +
+                            "RSRQ ${c.ssRsrq} dB · سطح ${c.level}/4"
+                is android.telephony.CellSignalStrengthWcdma ->
+                    return "1. سلول 3G: قدرت ${c.dbm} dBm · " +
+                        "سطح ${c.level}/4"
+                is android.telephony.CellSignalStrengthGsm ->
+                    return "1. سلول 2G: قدرت ${c.dbm} dBm · " +
+                        "سطح ${c.level}/4"
+                else -> {}
+            }
+        }
+        val lvl = ss?.level ?: -1
+        if (lvl >= 0) return "1. قدرت سلول: سطح $lvl از 4"
+    } catch (_: Throwable) {}
+    // 2) allCellInfo with location permission (adds band)
     val granted = ctx.checkSelfPermission(
         android.Manifest.permission.ACCESS_FINE_LOCATION) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
-    if (!granted) return "1. قدرت سلول (RSRP/RSRQ/باند): دسترسی مکان نیست؛ برای دیدنش دسترسی مکان برنامه را روشن کن."
+    if (!granted) return "1. قدرت سلول: نامشخص؛ دسترسی مکان را " +
+        "بده تا قدرت آنتن خوانده شود (دکمهٔ پایین)."
     return try {
-        val tm = ctx.getSystemService(
-            android.telephony.TelephonyManager::class.java)
         val info = tm.allCellInfo?.firstOrNull { it.isRegistered }
             ?: tm.allCellInfo?.firstOrNull()
         when (info) {
             is android.telephony.CellInfoLte -> {
-                val ss = info.cellSignalStrength
+                val c = info.cellSignalStrength
                 val bands = try {
                     info.cellIdentity.bands.joinToString(",")
                 } catch (_: Throwable) { "" }
-                "1. سلول LTE: RSRP ${ss.rsrp} dBm · RSRQ ${ss.rsrq} dB" +
+                "1. سلول LTE: RSRP ${c.rsrp} dBm · RSRQ ${c.rsrq} dB" +
                     if (bands.isNotBlank()) " · باند $bands" else ""
             }
             is android.telephony.CellInfoNr -> {
-                val ss = info.cellSignalStrength as?
+                val c = info.cellSignalStrength as?
                     android.telephony.CellSignalStrengthNr
-                val bands = try {
-                    (info.cellIdentity as?
-                        android.telephony.CellIdentityNr)?.bands
-                        ?.joinToString(",") ?: ""
-                } catch (_: Throwable) { "" }
-                if (ss == null) "1. قدرت سلول: خوانده نشد"
-                else "1. سلول 5G: RSRP ${ss.ssRsrp} dBm · " +
-                    "RSRQ ${ss.ssRsrq} dB" +
-                    if (bands.isNotBlank()) " · باند $bands" else ""
+                if (c == null) "1. قدرت سلول: نامشخص"
+                else "1. سلول 5G: RSRP ${c.ssRsrp} dBm · " +
+                    "RSRQ ${c.ssRsrq} dB"
             }
-            null -> "1. قدرت سلول: سلولی پیدا نشد"
-            else -> "1. قدرت سلول: این نوع شبکه RSRP/RSRQ نمی‌دهد"
+            null -> "1. قدرت سلول: نامشخص (سلولی پیدا نشد)"
+            else -> "1. قدرت سلول: نامشخص"
         }
-    } catch (_: SecurityException) {
-        "1. قدرت سلول (RSRP/RSRQ/باند): دسترسی مکان نیست"
     } catch (_: Throwable) {
-        "1. قدرت سلول: خوانده نشد"
+        "1. قدرت سلول: نامشخص"
     }
 }
-
 
 /** Signal finder runs in app scope: leaving the section/app never
  *  cancels it; only its stop button does (akma). */
@@ -1399,6 +1422,26 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
                 val cellLine = remember(samples.size / 5) { cellSignalLine(ctx) }
                 Text(cellLine, fontSize = 12.sp,
                     color = KurdColors.TextDim, lineHeight = 18.sp)
+                val locGranted = ctx.checkSelfPermission(
+                    android.Manifest.permission
+                        .ACCESS_FINE_LOCATION) ==
+                    android.content.pm.PackageManager
+                        .PERMISSION_GRANTED
+                val permLauncher =
+                    androidx.activity.compose
+                        .rememberLauncherForActivityResult(
+                        androidx.activity.result.contract
+                            .ActivityResultContracts
+                            .RequestPermission()) { }
+                if (!locGranted) {
+                    Button(onClick = { permLauncher.launch(
+                        android.Manifest.permission
+                            .ACCESS_FINE_LOCATION) }) {
+                        Text(tr("دسترسی مکان برای قدرت سلول",
+                            "Location permission for cell power",
+                            "دەستڕاگەیشتنی شوێن"))
+                    }
+                }
                 Text(tr("قدرت سلول یعنی چی؟\n1. قدرت آنتن سیم‌کارت تا دکل را نشان می‌دهد.\n2. عدد RSRP به صفر نزدیک‌تر باشد، آنتن بهتر است؛ مثلاً ‎-80‎ خوب و ‎-115‎ ضعیف است.\n3. گوشی را جابه‌جا کن؛ جایی که عدد بهتر و سرعت بالاتر است، بهترین نقطه است.\n4. حجم مصرف این جلسه یعنی همین تست چقدر اینترنت مصرف کرده.",
                     "Cell power: signal strength to the tower. RSRP closer to 0 is better (-80 good, -115 weak). Move the phone to find the best spot. Session data is what this test used.",
                     "هێزی سێڵ: هێزی ئانتێنە؛ ژمارەکە نزیکتر لە سفر بێت باشترە."),

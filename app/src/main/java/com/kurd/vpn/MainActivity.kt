@@ -1657,11 +1657,7 @@ fun HomeScreen(
                     },
                     sizeDp = orbSize,
                 ) { toggle() }
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusPill()
-                    PingCapsule(def.id, accent)
-                }
+                StatusPill()
                 CompactConnectTimer()
                 val healthStage by VpnState.healthStage.collectAsState()
                 if (healthStage.isNotBlank() && healthStage != "قطع") {
@@ -1689,6 +1685,13 @@ fun HomeScreen(
             // 4. Large Clear Iran <-> Destination Route Map (Screenshot 0 & Rule 7)
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 RouteMapCard(accent = accent, mapHeight = mapHeight)
+            }
+            if (busy && state == ConnState.CONNECTED) {
+                Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
+                    "Traffic path: phone ← VPN ← internet",
+                    "ڕێڕەوی ترافیک: مۆبایل ← VPN ← ئینتەرنێت"),
+                    fontSize = 11.5.sp, color = Color(0xFF2ECC71),
+                    fontWeight = FontWeight.SemiBold)
             }
         }
     }

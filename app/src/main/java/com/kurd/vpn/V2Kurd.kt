@@ -363,7 +363,8 @@ fun TopAction(icon: String, label: String, enabled: Boolean = true,
 /** Big bottom connect pill (photo 2): status text + round play/stop. */
 @Composable
 fun ConnectPill(status: String, sub: String, connected: Boolean,
-                busy: Boolean, accent: Color, onClick: () -> Unit) {
+                busy: Boolean, accent: Color,
+                onPing: () -> Unit = {}, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().shadow(8.dp, RoundedCornerShape(999.dp),
                 clip = false)
@@ -373,7 +374,7 @@ fun ConnectPill(status: String, sub: String, connected: Boolean,
                 accent.copy(alpha = 0.45f),
                 Color(0xFF1A1A20))))
             .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
-            .clickable { onClick() }
+            .clickable { onPing() }
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -386,7 +387,8 @@ fun ConnectPill(status: String, sub: String, connected: Boolean,
         }
         Box(
             Modifier.size(52.dp).clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.92f)),
+                .background(Color.White.copy(alpha = 0.92f))
+                .clickable { onClick() },
             contentAlignment = Alignment.Center,
         ) {
             Text(when {
@@ -430,6 +432,8 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     var busy by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
     var filterSub by remember { mutableStateOf("") } // ""=all "manual" "saved" or sub url
+    var capsulePing by remember { mutableStateOf("") }
+    var capsuleBusy by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf("") }
     var editEntry by remember { mutableStateOf<V2Entry?>(null) }
     var deleteEntry by remember { mutableStateOf<V2Entry?>(null) }
@@ -805,11 +809,14 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        QrShareButton {
-            entries.firstOrNull { it.id == selectedId }?.text
-                ?: entries.firstOrNull()?.text
+        // QR share of selected config only, compact row
+        if (selected != null) {
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End) {
+                QrShareButton { selected.text }
+            }
+            Spacer(Modifier.height(6.dp))
         }
-        Spacer(Modifier.height(10.dp))
         LazyColumn(
             Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -914,22 +921,52 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                                     })
                                 }
                             }
-                            IconBtn("↗", "share") { shareText(ctx, e.text) }
-                            IconBtn("✎", "edit") { editEntry = e }
-                            IconBtn("⧉", "copy") {
-                                copyText(ctx, "config", e.text)
-                            }
-                            IconBtn("🗑", "delete") {
-                                if (V2Settings.bool("v2kurd",
-                                        "confirm_delete", true))
-                                    deleteEntry = e
-                                else persist(entries.filter { it.id != e.id })
+                            var menuOpen by remember(e.id) {
+                                mutableStateOf(false) }
+                            Box {
+                                IconBtn("⋮", "more") { menuOpen = true }
+                                DropdownMenu(expanded = menuOpen,
+                                    onDismissRequest = {
+                                        menuOpen = false }) {
+                                    DropdownMenuItem(text = {
+                                        Text(tr("اشتراک‌گذاری", "Share",
+                                            "هاوبەشکردن")) },
+                                        onClick = { menuOpen = false
+                                            shareText(ctx, e.text) })
+                                    DropdownMenuItem(text = {
+                                        Text(tr("ویرایش", "Edit",
+                                            "دەستکاری")) },
+                                        onClick = { menuOpen = false
+                                            editEntry = e })
+                                    DropdownMenuItem(text = {
+                                        Text(tr("کپی", "Copy", "کۆپی")) },
+                                        onClick = { menuOpen = false
+                                            copyText(ctx, "config",
+                                                e.text) })
+                                    DropdownMenuItem(text = {
+                                        Text(tr("حذف", "Delete",
+                                            "سڕینەوە")) },
+                                        onClick = { menuOpen = false
+                                            if (V2Settings.bool("v2kurd",
+                                                    "confirm_delete", true))
+                                                deleteEntry = e
+                                            else persist(entries.filter {
+                                                it.id != e.id }) })
+                                }
                             }
                         }
                     }
                 }
             }
             item(key = "foot") { Spacer(Modifier.height(8.dp)) }
+        }
+        if (connected) {
+            Spacer(Modifier.height(8.dp))
+            Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
+                "Traffic path: phone ← VPN ← internet",
+                "ڕێڕەوی ترافیک: مۆبایل ← VPN ← ئینتەرنێت"),
+                fontSize = 12.sp, color = Color(0xFF2ECC71),
+                fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(10.dp))
         ConnectPill(
@@ -942,16 +979,43 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                     "ڕاژە هەڵنەبژێردراوە")
             },
             sub = when {
+                capsuleBusy -> tr("در حال پینگ…", "Pinging…",
+                    "پینگ دەکرێت…")
+                capsulePing.isNotBlank() -> capsulePing
                 connected || connecting ->
-                    tr("برای قطع، دوباره بزن", "Tap again to disconnect",
-                        "بۆ بڕین دووبارە دەست لێبدە")
-                selected != null -> tr("برای اتصال بزن", "Tap to connect",
-                    "بۆ پەیوەندی دەست لێبدە")
+                    tr("ضربه روی کپسول = پینگ · دکمهٔ پخش = قطع",
+                        "Tap capsule = ping · play = disconnect",
+                        "دەست لێدان = پینگ")
+                selected != null -> tr(
+                    "ضربه روی کپسول = پینگ · دکمهٔ پخش = اتصال",
+                    "Tap capsule = ping · play = connect",
+                    "دەست لێدان = پینگ")
                 else -> tr("یکی از فهرست را لمس کنید",
                     "Tap one from the list", "یەکێک لە لیستەکە هەڵبژێرە")
             },
             connected = connected, busy = connecting,
             accent = Color(0xFF7C4DFF),
+            onPing = {
+                val sel = selected
+                if (sel == null) toast(ctx, tr(
+                    "اول یک کانفیگ انتخاب کن",
+                    "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
+                else if (!capsuleBusy) {
+                    capsuleBusy = true; capsulePing = ""
+                    scope.launch {
+                        val ms = RealDelay.testOne(ctx, sel.text)
+                        capsuleBusy = false
+                        capsulePing = if (ms > 0)
+                            tr("پینگ واقعی: $ms ms",
+                                "Real ping: $ms ms", "پینگ: $ms ms")
+                        else tr("پینگ جواب نداد",
+                            "Ping failed", "پینگ وەڵامی نەدایەوە")
+                        persist(entries.map {
+                            if (it.id == sel.id)
+                                it.copy(pingMs = ms) else it })
+                    }
+                }
+            },
         ) {
             when {
                 connected || connecting -> ConnectionController.stop()
@@ -1568,11 +1632,17 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     "کانفیگ هەڵنەبژێردراوە")
             },
             sub = when {
+                capsuleBusy -> tr("در حال پینگ…", "Pinging…",
+                    "پینگ دەکرێت…")
+                capsulePing.isNotBlank() -> capsulePing
                 connected || connecting ->
-                    tr("برای قطع، دوباره بزن", "Tap again to disconnect",
-                        "بۆ بڕین دووبارە دەست لێبدە")
-                selected != null -> tr("برای اتصال بزن", "Tap to connect",
-                    "بۆ پەیوەندی دەست لێبدە")
+                    tr("ضربه روی کپسول = پینگ · دکمهٔ پخش = قطع",
+                        "Tap capsule = ping · play = disconnect",
+                        "دەست لێدان = پینگ")
+                selected != null -> tr(
+                    "ضربه روی کپسول = پینگ · دکمهٔ پخش = اتصال",
+                    "Tap capsule = ping · play = connect",
+                    "دەست لێدان = پینگ")
                 else -> tr("یکی را لمس کن، بعد این دکمه را بزن",
                     "Tap one, then this button", "یەکێک هەڵبژێرە")
             },
