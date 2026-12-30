@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 111
-        versionName = "6.13.37"
+        versionCode = 112
+        versionName = "6.13.38"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -124,9 +124,9 @@ dependencies {
 //       for in nativeLibraryDir: libpsiphon-tunnel-core.so and liblyrebird.so
 //  * hev-socks5-tunnel (heiher, MIT): hev-socks5-tunnel.aar
 //    -> libhev-socks5-tunnel.so per ABI
-//  * brook / cottendns / dnstt (v6.2): built from pinned Go source with
-//    the official Go toolchain -> libbrook.so / libcottendns.so /
-//    libdnstt.so per ABI. OPTIONAL: a failure is logged loudly and
+//  * brook / chisel / awg: built from pinned Go source with
+//    the official Go toolchain -> libbrook.so / libchisel.so /
+//    libawg.so per ABI. OPTIONAL: a failure is logged loudly and
 //    skipped (no empty file), it does not fail the build.
 //
 // Pinned official releases (v5): aether v2.5.0, hev-socks5-tunnel 2.21.0,
@@ -139,7 +139,7 @@ dependencies {
 //
 // This task FAILS THE BUILD if any MANDATORY core cannot be downloaded,
 // extracted or verified, so a green build always means those cores are
-// really in the APK. The optional Go cores (brook/cottendns/dnstt) are
+// really in the APK. The optional Go cores (brook/chisel) are
 // the one exception: failure is logged and skipped, never silent.
 // ---------------------------------------------------------------------------
 val fetchCores by tasks.registering {
@@ -457,14 +457,12 @@ val fetchCores by tasks.registering {
         }
 
         // --- Go cores built from pinned source (v6.2, OPTIONAL) ---
-        // brook (txthinking/brook, cli/brook), cottendns
-        // (WhiteDNS/CottenDNS, cmd/client; also runs WhiteDNS profiles),
-        // dnstt (bamsoftware dnstt-client; SlipNet) and awg
+        // brook (txthinking/brook, cli/brook), chisel and awg
         // (artem-russkikh/wireproxy-awg, cmd/wireproxy; AmneziaWG
         // client on amneziawg-go exposing SOCKS5) have no usable
         // official Android CLI binaries, so they are built here from
         // pinned source with the official Go toolchain for arm64+armv7
-        // and packaged as libbrook.so / libcottendns.so / libdnstt.so.
+        // and packaged as libbrook.so / libchisel.so / libawg.so.
         // Unlike the mandatory cores above, a failure here must NOT
         // fail the whole build: it is logged loudly, no empty/partial
         // file is left behind, and the app must error honestly for
@@ -563,34 +561,13 @@ val fetchCores by tasks.registering {
                     null, null,
                 ),
                 GoCore(
-                    "cottendns", "libcottendns.so", "./cmd/client",
-                    "https://github.com/WhiteDNS/CottenDNS/archive/" +
-                        "e50a43ef75ad10ae2ffbfa106d13c50de3e77624.tar.gz",
-                    null, null,
-                ),
-                GoCore(
                     "awg", "libawg.so", "./cmd/wireproxy",
                     "https://github.com/artem-russkikh/wireproxy-awg/archive/refs/tags/v1.0.18.tar.gz",
                     null, null,
                 ),
                 GoCore(
-                    "dnstt", "libdnstt.so", "./dnstt-client",
-                    null,
-                    "https://www.bamsoftware.com/git/dnstt.git", "v0.20200506.0",
-                ),
-                GoCore(
-                    "masterdns", "libmasterdns.so", "./cmd/client",
-                    "https://github.com/masterking32/MasterDnsVPN/archive/f6432df54cbc6f4c3a3ee30591f0ea663c67f7d4.tar.gz",
-                    null, null,
-                ),
-                GoCore(
                     "chisel", "libchisel.so", ".",
                     "https://github.com/jpillora/chisel/archive/refs/tags/v1.11.3.tar.gz",
-                    null, null,
-                ),
-                GoCore(
-                    "vaydns", "libvaydns.so", "./vaydns-client",
-                    "https://github.com/net2share/vaydns/archive/refs/heads/main.tar.gz",
                     null, null,
                 ),
             )
@@ -808,12 +785,12 @@ val fetchCores by tasks.registering {
             }
         } catch (e: Exception) {
             println(
-                "fetchCores: WARNING optional Go cores (brook/cottendns/" +
-                "dnstt) FAILED as a whole, continuing without them; those " +
+                "fetchCores: WARNING optional Go cores (brook/chisel) " +
+                "FAILED as a whole, continuing without them; those " +
                 "methods must error honestly: ${e.message}")
             // Remove any partial optional core so nothing empty ships.
             for (abi in listOf("arm64-v8a")) {
-                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so", "libmasterdns.so", "libvaydns.so", "libchisel.so", "libfox.so")) {
+                for (lib in listOf("libbrook.so", "libawg.so", "libchisel.so", "libfox.so")) {
                     val f = File(outDir, "$abi/$lib")
                     if (f.isFile && f.length() < 500_000) f.delete()
                 }

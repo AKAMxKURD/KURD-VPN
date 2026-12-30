@@ -94,8 +94,8 @@ import java.net.HttpURLConnection
  *
  * Real engine support (honest): VLESS/VMess/Trojan/Shadowsocks/SOCKS/
  * HTTP/WireGuard .conf on Xray; TUIC/Hysteria2/Hysteria/AnyTLS/
- * ShadowTLS/NaiveProxy (+ the above) on sing-box; Brook/CottenDNS/
- * WhiteDNS/SlipNet(dnstt) on their bundled Go cores when present.
+ * ShadowTLS/NaiveProxy (+ the above) on sing-box; Brook/Chisel
+ * on their bundled Go cores when present.
  * No engine in the app for: OpenVPN .ovpn, SoftEther native,
  * AmneziaWG obfuscation, TrustTunnel, Lantern/Geph native engines —
  * such entries are kept, labelled, and fail honestly on connect.
@@ -134,6 +134,11 @@ object V2Store {
                 )
             }
         } catch (_: Throwable) { }
+        // v6.13.38 (akma): all DNS tunnels deleted; drop old
+        // WhiteDNS/CottenDNS/SlipNet/MasterDNS/VayDNS entries.
+        val dnsSources = setOf("whitedns", "cottendns", "slipnet",
+            "masterdns", "vaydns", "dnstt")
+        if (out.removeAll { it.source in dnsSources }) save(out)
         // Migration (once per source): configs saved under the old
         // separate protocol cards move into v2kurd, tagged by source.
         var changed = false
@@ -189,7 +194,7 @@ object V2Store {
             .filter { line -> linkPrefixes.any { line.startsWith(it) } }
             .distinct().toList()
         if (links.isNotEmpty()) return links
-        // Free-form config (Brook args, CottenDNS TOML, JSON, .ovpn…):
+        // Free-form config (Brook args, JSON, .ovpn…):
         // keep the whole text as one entry; engine routing decides.
         return if (body.isNotBlank()) listOf(body) else emptyList()
     }

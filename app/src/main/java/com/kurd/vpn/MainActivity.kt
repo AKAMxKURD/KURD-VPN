@@ -7,6 +7,7 @@ import android.net.VpnService
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -197,27 +198,34 @@ internal fun themeAccent(id: String, customHex: String): Color =
         "white" -> Color(0xFFF5F5F5)
         "green" -> Color(0xFF2ECC71)
         "yellow" -> Color(0xFFEAB308)
-        "custom" -> parseHexColor(customHex, Color(0xFFE5192E))
-        else -> Color(0xFFE5192E)
+        "custom" -> parseHexColor(customHex, Color(0xFFD91A32))
+        else -> Color(0xFFD91A32)
     }
 
-/** Shared design palette matching the 3D matte-black & crimson glass mockups. */
+/** Shared design palette measured directly from all 8 reference screenshots. */
 internal object KurdColors {
-    val BgTop = Color(0xFF160508)
-    val BgMid = Color(0xFF090405)
+    val BgTop = Color(0xFF170709)
+    val BgMid = Color(0xFF0A0607)
     val BgBot = Color(0xFF050405)
-    val CardTop = Color(0xFF221417)
-    val CardMid = Color(0xFF140D0F)
-    val CardBot = Color(0xFF0D0809)
-    val Red = Color(0xFFE5192E)
-    val RedBright = Color(0xFFFF3B4E)
-    val RedDark = Color(0xFF8B0A18)
-    val RedDeep = Color(0xFF4C060E)
-    val Green = Color(0xFF2ECC71)
+    val CardTop = Color(0xFF231618)
+    val CardMid = Color(0xFF150F11)
+    val CardBot = Color(0xFF0F0B0D)
+    val CardDark = Color(0xFF120C0E)
+    val Red = Color(0xFFD91A32)
+    val RedBright = Color(0xFFFF2E46)
+    val RedMid = Color(0xFFB10921)
+    val RedDark = Color(0xFF6E0514)
+    val RedDeep = Color(0xFF3E050C)
+    val BorderHighlight = Color(0x52FFFFFF)
+    val BorderRose = Color(0xFF75464D)
+    val Green = Color(0xFF22D968)
     val Amber = Color(0xFFFFC107)
-    val TextMain = Color(0xFFF7F7FA)
-    val TextDim = Color(0xFFB3ABB0)
-    val Divider = Color(0x1FFFFFFF)
+    val TextMain = Color(0xFFF6F4F5)
+    val TextDim = Color(0xFFACA2A5)
+    val DockBgTop = Color(0xFF1E191B)
+    val DockBgMid = Color(0xFF120F10)
+    val DockBgBot = Color(0xFF160D0F)
+    val Divider = Color(0x22FFFFFF)
 }
 
 internal fun isLightColor(c: Color): Boolean =
@@ -236,8 +244,8 @@ fun KurdBrandText(
                 "KURD VPN",
                 fontSize = fontSizeSp.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.4.sp,
-                color = lerp(accent, Color.White, 0.35f).copy(alpha = 0.78f),
+                letterSpacing = 1.9.sp,
+                color = lerp(accent, Color(0xFFF2C2C7), 0.50f).copy(alpha = 0.86f),
                 maxLines = 1,
                 softWrap = false,
             )
@@ -247,7 +255,7 @@ fun KurdBrandText(
                     "KURD ",
                     fontSize = fontSizeSp.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.8.sp,
+                    letterSpacing = 2.4.sp,
                     color = Color.White,
                     maxLines = 1,
                     softWrap = false,
@@ -256,8 +264,8 @@ fun KurdBrandText(
                     "VPN",
                     fontSize = fontSizeSp.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.8.sp,
-                    color = lerp(accent, Color(0xFFFF3B4E), 0.25f),
+                    letterSpacing = 2.4.sp,
+                    color = lerp(accent, Color(0xFFFF2F48), 0.35f),
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -299,16 +307,27 @@ fun KurdApp() {
                         )
                     )
                 ) {
-                    // Subtle upper ambient glow matching reference screenshots
-                    Box(
-                        Modifier.fillMaxWidth().height(340.dp).background(
-                            Brush.radialGradient(
-                                colors = listOf(accent.copy(alpha = 0.17f), Color.Transparent),
-                                center = Offset(540f, 180f),
-                                radius = 640f,
-                            )
+                    // Subtle atmospheric crimson ambient glows matching reference screenshots
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(accent.copy(alpha = 0.15f), accent.copy(alpha = 0.04f), Color.Transparent),
+                                center = Offset(size.width * 0.50f, size.height * 0.16f),
+                                radius = size.width * 0.85f,
+                            ),
+                            radius = size.width * 0.85f,
+                            center = Offset(size.width * 0.50f, size.height * 0.16f),
                         )
-                    )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(accent.copy(alpha = 0.09f), Color.Transparent),
+                                center = Offset(size.width * 0.85f, size.height * 0.94f),
+                                radius = size.width * 0.65f,
+                            ),
+                            radius = size.width * 0.65f,
+                            center = Offset(size.width * 0.85f, size.height * 0.94f),
+                        )
+                    }
                     var splash by remember { mutableStateOf(true) }
                     LaunchedEffect(Unit) {
                         kotlinx.coroutines.delay(3000)
@@ -759,90 +778,107 @@ fun CrashDialog() {
     )
 }
 
-private val CardShape = RoundedCornerShape(24.dp)
+private val CardShape = RoundedCornerShape(22.dp)
 
 @Composable
-fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    horizontalPaddingDp: Dp = 14.dp,
+    verticalPaddingDp: Dp = 13.dp,
+    selected: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val rim = MaterialTheme.colorScheme.primary
     Box(
         modifier
             .shadow(
-                14.dp,
+                if (selected) 18.dp else 14.dp,
                 CardShape,
                 clip = false,
                 ambientColor = Color.Black,
-                spotColor = rim.copy(alpha = 0.22f),
+                spotColor = rim.copy(alpha = if (selected) 0.45f else 0.22f),
             )
             .clip(CardShape)
             .background(
                 Brush.verticalGradient(
-                    listOf(KurdColors.CardTop, KurdColors.CardMid, KurdColors.CardBot)
+                    listOf(
+                        if (selected) lerp(KurdColors.CardTop, rim, 0.20f) else KurdColors.CardTop,
+                        KurdColors.CardMid,
+                        KurdColors.CardBot,
+                    )
                 )
             )
             .background(
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.08f), Color.Transparent)
+                    0.0f to Color.White.copy(alpha = 0.11f),
+                    0.28f to Color.White.copy(alpha = 0.02f),
+                    1.0f to Color.Transparent,
                 )
             )
             .border(
-                1.dp,
+                if (selected) 1.25.dp else 1.dp,
                 Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.24f),
-                        rim.copy(alpha = 0.34f),
-                        Color.White.copy(alpha = 0.04f),
+                        if (selected) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.28f),
+                        lerp(rim, KurdColors.BorderRose, 0.35f).copy(alpha = if (selected) 0.72f else 0.44f),
+                        Color.White.copy(alpha = 0.08f),
                     )
                 ),
                 CardShape,
             )
-            .padding(14.dp)
+            .padding(horizontal = horizontalPaddingDp, vertical = verticalPaddingDp)
     ) { content() }
 }
 
-/** Raised glowing 3D crimson primary button matching Photos 3, 6, 7, 8. */
+/** Raised glowing 3D crimson primary button matching Screenshots 2, 5, 6, 7. */
 @Composable
 fun KurdRedButton(
     text: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     heightDp: Dp = 52.dp,
+    cornerDp: Dp = 16.dp,
     accent: Color = MaterialTheme.colorScheme.primary,
     leadingIcon: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
-    val darkTone = lerp(accent, Color.Black, 0.42f)
-    val lightTone = lerp(accent, Color.White, 0.14f)
+    val shape = RoundedCornerShape(cornerDp)
+    val topTone = lerp(accent, Color(0xFFFF4D62), 0.30f)
+    val midTone = lerp(accent, Color.Black, 0.12f)
+    val botTone = lerp(accent, Color.Black, 0.44f)
     val textColor = if (isLightColor(accent) && enabled) Color(0xFF141414) else Color.White
     Box(
         modifier
             .fillMaxWidth()
             .height(heightDp)
             .shadow(
-                if (enabled) 16.dp else 4.dp,
+                if (enabled) 18.dp else 4.dp,
                 shape,
                 clip = false,
-                spotColor = accent.copy(alpha = if (enabled) 0.72f else 0.15f),
+                spotColor = accent.copy(alpha = if (enabled) 0.78f else 0.15f),
             )
             .clip(shape)
             .background(
                 if (enabled) {
-                    Brush.verticalGradient(listOf(lightTone, accent, darkTone))
+                    Brush.verticalGradient(listOf(topTone, midTone, botTone))
                 } else {
                     Brush.verticalGradient(listOf(Color(0xFF3A3436), Color(0xFF231E20)))
                 }
             )
             .background(
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = if (enabled) 0.20f else 0.04f), Color.Transparent)
+                    0.0f to Color.White.copy(alpha = if (enabled) 0.24f else 0.05f),
+                    0.40f to Color.Transparent,
+                    1.0f to Color.Black.copy(alpha = 0.18f),
                 )
             )
             .border(
                 1.dp,
                 Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = if (enabled) 0.42f else 0.12f),
-                        accent.copy(alpha = if (enabled) 0.65f else 0.15f),
+                        Color.White.copy(alpha = if (enabled) 0.50f else 0.14f),
+                        accent.copy(alpha = if (enabled) 0.75f else 0.18f),
+                        Color.Black.copy(alpha = 0.22f),
                     )
                 ),
                 shape,
@@ -867,27 +903,39 @@ fun KurdRedButton(
     }
 }
 
-/** Raised dark 3D glass secondary button matching Photo 4 bottom buttons. */
+/** Raised dark 3D smoked-glass secondary button matching Screenshot 3 bottom buttons. */
 @Composable
 fun KurdDarkButton(
     text: String,
     modifier: Modifier = Modifier,
     heightDp: Dp = 50.dp,
+    cornerDp: Dp = 18.dp,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(cornerDp)
     Box(
         modifier
             .height(heightDp)
-            .shadow(8.dp, shape, clip = false, ambientColor = Color.Black)
+            .shadow(10.dp, shape, clip = false, ambientColor = Color.Black)
             .clip(shape)
             .background(
-                Brush.verticalGradient(listOf(Color(0xFF251A1C), Color(0xFF130E0F)))
+                Brush.verticalGradient(listOf(Color(0xFF261A1D), Color(0xFF150F11), Color(0xFF100B0C)))
+            )
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = 0.10f),
+                    0.42f to Color.Transparent,
+                    1.0f to Color.Transparent,
+                )
             )
             .border(
                 1.dp,
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.06f))
+                    listOf(
+                        Color.White.copy(alpha = 0.26f),
+                        KurdColors.BorderRose.copy(alpha = 0.32f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
                 ),
                 shape,
             )
@@ -904,19 +952,23 @@ fun KurdDarkButton(
     }
 }
 
-/** Circular glass back button matching Photos 4, 5, 6, 7 (RTL right chevron). */
+/** Circular glass back button matching Screenshots 3, 4, 5, 6 (RTL right chevron). */
 @Composable
 fun KurdBackButton(onClick: () -> Unit, sizeDp: Dp = 38.dp) {
     Box(
         Modifier
             .size(sizeDp)
-            .shadow(6.dp, CircleShape, clip = false)
+            .shadow(8.dp, CircleShape, clip = false, spotColor = KurdColors.Red.copy(alpha = 0.28f))
             .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(Color(0xFF2A181B), Color(0xFF140C0E))))
+            .background(Brush.verticalGradient(listOf(Color(0xFF2A191D), Color(0xFF140D0F))))
             .border(
                 1.dp,
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.26f), KurdColors.Red.copy(alpha = 0.35f))
+                    listOf(
+                        Color.White.copy(alpha = 0.32f),
+                        KurdColors.BorderRose.copy(alpha = 0.55f),
+                        Color.White.copy(alpha = 0.10f),
+                    )
                 ),
                 CircleShape,
             )
@@ -928,7 +980,7 @@ fun KurdBackButton(onClick: () -> Unit, sizeDp: Dp = 38.dp) {
     }
 }
 
-/** Glossy red rounded-square icon box matching Photos 1, 2, 4, 5, 7, 8. */
+/** Glossy 3D ruby-red rounded-square icon badge matching Screenshots 1, 3, 4, 7. */
 @Composable
 fun KurdRedIconBox(
     sizeDp: Dp = 48.dp,
@@ -939,17 +991,32 @@ fun KurdRedIconBox(
     Box(
         Modifier
             .size(sizeDp)
-            .shadow(10.dp, shape, clip = false, spotColor = accent.copy(alpha = 0.72f))
+            .shadow(12.dp, shape, clip = false, spotColor = accent.copy(alpha = 0.78f))
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    listOf(lerp(accent, Color.White, 0.22f), accent, lerp(accent, Color.Black, 0.42f))
+                    listOf(
+                        lerp(accent, Color(0xFFFF4F64), 0.34f),
+                        lerp(accent, Color.Black, 0.08f),
+                        lerp(accent, Color.Black, 0.45f),
+                    )
+                )
+            )
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
+                    center = Offset(sizeDp.value * 1.1f, sizeDp.value * 0.35f),
+                    radius = sizeDp.value * 1.8f,
                 )
             )
             .border(
-                1.dp,
+                1.1.dp,
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.08f))
+                    listOf(
+                        Color.White.copy(alpha = 0.58f),
+                        accent.copy(alpha = 0.65f),
+                        Color.White.copy(alpha = 0.10f),
+                    )
                 ),
                 shape,
             ),
@@ -957,45 +1024,65 @@ fun KurdRedIconBox(
     ) { content() }
 }
 
-/** Subtle dark-red rounded square icon badge for list rows matching Photos 3, 5, 7. */
+/** Dark ruby glass rounded-square icon badge matching Screenshots 0, 2, 4, 6, 7. */
 @Composable
 fun KurdSmallIconBadge(
-    sizeDp: Dp = 32.dp,
+    sizeDp: Dp = 34.dp,
     accent: Color = MaterialTheme.colorScheme.primary,
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(sizeDp * 0.28f)
     Box(
         Modifier
             .size(sizeDp)
+            .shadow(6.dp, shape, clip = false, spotColor = accent.copy(alpha = 0.40f))
             .clip(shape)
-            .background(accent.copy(alpha = 0.16f))
-            .border(1.dp, accent.copy(alpha = 0.36f), shape),
+            .background(
+                Brush.verticalGradient(
+                    listOf(lerp(accent, Color(0xFF28080D), 0.74f), Color(0xFF140709))
+                )
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        lerp(accent, Color.White, 0.25f).copy(alpha = 0.65f),
+                        accent.copy(alpha = 0.42f),
+                        accent.copy(alpha = 0.16f),
+                    )
+                ),
+                shape,
+            ),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
 
-/** Standard page top bar matching Photos 2–8: title (+ back button) at start, subtle KURD VPN at end. */
+/**
+ * Standard page top bar matching Screenshots 1–7:
+ * - Root tabs (showBack=false): bold white title on right, subtle KURD VPN on left.
+ * - Sub-pages (showBack=true): circular '>' back button next to title on right, KURD VPN on left.
+ */
 @Composable
 fun KurdPageHeader(
     title: String,
     subtitle: String = "",
     accent: Color = MaterialTheme.colorScheme.primary,
     onBack: (() -> Unit)? = null,
+    showBack: Boolean = onBack != null,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) {
-            KurdBackButton(onBack)
+        if (showBack && onBack != null) {
+            KurdBackButton(onBack, 38.dp)
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
                 title,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = if (showBack) 22.sp else 25.sp,
+                fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1015,18 +1102,13 @@ fun KurdPageHeader(
     }
 }
 
-/** Glowing 3D toggle switch matching Photos 4 & 8. */
+/** Glowing 3D toggle switch matching Screenshots 3 & 7 (white knob right when ON). */
 @Composable
 fun KurdSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     accent: Color = MaterialTheme.colorScheme.primary,
 ) {
-    val trackColor by animateColorAsState(
-        if (checked) accent else Color(0xFF2D2527),
-        tween(200),
-        label = "swTrack",
-    )
     val thumbOffset by animateFloatAsState(
         if (checked) 1f else 0f,
         tween(200),
@@ -1035,23 +1117,31 @@ fun KurdSwitch(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(
             Modifier
-                .width(52.dp)
-                .height(30.dp)
+                .width(56.dp)
+                .height(32.dp)
                 .shadow(
-                    if (checked) 10.dp else 2.dp,
+                    if (checked) 12.dp else 3.dp,
                     CircleShape,
                     clip = false,
-                    spotColor = if (checked) accent.copy(alpha = 0.7f) else Color.Black,
+                    spotColor = if (checked) accent.copy(alpha = 0.78f) else Color.Black,
                 )
                 .clip(CircleShape)
                 .background(
-                    if (checked) Brush.horizontalGradient(
-                        listOf(lerp(accent, Color.Black, 0.35f), trackColor, lerp(accent, Color.White, 0.10f))
-                    ) else Brush.horizontalGradient(listOf(Color(0xFF231C1E), Color(0xFF33292C)))
+                    if (checked) {
+                        Brush.horizontalGradient(
+                            listOf(
+                                lerp(accent, Color.Black, 0.42f),
+                                lerp(accent, Color.Black, 0.08f),
+                                lerp(accent, Color(0xFFFF4D62), 0.30f),
+                            )
+                        )
+                    } else {
+                        Brush.horizontalGradient(listOf(Color(0xFF211A1C), Color(0xFF2E2528)))
+                    }
                 )
                 .border(
                     1.dp,
-                    if (checked) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.14f),
+                    if (checked) Color(0xFFFF8896).copy(alpha = 0.58f) else Color.White.copy(alpha = 0.18f),
                     CircleShape,
                 )
                 .clickable(
@@ -1062,11 +1152,9 @@ fun KurdSwitch(
         ) {
             Box(
                 Modifier
-                    .size(24.dp)
-                    .graphicsLayer {
-                        translationX = thumbOffset * 22.dp.toPx()
-                    }
-                    .shadow(4.dp, CircleShape)
+                    .size(26.dp)
+                    .graphicsLayer { translationX = thumbOffset * 24.dp.toPx() }
+                    .shadow(5.dp, CircleShape)
                     .clip(CircleShape)
                     .background(Color.White)
             )
@@ -1177,8 +1265,6 @@ private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
     "softether" to ("SE" to 0xFF6D4C41),
     "amneziawg" to ("AW" to 0xFF3949AB), "npv" to ("NPV" to 0xFF7CB342),
     "fronting" to ("Fr" to 0xFF0097A7),
-    "whitedns" to ("WD" to 0xFF78909C),
-    "cottendns" to ("CD" to 0xFF455A64), "slipnet" to ("Sl" to 0xFF00BCD4),
     "telegram" to ("✈" to 0xFF229ED9), "brook" to ("Br" to 0xFF1DE9B6),
     "trusttunnel" to ("TT" to 0xFF673AB7),
     "tor_snowflake" to ("❄" to 0xFF4FC3F7),
@@ -1196,74 +1282,113 @@ fun MethodGlyph(m: MethodDef, sizeDp: Int) {
     Box(
         Modifier
             .size(sizeDp.dp)
-            .shadow(10.dp, shape, clip = false, spotColor = base.copy(alpha = 0.72f))
+            .shadow(12.dp, shape, clip = false, spotColor = base.copy(alpha = 0.80f))
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    listOf(lerp(base, Color.White, 0.28f), base, lerp(base, Color.Black, 0.44f))
+                    listOf(
+                        lerp(base, Color(0xFFFF5066), 0.34f),
+                        lerp(base, Color.Black, 0.08f),
+                        lerp(base, Color.Black, 0.44f),
+                    )
+                )
+            )
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
+                    center = Offset(sizeDp.toFloat() * 1.15f, sizeDp.toFloat() * 0.45f),
+                    radius = sizeDp.toFloat() * 1.85f,
                 )
             )
             .border(
-                1.dp,
+                1.1.dp,
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.50f), Color.White.copy(alpha = 0.08f))
+                    listOf(
+                        Color.White.copy(alpha = 0.62f),
+                        base.copy(alpha = 0.58f),
+                        Color.White.copy(alpha = 0.12f),
+                    )
                 ),
                 shape,
             ),
         contentAlignment = Alignment.Center,
     ) {
         when (m.id) {
-            "quick" -> KurdIconBolt(fg, (sizeDp * 0.52f).dp)
-            "opera" -> Canvas(Modifier.size((sizeDp * 0.54f).dp)) {
+            "quick" -> KurdIconBolt(fg, (sizeDp * 0.54f).dp)
+            "opera" -> Canvas(Modifier.size((sizeDp * 0.58f).dp)) {
+                val w = size.width; val h = size.height
+                drawOval(
+                    color = fg.copy(alpha = 0.55f),
+                    topLeft = Offset(w * 0.14f, h * 0.06f),
+                    size = Size(w * 0.72f, h * 0.88f),
+                    style = Stroke(width = w * 0.15f),
+                )
                 drawOval(
                     color = fg,
-                    style = Stroke(width = size.width * 0.20f),
-                    topLeft = Offset(size.width * 0.08f, size.height * 0.03f),
-                    size = Size(size.width * 0.84f, size.height * 0.94f),
+                    topLeft = Offset(w * 0.07f, h * 0.04f),
+                    size = Size(w * 0.86f, h * 0.92f),
+                    style = Stroke(width = w * 0.13f),
+                )
+                drawOval(
+                    color = fg,
+                    topLeft = Offset(w * 0.28f, h * 0.14f),
+                    size = Size(w * 0.44f, h * 0.72f),
+                    style = Stroke(width = w * 0.07f),
                 )
             }
             "tor" -> Canvas(Modifier.size((sizeDp * 0.56f).dp)) {
                 val c = Offset(size.width / 2f, size.height / 2f)
-                drawCircle(fg, size.minDimension * 0.44f, c, style = Stroke(width = size.minDimension * 0.09f))
-                drawCircle(fg, size.minDimension * 0.26f, c, style = Stroke(width = size.minDimension * 0.09f))
+                drawCircle(fg, size.minDimension * 0.44f, c, style = Stroke(width = size.minDimension * 0.095f))
+                drawCircle(fg, size.minDimension * 0.27f, c, style = Stroke(width = size.minDimension * 0.095f))
                 drawCircle(fg, size.minDimension * 0.11f, c)
             }
             "psiphon" -> Canvas(Modifier.size((sizeDp * 0.48f).dp)) {
-                drawLine(fg, Offset(size.width * 0.15f, size.height * 0.85f), Offset(size.width * 0.85f, size.height * 0.15f), strokeWidth = size.minDimension * 0.16f, cap = StrokeCap.Round)
-                drawLine(fg, Offset(size.width * 0.35f, size.height * 0.15f), Offset(size.width * 0.85f, size.height * 0.15f), strokeWidth = size.minDimension * 0.16f, cap = StrokeCap.Round)
-                drawLine(fg, Offset(size.width * 0.85f, size.height * 0.15f), Offset(size.width * 0.85f, size.height * 0.65f), strokeWidth = size.minDimension * 0.16f, cap = StrokeCap.Round)
+                val sw = size.minDimension * 0.155f
+                drawLine(fg, Offset(size.width * 0.16f, size.height * 0.84f), Offset(size.width * 0.84f, size.height * 0.16f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(fg, Offset(size.width * 0.36f, size.height * 0.16f), Offset(size.width * 0.84f, size.height * 0.16f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(fg, Offset(size.width * 0.84f, size.height * 0.16f), Offset(size.width * 0.84f, size.height * 0.64f), strokeWidth = sw, cap = StrokeCap.Round)
             }
-            "masque" -> Canvas(Modifier.size((sizeDp * 0.58f).dp)) {
+            "masque" -> Canvas(Modifier.size((sizeDp * 0.62f).dp)) {
                 val w = size.width; val h = size.height
                 val p = Path().apply {
-                    moveTo(w * 0.06f, h * 0.50f)
-                    cubicTo(w * 0.12f, h * 0.24f, w * 0.40f, h * 0.24f, w * 0.50f, h * 0.44f)
-                    cubicTo(w * 0.60f, h * 0.24f, w * 0.88f, h * 0.24f, w * 0.94f, h * 0.50f)
-                    cubicTo(w * 0.90f, h * 0.78f, w * 0.60f, h * 0.78f, w * 0.50f, h * 0.60f)
-                    cubicTo(w * 0.40f, h * 0.78f, w * 0.10f, h * 0.78f, w * 0.06f, h * 0.50f)
+                    moveTo(w * 0.06f, h * 0.48f)
+                    cubicTo(w * 0.10f, h * 0.20f, w * 0.40f, h * 0.22f, w * 0.50f, h * 0.42f)
+                    cubicTo(w * 0.60f, h * 0.22f, w * 0.90f, h * 0.20f, w * 0.94f, h * 0.48f)
+                    cubicTo(w * 0.92f, h * 0.80f, w * 0.62f, h * 0.80f, w * 0.50f, h * 0.60f)
+                    cubicTo(w * 0.38f, h * 0.80f, w * 0.08f, h * 0.80f, w * 0.06f, h * 0.48f)
                     close()
                 }
                 drawPath(p, fg, style = Stroke(width = h * 0.11f, join = StrokeJoin.Round))
-                drawOval(fg, topLeft = Offset(w * 0.20f, h * 0.42f), size = Size(w * 0.20f, h * 0.18f), style = Stroke(width = h * 0.09f))
-                drawOval(fg, topLeft = Offset(w * 0.60f, h * 0.42f), size = Size(w * 0.20f, h * 0.18f), style = Stroke(width = h * 0.09f))
+                drawOval(fg, topLeft = Offset(w * 0.19f, h * 0.42f), size = Size(w * 0.22f, h * 0.18f), style = Stroke(width = h * 0.085f))
+                drawOval(fg, topLeft = Offset(w * 0.59f, h * 0.42f), size = Size(w * 0.22f, h * 0.18f), style = Stroke(width = h * 0.085f))
             }
-            "veepn" -> Canvas(Modifier.size((sizeDp * 0.52f).dp)) {
+            "veepn" -> Canvas(Modifier.size((sizeDp * 0.54f).dp)) {
+                val w = size.width; val h = size.height
                 val p = Path().apply {
-                    moveTo(size.width * 0.14f, size.height * 0.18f)
-                    lineTo(size.width * 0.50f, size.height * 0.86f)
-                    lineTo(size.width * 0.86f, size.height * 0.18f)
-                    lineTo(size.width * 0.68f, size.height * 0.18f)
-                    lineTo(size.width * 0.50f, size.height * 0.55f)
-                    lineTo(size.width * 0.32f, size.height * 0.18f)
+                    moveTo(w * 0.10f, h * 0.16f)
+                    lineTo(w * 0.49f, h * 0.88f)
+                    lineTo(w * 0.88f, h * 0.16f)
+                    lineTo(w * 0.70f, h * 0.16f)
+                    lineTo(w * 0.50f, h * 0.56f)
+                    lineTo(w * 0.32f, h * 0.16f)
                     close()
                 }
                 drawPath(p, fg)
+                drawArc(
+                    color = fg,
+                    startAngle = 200f,
+                    sweepAngle = 70f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.46f, h * 0.10f),
+                    size = Size(w * 0.46f, h * 0.36f),
+                    style = Stroke(width = w * 0.09f, cap = StrokeCap.Round),
+                )
             }
             else -> Text(
                 glyph,
                 color = fg,
                 fontWeight = FontWeight.Bold,
-                fontSize = (sizeDp * if (glyph.length > 2) 0.29f else if (glyph.length > 1) 0.35f else 0.44f).sp,
+                fontSize = (sizeDp * if (glyph.length > 2) 0.28f else if (glyph.length > 1) 0.34f else 0.43f).sp,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -1294,7 +1419,10 @@ fun MainScaffold(accent: Color) {
             tab != "home" -> tab = "home"
         }
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    BackHandler(enabled = detailId.isNotEmpty() || subPage.isNotEmpty() || tab != "home") {
+        backOne()
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Box(Modifier.weight(1f)) {
             when {
                 detailId.isNotEmpty() -> MethodDetailScreen(
@@ -1363,7 +1491,7 @@ fun MainScaffold(accent: Color) {
                 )
             }
         }
-        // Floating 3D glass bottom dock (strictly RTL order: خانه، پروتکل‌ها، تست نت، تنظیمات)
+        // Floating 3D smoked-glass bottom dock matching all 8 screenshots (RTL: خانه، پروتکل‌ها، تست نت، تنظیمات)
         val activeDock = when {
             detailId.isNotEmpty() -> "protocols"
             subPage in listOf("history", "signal", "why") -> "speed"
@@ -1371,35 +1499,43 @@ fun MainScaffold(accent: Color) {
             else -> tab
         }
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(64.dp)
+                        .height(66.dp)
                         .shadow(
-                            22.dp,
+                            24.dp,
                             RoundedCornerShape(30.dp),
                             clip = false,
-                            spotColor = accent.copy(alpha = 0.25f),
+                            ambientColor = Color.Black,
+                            spotColor = accent.copy(alpha = 0.28f),
                         )
                         .clip(RoundedCornerShape(30.dp))
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xFF1F1215), Color(0xFF0E090A), Color(0xFF180A0D))
+                                listOf(KurdColors.DockBgTop, KurdColors.DockBgMid, KurdColors.DockBgBot)
+                            )
+                        )
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = 0.12f),
+                                0.26f to Color.Transparent,
+                                1.0f to accent.copy(alpha = 0.06f),
                             )
                         )
                         .border(
-                            1.dp,
+                            1.1.dp,
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.22f),
-                                    accent.copy(alpha = 0.30f),
-                                    Color.White.copy(alpha = 0.06f),
+                                    Color.White.copy(alpha = 0.30f),
+                                    KurdColors.BorderRose.copy(alpha = 0.42f),
+                                    accent.copy(alpha = 0.36f),
                                 )
                             ),
                             RoundedCornerShape(30.dp),
                         )
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1446,37 +1582,47 @@ fun DockItem(
     icon: @Composable (Color) -> Unit,
     onClick: () -> Unit,
 ) {
-    val activeColor = lerp(accent, Color.White, 0.12f)
+    val activeColor = lerp(accent, Color(0xFFFF4F60), 0.38f)
     val tint by animateColorAsState(
-        if (selected) activeColor else Color.White.copy(alpha = 0.56f),
-        tween(220),
+        if (selected) activeColor else Color(0xFFCFC8CA),
+        tween(200),
         label = "dockTint",
     )
     Box(
         modifier
             .fillMaxHeight()
-            .clip(RoundedCornerShape(22.dp))
-            .background(
-                if (selected) Brush.verticalGradient(
-                    listOf(accent.copy(alpha = 0.18f), accent.copy(alpha = 0.04f))
-                ) else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-            )
-            .clickable { onClick() },
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         if (selected) {
+            // Soft bottom-rising radial crimson glow (NO boxed pill behind tab, matching all 8 screenshots)
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(accent.copy(alpha = 0.42f), accent.copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(size.width / 2f, size.height * 0.92f),
+                        radius = size.width * 0.72f,
+                    ),
+                    radius = size.width * 0.72f,
+                    center = Offset(size.width / 2f, size.height * 0.92f),
+                )
+            }
+            // Crisp thin glowing bottom accent line right inside dock bottom rim
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .width(34.dp)
-                    .height(3.dp)
+                    .width(30.dp)
+                    .height(2.5.dp)
                     .clip(CircleShape)
                     .background(activeColor)
             )
         }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             icon(tint)
             Text(
@@ -1593,18 +1739,19 @@ fun HomeScreen(
         )
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val h = maxHeight
-        // Keep K button balanced and compact like Photo 1, scaling safely for shorter screens.
-        val orbSize = (h * 0.25f).coerceIn(138.dp, 186.dp)
-        val mapHeight = (h * 0.195f).coerceIn(106.dp, 142.dp)
+        val orbSize = (h * 0.285f).coerceIn(156.dp, 224.dp)
+        val mapHeight = (h * 0.155f).coerceIn(104.dp, 134.dp)
         Column(
-            Modifier.fillMaxSize().padding(top = 8.dp, bottom = 2.dp),
+            Modifier
+                .fillMaxSize()
+                .padding(top = if (h < 680.dp) 6.dp else 14.dp, bottom = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             // 1. Header: KURD VPN (LTR) + هەر بژی کورد
-            Box(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 if (canBack) {
                     Box(Modifier.align(Alignment.CenterStart)) {
                         KurdBackButton(back, 34.dp)
@@ -1613,20 +1760,20 @@ fun HomeScreen(
                 Column(
                     Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    KurdBrandText(fontSizeSp = if (h < 640.dp) 25f else 28f, accent = accent)
+                    KurdBrandText(fontSizeSp = if (h < 680.dp) 26f else 31f, accent = accent)
                     Text(
                         "هەر بژی کورد",
-                        fontSize = 14.sp,
-                        color = Color.White.copy(alpha = 0.80f),
+                        fontSize = if (h < 680.dp) 13.5.sp else 15.5.sp,
+                        color = Color(0xFFDCD6D8),
                         maxLines = 1,
                         softWrap = false,
                     )
                 }
             }
 
-            // 2. Balanced 3D K Orb + Status Pill + compact timer line
+            // 2. Balanced 3D K Orb + Status Pill + compact 1-line timer
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1646,16 +1793,20 @@ fun HomeScreen(
                 CompactConnectTimer()
             }
 
-            // 3. Unified Glass Status Card (Photo 1)
-            HomeStatusCard(
-                defId = def.id,
-                accent = accent,
-                onOpenSettings = { openDetail(def.id) },
-                onOpenPsiphon = if (def.id.startsWith("psiphon")) ({ showPsiphonSheet = true }) else null,
-            )
+            // 3. Sleek Unified Glass Status Card (Screenshot 0 horizontal margin ~24dp)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                HomeStatusCard(
+                    defId = def.id,
+                    accent = accent,
+                    onOpenSettings = { openDetail(def.id) },
+                    onOpenPsiphon = if (def.id.startsWith("psiphon")) ({ showPsiphonSheet = true }) else null,
+                )
+            }
 
-            // 4. Large Clear Iran <-> Destination Route Map (Photo 1 & Rule 7)
-            RouteMapCard(accent = accent, mapHeight = mapHeight)
+            // 4. Large Clear Iran <-> Destination Route Map (Screenshot 0 & Rule 7)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                RouteMapCard(accent = accent, mapHeight = mapHeight)
+            }
         }
     }
 }
@@ -1665,30 +1816,37 @@ private fun StatusPill() {
     val state by VpnState.state.collectAsState()
     val detail by VpnState.detail.collectAsState()
     val (label, dotColor) = when (state) {
-        ConnState.CONNECTED -> tr("متصل است", "Connected", "پەیوەستە") to KurdColors.Green
+        ConnState.CONNECTED -> tr("متصل است", "Connected", "پەیوەستە") to Color(0xFFF3ECEE)
         ConnState.PROXY -> tr("پروکسی محلی فعال", "Local proxy active", "پرۆکسی چالاکە") to KurdColors.Amber
         ConnState.CONNECTING -> L("connecting") to KurdColors.Amber
         ConnState.ERROR -> (detail.ifBlank { L("error") }).take(34) to KurdColors.RedBright
-        ConnState.IDLE -> L("not_connected") to Color.White.copy(alpha = 0.45f)
+        ConnState.IDLE -> L("not_connected") to Color.White.copy(alpha = 0.42f)
     }
     Row(
         Modifier
+            .shadow(8.dp, CircleShape, clip = false, spotColor = KurdColors.Red.copy(alpha = 0.25f))
             .clip(CircleShape)
-            .background(Color(0xFF1A1214).copy(alpha = 0.90f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-            .padding(horizontal = 14.dp, vertical = 5.dp),
+            .background(Brush.verticalGradient(listOf(Color(0xFF281F21), Color(0xFF171213))))
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.10f))), CircleShape)
+            .padding(horizontal = 16.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             label,
             fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             color = if (state == ConnState.ERROR) KurdColors.RedBright else Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+        Box(
+            Modifier
+                .size(7.dp)
+                .shadow(4.dp, CircleShape, spotColor = dotColor)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
     }
 }
 
@@ -1893,30 +2051,31 @@ fun ExitIpText() {
 }
 
 /**
- * Balanced 3D glossy K orb matching Photo 1: soft glowing red outer ring,
- * raised crimson sphere with subtle top specular gloss, clean bold white K.
+ * Balanced 3D glossy K orb matching Screenshot 0: soft ambient crimson glow,
+ * thin translucent glass outer halo ring, deep glowing ruby sphere with crisp
+ * top inner bevel highlight, bold floating white K with subtle drop shadow.
  */
 @Composable
 fun Orb(
     accent: Color,
     state: ConnState,
     label: String,
-    sizeDp: Dp = 172.dp,
+    sizeDp: Dp = 210.dp,
     onClick: () -> Unit,
 ) {
-    val ringColor = when (state) {
-        ConnState.CONNECTED -> KurdColors.Green
+    val ringTint = when (state) {
+        ConnState.CONNECTED -> lerp(accent, Color(0xFFE99AA4), 0.35f)
         ConnState.PROXY, ConnState.CONNECTING -> KurdColors.Amber
         ConnState.ERROR -> KurdColors.RedBright
-        ConnState.IDLE -> accent
+        ConnState.IDLE -> lerp(accent, Color(0xFF9E6E76), 0.45f)
     }
     val pulseState = if (state == ConnState.CONNECTING || state == ConnState.CONNECTED) {
         val transition = rememberInfiniteTransition(label = "orb")
         transition.animateFloat(
             1f,
-            if (state == ConnState.CONNECTING) 1.04f else 1.018f,
+            if (state == ConnState.CONNECTING) 1.035f else 1.015f,
             infiniteRepeatable(
-                tween(if (state == ConnState.CONNECTING) 850 else 1800, easing = LinearEasing),
+                tween(if (state == ConnState.CONNECTING) 850 else 1900, easing = LinearEasing),
                 RepeatMode.Reverse,
             ),
             label = "pulse",
@@ -1935,21 +2094,37 @@ fun Orb(
             ) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        // Ambient crimson halo behind ring
-        Box(
-            Modifier.size(outer).clip(CircleShape).background(
-                Brush.radialGradient(listOf(accent.copy(alpha = 0.34f), accent.copy(alpha = 0.08f), Color.Transparent))
+        // Ambient crimson glow halo behind sphere
+        Canvas(Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(accent.copy(alpha = 0.42f), accent.copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset(size.width / 2f, size.height / 2f),
+                    radius = size.width * 0.50f,
+                ),
+                radius = size.width * 0.50f,
+                center = Offset(size.width / 2f, size.height / 2f),
             )
-        )
-        // Outer subtle glass halo ring (Photo 1)
+        }
+        // Thin translucent glass outer ring (Screenshot 0)
         Box(
             Modifier
                 .size(outer * 0.94f)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.03f))
-                .border(1.2.dp, ringColor.copy(alpha = 0.42f), CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.045f), accent.copy(alpha = 0.05f), Color.Transparent)
+                    )
+                )
+                .border(
+                    1.3.dp,
+                    Brush.verticalGradient(
+                        listOf(ringTint.copy(alpha = 0.60f), accent.copy(alpha = 0.30f), Color.White.copy(alpha = 0.10f))
+                    ),
+                    CircleShape,
+                )
         )
-        // Main glossy 3D red sphere
+        // Glossy 3D crimson sphere
         Box(
             Modifier
                 .size(inner)
@@ -1957,46 +2132,58 @@ fun Orb(
                     val sc = pulseState?.value ?: 1f
                     scaleX = sc; scaleY = sc
                 }
-                .shadow(26.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.90f))
+                .shadow(28.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.88f))
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            lerp(accent, Color.White, 0.24f),
-                            accent,
-                            lerp(accent, Color.Black, 0.42f),
+                            lerp(accent, Color(0xFFFF3B54), 0.28f),
+                            lerp(accent, Color.Black, 0.10f),
+                            lerp(accent, Color.Black, 0.48f),
                         ),
-                        center = Offset(inner.value * 1.15f, inner.value * 0.75f),
-                        radius = inner.value * 2.5f,
+                        center = Offset(inner.value * 1.15f, inner.value * 0.65f),
+                        radius = inner.value * 2.25f,
                     )
                 )
                 .border(
-                    1.5.dp,
+                    1.8.dp,
                     Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.55f), accent.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.35f))
+                        listOf(
+                            lerp(accent, Color.White, 0.45f).copy(alpha = 0.78f),
+                            accent.copy(alpha = 0.40f),
+                            Color.Black.copy(alpha = 0.45f),
+                        )
                     ),
                     CircleShape,
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            // Top subtle specular highlight arc
-            Box(
-                Modifier.fillMaxSize().clip(CircleShape).background(
-                    Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.22f), Color.Transparent, Color.Black.copy(alpha = 0.14f))
-                    )
+            // Subtle top specular inner glow
+            Canvas(Modifier.fillMaxSize()) {
+                drawArc(
+                    brush = Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+                        startY = 0f,
+                        endY = size.height * 0.42f,
+                    ),
+                    startAngle = 195f,
+                    sweepAngle = 150f,
+                    useCenter = false,
+                    topLeft = Offset(size.width * 0.04f, size.height * 0.03f),
+                    size = Size(size.width * 0.92f, size.height * 0.92f),
+                    style = Stroke(width = 4f, cap = StrokeCap.Round),
                 )
-            )
+            }
             Text(
                 "K",
-                fontSize = (inner.value * 0.52f).sp,
+                fontSize = (inner.value * 0.50f).sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = kColor,
                 style = androidx.compose.ui.text.TextStyle(
                     shadow = androidx.compose.ui.graphics.Shadow(
-                        color = Color.Black.copy(alpha = 0.38f),
-                        offset = Offset(0f, 6f),
-                        blurRadius = 10f,
+                        color = Color.Black.copy(alpha = 0.48f),
+                        offset = Offset(4f, 9f),
+                        blurRadius = 12f,
                     )
                 ),
             )
@@ -2063,7 +2250,7 @@ private val CountryShapes = mapOf(
     "AT" to listOf(9.5f to 47.4f, 13.5f to 48.5f, 17.0f to 48.4f, 16.5f to 46.8f, 12.2f to 46.7f),
 )
 
-/** Unified Home status card matching Photo 1 (100% real data, English digits, zero fake placeholders). */
+/** Unified Home status card matching Screenshot 0 (100% real data, English digits, zero fake placeholders). */
 @Composable
 fun HomeStatusCard(
     defId: String,
@@ -2110,14 +2297,18 @@ fun HomeStatusCard(
     }
     val barColor = when {
         !connected || ping <= 0 -> Color.White.copy(alpha = 0.22f)
-        ping < 400 -> lerp(accent, KurdColors.RedBright, 0.25f)
+        ping < 400 -> lerp(accent, KurdColors.RedBright, 0.30f)
         ping < 800 -> KurdColors.Amber
         else -> KurdColors.RedBright
     }
 
-    GlassCard(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Row 1: Protocol (right) | Country (left)
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalPaddingDp = 16.dp,
+        verticalPaddingDp = 12.dp,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            // Row 1: Protocol (right) | vertical divider | Country + crisp Flag (left)
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2125,28 +2316,29 @@ fun HomeStatusCard(
                 Row(
                     Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onOpenSettings() }
-                        .padding(vertical = 2.dp),
+                        .padding(vertical = 1.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    KurdSmallIconBadge(38.dp, accent) {
-                        KurdIconShield(lerp(accent, Color.White, 0.15f), 20.dp)
-                    }
                     Column(Modifier.weight(1f)) {
                         Text(tr("پروتکل", "Protocol", "پرۆتۆکۆڵ"), fontSize = 11.sp, color = KurdColors.TextDim)
                         Text(
                             if (connected && active.isNotBlank()) connectedLabel(active) else methodName(def),
-                            fontSize = 15.5.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    KurdSmallIconBadge(40.dp, accent) {
+                        KurdIconShield(lerp(accent, Color(0xFFFF4D62), 0.30f), 21.dp)
+                    }
                 }
-                Box(Modifier.width(1.dp).height(34.dp).background(KurdColors.Divider))
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.width(1.dp).height(34.dp).background(Color.White.copy(alpha = 0.16f)))
                 Spacer(Modifier.width(10.dp))
                 Row(
                     Modifier.weight(1f),
@@ -2157,25 +2349,20 @@ fun HomeStatusCard(
                         Text(tr("کشور", "Country", "وڵات"), fontSize = 11.sp, color = KurdColors.TextDim)
                         Text(
                             when {
-                                connected && cc.isNotBlank() -> countryFaName(cc)
+                                connected && cc.isNotBlank() -> if (L.lang == "en") cc else countryFaName(cc)
                                 connected -> tr("نامشخص", "Unknown", "نادیار")
                                 else -> "—"
                             },
-                            fontSize = 15.5.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        if (connected && cc.isNotBlank()) flagEmoji(cc) else "🌐",
-                        fontSize = 24.sp,
-                    )
+                    KurdCountryFlagRect(if (connected && cc.isNotBlank()) cc else "", 38.dp, 26.dp)
                 }
             }
-
-            Box(Modifier.fillMaxWidth().height(1.dp).background(KurdColors.Divider))
 
             // Row 2: Ping (right) | IP (left, tap hides/reveals)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2184,7 +2371,7 @@ fun HomeStatusCard(
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Text(
                             if (connected && ping > 0) "$ping ms" else "—",
-                            fontSize = 14.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
                             maxLines = 1,
@@ -2203,7 +2390,7 @@ fun HomeStatusCard(
                             if (connected && ip.isNotBlank()) {
                                 if (ipHidden) "•••.•••.•••.•••" else ip
                             } else "—",
-                            fontSize = 14.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
                             maxLines = 1,
@@ -2213,30 +2400,28 @@ fun HomeStatusCard(
                 }
             }
 
-            Box(Modifier.fillMaxWidth().height(1.dp).background(KurdColors.Divider))
-
-            // Row 3: Download | Upload | Duration (3 clean columns)
+            // Row 3: Download | Upload | Duration (3 clean columns matching Screenshot 0)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 HomeMiniMetric(
                     label = tr("دانلود", "Download", "داگرتن"),
                     value = if (state == ConnState.CONNECTED) fmtSpeed(speed.first) else "—",
-                    icon = { KurdIconDownload(KurdColors.TextDim, 13.dp) },
+                    icon = { KurdIconDownload(lerp(accent, Color(0xFFD6A0A6), 0.45f), 13.dp) },
                 )
                 HomeMiniMetric(
                     label = tr("آپلود", "Upload", "بارکردن"),
                     value = if (state == ConnState.CONNECTED) fmtSpeed(speed.second) else "—",
-                    icon = { KurdIconUpload(KurdColors.TextDim, 13.dp) },
+                    icon = { KurdIconUpload(lerp(accent, Color(0xFFD6A0A6), 0.45f), 13.dp) },
                 )
                 HomeMiniMetric(
                     label = tr("مدت", "Duration", "ماوە"),
                     value = durStr,
-                    icon = { KurdIconClock(KurdColors.TextDim, 13.dp) },
+                    icon = { KurdIconClock(lerp(accent, Color(0xFFD6A0A6), 0.45f), 13.dp) },
                 )
             }
 
             Box(Modifier.fillMaxWidth().height(1.dp).background(KurdColors.Divider))
 
-            // Row 4: Quality (right) | Compact Signal/Settings & Psiphon pills (left)
+            // Row 4: Quality + 3 red bars (right) | Glossy red-rim signal/settings pill (left, matching Screenshot 0)
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2246,52 +2431,52 @@ fun HomeStatusCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(tr("کیفیت", "Quality", "کوالێتی"), fontSize = 11.5.sp, color = KurdColors.TextDim)
-                    KurdIconSignalBars(bars = bars, activeColor = barColor, heightDp = 15.dp)
+                    Text(tr("کیفیت", "Quality", "کوالێتی"), fontSize = 12.sp, color = KurdColors.TextDim)
+                    KurdIconSignalBars(bars = bars.coerceAtMost(3), barCount = 3, activeColor = barColor, heightDp = 15.dp)
                     Text(
                         qualityText,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                     )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (onOpenPsiphon != null) {
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(accent.copy(alpha = 0.14f))
-                                .border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(10.dp))
+                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                                 .clickable { onOpenPsiphon() }
                                 .padding(horizontal = 9.dp, vertical = 5.dp),
                         ) {
-                            Text(
-                                tr("منطقه", "Region", "ناوچە"),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                            )
+                            Text(tr("منطقه", "Region", "ناوچە"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         }
                     }
-                    Row(
+                    // Glossy dark-ruby rounded pill button with 4 ascending glowing bars (Screenshot 0 bottom-left)
+                    Box(
                         Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(accent.copy(alpha = 0.18f))
-                            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .clickable { onOpenSettings() }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            .width(50.dp)
+                            .height(29.dp)
+                            .shadow(10.dp, RoundedCornerShape(11.dp), clip = false, spotColor = accent.copy(alpha = 0.55f))
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Brush.verticalGradient(listOf(lerp(accent, Color(0xFF28080D), 0.72f), Color(0xFF140709))))
+                            .border(
+                                1.1.dp,
+                                Brush.verticalGradient(listOf(lerp(accent, Color.White, 0.25f).copy(alpha = 0.75f), accent.copy(alpha = 0.45f))),
+                                RoundedCornerShape(11.dp),
+                            )
+                            .clickable { onOpenSettings() },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        KurdIconGear(lerp(accent, Color.White, 0.2f), 13.dp)
-                        Text(
-                            L("settings"),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                        KurdIconSignalBars(
+                            bars = if (connected && bars > 0) bars else 4,
+                            barCount = 4,
+                            activeColor = lerp(accent, Color(0xFFFF4D62), 0.35f).copy(alpha = if (connected) 1f else 0.70f),
+                            heightDp = 15.dp,
                         )
                     }
                 }
@@ -2328,16 +2513,16 @@ private fun HomeMiniMetric(
 }
 
 /**
- * Large zoomed Iran + Destination route map matching Photo 1 & Rule 7:
- * - Background world continents & grid are faint/dim.
- * - Iran (right) is always rendered large & clear with glowing outline.
- * - Destination country (left) + dotted curved arc + paper plane + "Route" pill
+ * Large zoomed Iran + Destination route map matching Screenshot 0 & Rule 7:
+ * - Background fine grid & world continents are faint/dim.
+ * - Iran (right) is rendered large & clear with vertical crimson fill & glowing border.
+ * - Destination country (left) + white->red dotted arc + tilted paper plane + "Route" pill
  *   are shown ONLY when connected AND real exit country is known AND != IR.
  */
 @Composable
 fun RouteMapCard(
     accent: Color = MaterialTheme.colorScheme.primary,
-    mapHeight: Dp = 126.dp,
+    mapHeight: Dp = 122.dp,
 ) {
     val state by VpnState.state.collectAsState()
     val exitCountry by VpnState.exitCountry.collectAsState()
@@ -2350,15 +2535,15 @@ fun RouteMapCard(
         Modifier
             .fillMaxWidth()
             .height(mapHeight)
-            .shadow(12.dp, RoundedCornerShape(22.dp), clip = false, spotColor = accent.copy(alpha = 0.20f))
+            .shadow(14.dp, RoundedCornerShape(22.dp), clip = false, spotColor = accent.copy(alpha = 0.24f))
             .clip(RoundedCornerShape(22.dp))
             .background(
-                Brush.verticalGradient(listOf(Color(0xFF150E10), Color(0xFF0A0708)))
+                Brush.verticalGradient(listOf(Color(0xFF1A1315), Color(0xFF0E0A0B), Color(0xFF0B0809)))
             )
             .border(
                 1.dp,
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.18f), accent.copy(alpha = 0.28f), Color.White.copy(alpha = 0.04f))
+                    listOf(Color.White.copy(alpha = 0.24f), KurdColors.BorderRose.copy(alpha = 0.42f), Color.White.copy(alpha = 0.08f))
                 ),
                 RoundedCornerShape(22.dp),
             )
@@ -2367,31 +2552,27 @@ fun RouteMapCard(
             val w = size.width
             val h = size.height
 
-            // Faint tactical dot grid
-            var gx = 16f
+            // Fine tactical grid lines matching Screenshot 0
+            val gridStep = 28f
+            var gx = gridStep
             while (gx < w) {
-                var gy = 14f
-                while (gy < h) {
-                    drawCircle(Color.White.copy(alpha = 0.045f), 1.4f, Offset(gx, gy))
-                    gy += 18f
-                }
-                gx += 18f
+                drawLine(Color.White.copy(alpha = 0.028f), Offset(gx, 0f), Offset(gx, h), strokeWidth = 1f)
+                gx += gridStep
+            }
+            var gy = gridStep
+            while (gy < h) {
+                drawLine(Color.White.copy(alpha = 0.028f), Offset(0f, gy), Offset(w, gy), strokeWidth = 1f)
+                gy += gridStep
             }
 
-            // Very faint dim world map silhouettes in background
+            // Faint dim world map silhouettes in background
             fun worldPt(lon: Float, lat: Float) = Offset((lon + 180f) / 360f * w, (85f - lat) / 160f * h)
             val dimContinents = listOf(
-                // North America
                 listOf(-168f to 66f, -158f to 71f, -140f to 70f, -125f to 70f, -110f to 68f, -95f to 69f, -85f to 66f, -80f to 62f, -78f to 58f, -65f to 50f, -60f to 46f, -70f to 42f, -74f to 39f, -76f to 35f, -81f to 31f, -81f to 25f, -84f to 30f, -89f to 29f, -94f to 29f, -97f to 26f, -97f to 22f, -94f to 18f, -90f to 21f, -87f to 21f, -88f to 16f, -83f to 9f, -79f to 9f, -83f to 15f, -92f to 15f, -97f to 16f, -102f to 18f, -105f to 20f, -110f to 24f, -114f to 29f, -117f to 33f, -122f to 37f, -124f to 42f, -124f to 47f, -130f to 54f, -140f to 60f, -152f to 58f, -162f to 61f),
-                // South America
                 listOf(-79f to 9f, -72f to 12f, -64f to 10f, -52f to 5f, -44f to -3f, -35f to -8f, -39f to -15f, -40f to -22f, -48f to -26f, -52f to -33f, -58f to -39f, -65f to -41f, -65f to -45f, -67f to -50f, -69f to -54f, -71f to -54f, -74f to -50f, -74f to -44f, -72f to -37f, -70f to -30f, -70f to -20f, -75f to -15f, -77f to -12f, -80f to -5f, -80f to 1f, -77f to 4f),
-                // Europe
                 listOf(-9f to 37f, -9f to 43f, -2f to 44f, -1f to 46f, -5f to 48f, 0f to 49f, 2f to 51f, 5f to 53f, 8f to 54f, 8f to 57f, 10f to 59f, 5f to 59f, 5f to 61f, 10f to 64f, 14f to 67f, 18f to 69f, 25f to 71f, 31f to 70f, 40f to 68f, 45f to 66f, 40f to 60f, 32f to 55f, 28f to 50f, 28f to 45f, 23f to 40f, 22f to 37f, 19f to 40f, 15f to 38f, 16f to 40f, 12f to 44f, 8f to 44f, 3f to 43f, 3f to 42f, 0f to 39f, -2f to 37f),
-                // Africa
                 listOf(-6f to 35f, 0f to 36f, 10f to 37f, 11f to 34f, 20f to 32f, 30f to 31f, 32f to 31f, 34f to 28f, 35f to 24f, 38f to 20f, 40f to 15f, 43f to 12f, 48f to 11f, 51f to 12f, 51f to 10f, 48f to 5f, 42f to -2f, 40f to -10f, 38f to -18f, 35f to -24f, 32f to -29f, 27f to -34f, 20f to -35f, 17f to -32f, 15f to -27f, 13f to -18f, 12f to -12f, 13f to -5f, 9f to 0f, 9f to 4f, 4f to 6f, -2f to 5f, -8f to 5f, -13f to 8f, -17f to 15f, -17f to 21f, -16f to 24f, -13f to 28f, -10f to 31f),
-                // Asia
                 listOf(30f to 46f, 36f to 45f, 40f to 43f, 47f to 42f, 48f to 38f, 54f to 38f, 54f to 34f, 61f to 34f, 66f to 35f, 71f to 36f, 74f to 37f, 78f to 35f, 80f to 31f, 85f to 28f, 88f to 28f, 92f to 24f, 92f to 21f, 89f to 22f, 86f to 20f, 82f to 16f, 80f to 13f, 77f to 8f, 75f to 13f, 72f to 19f, 70f to 22f, 66f to 25f, 61f to 25f, 57f to 26f, 52f to 26f, 50f to 29f, 48f to 30f, 50f to 26f, 55f to 24f, 59f to 22f, 55f to 17f, 52f to 15f, 45f to 12f, 43f to 12f, 40f to 15f, 38f to 21f, 35f to 28f, 34f to 31f, 36f to 36f, 30f to 36f, 27f to 37f, 27f to 41f, 30f to 46f, 38f to 47f, 47f to 47f, 51f to 51f, 55f to 51f, 60f to 55f, 70f to 55f, 80f to 55f, 90f to 55f, 100f to 56f, 110f to 54f, 120f to 53f, 127f to 50f, 132f to 48f, 135f to 45f, 132f to 43f, 129f to 40f, 126f to 38f, 122f to 38f, 120f to 34f, 122f to 31f, 118f to 25f, 110f to 20f, 108f to 15f, 109f to 12f, 106f to 9f, 103f to 6f, 100f to 6f, 98f to 10f, 97f to 16f, 94f to 17f, 92f to 21f),
-                // Australia
                 listOf(113f to -22f, 114f to -28f, 115f to -34f, 118f to -35f, 124f to -33f, 130f to -32f, 135f to -35f, 138f to -36f, 140f to -38f, 145f to -38f, 150f to -37f, 153f to -32f, 153f to -27f, 151f to -24f, 149f to -20f, 146f to -19f, 143f to -15f, 142f to -11f, 142f to -14f, 141f to -17f, 140f to -18f, 136f to -15f, 136f to -12f, 132f to -11f, 130f to -13f, 126f to -14f, 122f to -17f, 118f to -20f, 114f to -22f),
             )
             dimContinents.forEach { poly ->
@@ -2401,11 +2582,10 @@ fun RouteMapCard(
                     if (i == 0) p.moveTo(q.x, q.y) else p.lineTo(q.x, q.y)
                 }
                 p.close()
-                drawPath(p, Color.White.copy(alpha = 0.07f))
-                drawPath(p, Color.White.copy(alpha = 0.16f), style = Stroke(width = 1f))
+                drawPath(p, Color.White.copy(alpha = 0.045f))
+                drawPath(p, Color.White.copy(alpha = 0.09f), style = Stroke(width = 1f))
             }
 
-            // Helper to render any country polygon large & centered inside an inset box
             fun drawCountryInset(
                 poly: List<Pair<Float, Float>>,
                 boxLeft: Float,
@@ -2432,134 +2612,138 @@ fun RouteMapCard(
                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
                 path.close()
-                drawPath(path, strokeColor.copy(alpha = 0.14f))
-                drawPath(path, strokeColor.copy(alpha = 0.25f), style = Stroke(width = 6f, join = StrokeJoin.Round))
-                drawPath(path, strokeColor.copy(alpha = 0.90f), style = Stroke(width = 2.2f, join = StrokeJoin.Round))
+                drawPath(
+                    path,
+                    Brush.verticalGradient(
+                        listOf(strokeColor.copy(alpha = 0.30f), strokeColor.copy(alpha = 0.08f)),
+                        startY = boxTop,
+                        endY = boxTop + boxH,
+                    ),
+                )
+                drawPath(path, strokeColor.copy(alpha = 0.16f), style = Stroke(width = 10f, join = StrokeJoin.Round))
+                drawPath(path, strokeColor.copy(alpha = 0.34f), style = Stroke(width = 5f, join = StrokeJoin.Round))
+                drawPath(path, lerp(strokeColor, Color(0xFFFF5C70), 0.35f), style = Stroke(width = 2.0f, join = StrokeJoin.Round))
                 return Offset(cx, cy)
             }
 
             val irPoly = CountryShapes["IR"]!!
-            val irLeft = if (hasDest) w * 0.62f else w * 0.34f
-            val irWidth = w * 0.31f
+            val irLeft = if (hasDest) w * 0.63f else w * 0.34f
+            val irWidth = w * 0.32f
             val irCenter = drawCountryInset(
-                irPoly, irLeft, h * 0.12f, irWidth, h * 0.62f,
+                irPoly, irLeft, h * 0.08f, irWidth, h * 0.64f,
                 if (hasDest) accent else Color.White.copy(alpha = 0.45f),
             )
-            // Anchor dot on western side of Iran when routing left
-            val irAnchor = if (hasDest) Offset(irCenter.x - irWidth * 0.32f, irCenter.y - h * 0.03f) else irCenter
-            drawCircle(
-                (if (hasDest) accent else Color.White).copy(alpha = 0.35f),
-                12f, irAnchor,
-            )
-            drawCircle(if (hasDest) accent else Color.White.copy(alpha = 0.8f), 5.5f, irAnchor)
+            val irAnchor = if (hasDest) Offset(irCenter.x - irWidth * 0.34f, irCenter.y - h * 0.02f) else irCenter
+            drawCircle((if (hasDest) accent else Color.White).copy(alpha = 0.42f), 14f, irAnchor)
+            drawCircle(if (hasDest) KurdColors.RedBright else Color.White.copy(alpha = 0.85f), 5.5f, irAnchor)
             drawCircle(Color.White, 2.5f, irAnchor)
 
-            // Destination country + dotted arc ONLY when known & connected & != IR
+            // Destination country + dotted arc + paper plane ONLY when connected AND known AND != IR
             if (hasDest) {
                 val dPoly = CountryShapes[code]
-                val destLeft = w * 0.07f
-                val destWidth = w * 0.31f
+                val destLeft = w * 0.04f
+                val destWidth = w * 0.32f
                 val destCenter = if (dPoly != null) {
-                    drawCountryInset(dPoly, destLeft, h * 0.12f, destWidth, h * 0.62f, accent)
+                    drawCountryInset(dPoly, destLeft, h * 0.08f, destWidth, h * 0.64f, accent)
                 } else {
-                    val c = Offset(destLeft + destWidth / 2f, h * 0.42f)
-                    drawCircle(accent.copy(alpha = 0.18f), h * 0.24f, c)
-                    drawCircle(accent.copy(alpha = 0.55f), h * 0.24f, c, style = Stroke(width = 2f))
+                    val c = Offset(destLeft + destWidth / 2f, h * 0.40f)
+                    drawCircle(accent.copy(alpha = 0.22f), h * 0.24f, c)
+                    drawCircle(accent.copy(alpha = 0.72f), h * 0.24f, c, style = Stroke(width = 2.2f))
                     c
                 }
-                val destAnchor = Offset(destCenter.x + destWidth * 0.32f, destCenter.y - h * 0.02f)
-                drawCircle(accent.copy(alpha = 0.35f), 12f, destAnchor)
-                drawCircle(accent, 5.5f, destAnchor)
+                val destAnchor = Offset(destCenter.x + destWidth * 0.34f, destCenter.y - h * 0.01f)
+                drawCircle(accent.copy(alpha = 0.42f), 14f, destAnchor)
+                drawCircle(KurdColors.RedBright, 5.5f, destAnchor)
                 drawCircle(Color.White, 2.5f, destAnchor)
 
-                // Glowing curved dotted arc from Iran -> Destination
                 val midX = (irAnchor.x + destAnchor.x) / 2f
                 val midY = minOf(irAnchor.y, destAnchor.y) - h * 0.24f
                 val arcPath = Path().apply {
                     moveTo(irAnchor.x, irAnchor.y)
                     quadraticBezierTo(midX, midY, destAnchor.x, destAnchor.y)
                 }
-                drawPath(
-                    arcPath,
-                    accent.copy(alpha = 0.26f),
-                    style = Stroke(width = 7f, cap = StrokeCap.Round),
-                )
+                drawPath(arcPath, accent.copy(alpha = 0.26f), style = Stroke(width = 7f, cap = StrokeCap.Round))
                 drawPath(
                     arcPath,
                     Brush.horizontalGradient(
-                        listOf(Color.White.copy(alpha = 0.90f), accent),
+                        listOf(Color.White.copy(alpha = 0.94f), Color(0xFFFFA5B0), accent),
                         startX = destAnchor.x,
                         endX = irAnchor.x,
                     ),
                     style = Stroke(
-                        width = 2.6f,
+                        width = 2.8f,
                         cap = StrokeCap.Round,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 9f), 0f),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 9f), 0f),
                     ),
                 )
-                // Paper-plane arrow icon at midpoint pointing toward destination (left)
+                // Tilted white paper-plane icon right beneath the curve peak
                 val apexY = 0.25f * irAnchor.y + 0.5f * midY + 0.25f * destAnchor.y
                 val px = midX
-                val py = apexY + 14f
+                val py = apexY + 18f
                 val plane = Path().apply {
-                    moveTo(px - 10f, py + 1f)
-                    lineTo(px + 9f, py - 6f)
-                    lineTo(px + 4f, py + 7f)
-                    lineTo(px + 1f, py + 1f)
+                    moveTo(px - 11f, py + 2f)
+                    lineTo(px + 10f, py - 6f)
+                    lineTo(px + 4f, py + 8f)
+                    lineTo(px + 1f, py + 1.5f)
                     close()
                 }
-                drawPath(plane, Color.White.copy(alpha = 0.92f))
+                drawPath(plane, Color.White.copy(alpha = 0.95f))
             }
         }
 
-        // Small "Route" pill badge at top-center only when connected to a destination
+        // Small "Route" pill badge at top-center only when connected to a real destination
         if (hasDest) {
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 8.dp)
+                    .padding(top = 7.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF1E1416).copy(alpha = 0.85f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .background(Color(0xFF1E1416).copy(alpha = 0.88f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .padding(horizontal = 9.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text("Route", fontSize = 9.5.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.78f))
+                    Text("Route", fontSize = 9.5.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.82f))
                 }
-                KurdIconGlobe(Color.White.copy(alpha = 0.72f), 10.dp)
+                KurdIconGlobe(Color.White.copy(alpha = 0.78f), 10.dp)
             }
         }
 
-        // Bottom country labels (Iran on right, real destination on left only when known)
+        // Bottom country labels forced LTR to match physical Canvas coordinates (dest LEFT, Iran RIGHT)
         if (hasDest) {
-            Row(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(tr("ایران", "Iran", "ئێران"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(countryFaName(code), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    if (exitCity.isNotBlank()) {
-                        Text(exitCity, fontSize = 9.5.sp, color = KurdColors.TextDim, maxLines = 1)
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            if (L.lang == "en") code else countryFaName(code),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        if (exitCity.isNotBlank()) {
+                            Text(exitCity, fontSize = 9.5.sp, color = KurdColors.TextDim, maxLines = 1)
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(tr("ایران", "Iran", "ئێران"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
             }
         } else {
             Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp),
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(tr("ایران", "Iran", "ئێران"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(tr("ایران", "Iran", "ئێران"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 Text(
                     if (connectedNow) tr("کشور مقصد نامشخص است", "Destination unknown", "وڵاتی مەبەست نادیارە")
                     else tr("پس از اتصال، مسیر نمایش داده می‌شود", "Route appears after connecting", "دوای پەیوەندی ڕێگا دەردەکەوێت"),
@@ -2571,7 +2755,7 @@ fun RouteMapCard(
     }
 }
 
-/** Shared 270-degree speedometer gauge with glowing red arc & crisp white needle (Photos 3 & 6). */
+/** Shared 270-degree speedometer gauge with glowing red arc & crisp white needle (Screenshots 2 & 5). */
 @Composable
 fun KurdSpeedGauge(
     mbps: Double,
@@ -2579,16 +2763,15 @@ fun KurdSpeedGauge(
     running: Boolean = false,
     accent: Color = MaterialTheme.colorScheme.primary,
     subtitle: String = tr("سرعت فعلی", "Current speed", "خێرایی ئێستا"),
-    sizeDp: Dp = 200.dp,
+    sizeDp: Dp = 216.dp,
     displayText: String? = null,
 ) {
     val targetFrac = if (mbps <= 0.0) 0f else {
-        // Logarithmic-ish gentle curve so low Iranian speeds (1-15 Mbps) are visibly readable AND 50-100+ fit cleanly
         (kotlin.math.log10(mbps + 1.0) / kotlin.math.log10(maxMbps + 1.0)).toFloat().coerceIn(0f, 1f)
     }
     val sweepFrac by animateFloatAsState(
-        targetValue = if (running && mbps <= 0.0) 0.15f else targetFrac,
-        animationSpec = tween(durationMillis = if (running) 260 else 550),
+        targetValue = if (running && mbps <= 0.0) 0.12f else targetFrac,
+        animationSpec = tween(durationMillis = if (running) 220 else 500),
         label = "kurdGauge",
     )
     val mainStr = displayText ?: when {
@@ -2596,19 +2779,20 @@ fun KurdSpeedGauge(
         mbps >= 10.0 -> String.format(Locale.US, "%.0f", mbps)
         else -> String.format(Locale.US, "%.1f", mbps)
     }
-    Box(Modifier.size(sizeDp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(width = sizeDp, height = sizeDp * 0.94f), contentAlignment = Alignment.TopCenter) {
         Canvas(Modifier.fillMaxSize()) {
-            val stroke = sizeDp.toPx() * 0.088f
-            val inset = stroke / 2f + 10f
-            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-            val topLeft = Offset(inset, inset)
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-            val radius = arcSize.width / 2f
+            val stroke = sizeDp.toPx() * 0.092f
+            val inset = stroke / 2f + 12f
+            val arcDia = minOf(size.width, size.height) - inset * 2f
+            val topLeft = Offset((size.width - arcDia) / 2f, inset)
+            val arcSize = Size(arcDia, arcDia)
+            val cx = topLeft.x + arcDia / 2f
+            val cy = topLeft.y + arcDia / 2f
+            val radius = arcDia / 2f
 
-            // Track
+            // Dim background track
             drawArc(
-                color = Color.White.copy(alpha = 0.08f),
+                color = Color.White.copy(alpha = 0.09f),
                 startAngle = 135f,
                 sweepAngle = 270f,
                 useCenter = false,
@@ -2616,23 +2800,23 @@ fun KurdSpeedGauge(
                 size = arcSize,
                 style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
-            // Outer soft red halo behind active arc
+            // Glowing crimson active arc
             if (sweepFrac > 0.005f) {
                 drawArc(
-                    color = accent.copy(alpha = 0.28f),
+                    color = accent.copy(alpha = 0.30f),
                     startAngle = 135f,
                     sweepAngle = 270f * sweepFrac,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
-                    style = Stroke(width = stroke * 1.45f, cap = StrokeCap.Round),
+                    style = Stroke(width = stroke * 1.55f, cap = StrokeCap.Round),
                 )
                 drawArc(
                     brush = Brush.sweepGradient(
                         listOf(
-                            lerp(accent, Color.Black, 0.35f),
+                            lerp(accent, Color.Black, 0.25f),
                             accent,
-                            lerp(accent, Color.White, 0.22f),
+                            lerp(accent, Color(0xFFFF5066), 0.38f),
                             accent,
                         ),
                         center = Offset(cx, cy),
@@ -2645,47 +2829,48 @@ fun KurdSpeedGauge(
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
                 )
             }
-            // White needle pointing along the real angle (135° .. 405°)
-            val angRad = Math.toRadians((135.0 + 270.0 * sweepFrac))
+            // Crisp white tapered needle pointing strictly to measured angle
+            val angRad = Math.toRadians(135.0 + 270.0 * sweepFrac)
             val tipX = cx + (radius * 0.72f) * kotlin.math.cos(angRad).toFloat()
             val tipY = cy + (radius * 0.72f) * kotlin.math.sin(angRad).toFloat()
             drawLine(
-                color = Color.Black.copy(alpha = 0.4f),
-                start = Offset(cx, cy + 3f),
-                end = Offset(tipX, tipY + 3f),
-                strokeWidth = sizeDp.toPx() * 0.025f,
+                color = Color.Black.copy(alpha = 0.45f),
+                start = Offset(cx, cy + 4f),
+                end = Offset(tipX, tipY + 4f),
+                strokeWidth = sizeDp.toPx() * 0.026f,
                 cap = StrokeCap.Round,
             )
             drawLine(
                 color = Color.White,
                 start = Offset(cx, cy),
                 end = Offset(tipX, tipY),
-                strokeWidth = sizeDp.toPx() * 0.022f,
+                strokeWidth = sizeDp.toPx() * 0.023f,
                 cap = StrokeCap.Round,
             )
-            // Center glowing red pivot cap
-            val pivotR = sizeDp.toPx() * 0.072f
-            drawCircle(accent.copy(alpha = 0.35f), pivotR * 1.55f, Offset(cx, cy))
+            // Center red pivot circle with crisp white rim
+            val pivotR = sizeDp.toPx() * 0.068f
+            drawCircle(accent.copy(alpha = 0.36f), pivotR * 1.55f, Offset(cx, cy))
             drawCircle(accent, pivotR, Offset(cx, cy))
-            drawCircle(Color.White.copy(alpha = 0.9f), pivotR, Offset(cx, cy), style = Stroke(width = 2.5f))
+            drawCircle(Color.White.copy(alpha = 0.92f), pivotR, Offset(cx, cy), style = Stroke(width = 2.6f))
         }
+        // Readout cleanly positioned BELOW pivot dot (exact match to Screenshots 2 & 5)
         Column(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = sizeDp * 0.14f),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = sizeDp * 0.56f),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(
                     mainStr,
-                    fontSize = (sizeDp.value * 0.19f).sp,
+                    fontSize = (sizeDp.value * 0.195f).sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color.White,
-                    lineHeight = (sizeDp.value * 0.20f).sp,
+                    lineHeight = (sizeDp.value * 0.205f).sp,
                 )
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Text("Mbps", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.85f))
+                Text("Mbps", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.90f))
             }
-            Text(subtitle, fontSize = 11.5.sp, color = KurdColors.TextDim)
+            Text(subtitle, fontSize = 12.sp, color = KurdColors.TextDim)
         }
     }
 }
@@ -2809,18 +2994,221 @@ fun KurdIconClock(color: Color, size: Dp) = Canvas(Modifier.size(size)) {
 }
 
 @Composable
-fun KurdIconSignalBars(bars: Int, activeColor: Color, heightDp: Dp = 16.dp) {
+fun KurdIconSignalBars(
+    bars: Int,
+    activeColor: Color,
+    heightDp: Dp = 16.dp,
+    barCount: Int = 4,
+) {
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
-        for (i in 1..4) {
+        for (i in 1..barCount) {
+            val frac = (0.36f + (i.toFloat() / barCount.toFloat()) * 0.64f).coerceIn(0.36f, 1f)
             Box(
                 Modifier
                     .width(3.5.dp)
-                    .height(heightDp * (0.35f + i * 0.16f))
+                    .height(heightDp * frac)
                     .clip(RoundedCornerShape(2.dp))
                     .background(if (i <= bars) activeColor else Color.White.copy(alpha = 0.20f))
             )
         }
     }
+}
+
+/** Crisp rectangular rounded flag badge matching Screenshot 0 (fallback to emoji/globe for uncommon codes). */
+@Composable
+fun KurdCountryFlagRect(code: String, widthDp: Dp = 38.dp, heightDp: Dp = 26.dp) {
+    val cc = code.trim().uppercase(Locale.US)
+    val shape = RoundedCornerShape(4.dp)
+    if (cc.isBlank()) {
+        Box(
+            Modifier.size(width = widthDp, height = heightDp).clip(shape).background(Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) { KurdIconGlobe(KurdColors.TextDim, 17.dp) }
+        return
+    }
+    val drawn = cc in setOf("US", "DE", "NL", "FR", "GB", "TR", "IR", "CA", "CH", "SE", "IT", "PL", "AT", "RO", "JP", "ES", "FI", "NO")
+    if (!drawn) {
+        Box(
+            Modifier.size(width = widthDp, height = heightDp).clip(shape).background(Color.White.copy(alpha = 0.06f)),
+            contentAlignment = Alignment.Center,
+        ) { Text(flagEmoji(cc), fontSize = 18.sp) }
+        return
+    }
+    Canvas(
+        Modifier
+            .size(width = widthDp, height = heightDp)
+            .clip(shape)
+            .border(0.6.dp, Color.White.copy(alpha = 0.22f), shape)
+    ) {
+        val w = size.width; val h = size.height
+        when (cc) {
+            "US" -> {
+                drawRect(Color.White)
+                val sh = h / 13f
+                for (i in 0 until 13 step 2) {
+                    drawRect(Color(0xFFB22234), Offset(0f, i * sh), Size(w, sh + 0.5f))
+                }
+                drawRect(Color(0xFF3C3B6E), Offset(0f, 0f), Size(w * 0.44f, sh * 7f))
+                for (r in 0..2) for (c in 0..3) {
+                    drawCircle(Color.White, w * 0.018f, Offset(w * (0.06f + c * 0.10f), sh * (1.2f + r * 2.2f)))
+                }
+            }
+            "DE" -> {
+                drawRect(Color(0xFF1A1A1A), Offset(0f, 0f), Size(w, h / 3f))
+                drawRect(Color(0xFFDD0000), Offset(0f, h / 3f), Size(w, h / 3f))
+                drawRect(Color(0xFFFFCE00), Offset(0f, 2f * h / 3f), Size(w, h / 3f + 1f))
+            }
+            "NL" -> {
+                drawRect(Color(0xFFAE1C28), Offset(0f, 0f), Size(w, h / 3f))
+                drawRect(Color.White, Offset(0f, h / 3f), Size(w, h / 3f))
+                drawRect(Color(0xFF21468B), Offset(0f, 2f * h / 3f), Size(w, h / 3f + 1f))
+            }
+            "FR" -> {
+                drawRect(Color(0xFF002395), Offset(0f, 0f), Size(w / 3f, h))
+                drawRect(Color.White, Offset(w / 3f, 0f), Size(w / 3f, h))
+                drawRect(Color(0xFFED2939), Offset(2f * w / 3f, 0f), Size(w / 3f + 1f, h))
+            }
+            "IT" -> {
+                drawRect(Color(0xFF009246), Offset(0f, 0f), Size(w / 3f, h))
+                drawRect(Color.White, Offset(w / 3f, 0f), Size(w / 3f, h))
+                drawRect(Color(0xFFCE2B37), Offset(2f * w / 3f, 0f), Size(w / 3f + 1f, h))
+            }
+            "TR" -> {
+                drawRect(Color(0xFFE30A17))
+                drawCircle(Color.White, h * 0.28f, Offset(w * 0.36f, h * 0.5f))
+                drawCircle(Color(0xFFE30A17), h * 0.22f, Offset(w * 0.42f, h * 0.5f))
+                drawCircle(Color.White, h * 0.08f, Offset(w * 0.60f, h * 0.5f))
+            }
+            "IR" -> {
+                drawRect(Color(0xFF239F40), Offset(0f, 0f), Size(w, h / 3f))
+                drawRect(Color.White, Offset(0f, h / 3f), Size(w, h / 3f))
+                drawRect(Color(0xFFDA0000), Offset(0f, 2f * h / 3f), Size(w, h / 3f + 1f))
+                drawCircle(Color(0xFFDA0000), h * 0.11f, Offset(w * 0.5f, h * 0.5f), style = Stroke(2f))
+            }
+            "CH" -> {
+                drawRect(Color(0xFFD52B1E))
+                drawRect(Color.White, Offset(w * 0.43f, h * 0.20f), Size(w * 0.14f, h * 0.60f))
+                drawRect(Color.White, Offset(w * 0.28f, h * 0.38f), Size(w * 0.44f, h * 0.24f))
+            }
+            "PL" -> {
+                drawRect(Color.White, Offset(0f, 0f), Size(w, h / 2f))
+                drawRect(Color(0xFFDC143C), Offset(0f, h / 2f), Size(w, h / 2f + 1f))
+            }
+            "AT" -> {
+                drawRect(Color(0xFFED2939), Offset(0f, 0f), Size(w, h / 3f))
+                drawRect(Color.White, Offset(0f, h / 3f), Size(w, h / 3f))
+                drawRect(Color(0xFFED2939), Offset(0f, 2f * h / 3f), Size(w, h / 3f + 1f))
+            }
+            "SE" -> {
+                drawRect(Color(0xFF006AA7))
+                drawRect(Color(0xFFFECC00), Offset(w * 0.28f, 0f), Size(w * 0.14f, h))
+                drawRect(Color(0xFFFECC00), Offset(0f, h * 0.40f), Size(w, h * 0.20f))
+            }
+            "FI" -> {
+                drawRect(Color.White)
+                drawRect(Color(0xFF003580), Offset(w * 0.28f, 0f), Size(w * 0.15f, h))
+                drawRect(Color(0xFF003580), Offset(0f, h * 0.40f), Size(w, h * 0.20f))
+            }
+            "NO" -> {
+                drawRect(Color(0xFFBA0C2F))
+                drawRect(Color.White, Offset(w * 0.26f, 0f), Size(w * 0.18f, h))
+                drawRect(Color.White, Offset(0f, h * 0.36f), Size(w, h * 0.28f))
+                drawRect(Color(0xFF00205B), Offset(w * 0.31f, 0f), Size(w * 0.08f, h))
+                drawRect(Color(0xFF00205B), Offset(0f, h * 0.44f), Size(w, h * 0.12f))
+            }
+            "CA" -> {
+                drawRect(Color(0xFFFF0000), Offset(0f, 0f), Size(w * 0.26f, h))
+                drawRect(Color.White, Offset(w * 0.26f, 0f), Size(w * 0.48f, h))
+                drawRect(Color(0xFFFF0000), Offset(w * 0.74f, 0f), Size(w * 0.26f, h))
+                drawCircle(Color(0xFFFF0000), h * 0.17f, Offset(w * 0.5f, h * 0.5f))
+            }
+            "RO" -> {
+                drawRect(Color(0xFF002B7F), Offset(0f, 0f), Size(w / 3f, h))
+                drawRect(Color(0xFFFCD116), Offset(w / 3f, 0f), Size(w / 3f, h))
+                drawRect(Color(0xFFCE1126), Offset(2f * w / 3f, 0f), Size(w / 3f + 1f, h))
+            }
+            "ES" -> {
+                drawRect(Color(0xFFAA151B), Offset(0f, 0f), Size(w, h * 0.25f))
+                drawRect(Color(0xFFF1BF00), Offset(0f, h * 0.25f), Size(w, h * 0.50f))
+                drawRect(Color(0xFFAA151B), Offset(0f, h * 0.75f), Size(w, h * 0.25f + 1f))
+            }
+            "JP" -> {
+                drawRect(Color.White)
+                drawCircle(Color(0xFFBC002D), h * 0.28f, Offset(w * 0.5f, h * 0.5f))
+            }
+            "GB" -> {
+                drawRect(Color(0xFF012169))
+                drawLine(Color.White, Offset(0f, 0f), Offset(w, h), strokeWidth = h * 0.22f)
+                drawLine(Color.White, Offset(w, 0f), Offset(0f, h), strokeWidth = h * 0.22f)
+                drawLine(Color(0xFFC8102E), Offset(0f, 0f), Offset(w, h), strokeWidth = h * 0.10f)
+                drawLine(Color(0xFFC8102E), Offset(w, 0f), Offset(0f, h), strokeWidth = h * 0.10f)
+                drawRect(Color.White, Offset(w * 0.39f, 0f), Size(w * 0.22f, h))
+                drawRect(Color.White, Offset(0f, h * 0.35f), Size(w, h * 0.30f))
+                drawRect(Color(0xFFC8102E), Offset(w * 0.44f, 0f), Size(w * 0.12f, h))
+                drawRect(Color(0xFFC8102E), Offset(0f, h * 0.42f), Size(w, h * 0.16f))
+            }
+        }
+    }
+}
+
+/** Circular EU flag badge matching Screenshot 3 (deep blue circle + 12 golden stars). */
+@Composable
+fun KurdEuFlagCircle(sizeDp: Dp = 44.dp) = Canvas(Modifier.size(sizeDp).clip(CircleShape).border(0.8.dp, Color.White.copy(alpha = 0.25f), CircleShape)) {
+    drawCircle(Color(0xFF003399))
+    val r = size.minDimension * 0.32f
+    val c = Offset(size.width / 2f, size.height / 2f)
+    for (i in 0 until 12) {
+        val ang = Math.toRadians(i * 30.0)
+        drawCircle(
+            Color(0xFFFFCC00),
+            size.minDimension * 0.048f,
+            Offset(c.x + r * kotlin.math.cos(ang).toFloat(), c.y + r * kotlin.math.sin(ang).toFloat()),
+        )
+    }
+}
+
+/** Circular US flag badge matching Screenshot 3. */
+@Composable
+fun KurdUsFlagCircle(sizeDp: Dp = 44.dp) = Canvas(Modifier.size(sizeDp).clip(CircleShape).border(0.8.dp, Color.White.copy(alpha = 0.25f), CircleShape)) {
+    val w = size.width; val h = size.height
+    drawCircle(Color.White)
+    val sh = h / 11f
+    for (i in 0 until 11 step 2) {
+        drawRect(Color(0xFFB22234), Offset(0f, i * sh), Size(w, sh + 0.5f))
+    }
+    drawRect(Color(0xFF3C3B6E), Offset(0f, 0f), Size(w * 0.52f, h * 0.54f))
+    for (r in 0..2) for (col in 0..2) {
+        drawCircle(Color.White, w * 0.035f, Offset(w * (0.14f + col * 0.13f), h * (0.14f + r * 0.14f)))
+    }
+}
+
+/** Circular green-teal Earth badge matching Screenshot 3 "آسیا". */
+@Composable
+fun KurdAsiaGlobeCircle(sizeDp: Dp = 44.dp) = Canvas(Modifier.size(sizeDp).clip(CircleShape).border(0.8.dp, Color.White.copy(alpha = 0.25f), CircleShape)) {
+    val w = size.width; val h = size.height
+    drawCircle(
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF63E6BE), Color(0xFF1A8F6B), Color(0xFF0A2E2A)),
+            center = Offset(w * 0.38f, h * 0.32f),
+            radius = w * 0.72f,
+        )
+    )
+    // Stylized land continents matching Screenshot 3
+    val land1 = Path().apply {
+        moveTo(w * 0.22f, h * 0.24f)
+        cubicTo(w * 0.52f, h * 0.12f, w * 0.80f, h * 0.24f, w * 0.72f, h * 0.44f)
+        cubicTo(w * 0.56f, h * 0.54f, w * 0.38f, h * 0.46f, w * 0.22f, h * 0.24f)
+        close()
+    }
+    val land2 = Path().apply {
+        moveTo(w * 0.48f, h * 0.56f)
+        cubicTo(w * 0.70f, h * 0.54f, w * 0.78f, h * 0.74f, w * 0.60f, h * 0.84f)
+        cubicTo(w * 0.44f, h * 0.76f, w * 0.44f, h * 0.62f, w * 0.48f, h * 0.56f)
+        close()
+    }
+    drawPath(land1, Color(0xFF0E4036).copy(alpha = 0.65f))
+    drawPath(land2, Color(0xFF0E4036).copy(alpha = 0.65f))
+    drawCircle(Color.White.copy(alpha = 0.22f), w * 0.46f, Offset(w * 0.5f, h * 0.5f), style = Stroke(width = 1.5f))
 }
 
 @Composable

@@ -214,8 +214,7 @@ class KurdVpnService : VpnService() {
                 "game", "tor", "tor_wg", "tor_masque", "wayout",
                 "psiphon", "psiphon_wg", "psiphon_masque", "ai",
                 "smart", "quick", "scout", "mae", "free", "v2kurd",
-                "aether_manual", "brook", "cottendns", "whitedns",
-                "slipnet", "clean_ip", "freesocks", "opera", "veepn",
+                "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
                 "wg", "masque", "wiw", "gool", "mim", "openvpn",
                 "amneziawg", "wireguard_own"))
             if (depth == TestDepth.FAST) 60_000L else 90_000L
@@ -379,6 +378,8 @@ class KurdVpnService : VpnService() {
             // v6.1 removed tiles: honest error, never silently connect
             // something else (Methods.byId would fall back to quick).
             "github_tunnel", "gscript", "lokinet",
+            "whitedns", "cottendns", "slipnet", "masterdns",
+            "vaydns", "dnstt",
             "store", "tools", "widget" ->
                 MethodDef(methodId, methodId, methodId, "!", 0xFF9E9E9E,
                     Kind.INFO,
@@ -394,16 +395,6 @@ class KurdVpnService : VpnService() {
                 "B", 0xFF26A69A, Kind.XRAY,
                 "هستهٔ Brook با کانفیگ خودت وصل می‌شود.", "brook",
                 engine = "brook", group = "brook", hasConfig = true,
-                countries = true)
-            "cottendns" -> MethodDef("cottendns", "CottenDNS", "CottenDNS",
-                "C", 0xFF26A69A, Kind.XRAY,
-                "تونل DNS با هستهٔ CottenDNS و کانفیگ خودت وصل می‌شود.", "dns",
-                engine = "cottendns", group = "dns", hasConfig = true,
-                countries = true)
-            "dnstt" -> MethodDef("dnstt", "dnstt", "dnstt",
-                "D", 0xFF26A69A, Kind.XRAY,
-                "تونل DNS با هستهٔ dnstt و کانفیگ خودت وصل می‌شود.", "dns",
-                engine = "dnstt", group = "dns", hasConfig = true,
                 countries = true)
             "clean_ip" -> MethodDef("clean_ip", "آی‌پی تمیز", "Clean IP",
                 "✦", 0xFFFFB300, Kind.AETHER,
@@ -1697,7 +1688,7 @@ class KurdVpnService : VpnService() {
         // (v5.1), instead of dnsOnly with no fallback.
         val dnsOverride = if (isDnsOnlyMethod(def) ||
             def.kind == Kind.DIRECT) dnsServers.first() else ""
-        // v6.2 generic binary engines (brook/cottendns/dnstt) route by
+        // v6.2 generic binary engines (brook/chisel) route by
         // engine string / id, whatever kind the catalog assigns: run
         // the binary from nativeLibraryDir with config_<id> args, get a
         // local SOCKS, then hev + proof like every other engine.
@@ -1782,31 +1773,28 @@ class KurdVpnService : VpnService() {
                 "موتور Conjure هنوز داخل برنامه نیست؛ اتصال جعلی ساخته نمی‌شود."))
             "v2kurd" -> {
                 // Configs that need a dedicated Go core (Brook /
-                // CottenDNS / WhiteDNS / SlipNet-dnstt) live inside
-                // v2kurd now; route by the selected config's source.
+                // Chisel) live inside v2kurd; route by source.
+                // v6.13.38 (akma): all DNS tunnels deleted — an old
+                // saved DNS-tunnel config fails honestly, never
+                // silently connects something else.
                 val source = Prefs.str("v2kurd_source", "")
                 val text = Prefs.str("config_v2kurd", "")
+                if (source in listOf("whitedns", "cottendns",
+                        "slipnet", "masterdns", "vaydns", "dnstt"))
+                    return Result.failure(IllegalStateException(
+                        "تانل DNS حذف شده؛ این کانفیگ قدیمی دیگر وصل نمی‌شود."))
                 val genericId = when {
                     source == "brook" || text.trim()
                         .startsWith("brook://") -> "brook"
-                    source == "cottendns" -> "cottendns"
-                    source == "whitedns" -> "whitedns"
-                    source == "slipnet" -> "slipnet"
                     source == "chisel" -> "chisel"
-                    source == "masterdns" -> "masterdns"
-                    source == "vaydns" -> "vaydns"
                     else -> ""
                 }
                 if (genericId.isNotEmpty()) {
                     if (text.isNotBlank())
                         Prefs.setStr("config_$genericId", text)
                     val engine = when (genericId) {
-                        "brook" -> com.kurd.vpn.core.BrookEngine.impl
-                        "slipnet" -> com.kurd.vpn.core.DnsttEngine.impl
                         "chisel" -> com.kurd.vpn.core.ChiselEngine.impl
-                        "masterdns" -> com.kurd.vpn.core.MasterDnsEngine.impl
-                        "vaydns" -> com.kurd.vpn.core.VayDnsEngine.impl
-                        else -> com.kurd.vpn.core.CottenDnsEngine.impl
+                        else -> com.kurd.vpn.core.BrookEngine.impl
                     }
                     VpnState.setActiveEngine(engine.id.name)
                     return engine.start(this, genericId, port,

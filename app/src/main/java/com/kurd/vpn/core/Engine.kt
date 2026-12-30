@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
  *
  * Engines: aether (WARP family), Xray (configs), sing-box (TUIC/AnyTLS/
  * full Hysteria2 + rule-set routing), plus the v6.2 generic binary
- * engines brook / cottendns / dnstt (official upstream binary run as a
+ * engines brook / chisel (official upstream binary run as a
  * process from nativeLibraryDir with the user's saved config_<id> args,
  * exposing a local SOCKS5; see GenericBinaryEngine for the config
  * contract). No engine code is copied from any other app.
@@ -38,10 +38,6 @@ enum class EngineId(val fa: String, val libName: String) {
     XRAY("Xray", "libxray.so"),
     SINGBOX("sing-box", "libsingbox.so"),
     BROOK("Brook", "libbrook.so"),
-    COTTENDNS("CottenDNS", "libcottendns.so"),
-    DNSTT("dnstt", "libdnstt.so"),
-    MASTERDNS("MasterDNS", "libmasterdns.so"),
-    VAYDNS("VayDNS", "libvaydns.so"),
     CHISEL("Chisel", "libchisel.so"),
     // v6.5.0: wireproxy-awg (ISC) on amneziawg-go (MIT) — real
     // AmneziaWG userspace client exposing SOCKS5.
@@ -105,8 +101,7 @@ object CoreProcesses {
     val coreLibs = setOf(
         "libaether.so", "libxray.so", "libsingbox.so",
         "libpsiphon-tunnel-core.so", "liblyrebird.so",
-        "libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so",
-        "libmasterdns.so", "libvaydns.so", "libchisel.so",
+        "libbrook.so", "libawg.so", "libchisel.so",
         "libgeph.so", "liblanternd.so", "libtor.so", "libfox.so",
     )
 
@@ -286,10 +281,10 @@ object CoreProcesses {
 }
 
 /**
- * v6.2 generic binary engines: brook / cottendns / dnstt.
+ * v6.2 generic binary engines: brook / chisel.
  *
  * The official upstream binary ships in nativeLibraryDir as
- * libbrook.so / libcottendns.so / libdnstt.so (build-time download, like
+ * libbrook.so / libchisel.so (build-time download, like
  * the other cores) and is run as a child process that must expose a
  * local SOCKS5 on the service port; hev + traffic proof then work
  * exactly like every other engine. If the binary is absent the connect
@@ -298,19 +293,13 @@ object CoreProcesses {
  * Saved config contract (config_<methodId>, written by the UI):
  *  1. Free-form args, e.g. brook:
  *       client --server 1.2.3.4:9999 --password secret
- *     dnstt:
- *       -udp 8.8.8.8:53 -pubkey HEX t.example.com {socks}
  *     Placeholders {port} / {socks} (= 127.0.0.1:<port>) / {listen}
  *     are substituted. A leading binary name token is stripped. When
  *     no placeholder/listen is present the engine appends the listen
- *     argument in that core's own syntax (brook: --socks5 127.0.0.1:P;
- *     dnstt: positional 127.0.0.1:P; cottendns: -listen 127.0.0.1:P).
+ *     argument in that core's own syntax (brook: --socks5 127.0.0.1:P; chisel: <port>:socks).
  *  2. key=value lines (one per line), built into real args:
  *       brook:     server= / wsserver= / wssserver= / quicserver=,
  *                  password=, type=client|wsclient|wssclient|quicclient
- *       dnstt:     domain=, pubkey=, udp=|doh=|dot= (resolver)
- *       cottendns: domain=, pubkey= (or key=), dns=/resolver=,
- *                  transport=udp|doh|dot
  *  3. JSON object with an "args" array, or the same fields as (2).
  */
 class GenericBinaryEngine(override val id: EngineId) : Engine {
@@ -333,11 +322,8 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
 
     private fun label(): String = when (id) {
         EngineId.BROOK -> "Brook"
-        EngineId.COTTENDNS -> "CottenDNS"
-        EngineId.MASTERDNS -> "MasterDNS"
-        EngineId.VAYDNS -> "VayDNS"
         EngineId.CHISEL -> "Chisel"
-        else -> "dnstt"
+        else -> id.fa
     }
 
     /** Build argv (without argv[0]) from the saved config text. */
@@ -395,16 +381,11 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
         // key=value or TOML-ish lines (section headers/comments are
         // skipped, values may be quoted, common key aliases mapped).
         val aliases = mapOf(
-            "tunnel_domain" to "domain", "public_key" to "pubkey",
-            "pub_key" to "pubkey", "dns_server" to "dns",
-            "resolvers" to "resolver", "server_address" to "server",
+            "server_address" to "server",
             "address" to "server", "passwd" to "password",
         )
         val knownKeys = setOf("server", "wsserver", "wssserver", "quicserver",
-            "password", "type", "domain", "pubkey", "key", "udp", "doh",
-            "dot", "dns", "resolver", "transport", "domains",
-            "encryption_key", "encryption", "method", "resolvers_list",
-            "username", "user") + aliases.keys
+            "password", "type", "username", "user") + aliases.keys
         val lines = text.lines().map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("[") &&
                 !it.startsWith("#") }
@@ -423,8 +404,7 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
         // Free-form args.
         var tokens = Aether.tokenize(text.replace('\n', ' '))
         if (tokens.isNotEmpty() && tokens.first().substringAfterLast('/')
-                .lowercase() in listOf("brook", "cottendns", "dnstt",
-                    "dnstt-client", id.libName)) {
+                .lowercase() in listOf("brook", "chisel", id.libName)) {
             tokens = tokens.drop(1)
         }
         if (tokens.isEmpty()) return null
@@ -451,8 +431,6 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
         if (hasListen) return tokens
         return when (id) {
             EngineId.BROOK -> tokens + listOf("--socks5", socks)
-            EngineId.DNSTT -> tokens + socks // positional listen addr
-            EngineId.MASTERDNS -> tokens // config file carries listen port
             else -> tokens + listOf("-listen", socks)
         }
     }
@@ -481,37 +459,6 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
                 args += listOf("--socks5", socks)
                 args
             }
-            EngineId.DNSTT -> {
-                val domain = f["domain"].orEmpty()
-                val pubkey = f["pubkey"] ?: f["key"].orEmpty()
-                if (domain.isBlank() || pubkey.isBlank()) return null
-                val args = mutableListOf<String>()
-                when {
-                    !f["doh"].isNullOrBlank() -> args += listOf("-doh", f["doh"]!!)
-                    !f["dot"].isNullOrBlank() -> args += listOf("-dot", f["dot"]!!)
-                    else -> args += listOf("-udp",
-                        f["udp"]?.ifBlank { null } ?: f["dns"]?.ifBlank { null }
-                            ?: f["resolver"]?.ifBlank { null } ?: "8.8.8.8:53")
-                }
-                args += listOf("-pubkey", pubkey, domain, socks)
-                args
-            }
-            EngineId.VAYDNS -> {
-                val domain = f["domain"] ?: f["domains"].orEmpty()
-                val pubkey = f["pubkey"] ?: f["key"].orEmpty()
-                if (domain.isBlank() || pubkey.isBlank()) return null
-                val args = mutableListOf<String>()
-                when {
-                    !f["doh"].isNullOrBlank() -> args += listOf("-doh", f["doh"]!!)
-                    !f["dot"].isNullOrBlank() -> args += listOf("-dot", f["dot"]!!)
-                    else -> args += listOf("-udp",
-                        f["udp"]?.ifBlank { null } ?: f["dns"]?.ifBlank { null }
-                            ?: f["resolver"]?.ifBlank { null } ?: "8.8.8.8:53")
-                }
-                args += listOf("-pubkey", pubkey, "-domain", domain,
-                    "-listen", socks)
-                args
-            }
             EngineId.CHISEL -> {
                 val server = f["server"].orEmpty()
                 if (server.isBlank()) return null
@@ -525,37 +472,7 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
                 args[args.lastIndex] = "$port:socks"
                 args
             }
-            EngineId.MASTERDNS -> {
-                // Config file is generated in start(); args carry the
-                // fields through a marker the start path expands.
-                val domain = f["domain"] ?: f["domains"].orEmpty()
-                val key = f["encryption_key"] ?: f["key"] ?: f["pubkey"].orEmpty()
-                if (domain.isBlank() || key.isBlank()) return null
-                listOf("--kurd-masterdns", domain, key,
-                    f["method"] ?: f["encryption"] ?: "1",
-                    f["resolver"] ?: f["dns"] ?: "8.8.8.8")
-            }
-            else -> { // COTTENDNS
-                val domain = f["domain"].orEmpty()
-                val pubkey = f["pubkey"] ?: f["key"].orEmpty()
-                if (domain.isBlank()) return null
-                val resolver = f["dns"]?.ifBlank { null }
-                    ?: f["resolver"]?.ifBlank { null }
-                    ?: f["udp"]?.ifBlank { null }
-                    ?: f["doh"]?.ifBlank { null }
-                    ?: f["dot"]?.ifBlank { null } ?: "8.8.8.8:53"
-                val transport = f["transport"]?.lowercase()
-                    ?.takeIf { it in listOf("udp", "doh", "dot") }
-                    ?: when {
-                        !f["doh"].isNullOrBlank() -> "doh"
-                        !f["dot"].isNullOrBlank() -> "dot"
-                        else -> "udp"
-                    }
-                val args = mutableListOf("-domain", domain,
-                    "-$transport", resolver, "-listen", socks)
-                if (pubkey.isNotBlank()) args += listOf("-pubkey", pubkey)
-                args
-            }
+            else -> null
         }
     }
 
@@ -580,27 +497,7 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
                     "سرور/دامنه و کلید را درست وارد کن."))
         stop()
         val dir = File(ctx.filesDir, id.name.lowercase()).apply { mkdirs() }
-        val realArgs = if (id == EngineId.MASTERDNS &&
-            userArgs.firstOrNull() == "--kurd-masterdns") {
-            val domain = userArgs.getOrElse(1) { "" }
-            val key = userArgs.getOrElse(2) { "" }
-            val method = userArgs.getOrElse(3) { "1" }
-            val resolver = userArgs.getOrElse(4) { "8.8.8.8" }
-            File(dir, "client_resolvers.txt").writeText(
-                resolver.split(",").joinToString("\n") { it.trim() } + "\n")
-            val cfg = File(dir, "client_config.toml")
-            cfg.writeText(
-                "DOMAINS = [\"$domain\"]\n" +
-                "ENCRYPTION_KEY = \"$key\"\n" +
-                "DATA_ENCRYPTION_METHOD = ${method.toIntOrNull() ?: 1}\n" +
-                "LISTEN_IP = \"127.0.0.1\"\n" +
-                "LISTEN_PORT = $port\n" +
-                "RESOLVERS_FILE = \"client_resolvers.txt\"\n")
-            try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
-            catch (_: Exception) {}
-            listOf("-config", cfg.absolutePath,
-                "-resolvers", File(dir, "client_resolvers.txt").absolutePath)
-        } else userArgs
+        val realArgs = userArgs
         val args = listOf(binary(ctx).absolutePath) + realArgs
         // Never log the raw config (it can hold a password/key).
         LogStore.net("شروع هستهٔ ${label()}: ${id.libName} " +
@@ -608,7 +505,6 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
                 val prev = userArgs.getOrNull(i - 1)
                 when {
                     prev in listOf("--password", "-pubkey", "--pubkey") -> "•••"
-                    userArgs.firstOrNull() == "--kurd-masterdns" && i == 2 -> "•••"
                     a.length > 24 -> a.take(8) + "…"
                     else -> a
                 }
@@ -679,53 +575,9 @@ object BrookEngine : Engine {
         impl.start(ctx, methodId, port, cancelled, deadlineMs)
 }
 
-object CottenDnsEngine : Engine {
-    val impl = GenericBinaryEngine(EngineId.COTTENDNS)
-    override val id = EngineId.COTTENDNS
-    override fun isInstalled(ctx: Context) = impl.isInstalled(ctx)
-    override fun isRunning() = impl.isRunning()
-    override fun stop() = impl.stop()
-    suspend fun start(ctx: Context, methodId: String, port: Int,
-        cancelled: () -> Boolean = { false }, deadlineMs: Long = 30_000) =
-        impl.start(ctx, methodId, port, cancelled, deadlineMs)
-}
-
-object MasterDnsEngine : Engine {
-    val impl = GenericBinaryEngine(EngineId.MASTERDNS)
-    override val id = EngineId.MASTERDNS
-    override fun isInstalled(ctx: Context) = impl.isInstalled(ctx)
-    override fun isRunning() = impl.isRunning()
-    override fun stop() = impl.stop()
-    suspend fun start(ctx: Context, methodId: String, port: Int,
-        cancelled: () -> Boolean = { false }, deadlineMs: Long = 30_000) =
-        impl.start(ctx, methodId, port, cancelled, deadlineMs)
-}
-
-object VayDnsEngine : Engine {
-    val impl = GenericBinaryEngine(EngineId.VAYDNS)
-    override val id = EngineId.VAYDNS
-    override fun isInstalled(ctx: Context) = impl.isInstalled(ctx)
-    override fun isRunning() = impl.isRunning()
-    override fun stop() = impl.stop()
-    suspend fun start(ctx: Context, methodId: String, port: Int,
-        cancelled: () -> Boolean = { false }, deadlineMs: Long = 30_000) =
-        impl.start(ctx, methodId, port, cancelled, deadlineMs)
-}
-
 object ChiselEngine : Engine {
     val impl = GenericBinaryEngine(EngineId.CHISEL)
     override val id = EngineId.CHISEL
-    override fun isInstalled(ctx: Context) = impl.isInstalled(ctx)
-    override fun isRunning() = impl.isRunning()
-    override fun stop() = impl.stop()
-    suspend fun start(ctx: Context, methodId: String, port: Int,
-        cancelled: () -> Boolean = { false }, deadlineMs: Long = 30_000) =
-        impl.start(ctx, methodId, port, cancelled, deadlineMs)
-}
-
-object DnsttEngine : Engine {
-    val impl = GenericBinaryEngine(EngineId.DNSTT)
-    override val id = EngineId.DNSTT
     override fun isInstalled(ctx: Context) = impl.isInstalled(ctx)
     override fun isRunning() = impl.isRunning()
     override fun stop() = impl.stop()
@@ -1522,20 +1374,15 @@ object LanternEngine : Engine {
 object Engines {
     val all: List<Engine> = listOf(
         AetherEngine, XrayEngine, SingBoxEngine,
-        BrookEngine, CottenDnsEngine, DnsttEngine, AwgEngine,
-        MasterDnsEngine, VayDnsEngine, ChiselEngine,
+        BrookEngine, AwgEngine, ChiselEngine,
         GephEngine, LanternEngine, TorClassic, FirefoxEngine,
             )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
 
     /** Generic binary engine for an engine string / method id, if any
-     *  (v6.2 brook/cottendns/dnstt methods, whatever kind they carry). */
+     *  (v6.2 brook/chisel methods, whatever kind they carry). */
     fun genericFor(def: MethodDef): GenericBinaryEngine? = when {
         def.engine == "brook" || def.id == "brook" -> BrookEngine.impl
-        def.engine == "cottendns" || def.id == "cottendns" -> CottenDnsEngine.impl
-        def.engine == "dnstt" || def.id == "dnstt" -> DnsttEngine.impl
-        def.engine == "masterdns" || def.id == "masterdns" -> MasterDnsEngine.impl
-        def.engine == "vaydns" || def.id == "vaydns" -> VayDnsEngine.impl
         def.engine == "chisel" || def.id == "chisel" -> ChiselEngine.impl
         else -> null
     }
@@ -1547,10 +1394,6 @@ object Engines {
         def.id == "aethon_config" -> EngineId.AETHER
         def.id == "dns_changer" -> EngineId.XRAY
         def.engine == "brook" || def.id == "brook" -> EngineId.BROOK
-        def.engine == "cottendns" || def.id == "cottendns" -> EngineId.COTTENDNS
-        def.engine == "dnstt" || def.id == "dnstt" -> EngineId.DNSTT
-        def.engine == "masterdns" || def.id == "masterdns" -> EngineId.MASTERDNS
-        def.engine == "vaydns" || def.id == "vaydns" -> EngineId.VAYDNS
         def.engine == "chisel" || def.id == "chisel" -> EngineId.CHISEL
         def.engine == "awg" || def.id == "amneziawg" -> EngineId.AWG
         def.engine == "geph" || def.id == "geph" -> EngineId.GEPH

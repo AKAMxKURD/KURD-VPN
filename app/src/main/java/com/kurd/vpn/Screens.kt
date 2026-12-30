@@ -208,8 +208,8 @@ fun fmtDuration(ms: Long): String {
 // selection colour animates, press scales a touch — no blur, no lag).
 // ---------------------------------------------------------------------------
 
-private val GlassShape = RoundedCornerShape(30.dp)
-private val Gold = Color(0xFFFF5252)
+private val GlassShape = RoundedCornerShape(24.dp)
+private val Gold = Color(0xFFFF3B54)
 
 @Composable
 fun GlassPanel(
@@ -219,114 +219,125 @@ fun GlassPanel(
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    val surface = MaterialTheme.colorScheme.surface
+    val accent = MaterialTheme.colorScheme.primary
     val red = selected && selectedRed
     val top by animateColorAsState(
         when {
-            red -> Color(0xFFB71C1C)
-            selected -> Color(0xFF241114)
-            else -> Color(0xFF1B1719)
+            red -> lerp(accent, Color.Black, 0.16f)
+            selected -> Color(0xFF281317)
+            else -> KurdColors.CardTop
         },
-        tween(220), label = "glassTop")
+        tween(200),
+        label = "glassTop",
+    )
     val bottom by animateColorAsState(
         when {
-            red -> Color(0xFF7F1010)
-            selected -> Color(0xFF120607)
-            else -> Color(0xFF0A0A0C)
+            red -> lerp(accent, Color.Black, 0.56f)
+            selected -> Color(0xFF14090B)
+            else -> KurdColors.CardBot
         },
-        tween(220), label = "glassBottom")
+        tween(200),
+        label = "glassBottom",
+    )
     val edge by animateColorAsState(
         when {
-            red -> Color(0xFFFF5252)
-            selected -> Color(0xFFE53935)
-            else -> Color(0xFFE53935).copy(alpha = 0.42f)
+            red -> lerp(accent, Color.White, 0.30f)
+            selected -> accent.copy(alpha = 0.78f)
+            else -> KurdColors.BorderRose.copy(alpha = 0.42f)
         },
-        tween(220), label = "glassEdge")
+        tween(200),
+        label = "glassEdge",
+    )
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // v6.13.14 (akma): true raised 3D glass like the Claude
-    // reference — layered soft shadow with red spot glow, lighter
-    // top -> darker bottom, glass highlight on the top edge,
-    // bright rim fading down. Static gradients only, no blur, so
-    // it stays smooth on his phone.
     var m = modifier
-        .shadow(if (selected) 24.dp else 18.dp, GlassShape,
+        .shadow(
+            if (selected) 20.dp else 14.dp,
+            GlassShape,
             clip = false,
             ambientColor = Color.Black,
-            spotColor = Color(0xFFE53935).copy(
-                alpha = if (selected) 0.75f else 0.38f))
+            spotColor = accent.copy(alpha = if (selected) 0.58f else 0.22f),
+        )
         .graphicsLayer {
-            val sc = if (pressed && onClick != null) 0.975f else 1f
+            val sc = if (pressed && onClick != null) 0.98f else 1f
             scaleX = sc; scaleY = sc
-            translationY = if (pressed && onClick != null) 2f else 0f
         }
         .clip(GlassShape)
-        .background(Brush.verticalGradient(listOf(
-            top, bottom, Color(0xFF070708))))
-        .background(Brush.verticalGradient(listOf(
-            Color.White.copy(alpha = 0.08f),
-            Color.White.copy(alpha = 0.02f),
-            Color.Transparent)))
-        .border(if (selected) 1.5.dp else 1.dp,
-            Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = 0.22f), edge,
-                Color.White.copy(alpha = 0.05f))), GlassShape)
+        .background(Brush.verticalGradient(listOf(top, bottom)))
+        .background(
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.10f),
+                0.32f to Color.Transparent,
+                1.0f to Color.Transparent,
+            )
+        )
+        .border(
+            if (selected) 1.4.dp else 1.dp,
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.28f), edge, Color.White.copy(alpha = 0.06f))
+            ),
+            GlassShape,
+        )
     if (onClick != null) {
-        m = m.clickable(interactionSource = interaction, indication = null) {
-            onClick()
-        }
+        m = m.clickable(interactionSource = interaction, indication = null) { onClick() }
     }
-    Box(m.padding(16.dp)) { content() }
+    Box(m.padding(horizontal = 12.dp, vertical = 12.dp)) { content() }
 }
 
 /** Small pill button (test / guide / settings on a tile). */
 @Composable
 fun SmallChip(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(999.dp)
     Box(
-        Modifier.shadow(7.dp, RoundedCornerShape(24.dp), clip = false,
-                spotColor = Color(0xFFE53935).copy(alpha = 0.5f))
-            .clip(RoundedCornerShape(24.dp))
-            .background(Brush.verticalGradient(listOf(
-                Color(0xFF2A1518).copy(alpha = if (enabled) 1f else 0.5f),
-                Color(0xFF1A0505).copy(alpha = if (enabled) 1f else 0.5f))))
-            .background(Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = 0.18f), Color.Transparent)))
-            .border(1.dp, Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = 0.35f),
-                Gold.copy(alpha = 0.55f))), RoundedCornerShape(24.dp))
+        Modifier
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(Color(0xFF28191C), Color(0xFF150E10))))
+            .border(
+                1.dp,
+                if (enabled) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.12f),
+                shape,
+            )
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-        Text(text, fontSize = 12.5.sp, maxLines = 1, softWrap = false,
-            color = MaterialTheme.colorScheme.onSurface.copy(
-                alpha = if (enabled) 1f else 0.45f))
+        Text(
+            text,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            color = Color.White.copy(alpha = if (enabled) 0.96f else 0.42f),
+        )
     }
 }
 
 /**
- * Ping badge: success = green with the real number, failure = red 0,
- * never tested = grey dash, testing = amber dots. Numbers stay LTR.
+ * Ping badge matching Screenshot 1 (dot + LTR ms number): success = green,
+ * failure = red 0 ms, never tested = grey dash, testing = amber dots.
  */
 @Composable
 fun PingBadge(pingMs: Long?, testing: Boolean = false) {
-    val (label, color) = when {
-        testing -> "…" to Color(0xFFFFC107)
-        pingMs == null -> "—" to
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-        pingMs > 0 -> "$pingMs" to Color(0xFF2ECC71)
-        else -> "0" to Color(0xFFE53935)
+    val (text, color) = when {
+        testing -> "..." to KurdColors.Amber
+        pingMs == null -> "—" to KurdColors.TextDim
+        pingMs > 0L -> "$pingMs ms" to KurdColors.Green
+        else -> "0 ms" to KurdColors.RedBright
     }
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Box(
-            Modifier.clip(RoundedCornerShape(999.dp))
-                .background(color.copy(alpha = 0.16f))
-                .border(1.dp, color.copy(alpha = 0.55f),
-                    RoundedCornerShape(999.dp))
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-        ) {
-            Text(if (pingMs != null && !testing) "$label ms" else label,
-                fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, softWrap = false, color = color)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Text(
+                text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                color = color,
+            )
         }
     }
 }
@@ -385,6 +396,7 @@ fun savedPingMs(methodId: String): Long? {
 fun GuideDialog(def: MethodDef, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
+        containerColor = Color(0xFF1A1012),
         title = {
             Text(tr("راهنمای ", "Guide: ", "ڕێنمایی ") + methodName(def),
                 fontWeight = FontWeight.Bold)
@@ -544,6 +556,7 @@ fun ChoiceChips(
     selected: String,
     onPick: (String) -> Unit,
 ) {
+    val accent = MaterialTheme.colorScheme.primary
     FlowRow(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -551,27 +564,44 @@ fun ChoiceChips(
     ) {
         options.forEach { (id, label) ->
             val sel = selected == id
-            val bg by animateColorAsState(
-                if (sel) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                tween(180), label = "chip")
+            val shape = RoundedCornerShape(999.dp)
             Box(
-                Modifier.shadow(if (sel) 8.dp else 3.dp,
-                        RoundedCornerShape(999.dp), clip = false,
-                        spotColor = Color(0xFFE53935))
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(bg)
-                    .border(1.dp,
-                        if (sel) Gold.copy(alpha = 0.6f)
-                        else Gold.copy(alpha = 0.14f),
-                        RoundedCornerShape(999.dp))
+                Modifier
+                    .shadow(
+                        if (sel) 12.dp else 4.dp,
+                        shape,
+                        clip = false,
+                        spotColor = accent.copy(alpha = if (sel) 0.65f else 0.12f),
+                    )
+                    .clip(shape)
+                    .background(
+                        if (sel) Brush.verticalGradient(
+                            listOf(
+                                lerp(accent, Color(0xFFFF4D62), 0.25f),
+                                accent,
+                                lerp(accent, Color.Black, 0.40f),
+                            )
+                        ) else Brush.verticalGradient(
+                            listOf(Color(0xFF211619), Color(0xFF120C0E))
+                        )
+                    )
+                    .border(
+                        1.dp,
+                        if (sel) Color.White.copy(alpha = 0.42f)
+                        else KurdColors.BorderRose.copy(alpha = 0.34f),
+                        shape,
+                    )
                     .clickable { onPick(id) }
                     .padding(horizontal = 14.dp, vertical = 9.dp),
             ) {
-                Text(label, fontSize = 14.sp, maxLines = 1,
+                Text(
+                    label,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = if (sel) Color.White
-                    else MaterialTheme.colorScheme.onSurface)
+                    color = if (sel && isLightColor(accent)) Color(0xFF141414) else Color.White,
+                )
             }
         }
     }
@@ -587,46 +617,56 @@ fun ChoiceChips(
 
 @Composable
 fun MethodDetailScreen(
-    def: MethodDef, accent: Color, back: () -> Unit,
-    openSub: (String) -> Unit, goHome: () -> Unit = back,
+    def: MethodDef,
+    accent: Color,
+    back: () -> Unit,
+    openSub: (String) -> Unit,
+    goHome: () -> Unit = back,
     onOpenMethod: ((String) -> Unit)? = null,
 ) {
-    if (def.id == "clean_ip") {
-        CleanIpScreen(back = back, goHome = goHome)
-        return
-    }
-    // v6.3.0: dedicated full screens with their own designs.
+    if (def.id == "clean_ip") { CleanIpScreen(back = back, goHome = goHome); return }
     if (def.id == "v2kurd") { V2KurdScreen(back, goHome); return }
     if (def.id == "free") { FreeConfigsScreen(back); return }
     if (def.id == "telegram") { TelegramProxyScreen(back); return }
+
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
     val detail by VpnState.detail.collectAsState()
     val isThis = active == def.id
-    // Lines produced from this page belong to this protocol's log.
     LaunchedEffect(def.id) { LogStore.currentMethod = def.id }
     var showGuide by remember(def.id) { mutableStateOf(false) }
     var showCountries by remember(def.id) { mutableStateOf(false) }
-    // Test runs in the app-level controller: leaving this page mid-test
-    // neither cancels it nor loses the result.
     val testState by UiTaskController.testState.collectAsState()
     val testing = testState.running && testState.testingId == def.id
     val anyTesting = testState.running
     val selectedCfgName = prefStr("aether_selected_config", "")
-    // Default tab: configs when there are no settings (or Aether builder),
-    // otherwise the protocol's own settings.
     var tab by remember(def.id) {
         mutableStateOf(
-            if (def.id == "aether_manual" ||
-                (def.hasConfig && !def.hasSettings))
-                "config" else "settings")
+            if (def.id == "aether_manual" || (def.hasConfig && !def.hasSettings)) "config"
+            else "settings"
+        )
     }
     val lastTest = prefStr("test_result_${def.id}", "")
+
     if (showGuide) GuideDialog(def) { showGuide = false }
-    if (showCountries && def.countries &&
-        def.id.startsWith("psiphon")) {
+    if (showCountries && def.countries && def.id.startsWith("psiphon")) {
         CountryScreen(back = { showCountries = false }, methodId = def.id)
         return
+    }
+
+    val statusDot = when {
+        isThis && (state == ConnState.CONNECTED || state == ConnState.PROXY) -> KurdColors.Green
+        isThis && state == ConnState.CONNECTING -> KurdColors.Amber
+        isThis && state == ConnState.ERROR -> KurdColors.RedBright
+        else -> KurdColors.TextDim
+    }
+    val statusText = when {
+        isThis && state == ConnState.CONNECTED -> tr("متصل", "Connected", "پەیوەستە")
+        isThis && state == ConnState.PROXY -> tr("پروکسی محلی فعال", "Local proxy active", "پرۆکسی چالاکە")
+        isThis && state == ConnState.CONNECTING -> L("connecting")
+        isThis && state == ConnState.ERROR -> detail.ifBlank { L("error") }
+        def.id == "aether_manual" && selectedCfgName.isNotBlank() -> selectedCfgName
+        else -> tr("آماده", "Ready", "ئامادە")
     }
 
     LazyColumn(
@@ -634,147 +674,159 @@ fun MethodDetailScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "head") {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CloseButton(back)
-                Spacer(Modifier.width(12.dp))
-                MethodGlyph(def, 54)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(methodName(def),
-                        fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    ReadinessLabel(def.id)
-                    if (def.id == "aether_manual" &&
-                        selectedCfgName.isNotBlank()) {
-                        Text(selectedCfgName,
-                            fontSize = 13.5.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onBackground
-                                .copy(alpha = 0.65f))
-                    }
-                }
-                PingBadge(savedPingMs(def.id), testing)
-                Spacer(Modifier.width(8.dp))
-                SmallChip(tr("؟ راهنما", "? Guide", "؟ ڕێنمایی")) {
-                    showGuide = true
-                }
-            }
-            // Live status only (never a connect button on this page).
-            if (isThis && state != ConnState.IDLE) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    when (state) {
-                        ConnState.CONNECTED ->
-                            tr("متصل ✅", "Connected ✅", "پەیوەستە ✅")
-                        ConnState.PROXY -> tr(
-                            "پروکسی محلی فعال — بدون VPN دستگاه",
-                            "Local proxy active — no device VPN",
-                            "پرۆکسی ناوخۆیی چالاکە — بەبێ VPNی ئامێر")
-                        ConnState.CONNECTING -> L("connecting")
-                        ConnState.ERROR -> detail
-                        ConnState.IDLE -> ""
-                    },
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    color = if (state == ConnState.ERROR) Color(0xFFE53935)
-                    else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
-                )
-                if (state == ConnState.CONNECTED ||
-                    state == ConnState.PROXY) ExitIpText()
-            }
-            Spacer(Modifier.height(12.dp))
-            // Action row: each button exists only when the contract says so.
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (def.hasSettings && def.hasConfig &&
-                    def.id != "aether_manual") {
-                    val sel = tab == "settings"
-                    if (sel) Button(onClick = { tab = "settings" },
-                        modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(L("settings"), fontSize = 14.sp, maxLines = 1)
-                    } else OutlinedButton(onClick = { tab = "settings" },
-                        modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(L("settings"), fontSize = 14.sp, maxLines = 1)
-                    }
-                }
-                if (def.hasConfig && def.hasSettings &&
-                    def.id != "aether_manual") {
-                    val sel = tab == "config"
-                    if (sel) Button(onClick = { tab = "config" },
-                        modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(L("configs"),
-                        fontSize = 14.sp, maxLines = 1)
-                    } else OutlinedButton(onClick = { tab = "config" },
-                        modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(L("configs"),
-                        fontSize = 14.sp, maxLines = 1)
-                    }
-                }
-                // Picker only where selectable (Psiphon). countries=true
-                // on config/AI/manual means fixed-by-config/US/builder —
-                // promising a picker there would be a fake promise.
-                if (def.countries && def.id.startsWith("psiphon")) {
-                    OutlinedButton(onClick = { showCountries = true },
-                        modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text(L("country"), fontSize = 14.sp, maxLines = 1)
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            if (def.kind != Kind.TOOL && def.kind != Kind.INFO) Row(
-                verticalAlignment = Alignment.CenterVertically) {
-                SmallChip(
-                    if (testing) tr("⏹ توقف تست", "⏹ Stop test",
-                        "⏹ وەستاندنی تاقیکردنەوە")
-                    else tr("تست این پروتکل", "Test this protocol",
-                        "تاقیکردنەوەی ئەم پرۆتۆکۆڵە"),
-                    enabled = testing || !anyTesting,
+            KurdPageHeader(
+                title = tr("تنظیمات پروتکل", "Protocol settings", "ڕێکخستنی پرۆتۆکۆڵ"),
+                accent = accent,
+                onBack = back,
+                showBack = true,
+            )
+
+            // Hero banner card matching Screenshot 3
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    if (testing) UiTaskController.cancelTest()
-                    else UiTaskController.startSingleTest(def)
-                }
-                if (testing) {
-                    Spacer(Modifier.width(10.dp))
-                    Text(tr("در حال تست واقعی…", "Real test running…",
-                        "تاقیکردنەوەی ڕاستەقینە…"), fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onBackground
-                            .copy(alpha = 0.7f))
+                    MethodGlyph(def, 60)
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            methodName(def),
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(statusDot))
+                            Text(
+                                statusText,
+                                fontSize = 13.sp,
+                                color = statusDot,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    PingBadge(savedPingMs(def.id), testing)
                 }
             }
-            if (lastTest.isNotBlank() && !testing) {
+
+            if (isThis && (state == ConnState.CONNECTED || state == ConnState.PROXY)) {
                 Spacer(Modifier.height(6.dp))
-                Text(lastTest, fontSize = 13.sp,
-                    color = if (lastTest.startsWith("✅")) Color(0xFF66BB6A)
-                    else Color(0xFFE57373))
+                ExitIpText()
+            }
+
+            if (def.hasSettings && def.hasConfig && def.id != "aether_manual") {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF140D0E))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf("settings" to L("settings"), "config" to L("configs")).forEach { (id, label) ->
+                        val sel = tab == id
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(
+                                    if (sel) Brush.verticalGradient(
+                                        listOf(
+                                            lerp(accent, Color(0xFFFF4D62), 0.25f),
+                                            accent,
+                                            lerp(accent, Color.Black, 0.36f),
+                                        )
+                                    ) else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                                )
+                                .clickable { tab = id },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                color = if (sel && isLightColor(accent)) Color(0xFF141414) else Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (def.countries && def.id.startsWith("psiphon")) {
+                Spacer(Modifier.height(8.dp))
+                KurdDarkButton(L("country"), Modifier.fillMaxWidth(), 46.dp) {
+                    showCountries = true
+                }
+            }
+
+            if (def.kind != Kind.TOOL && def.kind != Kind.INFO) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SmallChip(
+                        if (testing) tr("توقف تست", "Stop test", "وەستاندن")
+                        else tr("تست این پروتکل", "Test protocol", "تاقیکردنەوە"),
+                        enabled = testing || !anyTesting,
+                    ) {
+                        if (testing) UiTaskController.cancelTest()
+                        else UiTaskController.startSingleTest(def)
+                    }
+                    if (lastTest.isNotBlank() && !testing) {
+                        Text(
+                            lastTest,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (lastTest.startsWith("✅")) KurdColors.Green else KurdColors.RedBright,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
+
         item(key = "body") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when {
-                    def.id == "aether_manual" ->
-                        AetherManualBody(openSub)
-                    tab == "config" && def.hasConfig && def.hasSettings ->
-                        ProtocolConfigBody(def, openSub, goHome)
-                    def.hasSettings ->
-                        ProtocolSettingsBody(def, accent, openSub, onOpenMethod, goHome)
+                    def.id == "aether_manual" -> AetherManualBody(openSub)
+                    tab == "config" && def.hasConfig && def.hasSettings -> ProtocolConfigBody(def, openSub, goHome)
+                    def.hasSettings -> ProtocolSettingsBody(def, accent, openSub, onOpenMethod, goHome)
                     def.hasConfig -> ProtocolConfigBody(def, openSub, goHome)
                     else -> Unit
                 }
             }
         }
-        // v6.13.26 (akma): no connect button in protocol
-        // settings — connecting is only the big K on Home.
-        item(key = "adv") {
-            GlassPanel(Modifier.fillMaxWidth(), onClick = { openSub("log:" + def.id) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("گزارش اتصال", "Connection log", "ڕاپۆرتی پەیوەندی"),
-                        Modifier.weight(1f), fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold)
-                    Text("‹", fontSize = 20.sp)
+
+        // Bottom 2 dark-glass side-by-side buttons: راهنما | لاگ (Screenshot 3)
+        item(key = "bottom_actions") {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                KurdDarkButton(tr("راهنما", "Guide", "ڕێنمایی"), Modifier.weight(1f), 50.dp) {
+                    showGuide = true
+                }
+                KurdDarkButton(tr("لاگ", "Log", "لۆگ"), Modifier.weight(1f), 50.dp) {
+                    openSub("log:" + def.id)
                 }
             }
-            Spacer(Modifier.height(28.dp))
         }
     }
 }
@@ -788,8 +840,7 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
         def.id == "wayout" -> WayoutBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
-        def.id in listOf("brook", "whitedns", "cottendns",
-            "slipnet", "hysteria2", "tuic", "shadowtls", "naiveproxy",
+        def.id in listOf("brook", "hysteria2", "tuic", "shadowtls", "naiveproxy",
             "studio", "singbox", "private", "outline", "npv",
             "fronting") -> Column(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -860,11 +911,9 @@ fun ProtocolSettingsBody(
         }
         def.id == "wayout" -> WayoutBody()
         def.id in listOf("opera", "veepn") -> FreeProxyBody(def)
-        def.id == "firefox" -> FirefoxBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
-        def.id in listOf("brook", "whitedns", "cottendns",
-            "slipnet", "hysteria2", "tuic", "shadowtls", "naiveproxy",
+        def.id in listOf("brook", "hysteria2", "tuic", "shadowtls", "naiveproxy",
             "studio", "singbox", "private", "outline", "npv",
             "fronting") -> ServerSpecBody(def)
         def.id == "aether_manual" -> AetherManualBody(openSub)
@@ -896,26 +945,47 @@ fun MethodBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
 
 @Composable
 fun ModeChip(text: String, on: Boolean, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(999.dp)
     Box(
-        Modifier.shadow(if (on) 14.dp else 6.dp,
-                RoundedCornerShape(999.dp), clip = false,
-                spotColor = Color(0xFFE53935))
-            .clip(RoundedCornerShape(999.dp))
-            .background(Brush.verticalGradient(listOf(
-                if (on) Color(0xFFFF5252)
-                else Color.White.copy(alpha = 0.10f),
-                if (on) Color(0xFFB71C1C)
-                else Color.White.copy(alpha = 0.03f))))
-            .border(1.dp,
+        Modifier
+            .height(40.dp)
+            .shadow(
+                if (on) 14.dp else 4.dp,
+                shape,
+                clip = false,
+                spotColor = accent.copy(alpha = if (on) 0.70f else 0.12f),
+            )
+            .clip(shape)
+            .background(
+                if (on) Brush.verticalGradient(
+                    listOf(
+                        lerp(accent, Color(0xFFFF4D62), 0.25f),
+                        accent,
+                        lerp(accent, Color.Black, 0.42f),
+                    )
+                ) else Brush.verticalGradient(
+                    listOf(Color(0xFF1F1517), Color(0xFF120C0E))
+                )
+            )
+            .border(
+                1.dp,
                 if (on) Color.White.copy(alpha = 0.45f)
-                else Color.White.copy(alpha = 0.14f),
-                RoundedCornerShape(999.dp))
+                else KurdColors.BorderRose.copy(alpha = 0.35f),
+                shape,
+            )
             .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-    ) { Text(text, fontSize = 14.5.sp,
-        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-        color = if (on) Color.White
-        else MaterialTheme.colorScheme.onSurface) }
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            fontSize = 13.5.sp,
+            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            color = if (on && isLightColor(accent)) Color(0xFF141414) else Color.White,
+        )
+    }
 }
 
 /** Aether-family settings: scan for all; transport only Psiphon; H2/fragment
@@ -1479,18 +1549,6 @@ fun DnsChangerBody() {
         else -> ip
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GlassPanel(Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwitchLine(
-                    tr("DNS رمزنگاری‌شده داخل تونل (DoH)",
-                        "Encrypted DNS inside tunnel (DoH)",
-                        "DNSی شفرەکراو لە ناو تونێل (DoH)"),
-                    "doh_enabled", false,
-                    tr("داخل تونل، DNS با HTTPS رمزنگاری می‌شود (dns.google). آی‌پی و کشور را عوض نمی‌کند؛ فقط جلوی دستکاری DNS را می‌گیرد.",
-                        "DNS over HTTPS inside the tunnel (dns.google). Does not change IP/country; stops DNS tampering.",
-                        "DNS بە HTTPS شفرە دەکرێت."))
-            }
-        }
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr("DNS انتخاب‌شده", "Selected DNS", "DNSی هەڵبژێردراو"),
@@ -2195,12 +2253,6 @@ fun ConfigBox(def: MethodDef) {
                     "brook" -> tr("لینک brook:// یا مشخصات سرور Brook",
                         "brook:// link or Brook server fields",
                         "بەستەری brook://")
-                    "whitedns" -> tr("پروفایل WhiteDNS (دامنه و کلید)",
-                        "WhiteDNS profile (domain & key)", "پرۆفایلی WhiteDNS")
-                    "cottendns" -> tr("کانفیگ CottenDNS (دامنه و کلید)",
-                        "CottenDNS config (domain & key)", "کانفیگی CottenDNS")
-                    "slipnet" -> tr("مشخصات سرور SlipNet (dnstt)",
-                        "SlipNet (dnstt) server fields", "زانیارییەکانی SlipNet")
                     "amneziawg" -> tr("کانفیگ AmneziaWG (.conf)",
                         "AmneziaWG config (.conf)", "کانفیگی AmneziaWG")
                     "openvpn" -> tr("پروفایل OpenVPN (.ovpn)",
@@ -2257,10 +2309,6 @@ fun ConfigBox(def: MethodDef) {
                             "naiveproxy" -> "naive+https://…"
                             "outline" -> "ss://…"
                             "brook" -> "brook://…  یا  server=host:port\npassword=…"
-                            "whitedns", "cottendns" ->
-                                "domain=t.example.com\nkey=…\nresolver=8.8.8.8:53"
-                            "slipnet" ->
-                                "domain=t.example.com\npubkey=…\nresolver=8.8.8.8:53"
                             "amneziawg" -> "[Interface]\nPrivateKey = …\nJc = …"
                             "openvpn" -> "client\nremote server 1194\n<ca>…</ca>"
                             else -> "vless://… / vmess://… / trojan://… / ss://…"
@@ -2530,7 +2578,7 @@ fun InfoBody(def: MethodDef, openSub: (String) -> Unit) {
     }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (def.id in listOf("whitedns", "cottendns", "slipnet",
+            if (def.id in listOf(
                     "openvpn")) {
                 OutlinedTextField(note, { note = it },
                     Modifier.fillMaxWidth().height(100.dp))
@@ -2830,164 +2878,149 @@ fun LanternBody(openSub: (String) -> Unit) {
  *  No account/config fields — guest sign-in is automatic. */
 @Composable
 fun FreeProxyBody(def: MethodDef) {
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("تنظیمات ${def.fa}", "${def.en} settings",
-                "ڕێکخستنی ${def.fa}"),
-                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            if (def.id == "opera") {
-                val region = prefStr("opera_region", "")
-                Text(tr("منطقهٔ خروجی", "Exit region", "ناوچەی دەرچوون"),
-                    fontSize = 14.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("" to ("🌐" to L("auto")), "EU" to ("🇪🇺" to "اروپا"),
-                        "AM" to ("🇺🇸" to "آمریکا"), "AS" to ("🌏" to "آسیا"))
-                        .forEach { (id, gl) ->
-                            val sel = region == id
-                            Column(Modifier.weight(1f).height(118.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(if (sel) Brush.verticalGradient(listOf(Color(0xFFFF5252), Color(0xFFB71C1C))) else Brush.verticalGradient(listOf(Color(0xFF241114), Color(0xFF0D0D10))))
-                                .border(1.dp, Color(0xFFE53935).copy(alpha = if (sel) 0.9f else 0.35f), RoundedCornerShape(22.dp))
-                                .clickable { Prefs.setStr("opera_region", id) }
-                                .padding(vertical = 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween) {
-                                Text(gl.first, fontSize = 34.sp)
-                                Text(gl.second, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                                Text(if (sel) "✓" else " ", fontSize = 15.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                            }
+    val accent = MaterialTheme.colorScheme.primary
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (def.id == "opera") {
+            val region = prefStr("opera_region", "")
+            Text(
+                tr("انتخاب منطقه", "Select region", "هەڵبژاردنی ناوچە"),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    "" to (L("auto") to "AUTO"),
+                    "EU" to (tr("اروپا", "Europe", "ئەورووپا") to "EU"),
+                    "AM" to (tr("آمریکا", "Americas", "ئەمریکا") to "US"),
+                    "AS" to (tr("آسیا", "Asia", "ئاسیا") to "AS"),
+                ).forEach { (id, pair) ->
+                    val label = pair.first
+                    val tag = pair.second
+                    val sel = region == id
+                    val shape = RoundedCornerShape(20.dp)
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .height(148.dp)
+                            .shadow(
+                                if (sel) 18.dp else 8.dp,
+                                shape,
+                                clip = false,
+                                spotColor = accent.copy(alpha = if (sel) 0.72f else 0.16f),
+                            )
+                            .clip(shape)
+                            .background(
+                                if (sel) Brush.verticalGradient(
+                                    listOf(
+                                        lerp(accent, Color(0xFFFF4D62), 0.25f),
+                                        accent,
+                                        lerp(accent, Color.Black, 0.45f),
+                                    )
+                                ) else Brush.verticalGradient(
+                                    listOf(KurdColors.CardTop, KurdColors.CardBot)
+                                )
+                            )
+                            .border(
+                                if (sel) 1.5.dp else 1.dp,
+                                if (sel) Color.White.copy(alpha = 0.50f)
+                                else KurdColors.BorderRose.copy(alpha = 0.35f),
+                                shape,
+                            )
+                            .clickable { Prefs.setStr("opera_region", id) }
+                            .padding(vertical = 14.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        when (tag) {
+                            "AUTO" -> Box(
+                                Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(if (sel) Color.White.copy(alpha = 0.20f) else accent.copy(alpha = 0.20f))
+                                    .border(1.2.dp, Color.White.copy(alpha = 0.42f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) { KurdIconGlobe(Color.White, 28.dp) }
+                            "EU" -> KurdEuFlagCircle(46.dp)
+                            "US" -> KurdUsFlagCircle(46.dp)
+                            else -> KurdAsiaGlobeCircle(46.dp)
                         }
-                }
-                Text(tr("کشور دقیق داخل منطقه را سرور انتخاب می‌کند؛ کشور واقعی بعد از اتصال با آی‌پی خروجی نشان داده می‌شود. حساب و کانفیگ لازم نیست.",
-                    "The server picks the exact country inside the region; the real country is shown from the exit IP after connecting. No account or config needed.",
-                    "وڵاتی ڕاستەقینە دوای پەیوەندی دەردەکەوێت."),
-                    fontSize = 13.sp)
-            } else {
-                val region = prefStr("veepn_region", "")
-                val free = prefStr("veepn_free_regions", "")
-                    .split(",").mapNotNull {
-                        val kv = it.split("=")
-                        if (kv.size == 2 && kv[0].isNotBlank())
-                            kv[0] to kv[1] else null
+                        Text(
+                            label,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (sel && isLightColor(accent)) Color(0xFF141414) else Color.White,
+                            maxLines = 1,
+                        )
+                        if (sel) {
+                            Text(
+                                "✓",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isLightColor(accent)) Color(0xFF141414) else Color.White,
+                            )
+                        } else {
+                            Spacer(Modifier.height(15.dp))
+                        }
                     }
-                Text(tr("مکان خروجی", "Exit location", "شوێنی دەرچوون"),
-                    fontSize = 14.sp)
-                ChoiceChips(
-                    listOf("" to L("auto")) + free.map {
-                        it.first to (if (it.second.isNotBlank())
-                            countryFaName(it.second) else it.first)
-                    },
-                    region,
-                ) { Prefs.setStr("veepn_region", it) }
-                Text(tr(
-                    if (free.isEmpty())
-                        "یک بار وصل شو تا مکان‌های رایگان VeePN اینجا بیایند؛ روی «خودکار» بهترین مکان رایگان انتخاب می‌شود. حساب و کانفیگ لازم نیست."
-                    else
-                        "فقط مکان‌هایی که خود شبکه رایگان اعلام کرده نشان داده می‌شوند. حساب و کانفیگ لازم نیست.",
-                    "Connect once and VeePN's free locations appear here; Auto picks the best free location. No account or config needed.",
-                    "شوێنە خۆڕاییەکان دوای یەک پەیوەندی دەردەکەون."),
-                    fontSize = 13.sp)
+                }
             }
-            Text(tr("استفادهٔ غیررسمی از شبکهٔ رایگان است و ممکن است یک روز بسته شود؛ آن وقت این کارت صادقانه خطا می‌دهد.",
-                "Unofficial use of the free network; it may be closed one day, and then this card errors honestly.",
-                "بەکارهێنانی نافەرمییە و لەوانەیە ڕۆژێک دابخرێت."),
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onSurface
-                    .copy(alpha = 0.65f))
-        }
-    }
-}
-
-/** Firefox/Mozilla own settings (v6.13.37): free Mozilla account
- *  (email/password/code, encrypted) + exit country. No guest mode
- *  exists; the card says so honestly. */
-@Composable
-fun FirefoxBody() {
-    val ctx = LocalContext.current
-    var email by remember {
-        mutableStateOf(SecretStore.get("firefox_email")) }
-    var password by remember {
-        mutableStateOf(SecretStore.get("firefox_password")) }
-    var code by remember {
-        mutableStateOf(SecretStore.get("firefox_code")) }
-    var saved by remember { mutableStateOf(false) }
-    val country = prefStr("firefox_country", "")
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("تنظیمات فایرفاکس", "Firefox settings",
-                "ڕێکخستنی فایرفاکس"),
-                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text(tr(
-                "1) حساب رایگان موزیلا لازم است (ماهی 50 گیگ، کارت نمی‌خواهد).\n" +
-                "2) ایمیل و رمز حسابت را اینجا وارد و ذخیره کن.\n" +
-                "3) برگرد صفحهٔ اصلی و وصل شو؛ اگر کد تأیید خواست، کد ایمیل را اینجا وارد کن و دوباره وصل شو.",
-                "1) A free Mozilla account is required (50 GB/month, no card).\n" +
-                "2) Enter and save your account email and password here.\n" +
-                "3) Go Home and connect; if a verification code is asked, enter it here and connect again.",
-                "هەژماری خۆڕایی مۆزیلا پێویستە (50 گیگ لە مانگێکدا)."),
-                fontSize = 13.sp)
-            OutlinedTextField(email, { email = it; saved = false },
-                label = { Text(tr("ایمیل حساب موزیلا",
-                    "Mozilla account email", "ئیمەیڵی مۆزیلا")) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Email),
-                modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(password, { password = it; saved = false },
-                label = { Text(tr("رمز حساب موزیلا",
-                    "Mozilla account password", "وشەی نهێنی مۆزیلا")) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(code, { code = it; saved = false },
-                label = { Text(tr("کد تأیید (فقط اگر خواست)",
-                    "Verification code (only if asked)",
-                    "کۆدی پشتڕاستکردنەوە")) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth())
-            Button(onClick = {
-                val ok = SecretStore.put("firefox_email",
-                        email.trim()) &&
-                    SecretStore.put("firefox_password", password) &&
-                    SecretStore.put("firefox_code", code.trim())
-                saved = ok
-                toast(ctx, if (ok) tr("ذخیره شد", "Saved", "پاشەکەوت کرا")
-                    else tr("ذخیره نشد", "Save failed", "پاشەکەوت نەکرا"))
-            }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (saved) "✓ " + tr("ذخیره شد", "Saved",
-                    "پاشەکەوت کرا")
-                    else tr("ذخیرهٔ حساب موزیلا",
-                        "Save Mozilla account", "پاشەکەوتکردنی هەژمار"))
-            }
-            OutlinedButton(onClick = {
-                try {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://accounts.firefox.com/")))
-                } catch (_: Throwable) {}
-            }, modifier = Modifier.fillMaxWidth()) {
-                Text(tr("ساخت حساب رایگان موزیلا",
-                    "Create a free Mozilla account",
-                    "دروستکردنی هەژماری خۆڕایی مۆزیلا"))
-            }
-            Text(tr("کشور خروجی", "Exit country", "وڵاتی دەرچوون"),
-                fontSize = 14.sp)
+        } else {
+            val region = prefStr("veepn_region", "")
+            val free = prefStr("veepn_free_regions", "")
+                .split(",")
+                .mapNotNull {
+                    val kv = it.split("=")
+                    if (kv.size == 2 && kv[0].isNotBlank()) kv[0] to kv[1] else null
+                }
+            Text(
+                tr("انتخاب مکان رایگان", "Select free location", "هەڵبژاردنی شوێنی خۆڕایی"),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
             ChoiceChips(
-                listOf("" to L("auto"), "US" to "آمریکا",
-                    "DE" to "آلمان", "FR" to "فرانسه",
-                    "GB" to "انگلیس", "NL" to "هلند",
-                    "JP" to "ژاپن"),
-                country,
-            ) { Prefs.setStr("firefox_country", it) }
-            Text(tr(
-                "کشور واقعی بعد از اتصال با آی‌پی خروجی اثبات می‌شود؛ اگر موزیلا آن کشور را ندهد، کشور واقعی نشان داده می‌شود، نه انتخاب تو. رمزت فقط روی گوشی خودت و رمزنگاری‌شده می‌ماند و به هیچ‌کس داده نمی‌شود. استفادهٔ غیررسمی است و ممکن است موزیلا یک روز جلویش را بگیرد.",
-                "The real country is proven from the exit IP after connecting. Your password stays encrypted on your phone only. Unofficial use; Mozilla may close it one day.",
-                "وڵاتی ڕاستەقینە دوای پەیوەندی دەردەکەوێت."),
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onSurface
-                    .copy(alpha = 0.65f))
+                listOf("" to L("auto")) + free.map {
+                    it.first to (if (it.second.isNotBlank()) "${flagEmoji(it.second)} ${countryFaName(it.second)}" else it.first)
+                },
+                region,
+            ) { Prefs.setStr("veepn_region", it) }
+            Text(
+                if (free.isEmpty()) tr(
+                    "1. یک بار وصل شو تا مکان‌های رایگان واقعی VeePN نمایش داده شوند.",
+                    "1. Connect once and VeePN's free locations appear here.",
+                    "1. شوێنە خۆڕاییەکان دوای یەک پەیوەندی دەردەکەون.",
+                ) else tr(
+                    "1. فقط مکان‌هایی که خود شبکه رایگان اعلام کرده نشان داده می‌شوند.",
+                    "1. Only locations announced as free by the network are shown.",
+                    "1. تەنیا شوێنە خۆڕاییەکان پیشان دەدرێن.",
+                ),
+                fontSize = 11.5.sp,
+                color = KurdColors.TextDim,
+            )
         }
+        // Auto-connect switch card matching Screenshot 3
+        GlassPanel(Modifier.fillMaxWidth()) {
+            SwitchLine(
+                tr("اتصال خودکار", "Auto-connect", "پەیوەندی خۆکار"),
+                "auto_connect",
+                true,
+                tr("اتصال خودکار هنگام راه‌اندازی", "Auto-connect on launch", "پەیوەندی خۆکار کاتی کردنەوە"),
+            )
+        }
+        Text(
+            tr(
+                "1. کشور دقیق داخل منطقه را سرور تعیین می‌کند و پس از اتصال با IP واقعی نمایش داده می‌شود.\n2. استفاده غیررسمی از شبکه رایگان است و ممکن است محدود شود.",
+                "1. The server picks the exact country, shown from the exit IP after connecting.\n2. Unofficial free network use; availability may change.",
+                "1. وڵاتی ڕاستەقینە دوای پەیوەندی دەردەکەوێت.\n2. بەکارهێنانی نافەرمیی تۆڕی خۆڕاییە.",
+            ),
+            fontSize = 11.5.sp,
+            color = KurdColors.TextDim,
+            lineHeight = 17.sp,
+        )
     }
 }
 
@@ -3306,6 +3339,7 @@ fun GephBody() {
     }
     if (showKeyConfirm) {
         AlertDialog(onDismissRequest = { showKeyConfirm = false },
+            containerColor = Color(0xFF1A1012),
             title = { Text(tr("کلید حسابت نشان داده شود؟",
                 "Show your account key?", "کلیلی هەژمارەکەت پیشان بدرێت؟")) },
             text = { Text(tr("هر کس این کلید را داشته باشد حساب تو را دارد. فقط وقتی تنهایی بزن.",
@@ -3488,8 +3522,6 @@ fun ServerSpecBody(def: MethodDef) {
     val engineName = when (def.engine) {
         "singbox" -> "sing-box"
         "brook" -> "Brook (libbrook.so)"
-        "cottendns" -> "CottenDNS (libcottendns.so)"
-        "dnstt" -> "dnstt (libdnstt.so)"
         else -> "Xray"
     }
     GlassPanel(Modifier.fillMaxWidth()) {
@@ -4833,6 +4865,7 @@ fun SavedAetherConfigsSection(
     deleteCfg?.let { cfgToDelete ->
         AlertDialog(
             onDismissRequest = { deleteCfg = null },
+            containerColor = Color(0xFF1A1012),
             title = { Text(tr("حذف کانفیگ؟", "Delete config?",
                 "سڕینەوەی کانفیگ؟")) },
             text = {
@@ -4978,7 +5011,7 @@ private val ConfigMethodIds = listOf(
     "v2kurd", "studio", "singbox", "outline", "private", "freesocks",
     "hysteria2", "tuic", "shadowtls", "naiveproxy",
     "geph", "openvpn", "amneziawg", "wireguard_own", "npv", "fronting",
-    "whitedns", "cottendns", "slipnet", "brook")
+    "brook")
 
 /** Representatives in priority order (most likely to work first). */
 // v6.13.0 (akma): test-all only tests real self-connecting
@@ -5006,8 +5039,7 @@ fun testTimeoutMs(def: MethodDef): Long =
             "tor_webtunnel", "tor", "tor_wg", "tor_masque",
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
-            "v2kurd", "aether_manual", "brook", "cottendns",
-            "whitedns", "slipnet", "clean_ip", "freesocks", "opera", "veepn",
+            "v2kurd", "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
             "wg", "masque", "wiw", "gool", "mim", "openvpn",
             "amneziawg", "wireguard_own")) 75_000L
     else 30_000L // service hard cap 15s + cleanup grace
@@ -5018,8 +5050,7 @@ fun deepTestTimeoutMs(def: MethodDef): Long =
             "tor_webtunnel", "tor", "tor_wg", "tor_masque",
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
-            "v2kurd", "aether_manual", "brook", "cottendns",
-            "whitedns", "slipnet", "clean_ip", "freesocks", "opera", "veepn",
+            "v2kurd", "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
             "wg", "masque", "wiw", "gool", "mim", "openvpn",
             "amneziawg", "wireguard_own")) 105_000L
     else 45_000L // service hard cap 30s + cleanup grace
@@ -5989,7 +6020,12 @@ fun profileBestId(profile: String): String {
 }
 
 @Composable
-fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit, back: () -> Unit = goHome) {
+fun ProtocolsScreen(
+    accent: Color,
+    goHome: () -> Unit,
+    openSub: (String) -> Unit,
+    back: () -> Unit = goHome,
+) {
     val ctx = LocalContext.current
     val selectedPref = prefStr("selected_method", "")
     val methodPref = prefStr("method", "masque")
@@ -6000,9 +6036,6 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     val testState by UiTaskController.testState.collectAsState()
     val testing = testState.running
     var guideFor by remember { mutableStateOf<MethodDef?>(null) }
-    // v6.13.0 (akma): no search button. Ready profiles + «همه»;
-    // tapping «همه» shows the existing filter buttons, choosing a
-    // filter/profile brings matching protocols to the top.
     var profile by remember { mutableStateOf("") }
     var showFilters by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("all") }
@@ -6012,13 +6045,7 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     guideFor?.let { GuideDialog(it) { guideFor = null } }
 
     val methods = remember { connectableMethods() }
-    val aetherMembers = remember(methods) {
-        methods.filter { it.group == "aether" }
-    }
-    // Flat card list: Aether members collapse into one group card at the
-    // first Aether position; every other protocol (incl. clean_ip and
-    // telegram) is its own card. aethon_config has no card (inside
-    // the Aether page as the ready-config section).
+    val aetherMembers = remember(methods) { methods.filter { it.group == "aether" } }
     val rows = remember(methods) {
         val out = mutableListOf<Pair<String, MethodDef?>>()
         var groupPlaced = false
@@ -6037,8 +6064,8 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
 
     if (detailId.isNotEmpty()) {
         MethodDetailScreen(
-            if (detailId == "aethon_config") AethonReadyDef
-            else Methods.byId(detailId), accent,
+            if (detailId == "aethon_config") AethonReadyDef else Methods.byId(detailId),
+            accent,
             back = { detailId = "" },
             openSub = openSub,
             goHome = goHome,
@@ -6046,16 +6073,18 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
         )
         return
     }
-    if (showCleanIp) {
-        CleanIpScreen(back = { showCleanIp = false }, goHome = goHome)
-        return
-    }
+    if (showCleanIp) { CleanIpScreen(back = { showCleanIp = false }, goHome = goHome); return }
 
     fun selectAndGoHome(m: MethodDef) {
         if (testing) {
-            toast(ctx, tr("تست در حال اجراست؛ اول آن را متوقف کن.",
-                "A test is running; stop it first.",
-                "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە."))
+            toast(
+                ctx,
+                tr(
+                    "تست در حال اجراست؛ اول آن را متوقف کن.",
+                    "A test is running; stop it first.",
+                    "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە.",
+                ),
+            )
             return
         }
         Prefs.setSelectedMethod(m.id)
@@ -6065,19 +6094,16 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
     @Composable
     fun methodCard(m: MethodDef) {
         ProtocolCard(
-            m, selected = m.id == selectedId,
+            m,
+            selected = m.id == selectedId,
             pingMs = if (m.id == "clean_ip") {
-                if (cleanBestIp.isNotBlank())
-                    Prefs.long("clean_ip_best_ping", 0L)
-                        .takeIf { it > 0 } else null
+                if (cleanBestIp.isNotBlank()) Prefs.long("clean_ip_best_ping", 0L).takeIf { it > 0 } else null
             } else savedPingMs(m.id),
             testingThis = testing && testState.testingId == m.id,
             testEnabled = !testing,
             subtitle = when {
-                m.id == "aether_manual" && selectedCfgName.isNotBlank() ->
-                    selectedCfgName
-                m.id == "clean_ip" && cleanBestIp.isNotBlank() ->
-                    cleanBestIp
+                m.id == "aether_manual" && selectedCfgName.isNotBlank() -> selectedCfgName
+                m.id == "clean_ip" && cleanBestIp.isNotBlank() -> cleanBestIp
                 m.id == "clean_ip" -> L("clean_ip_sub")
                 else -> ""
             },
@@ -6090,306 +6116,339 @@ fun ProtocolsScreen(accent: Color, goHome: () -> Unit, openSub: (String) -> Unit
             },
             onGuide = { guideFor = m },
             onSettings = if (m.hasSettings || m.hasConfig) ({
-                if (m.id == "clean_ip") showCleanIp = true
-                else detailId = m.id
+                if (m.id == "clean_ip") showCleanIp = true else detailId = m.id
             }) else null,
             configOnly = !m.hasSettings && m.hasConfig,
             showTest = Methods.isTestable(m.id),
         ) {
-            if (m.id == "clean_ip") showCleanIp = true
-            else selectAndGoHome(m)
+            if (m.id == "clean_ip") showCleanIp = true else selectAndGoHome(m)
         }
     }
 
-    // Inside the Aether group: its methods as big cards, then the
-    // ready-configs (aethon) section — merged into Aether, no own card
-    // in the main list.
     if (openGroup) {
-        val aethon = AethonReadyDef
         LazyColumn(
             state = SectionScroll.aetherGroup,
-            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "ghead") {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CloseButton { openGroup = false }
-                    Spacer(Modifier.width(12.dp))
-                    Text("Aether", Modifier.weight(1f), fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    SmallChip(
-                        if (testing) tr("⏹ توقف", "⏹ Stop", "⏹ وەستان")
-                        else tr("تست گروه", "Test group",
-                            "تاقیکردنەوەی گروپ"),
-                    ) {
-                        if (testing) UiTaskController.cancelTest()
-                        else UiTaskController.startGroupTest(aetherMembers)
+                KurdPageHeader(
+                    title = "Aether",
+                    accent = accent,
+                    onBack = { openGroup = false },
+                    showBack = true,
+                )
+                if (!testing) {
+                    KurdRedButton(
+                        tr("تست گروه", "Test group", "تاقیکردنەوەی گروپ"),
+                        heightDp = 44.dp,
+                        accent = accent,
+                    ) { UiTaskController.startGroupTest(aetherMembers) }
+                } else {
+                    KurdDarkButton(
+                        tr("توقف تست", "Stop test", "وەستاندن"),
+                        Modifier.fillMaxWidth(),
+                        44.dp,
+                    ) { UiTaskController.cancelTest() }
+                    if (testState.total > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { testState.done.toFloat() / testState.total.toFloat() },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                            color = accent,
+                        )
                     }
                 }
                 if (testState.progress.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(testState.progress, fontSize = 13.sp, maxLines = 2,
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        testState.progress,
+                        fontSize = 12.sp,
+                        color = KurdColors.TextDim,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onBackground
-                            .copy(alpha = 0.8f))
-                }
-                if (testing && testState.total > 0) {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = {
-                            testState.done.toFloat() /
-                                testState.total.toFloat()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
             items(aetherMembers, key = { it.id }) { m -> methodCard(m) }
-            // v6.9.0 (akma, third time): ONE list only. The ready-
-            // configs section below used to repeat every Aether
-            // protocol (MASQUE, Psiphon+MASQUE, Tor+MASQUE, ...)
-            // a second time. It is gone; smart (اتصال هوشمند) is
-            // already in the single list above.
-            item(key = "gfoot") { Spacer(Modifier.height(24.dp)) }
+            item(key = "gfoot") { Spacer(Modifier.height(16.dp)) }
         }
         return
     }
 
     LazyColumn(
         state = SectionScroll.protocols,
-        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         item(key = "head") {
-            ScreenHeader(L("protocols"), back)
-            // v6.13.26 (akma): اتصال خودکار is a protocol-like
-            // card at the very top; tap selects auto (quick) and
-            // goes Home, big K connects the best. The dead
-            // on-switch is gone.
-            GlassPanel(Modifier.fillMaxWidth(),
-                selected = selectedId == "quick",
-                onClick = {
-                    if (testing) toast(ctx, tr(
-                        "تست در حال اجراست؛ اول آن را متوقف کن.",
-                        "A test is running; stop it first.",
-                        "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە."))
-                    else {
-                        Prefs.setBool("auto_connect", true)
-                        Prefs.setSelectedMethod("quick")
-                        goHome()
-                    }
-                }) {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement =
-                        Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(64.dp)
-                        .shadow(10.dp, RoundedCornerShape(20.dp),
-                            clip = false,
-                            spotColor = Color(0xFFE53935))
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            androidx.compose.ui.graphics.Brush
-                                .verticalGradient(listOf(
-                                    Color(0xFFFF5252),
-                                    Color(0xFFB71C1C)))),
-                        contentAlignment = Alignment.Center) {
-                        Text("⚡", fontSize = 24.sp,
-                            color = Color.White)
-                    }
-                    Text(tr("اتصال خودکار", "Auto-connect", "پەیوەندی خۆکار"),
-                        Modifier.weight(1f), fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    if (selectedId == "quick") Text("✓",
-                        color = Color(0xFF69F0AE), fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold)
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            // v6.13.0 (akma): ready profiles + «همه» instead of
-            // the search button. «همه» opens the existing filters.
-            FlowRowChips {
-                ModeChip(tr("همه", "All", "هەموو"),
-                    profile.isEmpty()) {
-                    profile = ""; showFilters = !showFilters
-                }
+            KurdPageHeader(
+                title = L("protocols"),
+                accent = accent,
+                onBack = back,
+                showBack = false,
+            )
+
+            // Horizontal filter pills matching Screenshot 1
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 listOf(
+                    "" to tr("همه", "All", "هەموو"),
                     "game" to tr("بازی", "Game", "یاری"),
-                    "ai" to tr("AI", "AI", "AI"),
+                    "ai" to "AI",
                     "download" to tr("دانلود", "Download", "داگرتن"),
-                    "social" to tr("اینستاگرام و یوتیوب",
-                        "Instagram & YouTube", "ئینستاگرام"),
+                    "social" to tr("اینستاگرام و یوتیوب", "Instagram & YouTube", "ئینستاگرام"),
                 ).forEach { (id, label) ->
-                    ModeChip(label, profile == id) {
-                        profile = if (profile == id) "" else id
-                        showFilters = false; filter = "all"
+                    val sel = if (id.isEmpty()) profile.isEmpty() else profile == id
+                    val shape = RoundedCornerShape(999.dp)
+                    Box(
+                        Modifier
+                            .height(42.dp)
+                            .shadow(
+                                if (sel) 14.dp else 4.dp,
+                                shape,
+                                clip = false,
+                                spotColor = accent.copy(alpha = if (sel) 0.72f else 0.10f),
+                            )
+                            .clip(shape)
+                            .background(
+                                if (sel) Brush.verticalGradient(
+                                    listOf(
+                                        lerp(accent, Color(0xFFFF4D62), 0.25f),
+                                        accent,
+                                        lerp(accent, Color.Black, 0.42f),
+                                    )
+                                ) else Brush.verticalGradient(
+                                    listOf(Color(0xFF1F1517), Color(0xFF120C0E))
+                                )
+                            )
+                            .border(
+                                1.dp,
+                                if (sel) Color.White.copy(alpha = 0.45f)
+                                else KurdColors.BorderRose.copy(alpha = 0.35f),
+                                shape,
+                            )
+                            .clickable {
+                                if (id.isEmpty()) {
+                                    profile = ""
+                                    showFilters = !showFilters
+                                } else {
+                                    profile = if (profile == id) "" else id
+                                    showFilters = false
+                                    filter = "all"
+                                }
+                            }
+                            .padding(horizontal = 20.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel && isLightColor(accent)) Color(0xFF141414) else Color.White,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
+
             if (showFilters) {
                 Spacer(Modifier.height(8.dp))
                 FlowRowChips {
                     listOf(
                         "all" to tr("همه", "All", "هەموو"),
-                        "ready" to tr("بدون کانفیگ و حساب",
-                            "No config/account", "بەبێ کانفیگ و هەژمار"),
-                        "config" to tr("کانفیگ می‌خواهند",
-                            "Need config", "کانفیگ دەوێت"),
-                        "account" to tr("ساخت حساب می‌خواهند",
-                            "Need account", "هەژمار دەوێت"),
-                        "country" to tr("کشور انتخابی",
-                            "Country choice", "هەڵبژاردنی وڵات"),
-                        "ipsame" to tr("آی‌پی عوض نمی‌شود",
-                            "IP unchanged", "IP ناگۆڕێت"),
-                    ).forEach { (id, label) ->
-                        ModeChip(label, filter == id) { filter = id }
-                    }
+                        "ready" to tr("بدون کانفیگ و حساب", "No config/account", "بەبێ کانفیگ و هەژمار"),
+                        "config" to tr("کانفیگ می‌خواهند", "Need config", "کانفیگ دەوێت"),
+                        "account" to tr("ساخت حساب می‌خواهند", "Need account", "هەژمار دەوێت"),
+                        "country" to tr("کشور انتخابی", "Country choice", "هەڵبژاردنی وڵات"),
+                        "ipsame" to tr("IP عوض نمی‌شود", "IP unchanged", "IP ناگۆڕێت"),
+                    ).forEach { (id, label) -> ModeChip(label, filter == id) { filter = id } }
                 }
             }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Large Auto-connect hero card matching Screenshot 1
+            GlassPanel(
+                Modifier.fillMaxWidth(),
+                selected = selectedId == "quick",
+                onClick = {
+                    if (testing) {
+                        toast(
+                            ctx,
+                            tr(
+                                "تست در حال اجراست؛ اول آن را متوقف کن.",
+                                "A test is running; stop it first.",
+                                "تاقیکردنەوە لە کاردایە؛ سەرەتا بیوەستێنە.",
+                            ),
+                        )
+                    } else {
+                        Prefs.setBool("auto_connect", true)
+                        Prefs.setSelectedMethod("quick")
+                        goHome()
+                    }
+                },
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    KurdRedIconBox(64.dp, accent) {
+                        KurdIconBolt(if (isLightColor(accent)) Color(0xFF141414) else Color.White, 34.dp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            tr("اتصال خودکار", "Auto-connect", "پەیوەندی خۆکار"),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                        Text(
+                            tr(
+                                "بهترین پروتکل اینترنتت را خودش انتخاب می‌کند",
+                                "Finds the best working protocol automatically",
+                                "باشترین پرۆتۆکۆڵ خۆی هەڵدەبژێرێت",
+                            ),
+                            fontSize = 11.5.sp,
+                            color = KurdColors.TextDim,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (selectedId == "quick") SelectedCheck()
+                    else if (L.rtl) KurdIconChevronLeft(Color.White.copy(alpha = 0.90f), 16.dp)
+                    else KurdIconChevronRight(Color.White.copy(alpha = 0.90f), 16.dp)
+                }
+            }
+
             if (profile.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 val bestId = profileBestId(profile)
-                Text(tr("پروتکل‌های مناسب این کار بالا آمدند؛ " +
-                    "بهترینشان: ", "Suitable protocols are on top; " +
-                    "best: ", "پرۆتۆکۆڵە گونجاوەکان لە سەرەوەن؛ " +
-                    "باشترین: ") +
-                    methodName(Methods.byId(bestId)),
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onBackground
-                        .copy(alpha = 0.8f))
+                Text(
+                    "${tr("پروتکل‌های مناسب بالا آمدند؛ بهترین: ", "Suitable protocols on top; best: ", "باشترین پێشنیار: ")}${methodName(Methods.byId(bestId))}",
+                    fontSize = 12.sp,
+                    color = KurdColors.TextDim,
+                )
             }
-            Spacer(Modifier.height(10.dp))
+
+            Spacer(Modifier.height(8.dp))
             if (!testing) {
-                Button(
-                    onClick = {
-                        UiTaskController.startAllTests(
-                            deep = true, connectBestAfter = false)
-                    },
-                    modifier = Modifier.fillMaxWidth().height(50.dp)
-                        .shadow(6.dp, RoundedCornerShape(16.dp),
-                            clip = false),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Text(tr("تست", "Test", "تاقیکردنەوە"),
-                        fontSize = 16.sp, maxLines = 1)
-                }
+                KurdDarkButton(
+                    tr("تست همه پروتکل‌ها", "Test all protocols", "تاقیکردنەوەی هەموو پرۆتۆکۆڵەکان"),
+                    Modifier.fillMaxWidth(),
+                    44.dp,
+                ) { UiTaskController.startAllTests(deep = true, connectBestAfter = false) }
             } else {
-                OutlinedButton(
-                    onClick = { UiTaskController.cancelTest() },
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(16.dp)) {
-                    Text(tr("⏹ توقف تست", "⏹ Stop test",
-                        "⏹ وەستاندنی تاقیکردنەوە"), fontSize = 15.sp)
-                }
+                KurdRedButton(
+                    tr("توقف تست", "Stop test", "وەستاندنی تاقیکردنەوە"),
+                    heightDp = 44.dp,
+                    accent = accent,
+                ) { UiTaskController.cancelTest() }
                 if (testState.total > 0) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     LinearProgressIndicator(
-                        progress = {
-                            testState.done.toFloat() /
-                                testState.total.toFloat()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
+                        progress = { testState.done.toFloat() / testState.total.toFloat() },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                        color = accent,
                     )
                 }
             }
             if (testState.progress.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Text(testState.progress, fontSize = 13.5.sp, maxLines = 2,
+                Text(
+                    testState.progress,
+                    fontSize = 12.sp,
+                    color = KurdColors.TextDim,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onBackground
-                        .copy(alpha = 0.8f))
+                )
             }
         }
-        items(rows.sortedWith(compareByDescending { (key, m) ->
-            // v6.13.0: profile/filter matches come to the top,
-            // the suggested best of the profile first of all.
-            val ids = if (m == null) aetherMembers.map { it.id }
-                else listOf(m.id)
-            when {
-                profile.isNotBlank() &&
-                    profileBestId(profile) in ids -> 3
-                profile.isNotBlank() &&
-                    ids.any { it in profileIds(profile) } -> 2
-                profile.isBlank() && filter != "all" &&
-                    protocolMatches(m, aetherMembers, "", filter) -> 1
-                else -> 0
-            }
-        }), key = { it.first }) { (key, m) ->
-            if (m == null) {
-                val selectedMember = aetherMembers.firstOrNull {
-                    it.id == selectedId
+
+        items(
+            rows.sortedWith(
+                compareByDescending { (_, m) ->
+                    val ids = if (m == null) aetherMembers.map { it.id } else listOf(m.id)
+                    when {
+                        profile.isNotBlank() && profileBestId(profile) in ids -> 3
+                        profile.isNotBlank() && ids.any { it in profileIds(profile) } -> 2
+                        profile.isBlank() && filter != "all" && protocolMatches(m, aetherMembers, "", filter) -> 1
+                        else -> 0
+                    }
                 }
+            ),
+            key = { it.first },
+        ) { (_, m) ->
+            if (m == null) {
+                val selMember = aetherMembers.firstOrNull { it.id == selectedId }
                 GroupCard(
                     label = "Aether",
                     members = aetherMembers,
-                    selected = selectedMember != null ||
-                        selectedId == "aether",
-                    subtitle = selectedMember?.let { methodName(it) }
-                        ?: if (selectedId == "aether")
-                            L("ready_configs") else "",
-                    testing = testing && aetherMembers.any {
-                        it.id == testState.testingId
-                    },
+                    selected = selMember != null || selectedId == "aether",
+                    subtitle = selMember?.let { methodName(it) } ?: if (selectedId == "aether") L("ready_configs") else "",
+                    testing = testing && aetherMembers.any { it.id == testState.testingId },
                     testEnabled = !testing,
-                    onTest = {
-                        UiTaskController.startGroupTest(aetherMembers)
-                    },
+                    onTest = { UiTaskController.startGroupTest(aetherMembers) },
                     onGuide = { guideFor = AetherGroupDef },
                 ) { openGroup = true }
             } else {
                 methodCard(m)
             }
         }
-        item(key = "foot") { Spacer(Modifier.height(24.dp)) }
+        item(key = "foot") { Spacer(Modifier.height(16.dp)) }
     }
 }
 
-/** Orange check circle at the end of the selected card (Aimobix). */
+/** Crisp check circle matching the theme accent colour. */
 @Composable
 fun SelectedCheck() {
+    val accent = MaterialTheme.colorScheme.primary
     Box(
-        Modifier.size(32.dp).clip(CircleShape)
-            .background(Color(0xFFFF7A1A))
-            .border(1.dp, Color(0xFFFFB74D), CircleShape),
+        Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(accent)
+            .border(1.2.dp, Color.White.copy(alpha = 0.60f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Text("✓", color = Color.Black, fontSize = 17.sp,
-            fontWeight = FontWeight.Bold)
+        Text(
+            "✓",
+            color = if (isLightColor(accent)) Color.Black else Color.White,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
     }
 }
 
 /**
  * Honest readiness label (v6.2.1) under every protocol name: ready/free,
  * needs config, needs account, engine not included, or IP unchanged.
- * A card that cannot connect by itself must say so before it is tapped.
  */
 @Composable
 fun ReadinessLabel(methodId: String) {
     val (text, color) = when (Methods.readiness(methodId)) {
-        Readiness.READY -> tr("آماده · رایگان", "Ready · free",
-            "ئامادە · خۆڕایی") to Color(0xFF2ECC71)
-        Readiness.CONFIG -> tr("نیاز به کانفیگ", "Needs config",
-            "پێویستی بە کانفیگ هەیە") to Color(0xFFFFC107)
-        Readiness.ACCOUNT -> tr("نیاز به حساب", "Needs account",
-            "پێویستی بە هەژمار هەیە") to Color(0xFFFFC107)
-        Readiness.NO_ENGINE -> tr("موتورش هنوز داخل برنامه نیست",
-            "Engine not in the app yet", "مۆتۆرەکەی هێشتا لە بەرنامەکەدا نییە") to
-            Color(0xFFE53935)
-        Readiness.IP_SAME -> tr("آی‌پی عوض نمی‌شود", "IP does not change",
-            "IP ناگۆڕێت") to Color(0xFF90CAF9)
+        Readiness.READY -> tr("آماده · رایگان", "Ready · free", "ئامادە · خۆڕایی") to Color(0xFF2ECC71)
+        Readiness.CONFIG -> tr("نیاز به کانفیگ", "Needs config", "پێویستی بە کانفیگ هەیە") to Color(0xFFFFC107)
+        Readiness.ACCOUNT -> tr("نیاز به حساب", "Needs account", "پێویستی بە هەژمار هەیە") to Color(0xFFFFC107)
+        Readiness.NO_ENGINE -> tr("موتورش هنوز داخل برنامه نیست", "Engine not in the app yet", "مۆتۆرەکەی هێشتا لە بەرنامەکەدا نییە") to Color(0xFFE53935)
+        Readiness.IP_SAME -> tr("آی‌پی عوض نمی‌شود", "IP does not change", "IP ناگۆڕێت") to Color(0xFF90CAF9)
     }
-    Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
-        maxLines = 1, overflow = TextOverflow.Ellipsis, color = color)
+    Text(
+        text,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        color = color,
+    )
 }
 
 /**
- * Big full-width protocol card (Aimobix): rounded-square logo at the
- * start, big name, orange check at the end when selected; second row =
- * ping badge + test/guide/settings chips.
+ * Protocol card matching Screenshot 1 (sized carefully so names never get crushed on 360dp phones).
  */
 @Composable
 fun ProtocolCard(
@@ -6408,47 +6467,100 @@ fun ProtocolCard(
     showTest: Boolean = true,
     onClick: () -> Unit,
 ) {
-    GlassPanel(modifier.fillMaxWidth(), selected = selected,
-        selectedRed = selectedRed, onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            MethodGlyph(m, 56)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(methodName(m), fontSize = 17.sp, softWrap = false,
-                    fontWeight = FontWeight.Bold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                if (showTest) PingBadge(pingMs, testingThis)
-                else ReadinessLabel(m.id)
-                if (subtitle.isNotBlank()) {
-                    Text(subtitle, fontSize = 12.5.sp, maxLines = 1,
+    GlassPanel(
+        modifier.fillMaxWidth(),
+        selected = selected,
+        selectedRed = selectedRed,
+        onClick = onClick,
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MethodGlyph(m, 50)
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        methodName(m),
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        style = if (subtitle.firstOrNull()
-                                ?.isDigit() == true) LtrTextStyle
-                            else TextStyle.Default,
-                        color = MaterialTheme.colorScheme.onSurface
-                            .copy(alpha = 0.65f))
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (selected) SelectedCheck()
+                }
+                if (showTest) PingBadge(pingMs, testingThis) else ReadinessLabel(m.id)
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        fontSize = 11.sp,
+                        color = KurdColors.TextDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = if (subtitle.firstOrNull()?.isDigit() == true) LtrTextStyle else TextStyle.Default,
+                    )
                 }
             }
-            if (selected) {
-                SelectedCheck()
-                Spacer(Modifier.width(10.dp))
+            if (onSettings != null) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF251B1E))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .clickable { onSettings() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (configOnly) KurdIconLogDoc(Color.White.copy(alpha = 0.88f), 14.dp)
+                    else KurdIconGear(Color.White.copy(alpha = 0.88f), 15.dp)
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (showTest) SmallChip(
-                    if (testingThis) "…" else L("test"),
-                    enabled = testEnabled && !testingThis,
-                ) { onTest() }
-                SmallChip("؟") { onGuide() }
-                if (onSettings != null) SmallChip(
-                    if (configOnly) "▤" else "⚙") { onSettings() }
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF251B1E))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .clickable { onGuide() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("?", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            if (showTest) {
+                Column(
+                    Modifier
+                        .width(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF261A1D), Color(0xFF140E10))))
+                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(14.dp))
+                        .clickable(enabled = testEnabled && !testingThis) { onTest() }
+                        .padding(vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    KurdIconGauge(if (testingThis) KurdColors.Amber else Color.White.copy(alpha = 0.92f), 15.dp)
+                    Text(
+                        if (testingThis) "..." else L("test"),
+                        fontSize = 10.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
 }
 
-/** Big Aether group card: same shape, opens the group page. */
+/** Big Aether group card matching Screenshot 1, opens the group page. */
 @Composable
 fun GroupCard(
     label: String,
@@ -6462,39 +6574,70 @@ fun GroupCard(
     onClick: () -> Unit,
 ) {
     val pings = members.mapNotNull { savedPingMs(it.id) }
-    val bestPing = pings.filter { it > 0 }.minOrNull()
-        ?: if (pings.isNotEmpty()) 0L else null
-    GlassPanel(Modifier.fillMaxWidth(), selected = selected,
-        onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            MethodGlyph(AetherGroupDef, 62)
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(label, fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+    val bestPing = pings.filter { it > 0L }.minOrNull() ?: if (pings.isNotEmpty()) 0L else null
+    GlassPanel(Modifier.fillMaxWidth(), selected = selected, onClick = onClick) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MethodGlyph(AetherGroupDef, 50)
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        label,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                    if (selected) SelectedCheck()
+                }
                 PingBadge(bestPing, testing)
                 Text(
-                    subtitle.ifBlank {
-                        tr("${members.size} روش", "${members.size} methods",
-                            "${members.size} شێواز")
-                    },
-                    fontSize = 12.5.sp, maxLines = 1,
+                    subtitle.ifBlank { tr("${members.size} روش", "${members.size} methods", "${members.size} شێواز") },
+                    fontSize = 11.5.sp,
+                    color = KurdColors.TextDim,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface
-                        .copy(alpha = 0.65f))
+                )
             }
-            if (selected) {
-                SelectedCheck()
-                Spacer(Modifier.width(10.dp))
+            if (onGuide != null) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF251B1E))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .clickable { onGuide() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("?", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                SmallChip(if (testing) "…" else L("test"),
-                    enabled = testEnabled && !testing) { onTest() }
-                if (onGuide != null) SmallChip("؟") { onGuide() }
-                SmallChip("‹") { onClick() }
+            Column(
+                Modifier
+                    .width(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF261A1D), Color(0xFF140E10))))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(14.dp))
+                    .clickable(enabled = testEnabled && !testing) { onTest() }
+                    .padding(vertical = 7.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                KurdIconGauge(if (testing) KurdColors.Amber else Color.White.copy(alpha = 0.92f), 15.dp)
+                Text(
+                    if (testing) "..." else L("test"),
+                    fontSize = 10.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                )
             }
         }
     }

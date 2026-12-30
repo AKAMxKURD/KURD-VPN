@@ -46,8 +46,7 @@ import java.security.KeyPairGenerator
 /** Protocols where manual building makes sense. */
 val BuilderMethodIds = setOf(
     "wireguard_own", "amneziawg", "openvpn",
-    "outline", "hysteria2", "tuic", "brook", "whitedns",
-    "cottendns", "slipnet", "npv", "fronting", "shadowtls",
+    "outline", "hysteria2", "tuic", "brook", "npv", "fronting", "shadowtls",
     "naiveproxy", "studio", "singbox", "private",
 )
 
@@ -227,22 +226,6 @@ fun ConfigBuilderDialog(
                     "brook://${get("server").trim()}:" +
                         get("port").trim().ifBlank { "9999" } +
                         "?password=" + enc(get("pass").trim())
-            }
-            "whitedns", "cottendns" -> {
-                if (!req("domain", "key")) null else buildString {
-                    appendLine("domain=${get("domain").trim()}")
-                    appendLine("key=${get("key").trim()}")
-                    appendLine("resolver=" +
-                        get("resolver").trim().ifBlank { "8.8.8.8:53" })
-                }
-            }
-            "slipnet" -> {
-                if (!req("domain", "pubkey")) null else buildString {
-                    appendLine("domain=${get("domain").trim()}")
-                    appendLine("pubkey=${get("pubkey").trim()}")
-                    appendLine("resolver=" +
-                        get("resolver").trim().ifBlank { "8.8.8.8:53" })
-                }
             }
             "naiveproxy" -> {
                 if (!req("server", "user", "pass")) null else
@@ -459,27 +442,6 @@ fun ConfigBuilderDialog(
                             get("port"), { set("port", it) }, "9999")
                         BField(tr("رمز", "Password", "وشەی نهێنی"),
                             get("pass"), { set("pass", it) })
-                    }
-                    "whitedns", "cottendns" -> {
-                        BField(tr("دامنهٔ تونل", "Tunnel domain",
-                            "دۆمەینی تونێل"), get("domain"),
-                            { set("domain", it) }, "t.example.com")
-                        BField(tr("کلید", "Key", "کلیل"),
-                            get("key"), { set("key", it) })
-                        BField(tr("رزولور", "Resolver", "چارەسەرکەر"),
-                            get("resolver"), { set("resolver", it) },
-                            "8.8.8.8:53")
-                    }
-                    "slipnet" -> {
-                        BField(tr("دامنهٔ تونل", "Tunnel domain",
-                            "دۆمەینی تونێل"), get("domain"),
-                            { set("domain", it) }, "t.example.com")
-                        BField(tr("کلید عمومی سرور",
-                            "Server public key", "کلیلی گشتیی ڕاژە"),
-                            get("pubkey"), { set("pubkey", it) })
-                        BField(tr("رزولور", "Resolver", "چارەسەرکەر"),
-                            get("resolver"), { set("resolver", it) },
-                            "8.8.8.8:53")
                     }
                     "naiveproxy" -> {
                         BField(tr("سرور", "Server", "ڕاژە"),

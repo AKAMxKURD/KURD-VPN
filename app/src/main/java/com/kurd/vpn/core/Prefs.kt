@@ -259,6 +259,31 @@ object Prefs {
                 e.putBoolean("v612_migrated", true)
                 e.apply()
             }
+            if (!sp.getBoolean("v61338_migrated", false)) {
+                val e = sp.edit()
+                // v6.13.38 (akma): ALL DNS tunnels deleted
+                // (WhiteDNS/CottenDNS/SlipNet/MasterDNS/VayDNS).
+                // Saved selection lands on quick; stored configs
+                // and test results are wiped.
+                val dnsIds = listOf("whitedns", "cottendns",
+                    "slipnet", "masterdns", "vaydns", "dnstt")
+                for (key in listOf("selected_method", "method",
+                    "last_method")) {
+                    if (sp.getString(key, "") in dnsIds)
+                        e.putString(key, "quick")
+                }
+                for (id in dnsIds) {
+                    e.remove("config_$id"); e.remove("engine_$id")
+                    e.remove("test_result_$id")
+                    e.remove("test_ping_$id")
+                    e.remove("saved_configs_$id")
+                    e.remove("config_${id}_selected_name")
+                }
+                if (sp.getString("v2kurd_source", "") in dnsIds)
+                    e.putString("v2kurd_source", "")
+                e.putBoolean("v61338_migrated", true)
+                e.apply()
+            }
         }
     }
 

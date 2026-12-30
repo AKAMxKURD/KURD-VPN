@@ -1,7 +1,5 @@
 package com.kurd.vpn
 
-import com.kurd.vpn.ui.L
-
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,7 +8,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.PowerManager
 import android.os.StatFs
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -23,8 +20,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,13 +50,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -78,6 +74,8 @@ import com.kurd.vpn.core.NetTools
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.SecretStore
 import com.kurd.vpn.core.VpnState
+import com.kurd.vpn.ui.L
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -86,16 +84,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import javax.net.ssl.HttpsURLConnection
 
-/**
- * «تست نت» + «تاریخچه پروتکل‌ها» + «سیگنال‌یاب» + «چرا وصل نمی‌شم؟»
- * All measurements are 100% real; Filter Check is permanently removed.
- */
 object TestHistory {
     data class Entry(
         val methodId: String,
@@ -106,13 +100,7 @@ object TestHistory {
         val result: String,
     )
 
-    fun record(
-        methodId: String,
-        pingMs: Long,
-        downBps: Long,
-        upBps: Long,
-        result: String,
-    ) {
+    fun record(methodId: String, pingMs: Long, downBps: Long, upBps: Long, result: String) {
         try {
             val arr = JSONArray(Prefs.str("test_history", "[]"))
             arr.put(
@@ -135,22 +123,13 @@ object TestHistory {
         val arr = JSONArray(Prefs.str("test_history", "[]"))
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            Entry(
-                o.optString("m"),
-                o.optLong("at"),
-                o.optLong("ping"),
-                o.optLong("down"),
-                o.optLong("up"),
-                o.optString("r"),
-            )
+            Entry(o.optString("m"), o.optLong("at"), o.optLong("ping"), o.optLong("down"), o.optLong("up"), o.optString("r"))
         }.reversed()
     } catch (_: Throwable) { emptyList() }
 
-    fun latest(methodId: String): Entry? =
-        all().firstOrNull { it.methodId == methodId }
+    fun latest(methodId: String): Entry? = all().firstOrNull { it.methodId == methodId }
 }
 
-/** FreeSocks/Geph expiry warnings (real dates only, never fabricated). */
 object ExpiryWatch {
     fun warnings(): List<String> {
         val out = mutableListOf<String>()
@@ -162,9 +141,7 @@ object ExpiryWatch {
             val at = Prefs.long("geph_key_saved_at", 0L)
             if (at > 0L) {
                 val days = (System.currentTimeMillis() - at) / (24 * 3600_000L)
-                if (days >= 25) {
-                    out += "گف: $days روز از ذخیره کلید می‌گذرد. تاریخ انقضای ثابت ندارد و حجم ماهانه تازه می‌شود."
-                }
+                if (days >= 25) out += "گف: $days روز از ذخیره کلید می‌گذرد. تاریخ انقضای ثابت ندارد و حجم ماهانه تازه می‌شود."
             }
         }
         return out
@@ -178,9 +155,7 @@ object ExpiryWatch {
             if (Prefs.str("expiry_notified_day", "") == today) return
             Prefs.setStr("expiry_notified_day", today)
             val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(
-                NotificationChannel("expiry", "هشدار تمام‌شدن کلید", NotificationManager.IMPORTANCE_LOW)
-            )
+            nm.createNotificationChannel(NotificationChannel("expiry", "هشدار تمام‌شدن کلید", NotificationManager.IMPORTANCE_LOW))
             val n = Notification.Builder(ctx, "expiry")
                 .setContentTitle("KURD VPN")
                 .setContentText(warns.first())
@@ -194,7 +169,6 @@ object ExpiryWatch {
     }
 }
 
-/** Real network info allowed by Android without extra sensitive permissions. */
 fun connectionInfoLines(ctx: Context): List<String> {
     val out = mutableListOf<String>()
     try {
@@ -215,19 +189,13 @@ fun connectionInfoLines(ctx: Context): List<String> {
                 @Suppress("DEPRECATION")
                 val info = wm.connectionInfo
                 val ssid = info?.ssid?.trim('"') ?: ""
-                out += if (ssid.isNotBlank() && ssid != "<unknown ssid>") {
-                    "وای‌فای: $ssid"
-                } else {
-                    "وای‌فای: نیاز به مجوز موقعیت برای نام شبکه"
-                }
+                out += if (ssid.isNotBlank() && ssid != "<unknown ssid>") "وای‌فای: $ssid" else "وای‌فای: نیاز به مجوز موقعیت برای نام شبکه"
                 val rssi = info?.rssi ?: -127
                 if (rssi > -127) {
                     val level = android.net.wifi.WifiManager.calculateSignalLevel(rssi, 5)
                     out += "سیگنال وای‌فای: ${level + 1}/5 ($rssi dBm)"
                 }
-            } catch (_: Throwable) {
-                out += "سیگنال وای‌فای: خوانده نشد"
-            }
+            } catch (_: Throwable) { out += "سیگنال وای‌فای: خوانده نشد" }
         }
         if (cell || !wifi) {
             try {
@@ -245,24 +213,15 @@ fun connectionInfoLines(ctx: Context): List<String> {
                     }
                 } catch (_: SecurityException) { "" }
                 if (gen.isNotBlank()) out += "نسل شبکه: $gen"
-                val level = try {
-                    tm.signalStrength?.level ?: -1
-                } catch (_: SecurityException) { -1 }
-                out += if (level >= 0) {
-                    "سیگنال سیم‌کارت: ${level + 1}/5"
-                } else {
-                    "سیگنال سیم‌کارت: نیاز به مجوز تلفن"
-                }
+                val level = try { tm.signalStrength?.level ?: -1 } catch (_: SecurityException) { -1 }
+                out += if (level >= 0) "سیگنال سیم‌کارت: ${level + 1}/5" else "سیگنال سیم‌کارت: نیاز به مجوز تلفن"
             } catch (_: Throwable) { }
         }
-    } catch (_: Throwable) {
-        out += "اطلاعات اتصال خوانده نشد"
-    }
+    } catch (_: Throwable) { out += "اطلاعات اتصال خوانده نشد" }
     return out
 }
 
-private fun mbps(bps: Long): String =
-    if (bps <= 0L) "—" else String.format(Locale.US, "%.1f", bps / 1e6)
+private fun mbps(bps: Long): String = if (bps <= 0L) "—" else String.format(Locale.US, "%.1f", bps / 1e6)
 
 private fun qualityTextOf(pingMs: Long, downBps: Long): String = when {
     downBps <= 0L && pingMs <= 0L -> "نامشخص"
@@ -278,7 +237,7 @@ private fun qualityTextOf(pingMs: Long, downBps: Long): String = when {
 private fun speedQualityColor(speedMbps: Double): Color = when {
     speedMbps < 0.0 -> KurdColors.TextDim
     speedMbps >= 15.0 -> KurdColors.Green
-    speedMbps >= 6.0 -> Color(0xFF69F0AE)
+    speedMbps >= 6.0 -> Color(0xFF4ADE80)
     speedMbps >= 2.0 -> KurdColors.Amber
     else -> KurdColors.RedBright
 }
@@ -291,7 +250,6 @@ private fun speedQualityLabel(speedMbps: Double): String = when {
     else -> tr("ضعیف", "Weak", "لاواز")
 }
 
-/** App-level NetTest state so navigating mid-test never stops or loses results. */
 object NetTest {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val runningS = mutableStateOf(false)
@@ -303,19 +261,11 @@ object NetTest {
     val tickS = mutableIntStateOf(0)
 }
 
-fun sensitiveVerdict(
-    methodId: String,
-    live: Boolean,
-    leakBad: Boolean?,
-    exitLoc: String,
-): List<String> {
+fun sensitiveVerdict(methodId: String, live: Boolean, leakBad: Boolean?, exitLoc: String): List<String> {
     if (!live) return listOf("1. الان وصل نیستی؛ اول با یک پروتکل وصل شو.")
     val name = connectedLabel(methodId)
     if (leakBad == true) {
-        return listOf(
-            "1. برای کار حساس مناسب نیست؛ نشتی IP وجود دارد.",
-            "2. با $name کار بانکی انجام نده و پروتکل را عوض کن.",
-        )
+        return listOf("1. برای کار حساس مناسب نیست؛ نشتی IP وجود دارد.", "2. با $name کار بانکی انجام نده و پروتکل را عوض کن.")
     }
     val unknownOwner = methodId in listOf(
         "free", "v2kurd", "wayout", "quick", "scout", "smart",
@@ -323,10 +273,7 @@ fun sensitiveVerdict(
         "dns_changer", "iran_config", "clean_ip",
     )
     val country = if (exitLoc.isNotBlank()) countryFaName(exitLoc) else "نامشخص"
-    val leak = when (leakBad) {
-        false -> "بدون نشتی"
-        else -> "نشتی بررسی نشده"
-    }
+    val leak = if (leakBad == false) "بدون نشتی" else "نشتی بررسی نشده"
     return if (unknownOwner) {
         listOf(
             "1. برای کار حساس پیشنهاد نمی‌شود ($name · $country · $leak).",
@@ -334,15 +281,12 @@ fun sensitiveVerdict(
             "3. برای بانک و حساب مهم از Geph، Lantern یا Tor استفاده کن.",
         )
     } else {
-        listOf(
-            "1. برای کار حساس مناسب است ($name · $country · $leak).",
-            "2. رمز عبور را در اختیار کسی نگذار.",
-        )
+        listOf("1. برای کار حساس مناسب است ($name · $country · $leak).", "2. رمز عبور را در اختیار کسی نگذار.")
     }
 }
 
 // ===========================================================================
-// 1. «تست نت» Screen (Photo 3 — zero Filter Check, 100% real data)
+// 1. «تست نت» Screen (exact match to Screenshot 2 — ZERO Filter Check)
 // ===========================================================================
 
 @Composable
@@ -365,7 +309,6 @@ fun SpeedSectionScreen(
     var up by NetTest.upS
     var ping by NetTest.pingS
     var detailLines by NetTest.detailLinesS
-    var suggestion by NetTest.suggestionS
     var tick by NetTest.tickS
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -377,17 +320,14 @@ fun SpeedSectionScreen(
     }
 
     val directDown = Prefs.long("direct_speed_down", 0L)
-    val directUp = Prefs.long("direct_speed_up", 0L)
     val directAt = Prefs.long("direct_speed_at", 0L)
     val vpnDown = Prefs.long("vpn_speed_down", 0L)
-    val vpnUp = Prefs.long("vpn_speed_up", 0L)
     val vpnAt = Prefs.long("vpn_speed_at", 0L)
     val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
 
     fun runFullTest() {
         if (running) return
         running = true
-        suggestion = null
         down = 0L
         up = 0L
         ping = -1L
@@ -416,14 +356,8 @@ fun SpeedSectionScreen(
                     out += when {
                         exit == null -> "نشتی IP: بررسی نشد"
                         directIp.isBlank() -> "نشتی IP: یک بار بدون VPN تست بزن تا مقایسه شود"
-                        exit.ip == directIp -> {
-                            leakBad = true
-                            "نشتی IP: وجود دارد (${exit.ip})"
-                        }
-                        else -> {
-                            leakBad = false
-                            "نشتی IP: ندارد"
-                        }
+                        exit.ip == directIp -> { leakBad = true; "نشتی IP: وجود دارد (${exit.ip})" }
+                        else -> { leakBad = false; "نشتی IP: ندارد" }
                     }
                     if (leakBad != null) Prefs.setBool("net_leak_bad", leakBad == true)
                     Prefs.setStr("net_exit_loc", exit?.loc ?: "")
@@ -441,9 +375,7 @@ fun SpeedSectionScreen(
                         Prefs.setLong("vpn_speed_at", now)
                         Prefs.setStr("vpn_speed_method", active)
                     }
-                    if (active.isNotBlank()) {
-                        TestHistory.record(active, ping, down, up, qualityTextOf(ping, down))
-                    }
+                    if (active.isNotBlank()) TestHistory.record(active, ping, down, up, qualityTextOf(ping, down))
                 } else if (down > 0) {
                     Prefs.setLong("direct_speed_down", down)
                     Prefs.setLong("direct_speed_up", up)
@@ -459,51 +391,41 @@ fun SpeedSectionScreen(
     }
 
     val durSec = if (live && since > 0L) ((nowMs - since) / 1000L).coerceAtLeast(0L) else -1L
-    val durStr = if (durSec >= 0L) {
-        String.format(Locale.US, "%02d:%02d:%02d", durSec / 3600L, (durSec % 3600L) / 60L, durSec % 60L)
-    } else "—"
+    val durStr = if (durSec >= 0L) String.format(Locale.US, "%02d:%02d:%02d", durSec / 3600L, (durSec % 3600L) / 60L, durSec % 60L) else "—"
     val downMbps = if (down > 0L) down / 1e6 else 0.0
     val gaugeMax = maxOf(50.0, downMbps * 1.15)
-    val maxCompare = maxOf(directDown, vpnDown)
+    val maxCompare = maxOf(directDown, vpnDown, up)
 
     LazyColumn(
         state = SectionScroll.speed,
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         item(key = "head") {
             KurdPageHeader(
                 title = tr("تست نت", "Net test", "تاقیکردنەوەی نێت"),
                 accent = accent,
                 onBack = back,
+                showBack = false,
             )
         }
 
-        // Hero speed gauge card (Photo 3)
+        // Hero speed gauge card (Screenshot 2)
         item(key = "hero") {
-            GlassCard(Modifier.fillMaxWidth()) {
+            GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 12.dp, verticalPaddingDp = 14.dp) {
                 Column(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        if (live) tr("متصل: ", "Connected: ", "پەیوەستە: ") + connectedLabel(active)
-                        else tr("متصل نیست — تست روی اینترنت مستقیم", "Disconnected — direct internet test", "پەیوەست نییە — تاقیکردنەوەی ڕاستەوخۆ"),
-                        fontSize = 12.sp,
-                        color = KurdColors.TextDim,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                     KurdSpeedGauge(
                         mbps = if (down > 0L) downMbps else if (up > 0L) up / 1e6 else if (running) 0.0 else -1.0,
                         maxMbps = gaugeMax,
                         running = running,
                         accent = accent,
-                        subtitle = if (running) tr("در حال اندازه‌گیری...", "Measuring...", "دەپێورێت...")
-                        else tr("سرعت فعلی", "Current speed", "خێرایی ئێستا"),
-                        sizeDp = 216.dp,
-                        displayText = if (running && down <= 0L && up <= 0L) "…" else if (down <= 0L && up <= 0L) "0.0" else null,
+                        subtitle = if (running) tr("در حال اندازه‌گیری...", "Measuring...", "دەپێورێت...") else tr("سرعت فعلی", "Current speed", "خێرایی ئێستا"),
+                        sizeDp = 224.dp,
+                        displayText = if (running && down <= 0L && up <= 0L) "…" else if (down <= 0L && up <= 0L) "—" else null,
                     )
                     if (running) {
                         LinearProgressIndicator(
@@ -516,17 +438,14 @@ fun SpeedSectionScreen(
             }
         }
 
-        // 2 side-by-side download / upload tiles (Photo 3)
+        // 2 side-by-side Download / Upload tiles (Screenshot 2)
         item(key = "tiles") {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SpeedStatTile(
                     label = tr("دانلود", "Download", "داگرتن"),
                     value = mbps(down),
                     unit = "Mbps",
-                    accentBar = if (down > 0L) accent else Color.Transparent,
+                    accentBar = if (down > 0L) accent else accent.copy(alpha = 0.45f),
                     modifier = Modifier.weight(1f),
                     icon = { KurdIconDownload(KurdColors.TextDim, 14.dp) },
                 )
@@ -541,41 +460,31 @@ fun SpeedSectionScreen(
             }
         }
 
-        // Full-width glowing red start button (Photo 3)
+        // Full-width glowing crimson Start button (Screenshot 2)
         item(key = "startbtn") {
             KurdRedButton(
-                text = if (running) tr("در حال تست...", "Testing...", "لە تاقیکردنەوەدایە...")
-                else tr("شروع تست", "Start test", "دەستپێکردنی تاقیکردنەوە"),
+                text = if (running) tr("در حال تست...", "Testing...", "لە تاقیکردنەوەدایە...") else tr("شروع تست", "Start test", "دەستپێکردنی تاقیکردنەوە"),
                 enabled = !running,
                 heightDp = 50.dp,
                 accent = accent,
             ) { runFullTest() }
         }
 
-        // Connection Info Card (Photo 3 layout, 100% real fields)
+        // Connection Info Card (Screenshot 2 exact rows & badges)
         item(key = "conninfo") {
-            GlassCard(Modifier.fillMaxWidth()) {
+            GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 14.dp, verticalPaddingDp = 13.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            tr("اطلاعات اتصال", "Connection info", "زانیاری پەیوەندی"),
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                        KurdSmallIconBadge(30.dp, accent) {
-                            KurdIconAntenna(lerp(accent, Color.White, 0.15f), 16.dp)
-                        }
+                        Text(tr("اطلاعات اتصال", "Connection info", "زانیاری پەیوەندی"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        KurdSmallIconBadge(32.dp, accent) { KurdIconAntenna(lerp(accent, Color(0xFFFF4D62), 0.3f), 17.dp) }
                     }
                     InfoRowItem(
                         label = tr("سرور", "Server", "سێرڤەر"),
-                        value = if (live && exitCountry.isNotBlank()) {
-                            "${flagEmoji(exitCountry)}  ${countryFaName(exitCountry)}"
-                        } else "—",
+                        value = if (live && exitCountry.isNotBlank()) "${flagEmoji(exitCountry)}  ${countryFaName(exitCountry)}" else "—",
                         accent = accent,
                         icon = { KurdIconGlobe(KurdColors.TextDim, 14.dp) },
                     )
@@ -603,7 +512,6 @@ fun SpeedSectionScreen(
                     InfoRowItem(
                         label = tr("پینگ / کیفیت", "Ping / Quality", "پینگ / کوالێتی"),
                         value = (if (ping > 0L) "$ping ms" else "—") + " · " + qualityTextOf(ping, down),
-                        ltrValue = false,
                         accent = accent,
                         icon = { KurdIconPulse(KurdColors.TextDim, 14.dp) },
                     )
@@ -611,46 +519,33 @@ fun SpeedSectionScreen(
                     if (sysLines.isNotEmpty()) {
                         Box(Modifier.fillMaxWidth().height(1.dp).background(KurdColors.Divider))
                         sysLines.forEachIndexed { idx, line ->
-                            Text(
-                                "${idx + 1}. $line",
-                                fontSize = 11.5.sp,
-                                color = KurdColors.TextDim,
-                            )
+                            Text("${idx + 1}. $line", fontSize = 11.5.sp, color = KurdColors.TextDim)
                         }
                     }
                 }
             }
         }
 
-        // Real Speed Comparison Card (Photo 3 bars, zero fake 4K/file placeholders)
+        // Speed Comparison Card (Screenshot 2 glowing bar + dashed track extension, 100% real data)
         item(key = "compare") {
-            GlassCard(Modifier.fillMaxWidth()) {
+            GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 14.dp, verticalPaddingDp = 13.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            tr("مقایسه سرعت", "Speed comparison", "بەراوردی خێرایی"),
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                        KurdSmallIconBadge(30.dp, accent) {
-                            KurdIconBarChart(lerp(accent, Color.White, 0.15f), 16.dp)
-                        }
+                        Text(tr("مقایسه سرعت", "Speed comparison", "بەراوردی خێرایی"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        KurdSmallIconBadge(32.dp, accent) { KurdIconBarChart(lerp(accent, Color(0xFFFF4D62), 0.3f), 17.dp) }
                     }
                     GlowingCompareBar(
-                        label = tr("بدون VPN", "Without VPN", "بەبێ VPN") +
-                            if (directAt > 0L) " (${fmt.format(Date(directAt))})" else "",
+                        label = tr("بدون VPN", "Without VPN", "بەبێ VPN") + if (directAt > 0L) " (${fmt.format(Date(directAt))})" else "",
                         bps = directDown,
                         maxBps = maxCompare,
                         accent = accent,
                     )
                     GlowingCompareBar(
-                        label = tr("با VPN", "With VPN", "بە VPN") +
-                            if (vpnAt > 0L) " (${fmt.format(Date(vpnAt))})" else "",
+                        label = tr("با VPN", "With VPN", "بە VPN") + if (vpnAt > 0L) " (${fmt.format(Date(vpnAt))})" else "",
                         bps = vpnDown,
                         maxBps = maxCompare,
                         accent = accent,
@@ -658,31 +553,22 @@ fun SpeedSectionScreen(
                     GlowingCompareBar(
                         label = tr("آپلود فعلی", "Current upload", "بارکردنی ئێستا"),
                         bps = up,
-                        maxBps = maxOf(maxCompare, up),
+                        maxBps = maxCompare,
                         accent = accent,
                     )
                     if (directDown <= 0L || vpnDown <= 0L) {
-                        Text(
-                            "1. برای مقایسه واقعی، یک بار بدون VPN و یک بار با VPN تست بگیر.",
-                            fontSize = 11.5.sp,
-                            color = KurdColors.TextDim,
-                        )
+                        Text("1. برای مقایسه واقعی، یک بار بدون VPN و یک بار با VPN تست بگیر.", fontSize = 11.sp, color = KurdColors.TextDim)
                     }
                 }
             }
         }
 
-        // Real leak / IP details (only when test has run)
+        // Real leak / IP check results
         if (detailLines.isNotEmpty()) {
             item(key = "detail") {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            tr("آی‌پی، کشور و نشتی", "IP, country & leaks", "IP و وڵات و دزەکردن"),
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
+                        Text(tr("آی‌پی، کشور و نشتی", "IP, country & leaks", "IP و وڵات و دزەکردن"), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         detailLines.forEachIndexed { i, line ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("${i + 1}.", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = accent)
@@ -694,62 +580,50 @@ fun SpeedSectionScreen(
             }
         }
 
-        // Honest sensitive-task verdict
+        // Sensitive-task verdict
         item(key = "verdict") {
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        tr("مناسب برای کار حساس؟", "Safe for sensitive tasks?", "گونجاوە بۆ کاری هەستیار؟"),
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(tr("مناسب برای کار حساس؟", "Safe for sensitive tasks?", "گونجاوە بۆ کاری هەستیار؟"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     sensitiveVerdict(
                         active,
                         live,
                         if (live && Prefs.str("net_exit_loc", "").isNotBlank()) Prefs.bool("net_leak_bad", false) else null,
                         Prefs.str("net_exit_loc", ""),
-                    ).forEach {
-                        Text(it, fontSize = 12.5.sp, color = KurdColors.TextDim)
-                    }
+                    ).forEach { Text(it, fontSize = 12.sp, color = KurdColors.TextDim) }
                 }
             }
         }
 
         ExpiryWatch.warnings().forEach { w ->
             item(key = "warn_$w") {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Text(w, fontSize = 12.5.sp, color = KurdColors.Amber)
-                }
+                GlassCard(Modifier.fillMaxWidth()) { Text(w, fontSize = 12.5.sp, color = KurdColors.Amber) }
             }
         }
 
-        // Bottom shortcut tiles matching Photo 3 (Filter Check PERMANENTLY REMOVED!)
+        // Bottom shortcut tiles matching Screenshot 2 (NO Filter Check!)
         item(key = "shortcuts") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ShortcutGlassTile(
                         title = tr("سیگنال‌یاب", "Signal finder", "دۆزەرەوەی سیگناڵ"),
                         accent = accent,
                         modifier = Modifier.weight(1f),
-                        icon = { KurdIconRadar(lerp(accent, Color.White, 0.12f), 20.dp) },
+                        icon = { KurdIconRadar(lerp(accent, Color(0xFFFF4D62), 0.3f), 19.dp) },
                     ) { openSub("signal") }
                     ShortcutGlassTile(
-                        title = tr("چرا وصل نمی‌شم؟", "Why can't I connect?", "بۆچی پەیوەست نابم؟"),
+                        title = tr("تاریخچه پروتکل‌ها", "Protocol history", "مێژووی پرۆتۆکۆڵەکان"),
                         accent = accent,
                         modifier = Modifier.weight(1f),
-                        icon = { KurdIconHelpCircle(lerp(accent, Color.White, 0.12f), 20.dp) },
-                    ) { openSub("why") }
+                        icon = { KurdIconLayers(lerp(accent, Color(0xFFFF4D62), 0.3f), 19.dp) },
+                    ) { openSub("history") }
                 }
                 ShortcutGlassTile(
-                    title = tr("تاریخچه پروتکل‌ها", "Protocol history", "مێژووی پرۆتۆکۆڵەکان"),
+                    title = tr("چرا وصل نمی‌شم؟", "Why can't I connect?", "بۆچی پەیوەست نابم؟"),
                     accent = accent,
                     modifier = Modifier.fillMaxWidth(),
-                    icon = { KurdIconLayers(lerp(accent, Color.White, 0.12f), 20.dp) },
-                ) { openSub("history") }
+                    icon = { KurdIconHelpCircle(lerp(accent, Color(0xFFFF4D62), 0.3f), 19.dp) },
+                ) { openSub("why") }
             }
         }
 
@@ -769,9 +643,10 @@ private fun SpeedStatTile(
     val shape = RoundedCornerShape(18.dp)
     Box(
         modifier
+            .shadow(10.dp, shape, clip = false, ambientColor = Color.Black)
             .clip(shape)
             .background(Brush.verticalGradient(listOf(KurdColors.CardTop, KurdColors.CardBot)))
-            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.05f))), shape)
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), KurdColors.BorderRose.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f))), shape)
     ) {
         Column(
             Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 10.dp),
@@ -784,15 +659,13 @@ private fun SpeedStatTile(
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(value, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
-            }
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(unit, fontSize = 11.5.sp, color = KurdColors.TextDim)
             }
         }
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth(0.45f)
+                .fillMaxWidth(0.46f)
                 .height(3.dp)
                 .clip(CircleShape)
                 .background(accentBar)
@@ -814,7 +687,7 @@ private fun InfoRowItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(label, fontSize = 12.5.sp, color = KurdColors.TextDim, modifier = Modifier.width(86.dp), maxLines = 1)
+        Text(label, fontSize = 12.5.sp, color = KurdColors.TextDim, modifier = Modifier.width(84.dp), maxLines = 1)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             if (ltrValue) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -828,18 +701,15 @@ private fun InfoRowItem(
             Box(
                 Modifier
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.18f))
-                    .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .background(accent.copy(alpha = 0.22f))
+                    .border(1.dp, accent.copy(alpha = 0.65f), CircleShape)
+                    .padding(horizontal = 9.dp, vertical = 2.dp)
             ) {
-                Text(statusBadge, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lerp(accent, Color.White, 0.25f))
+                Text(statusBadge, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lerp(accent, Color.White, 0.28f))
             }
         } else {
             Box(
-                Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.06f)),
+                Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.06f)),
                 contentAlignment = Alignment.Center,
             ) { icon() }
         }
@@ -847,55 +717,48 @@ private fun InfoRowItem(
 }
 
 @Composable
-private fun GlowingCompareBar(
-    label: String,
-    bps: Long,
-    maxBps: Long,
-    accent: Color,
-) {
-    val frac = if (maxBps <= 0L || bps <= 0L) 0f else (bps.toFloat() / maxBps).coerceIn(0.03f, 1f)
-    val animated by animateFloatAsState(frac, tween(650), label = "cmpBar")
+private fun GlowingCompareBar(label: String, bps: Long, maxBps: Long, accent: Color) {
+    val frac = if (maxBps <= 0L || bps <= 0L) 0f else (bps.toFloat() / maxBps).coerceIn(0.04f, 1f)
+    val animated by animateFloatAsState(frac, tween(600), label = "cmpBar")
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            label,
-            fontSize = 11.5.sp,
-            color = Color.White.copy(alpha = 0.88f),
-            modifier = Modifier.width(102.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Box(
-            Modifier
-                .weight(1f)
-                .height(8.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f))
-        ) {
+        Text(label, fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.90f), modifier = Modifier.width(96.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Canvas(Modifier.weight(1f).height(9.dp)) {
+            val h = size.height
+            val w = size.width
+            // Dashed background extension matching Screenshot 2
+            drawLine(
+                color = Color.White.copy(alpha = 0.16f),
+                start = Offset(0f, h / 2f),
+                end = Offset(w, h / 2f),
+                strokeWidth = h * 0.72f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
+            )
             if (animated > 0f) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(animated)
-                        .height(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.horizontalGradient(listOf(lerp(accent, Color.Black, 0.35f), accent, lerp(accent, Color.White, 0.18f)))
-                        )
+                val fillW = w * animated
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.28f),
+                    topLeft = Offset(0f, -2f),
+                    size = Size(fillW, h + 4f),
+                    cornerRadius = CornerRadius(h / 2f, h / 2f),
+                )
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(lerp(accent, Color.Black, 0.35f), accent, lerp(accent, Color(0xFFFF6B7D), 0.32f)),
+                        startX = 0f,
+                        endX = fillW.coerceAtLeast(1f),
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(fillW, h),
+                    cornerRadius = CornerRadius(h / 2f, h / 2f),
                 )
             }
         }
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Text(
-                if (bps > 0L) "${mbps(bps)} Mbps" else "—",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                modifier = Modifier.width(66.dp),
-                maxLines = 1,
-            )
+            Text(if (bps > 0L) "${mbps(bps)} Mbps" else "—", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.width(66.dp), maxLines = 1)
         }
     }
 }
@@ -908,95 +771,55 @@ private fun ShortcutGlassTile(
     icon: @Composable () -> Unit,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
     Row(
         modifier
-            .height(64.dp)
-            .shadow(10.dp, shape, clip = false, spotColor = accent.copy(alpha = 0.18f))
+            .height(54.dp)
+            .shadow(10.dp, shape, clip = false, spotColor = accent.copy(alpha = 0.20f))
             .clip(shape)
             .background(Brush.verticalGradient(listOf(KurdColors.CardTop, KurdColors.CardBot)))
-            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), accent.copy(alpha = 0.24f), Color.White.copy(alpha = 0.05f))), shape)
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), KurdColors.BorderRose.copy(alpha = 0.35f), Color.White.copy(alpha = 0.06f))), shape)
             .clickable { onClick() }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        KurdSmallIconBadge(34.dp, accent) { icon() }
-        Text(
-            title,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        KurdSmallIconBadge(32.dp, accent) { icon() }
+        Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 14.dp)
         else KurdIconChevronRight(KurdColors.TextDim, 14.dp)
     }
 }
 
 // ===========================================================================
-// 2. «تاریخچه پروتکل‌ها» Screen (Photo 5 — 100% real records)
+// 2. «تاریخچه پروتکل‌ها» Screen (EXACT single-row horizontal card matching Screenshot 4!)
 // ===========================================================================
 
 @Composable
-fun ProtocolHistoryScreen(
-    accent: Color,
-    back: () -> Unit,
-    openDetail: (String) -> Unit = {},
-) {
+fun ProtocolHistoryScreen(accent: Color, back: () -> Unit, openDetail: (String) -> Unit = {}) {
     var filter by remember { mutableStateOf("all") }
     val methods = remember { connectableMethods() }
     val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
 
-    data class HistRow(
-        val def: MethodDef,
-        val status: String, // "ok", "fail", "none"
-        val pingMs: Long,
-        val downBps: Long,
-        val at: Long,
-    )
+    data class HistRow(val def: MethodDef, val status: String, val pingMs: Long, val downBps: Long, val at: Long)
 
     val allRows = remember(methods) {
         methods.map { m ->
             val entry = TestHistory.latest(m.id)
             val savedRaw = Prefs.str("test_result_${m.id}", "")
             val pingSaved = savedPingMs(m.id) ?: -1L
-            val isOk = entry?.result?.let { it.startsWith("✅") || it.contains("عالی") || it.contains("خوب") || it.contains("متوسط") } == true ||
-                savedRaw.startsWith("✅")
-            val isFail = !isOk && (
-                (entry != null && (entry.result.startsWith("❌") || entry.result.contains("وصل نشد") || entry.result.contains("خطا"))) ||
-                    savedRaw.startsWith("❌")
-                )
-            val status = when {
-                isOk -> "ok"
-                isFail -> "fail"
-                else -> "none"
-            }
-            val ping = when {
-                entry != null && entry.pingMs > 0L -> entry.pingMs
-                pingSaved > 0L -> pingSaved
-                else -> -1L
-            }
-            HistRow(
-                def = m,
-                status = status,
-                pingMs = ping,
-                downBps = entry?.downBps ?: 0L,
-                at = entry?.at ?: 0L,
-            )
+            val isOk = entry?.result?.let { it.startsWith("✅") || it.contains("عالی") || it.contains("خوب") || it.contains("متوسط") } == true || savedRaw.startsWith("✅")
+            val isFail = !isOk && ((entry != null && (entry.result.startsWith("❌") || entry.result.contains("وصل نشد") || entry.result.contains("خطا"))) || savedRaw.startsWith("❌"))
+            val status = when { isOk -> "ok"; isFail -> "fail"; else -> "none" }
+            val ping = when { entry != null && entry.pingMs > 0L -> entry.pingMs; pingSaved > 0L -> pingSaved; else -> -1L }
+            HistRow(m, status, ping, entry?.downBps ?: 0L, entry?.at ?: 0L)
         }.sortedWith(compareByDescending<HistRow> { it.at }.thenBy { it.status == "none" })
     }
 
     val okCount = allRows.count { it.status == "ok" }
     val failCount = allRows.count { it.status == "fail" }
     val testedCount = okCount + failCount
-    val shown = when (filter) {
-        "ok" -> allRows.filter { it.status == "ok" }
-        "fail" -> allRows.filter { it.status == "fail" }
-        else -> allRows
-    }
+    val shown = when (filter) { "ok" -> allRows.filter { it.status == "ok" }; "fail" -> allRows.filter { it.status == "fail" }; else -> allRows }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         KurdPageHeader(
@@ -1004,166 +827,107 @@ fun ProtocolHistoryScreen(
             subtitle = tr("آخرین وضعیت اتصال پروتکل‌ها", "Latest connection status", "دوایین دۆخی پەیوەندی"),
             accent = accent,
             onBack = back,
+            showBack = true,
         )
 
         Spacer(Modifier.height(6.dp))
 
-        // 3-segment glass tab bar (Photo 5)
+        // 3-segment glass tab bar (Screenshot 4)
         Row(
             Modifier
                 .fillMaxWidth()
                 .height(48.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF130B0D))
+                .background(Color(0xFF140D0E))
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
-                .padding(4.dp),
+                .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            HistoryTabPill(
-                label = tr("همه", "All", "هەموو"),
-                dotColor = null,
-                selected = filter == "all",
-                accent = accent,
-                modifier = Modifier.weight(1f),
-            ) { filter = "all" }
-            HistoryTabPill(
-                label = tr("متصل", "Connected", "پەیوەست"),
-                dotColor = KurdColors.Green,
-                selected = filter == "ok",
-                accent = accent,
-                modifier = Modifier.weight(1f),
-            ) { filter = "ok" }
-            HistoryTabPill(
-                label = tr("ناموفق", "Failed", "سەرنەکەوتوو"),
-                dotColor = KurdColors.RedBright,
-                selected = filter == "fail",
-                accent = accent,
-                modifier = Modifier.weight(1f),
-            ) { filter = "fail" }
+            HistoryTabPill(tr("همه", "All", "هەموو"), null, filter == "all", accent, Modifier.weight(1f)) { filter = "all" }
+            HistoryTabPill(tr("متصل", "Connected", "پەیوەست"), KurdColors.Green, filter == "ok", accent, Modifier.weight(1f)) { filter = "ok" }
+            HistoryTabPill(tr("ناموفق", "Failed", "سەرنەکەوتوو"), KurdColors.RedBright, filter == "fail", accent, Modifier.weight(1f)) { filter = "fail" }
         }
 
         Spacer(Modifier.height(10.dp))
 
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (shown.isEmpty()) {
                 item(key = "empty") {
                     GlassCard(Modifier.fillMaxWidth()) {
-                        Text(
-                            tr("موردی در این فیلتر ثبت نشده است.", "No records in this filter yet.", "هیچ تۆمارێک نییە."),
-                            fontSize = 13.5.sp,
-                            color = KurdColors.TextDim,
-                        )
+                        Text(tr("موردی در این فیلتر ثبت نشده است.", "No records in this filter yet.", "هیچ تۆمارێک نییە."), fontSize = 13.5.sp, color = KurdColors.TextDim)
                     }
                 }
             }
             items(shown, key = { it.def.id }) { row ->
-                val statusColor = when (row.status) {
-                    "ok" -> KurdColors.Green
-                    "fail" -> KurdColors.RedBright
-                    else -> KurdColors.TextDim
-                }
-                val statusLabel = when (row.status) {
-                    "ok" -> tr("متصل", "Connected", "پەیوەست")
-                    "fail" -> tr("ناموفق", "Failed", "شکستخواردوو")
-                    else -> tr("تست نشده", "Untested", "نەپشکنراوە")
-                }
+                val statusColor = when (row.status) { "ok" -> KurdColors.Green; "fail" -> KurdColors.RedBright; else -> KurdColors.TextDim }
+                val statusLabel = when (row.status) { "ok" -> tr("متصل", "Connected", "پەیوەست"); "fail" -> tr("ناموفق", "Failed", "شکستخواردوو"); else -> tr("تست نشده", "Untested", "نەپشکنراوە") }
+                // EXACT Screenshot 4 single-row horizontal layout!
                 GlassCard(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { openDetail(row.def.id) }
+                    Modifier.fillMaxWidth().clickable { openDetail(row.def.id) },
+                    horizontalPaddingDp = 11.dp,
+                    verticalPaddingDp = 11.dp,
                 ) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        // Right: Glossy red icon + status dot/label
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            MethodGlyph(row.def, 48)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(statusColor))
-                                Text(statusLabel, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = statusColor, maxLines = 1)
-                            }
-                        }
-
-                        // Center-right: Name + English subtitle + metrics
-                        Column(
-                            Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Column {
-                                Text(
-                                    methodName(row.def),
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        row.def.en.uppercase(Locale.US),
-                                        fontSize = 9.5.sp,
-                                        color = KurdColors.TextDim,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                HistoryMiniStat(
-                                    label = tr("آخرین پینگ", "Last ping", "پینگ"),
-                                    value = if (row.pingMs > 0L) "${row.pingMs} ms" else "—",
-                                    icon = { KurdIconPulse(KurdColors.TextDim, 12.dp) },
-                                )
-                                HistoryMiniStat(
-                                    label = tr("سرعت دانلود", "Download", "داگرتن"),
-                                    value = if (row.downBps > 0L) "${mbps(row.downBps)} Mbps" else "—",
-                                    icon = { KurdIconDownload(KurdColors.TextDim, 12.dp) },
-                                )
-                            }
-                        }
-
-                        // Left: Date + chevron
+                        // Col 1 (Right): Glossy icon + status dot/label underneath
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            KurdIconCalendar(KurdColors.TextDim, 14.dp)
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    if (row.at > 0L) dateFmt.format(Date(row.at)) else "—",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    maxLines = 1,
-                                )
+                            MethodGlyph(row.def, 48)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Box(Modifier.size(6.5.dp).clip(CircleShape).background(statusColor))
+                                Text(statusLabel, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = statusColor, maxLines = 1)
                             }
-                            if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 13.dp)
-                            else KurdIconChevronRight(KurdColors.TextDim, 13.dp)
                         }
+
+                        // Col 2: Name + tiny English subtitle
+                        Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(methodName(row.def), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(row.def.en.uppercase(Locale.US), fontSize = 8.5.sp, color = KurdColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        // Col 3: Last ping
+                        HistoryColStat(
+                            label = tr("آخرین پینگ", "Ping", "پینگ"),
+                            value = if (row.pingMs > 0L) "${row.pingMs}" else "—",
+                            unit = "ms",
+                            icon = { KurdIconPulse(KurdColors.TextDim, 12.dp) },
+                            modifier = Modifier.weight(0.75f),
+                        )
+
+                        // Col 4: Download speed
+                        HistoryColStat(
+                            label = tr("سرعت دانلود", "Download", "داگرتن"),
+                            value = if (row.downBps > 0L) mbps(row.downBps) else "0.0",
+                            unit = "Mbps",
+                            icon = { KurdIconDownload(KurdColors.TextDim, 12.dp) },
+                            modifier = Modifier.weight(0.8f),
+                        )
+
+                        // Col 5: Date
+                        HistoryColStat(
+                            label = tr("تاریخ", "Date", "بەروار"),
+                            value = if (row.at > 0L) dateFmt.format(Date(row.at)) else "—",
+                            unit = "",
+                            icon = { KurdIconCalendar(KurdColors.TextDim, 12.dp) },
+                            modifier = Modifier.weight(0.95f),
+                            smallValue = true,
+                        )
+
+                        if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 12.dp)
+                        else KurdIconChevronRight(KurdColors.TextDim, 12.dp)
                     }
                 }
             }
         }
 
-        // Bottom real summary (English digits)
-        Box(
-            Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
             Text(
                 "$testedCount ${tr("تست‌شده", "tested", "تاقیکراوە")} • $okCount ${tr("متصل", "ok", "پەیوەست")} • $failCount ${tr("ناموفق", "failed", "سەرنەکەوتوو")}",
                 fontSize = 12.sp,
@@ -1174,75 +938,53 @@ fun ProtocolHistoryScreen(
 }
 
 @Composable
-private fun HistoryTabPill(
-    label: String,
-    dotColor: Color?,
-    selected: Boolean,
-    accent: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(12.dp)
+private fun HistoryTabPill(label: String, dotColor: Color?, selected: Boolean, accent: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(13.dp)
     Box(
         modifier
             .fillMaxSize()
+            .shadow(if (selected) 10.dp else 0.dp, shape, clip = false, spotColor = accent.copy(alpha = 0.65f))
             .clip(shape)
             .background(
-                if (selected) Brush.verticalGradient(
-                    listOf(lerp(accent, Color.White, 0.14f), accent, lerp(accent, Color.Black, 0.38f))
-                ) else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                if (selected) Brush.verticalGradient(listOf(lerp(accent, Color(0xFFFF4D62), 0.25f), accent, lerp(accent, Color.Black, 0.36f)))
+                else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
             )
-            .border(
-                if (selected) 1.dp else 0.dp,
-                if (selected) Color.White.copy(alpha = 0.35f) else Color.Transparent,
-                shape,
-            )
+            .border(if (selected) 1.dp else 0.dp, if (selected) Color.White.copy(alpha = 0.42f) else Color.Transparent, shape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (dotColor != null) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(if (selected) Color.White else dotColor))
-            }
-            Text(
-                label,
-                fontSize = 12.5.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) {
-                    if (isLightColor(accent)) Color(0xFF141414) else Color.White
-                } else Color.White.copy(alpha = 0.78f),
-                maxLines = 1,
-            )
+            if (dotColor != null) Box(Modifier.size(7.dp).clip(CircleShape).background(if (selected) Color.White else dotColor))
+            Text(label, fontSize = 12.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = if (selected && isLightColor(accent)) Color(0xFF141414) else Color.White, maxLines = 1)
         }
     }
 }
 
 @Composable
-private fun HistoryMiniStat(
+private fun HistoryColStat(
     label: String,
     value: String,
+    unit: String,
     icon: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    smallValue: Boolean = false,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            icon()
-            Text(label, fontSize = 9.5.sp, color = KurdColors.TextDim, maxLines = 1)
-        }
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        icon()
+        Text(label, fontSize = 8.5.sp, color = KurdColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Text(value, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+            Text(value, fontSize = if (smallValue) 9.5.sp else 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+            if (unit.isNotBlank()) Text(unit, fontSize = 8.5.sp, color = KurdColors.TextDim, maxLines = 1)
         }
     }
 }
 
 // ===========================================================================
-// 3. «سیگنال‌یاب» Screen (Photo 6 — fast real needle, ZERO save button / fake rooms)
+// 3. «سیگنال‌یاب» Screen (Screenshot 5 — fast real needle, NO save button / fake rooms)
 // ===========================================================================
 
 @Composable
-fun SignalFinderScreen(
-    accent: Color,
-    back: () -> Unit,
-) {
+fun SignalFinderScreen(accent: Color, back: () -> Unit) {
     var running by remember { mutableStateOf(true) }
     var mbpsLive by remember { mutableStateOf(-1.0) }
     var pingMs by remember { mutableLongStateOf(-1L) }
@@ -1252,7 +994,7 @@ fun SignalFinderScreen(
     val vpnOn = state == ConnState.CONNECTED || state == ConnState.PROXY
     val dataSaver = prefBool("data_saver", false)
 
-    // Fast continuous real internet speed stream (NO generate_204 fake download!)
+    // Fast continuous real internet speed stream (fixed HttpURLConnection so http:// never throws ClassCastException!)
     LaunchedEffect(running, dataSaver) {
         if (!running) return@LaunchedEffect
         val sources = if (dataSaver) {
@@ -1271,29 +1013,29 @@ fun SignalFinderScreen(
             )
         }
         while (running) {
-            // Fast ping sample
             val pg = withContext(Dispatchers.IO) {
                 try {
                     val t0 = System.currentTimeMillis()
-                    val c = URL("https://www.gstatic.com/generate_204").openConnection() as HttpsURLConnection
+                    val c = URL("https://www.gstatic.com/generate_204").openConnection() as HttpURLConnection
                     c.connectTimeout = 2500
                     c.readTimeout = 2500
                     c.responseCode
                     c.disconnect()
                     System.currentTimeMillis() - t0
-                } catch (_: Throwable) { -1L }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Throwable) { -1L }
             }
             if (pg >= 0L) pingMs = pg
 
-            // Real streaming download speed (updates live mid-transfer for responsive needle)
             var gotValid = false
             for (src in sources) {
                 if (gotValid || !running) break
                 try {
                     val conn = withContext(Dispatchers.IO) {
-                        val c = URL(src).openConnection() as HttpsURLConnection
+                        val c = URL(src).openConnection() as HttpURLConnection
+                        c.instanceFollowRedirects = true
                         c.connectTimeout = 3000
-                        c.readTimeout = 5000
+                        c.readTimeout = 4500
                         c.setRequestProperty("User-Agent", "KURD-VPN")
                         c.setRequestProperty("Cache-Control", "no-store")
                         c
@@ -1312,7 +1054,7 @@ fun SignalFinderScreen(
                                     totalBytes += n
                                     val now = System.nanoTime()
                                     val elapsed = (now - tStart) / 1e9
-                                    if (totalBytes >= 48_000L && elapsed >= 0.12 && (now - lastEmit) >= 180_000_000L) {
+                                    if (totalBytes >= 32_000L && elapsed >= 0.08 && (now - lastEmit) >= 120_000_000L) {
                                         val live = totalBytes * 8.0 / elapsed / 1_000_000.0
                                         lastEmit = now
                                         withContext(Dispatchers.Main) {
@@ -1322,9 +1064,7 @@ fun SignalFinderScreen(
                                     }
                                 }
                             }
-                        } finally {
-                            conn.disconnect()
-                        }
+                        } finally { conn.disconnect() }
                     }
                     val totalSec = (System.nanoTime() - tStart) / 1e9
                     if (totalBytes >= 8_000L && totalSec >= 0.04) {
@@ -1335,10 +1075,10 @@ fun SignalFinderScreen(
                         Prefs.setStr("signal_live_mbps", String.format(Locale.US, "%.2f", measured))
                         gotValid = true
                     }
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e
-                } catch (_: Throwable) { }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Throwable) { }
             }
-            delay(if (gotValid) 280L else 700L)
+            delay(if (gotValid) 220L else 600L)
         }
     }
 
@@ -1346,156 +1086,101 @@ fun SignalFinderScreen(
     val avg = if (samples.isNotEmpty()) samples.average() else -1.0
     val qColor = speedQualityColor(mbpsLive)
 
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         KurdPageHeader(
             title = tr("سیگنال‌یاب", "Signal finder", "دۆزەرەوەی سیگناڵ"),
             accent = accent,
             onBack = back,
+            showBack = true,
         )
 
-        // Hero needle card (Photo 6)
-        GlassCard(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+        // Hero needle gauge card (Screenshot 5)
+        GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 12.dp, verticalPaddingDp = 14.dp) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 KurdSpeedGauge(
                     mbps = mbpsLive,
                     maxMbps = gaugeMax,
                     running = running,
                     accent = accent,
-                    subtitle = if (running && mbpsLive < 0.0) tr("در حال اندازه‌گیری...", "Measuring...", "دەپێورێت...")
-                    else tr("سرعت فعلی", "Current speed", "خێرایی ئێستا"),
-                    sizeDp = 216.dp,
+                    subtitle = if (running && mbpsLive < 0.0) tr("در حال اندازه‌گیری...", "Measuring...", "دەپێورێت...") else tr("سرعت فعلی", "Current speed", "خێرایی ئێستا"),
+                    sizeDp = 224.dp,
                     displayText = if (mbpsLive < 0.0) "—" else null,
                 )
                 Text(
-                    if (vpnOn) tr("سرعت واقعی از داخل فیلترشکن اندازه گرفته می‌شود.", "Live speed measured through the VPN tunnel.", "خێرایی لە ناو تونێلی VPN دەپێورێت.")
-                    else tr("گوشی را جابه‌جا کن؛ عقربه لحظه‌ای سرعت واقعی را نشان می‌دهد.", "Move the phone; the needle tracks live real speed.", "مۆبایلەکە بجوڵێنە؛ دەرزییەکە خێرایی ڕاستەقینە پیشان دەدات."),
+                    if (vpnOn) tr("سرعت واقعی از داخل فیلترشکن اندازه گرفته می‌شود.", "Measured live through the VPN.", "لە ناو تونێلی VPN دەپێورێت.")
+                    else tr("گوشی را آرام جابه‌جا کن؛ عقربه لحظه‌ای سرعت واقعی را نشان می‌دهد.", "Move slowly; needle shows live speed.", "مۆبایلەکە بجوڵێنە؛ دەرزییەکە خێرایی پیشان دەدات."),
                     fontSize = 11.sp,
                     color = KurdColors.TextDim,
                 )
             }
         }
 
-        // 3 stat tiles (Photo 6: پینگ | کیفیت | بیشترین سرعت)
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        // 3 stat tiles (Screenshot 5: پینگ | کیفیت | بیشترین سرعت)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SignalStatTile(tr("پینگ", "Ping", "پینگ"), if (pingMs >= 0L) "$pingMs ms" else "—", Color.White, Modifier.weight(1f), icon = { KurdIconPulse(accent, 14.dp) })
             SignalStatTile(
-                label = tr("پینگ", "Ping", "پینگ"),
-                value = if (pingMs >= 0L) "$pingMs ms" else "—",
-                valueColor = Color.White,
-                modifier = Modifier.weight(1f),
-                icon = { KurdIconPulse(accent, 14.dp) },
-            )
-            SignalStatTile(
-                label = tr("کیفیت", "Quality", "کوالێتی"),
-                value = speedQualityLabel(mbpsLive),
-                valueColor = qColor,
+                tr("کیفیت", "Quality", "کوالێتی"),
+                speedQualityLabel(mbpsLive),
+                qColor,
+                Modifier.weight(1f),
                 showDot = mbpsLive >= 0.0,
-                modifier = Modifier.weight(1f),
                 icon = { KurdIconSignalBars(bars = if (mbpsLive >= 15) 4 else if (mbpsLive >= 6) 3 else if (mbpsLive >= 2) 2 else if (mbpsLive > 0) 1 else 0, activeColor = qColor, heightDp = 12.dp) },
             )
-            SignalStatTile(
-                label = tr("بیشترین سرعت", "Peak", "بەرزترین"),
-                value = if (best > 0.0) String.format(Locale.US, "%.1f Mbps", best) else "—",
-                valueColor = Color.White,
-                modifier = Modifier.weight(1f),
-                icon = { KurdIconTrophy(accent, 14.dp) },
-            )
+            SignalStatTile(tr("بیشترین سرعت", "Peak", "بەرزترین"), if (best > 0.0) String.format(Locale.US, "%.1f Mbps", best) else "—", Color.White, Modifier.weight(1f), icon = { KurdIconTrophy(accent, 14.dp) })
         }
 
-        // Real live samples trend card (NO save button, NO fake room names!)
+        // Real live samples trend card (NO save button, NO fake rooms!)
         GlassCard(Modifier.fillMaxWidth().weight(1f)) {
-            Column(
-                Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        tr("روند سرعت لحظه‌ای", "Live speed trend", "ئاراستەی خێرایی زیندوو"),
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                    )
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(tr("روند سرعت لحظه‌ای", "Live speed trend", "ئاراستەی خێرایی زیندوو"), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Text(
-                            if (avg > 0.0) "AVG ${String.format(Locale.US, "%.1f", avg)} Mbps" else "${samples.size} samples",
-                            fontSize = 11.5.sp,
-                            color = KurdColors.TextDim,
-                        )
+                        Text(if (avg > 0.0) "AVG ${String.format(Locale.US, "%.1f", avg)} Mbps" else "${samples.size} samples", fontSize = 11.5.sp, color = KurdColors.TextDim)
                     }
                 }
                 if (samples.isEmpty()) {
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        Text(
-                            if (running) tr("در حال ثبت اولین نمونه واقعی...", "Waiting for first real sample...", "چاوەڕێی یەکەم نمونەی ڕاستەقینە...")
-                            else tr("برای شروع اندازه‌گیری، دکمه پایین را بزن.", "Tap the button below to start.", "دوگمەی خوارەوە دابگرە."),
-                            fontSize = 12.5.sp,
-                            color = KurdColors.TextDim,
-                        )
+                        Text(if (running) tr("در حال ثبت اولین نمونه واقعی...", "Waiting for first real sample...", "چاوەڕێی یەکەم نمونە...") else tr("برای شروع دکمه پایین را بزن.", "Tap start below.", "دوگمەی خوارەوە دابگرە."), fontSize = 12.5.sp, color = KurdColors.TextDim)
                     }
                 } else {
                     val peakSample = maxOf(samples.maxOrNull() ?: 1.0, 1.0)
                     Canvas(Modifier.fillMaxWidth().weight(1f)) {
-                        val w = size.width
-                        val h = size.height
+                        val w = size.width; val h = size.height
                         val count = samples.size
                         val slot = w / maxOf(count, 10).toFloat()
-                        val barW = slot * 0.62f
-                        val startOffset = w - count * slot
+                        val barW = slot * 0.60f
+                        val startX = w - count * slot
                         samples.forEachIndexed { idx, s ->
                             val frac = (s / peakSample).toFloat().coerceIn(0.06f, 1f)
                             val bh = h * frac * 0.88f
-                            val x = startOffset + idx * slot + (slot - barW) / 2f
+                            val x = startX + idx * slot + (slot - barW) / 2f
                             drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    listOf(lerp(accent, Color.White, 0.25f), accent, lerp(accent, Color.Black, 0.45f)),
-                                    startY = h - bh,
-                                    endY = h,
-                                ),
+                                brush = Brush.verticalGradient(listOf(lerp(accent, Color(0xFFFF5066), 0.30f), accent, lerp(accent, Color.Black, 0.45f)), startY = h - bh, endY = h),
                                 topLeft = Offset(x, h - bh),
-                                size = androidx.compose.ui.geometry.Size(barW, bh),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
+                                size = Size(barW, bh),
+                                cornerRadius = CornerRadius(6f, 6f),
                             )
                         }
                         if (avg > 0.0) {
                             val ay = h - (avg / peakSample).toFloat().coerceIn(0.05f, 0.95f) * h * 0.88f
-                            drawLine(
-                                Color.White.copy(alpha = 0.28f),
-                                Offset(0f, ay),
-                                Offset(w, ay),
-                                strokeWidth = 2f,
-                                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f),
-                            )
+                            drawLine(Color.White.copy(alpha = 0.28f), Offset(0f, ay), Offset(w, ay), strokeWidth = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f))
                         }
                     }
                 }
             }
         }
 
-        // Bottom start/stop button (Photo 6, NO save button!)
+        // Bottom start/stop button (Screenshot 5, NO save button!)
         KurdRedButton(
-            text = if (running) tr("توقف تست", "Stop test", "وەستاندنی تاقیکردنەوە")
-            else tr("شروع تست", "Start test", "دەستپێکردنی تاقیکردنەوە"),
+            text = if (running) tr("توقف تست", "Stop test", "وەستاندنی تاقیکردنەوە") else tr("شروع تست", "Start test", "دەستپێکردنی تاقیکردنەوە"),
             heightDp = 50.dp,
             accent = accent,
+            leadingIcon = { KurdIconRadar(if (isLightColor(accent)) Color(0xFF141414) else Color.White, 18.dp) },
             modifier = Modifier.padding(bottom = 8.dp),
         ) { running = !running }
     }
 }
 
-/** Kept as clean reusable wrapper without save button or fake spots. */
 @Composable
 fun SignalFinderCard() {
     val accent = MaterialTheme.colorScheme.primary
@@ -1506,55 +1191,45 @@ fun SignalFinderCard() {
         while (running) {
             val measured = withContext(Dispatchers.IO) {
                 try {
-                    val c = URL("https://speed.cloudflare.com/__down?bytes=800000").openConnection() as HttpsURLConnection
+                    val c = URL("https://speed.cloudflare.com/__down?bytes=800000").openConnection() as HttpURLConnection
+                    c.instanceFollowRedirects = true
                     c.connectTimeout = 3000; c.readTimeout = 4500
                     c.setRequestProperty("User-Agent", "KURD-VPN")
                     val t0 = System.nanoTime()
                     var got = 0L
                     c.inputStream.use { inp ->
                         val buf = ByteArray(16 * 1024)
-                        while (running) {
-                            val n = inp.read(buf); if (n < 0) break; got += n
-                        }
+                        while (running) { val n = inp.read(buf); if (n < 0) break; got += n }
                     }
                     c.disconnect()
                     val sec = (System.nanoTime() - t0) / 1e9
                     if (got > 25_000L && sec > 0.05) got * 8.0 / sec / 1e6 else -1.0
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e
-                } catch (_: Throwable) { -1.0 }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Throwable) { -1.0 }
             }
             if (measured >= 0.0) mbpsLive = measured
-            delay(400)
+            delay(350)
         }
     }
     GlassCard(Modifier.fillMaxWidth()) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("سیگنال‌یاب سرعت اینترنت", "Internet speed finder", "دۆزەرەوەی خێرایی ئینتەرنێت"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
             KurdSpeedGauge(mbps = mbpsLive, running = running, accent = accent, sizeDp = 172.dp, displayText = if (mbpsLive < 0.0) "—" else null)
-            KurdRedButton(if (running) tr("توقف", "Stop", "وەستان") else tr("شروع", "Start", "دەستپێکردن"), heightDp = 42.dp, accent = accent) {
-                running = !running
-            }
+            KurdRedButton(if (running) tr("توقف", "Stop", "وەستان") else tr("شروع", "Start", "دەستپێکردن"), heightDp = 42.dp, accent = accent) { running = !running }
         }
     }
 }
 
 @Composable
-private fun SignalStatTile(
-    label: String,
-    value: String,
-    valueColor: Color,
-    modifier: Modifier = Modifier,
-    showDot: Boolean = false,
-    icon: @Composable () -> Unit,
-) {
+private fun SignalStatTile(label: String, value: String, valueColor: Color, modifier: Modifier = Modifier, showDot: Boolean = false, icon: @Composable () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier
             .height(74.dp)
             .clip(shape)
             .background(Brush.verticalGradient(listOf(KurdColors.CardTop, KurdColors.CardBot)))
-            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.05f))), shape)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), KurdColors.BorderRose.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f))), shape)
+            .padding(horizontal = 6.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -1572,16 +1247,11 @@ private fun SignalStatTile(
 }
 
 // ===========================================================================
-// 4. «چرا وصل نمی‌شم؟» Screen (Photo 7 — ZERO Filter Check!)
+// 4. «چرا وصل نمی‌شم؟» Screen (Screenshot 6 — ZERO Filter Check!)
 // ===========================================================================
 
 @Composable
-fun WhyCantConnectScreen(
-    accent: Color,
-    back: () -> Unit,
-    goHome: () -> Unit,
-    openDetail: (String) -> Unit = {},
-) {
+fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, openDetail: (String) -> Unit = {}) {
     val ctx = LocalContext.current
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
@@ -1622,7 +1292,6 @@ fun WhyCantConnectScreen(
                 mainIssue = "اینترنت گوشی پاسخ نمی‌دهد."
                 mainFix = "حالت پرواز را یک بار روشن و خاموش کن یا وای‌فای/داده را تغییر بده."
             }
-
             val pm = ctx.getSystemService(PowerManager::class.java)
             val ignoring = try { pm.isIgnoringBatteryOptimizations(ctx.packageName) } catch (_: Throwable) { true }
             checks += if (ignoring) "باتری: بدون محدودیت" else "باتری: بهینه‌سازی فعال است"
@@ -1630,7 +1299,6 @@ fun WhyCantConnectScreen(
                 mainIssue = "بهینه‌سازی باتری گوشی ممکن است VPN را قطع کند."
                 mainFix = "در تنظیمات گوشی، باتری KURD VPN را روی «بدون محدودیت» بگذار."
             }
-
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
             val caps = try { cm.getNetworkCapabilities(cm.activeNetwork) } catch (_: Throwable) { null }
             val otherVpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true && !live
@@ -1639,14 +1307,12 @@ fun WhyCantConnectScreen(
                 mainIssue = "یک فیلترشکن دیگر روی گوشی روشن است."
                 mainFix = "فیلترشکن دیگر را خاموش کن و دوباره اتصال را بزن."
             }
-
             val freeMb = try { StatFs(ctx.filesDir.absolutePath).availableBytes / (1024 * 1024) } catch (_: Throwable) { -1L }
             if (freeMb >= 0L) checks += "حافظه آزاد: $freeMb MB"
             if (mainIssue.isEmpty() && freeMb in 0L..199L) {
                 mainIssue = "فضای خالی گوشی کم است ($freeMb MB)."
                 mainFix = "حداقل 200 MB فضا آزاد کن و دوباره امتحان کن."
             }
-
             val fullLog = LogStore.dump(method = targetDef.id)
             val findings = Diagnose.fromLog(fullLog, methodName(targetDef))
             if (findings.isNotEmpty()) {
@@ -1662,13 +1328,11 @@ fun WhyCantConnectScreen(
                     "wifi" -> "روی وای‌فای، DNS را چک کن و وایرگارد یا ماسک را تست کن."
                     else -> "پروتکل فعلی را با دکمه اتصال مجدد یا پروتکل دیگری تست کن."
                 }
-                mainIssue = if (live) "اتصال برقرار است و خطای فوری در لاگ دیده نشد."
-                else "اینترنت گوشی سالم است ولی ${methodName(targetDef)} هنوز متصل نشده."
+                mainIssue = if (live) "اتصال برقرار است و خطای فوری در لاگ دیده نشد." else "اینترنت گوشی سالم است ولی ${methodName(targetDef)} هنوز متصل نشده."
                 mainFix = opHint
             }
             val last = TestHistory.latest(targetDef.id)
-            checks += if (last != null) "آخرین تست ${methodName(targetDef)}: ${last.result}"
-            else "برای ${methodName(targetDef)} هنوز تستی ثبت نشده."
+            checks += if (last != null) "آخرین تست ${methodName(targetDef)}: ${last.result}" else "برای ${methodName(targetDef)} هنوز تستی ثبت نشده."
         } catch (t: Throwable) {
             mainIssue = "خطا در بررسی: ${t.message ?: t.javaClass.simpleName}"
             mainFix = "دوباره بررسی را اجرا کن یا لاگ پروتکل را باز کن."
@@ -1686,29 +1350,16 @@ fun WhyCantConnectScreen(
             title = tr("چرا وصل نمی‌شم؟", "Why can't I connect?", "بۆچی پەیوەست نابم؟"),
             accent = accent,
             onBack = back,
+            showBack = true,
         )
 
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Operator selector card (Photo 7)
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item(key = "operator") {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(9.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                KurdSmallIconBadge(36.dp, accent) {
-                                    KurdIconAntenna(lerp(accent, Color.White, 0.15f), 19.dp)
-                                }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.weight(1f)) {
+                                KurdSmallIconBadge(38.dp, accent) { KurdIconAntenna(lerp(accent, Color(0xFFFF4D62), 0.3f), 20.dp) }
                                 Column {
                                     Text(tr("اپراتور", "Operator", "ئۆپەراتۆر"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                     Text(tr("انتخاب اپراتور برای اتصال بهتر", "Pick operator for better tips", "ئۆپەراتۆر هەڵبژێرە"), fontSize = 11.sp, color = KurdColors.TextDim)
@@ -1718,72 +1369,49 @@ fun WhyCantConnectScreen(
                                 Row(
                                     Modifier
                                         .clip(CircleShape)
-                                        .background(accent.copy(alpha = 0.16f))
-                                        .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
+                                        .background(Color(0xFF280D12))
+                                        .border(1.dp, accent.copy(alpha = 0.65f), CircleShape)
                                         .clickable { opMenuOpen = true }
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Text(
-                                        operators.firstOrNull { it.first == selectedOp }?.second ?: "همه",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
-                                    )
+                                    Text(if (selectedOp == "all") tr("همه اپراتورها", "All operators", "هەموو") else (operators.firstOrNull { it.first == selectedOp }?.second ?: ""), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                                     KurdIconChevronDown(Color.White, 12.dp)
                                 }
                                 DropdownMenu(expanded = opMenuOpen, onDismissRequest = { opMenuOpen = false }) {
                                     operators.forEach { (id, label) ->
-                                        DropdownMenuItem(
-                                            text = { Text(label) },
-                                            onClick = {
-                                                selectedOp = id
-                                                Prefs.setStr("diag_operator", id)
-                                                opMenuOpen = false
-                                            },
-                                        )
+                                        DropdownMenuItem(text = { Text(label) }, onClick = { selectedOp = id; Prefs.setStr("diag_operator", id); opMenuOpen = false })
                                     }
                                 }
                             }
                         }
 
-                        // Horizontal operator chips (Photo 7)
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             operators.forEach { (id, label) ->
                                 val sel = selectedOp == id
                                 val shape = RoundedCornerShape(14.dp)
                                 Row(
                                     Modifier
+                                        .shadow(if (sel) 12.dp else 4.dp, shape, clip = false, spotColor = accent.copy(alpha = if (sel) 0.65f else 0.1f))
                                         .clip(shape)
                                         .background(
-                                            if (sel) Brush.verticalGradient(listOf(lerp(accent, Color.White, 0.12f), accent, lerp(accent, Color.Black, 0.35f)))
+                                            if (sel) Brush.verticalGradient(listOf(lerp(accent, Color(0xFFFF4D62), 0.25f), accent, lerp(accent, Color.Black, 0.36f)))
                                             else Brush.verticalGradient(listOf(Color(0xFF1F1618), Color(0xFF120C0E)))
                                         )
-                                        .border(
-                                            1.dp,
-                                            if (sel) Color.White.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.14f),
-                                            shape,
-                                        )
-                                        .clickable {
-                                            selectedOp = id
-                                            Prefs.setStr("diag_operator", id)
-                                        }
+                                        .border(1.dp, if (sel) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.16f), shape)
+                                        .clickable { selectedOp = id; Prefs.setStr("diag_operator", id) }
                                         .padding(horizontal = 13.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     if (id == "all") KurdIconAntenna(if (sel) Color.White else KurdColors.TextDim, 14.dp)
-                                    else KurdIconSignalBars(bars = if (sel) 4 else 2, activeColor = if (sel) Color.White else KurdColors.TextDim, heightDp = 11.dp)
+                                    else KurdIconSignalBars(bars = if (sel) 3 else 2, barCount = 3, activeColor = if (sel) Color.White else KurdColors.TextDim, heightDp = 11.dp)
                                     Text(label, fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal, color = Color.White, maxLines = 1)
                                 }
                             }
                         }
 
-                        // Protocol being diagnosed
                         Box {
                             Row(
                                 Modifier
@@ -1801,13 +1429,7 @@ fun WhyCantConnectScreen(
                             }
                             DropdownMenu(expanded = protoMenuOpen, onDismissRequest = { protoMenuOpen = false }) {
                                 methods.forEach { m ->
-                                    DropdownMenuItem(
-                                        text = { Text(methodName(m)) },
-                                        onClick = {
-                                            targetId = m.id
-                                            protoMenuOpen = false
-                                        },
-                                    )
+                                    DropdownMenuItem(text = { Text(methodName(m)) }, onClick = { targetId = m.id; protoMenuOpen = false })
                                 }
                             }
                         }
@@ -1817,64 +1439,31 @@ fun WhyCantConnectScreen(
 
             if (checking) {
                 item(key = "prog") {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                        color = accent,
-                        trackColor = Color.White.copy(alpha = 0.10f),
-                    )
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape), color = accent, trackColor = Color.White.copy(alpha = 0.10f))
                 }
             }
 
-            // Card 1: مشکل (Photo 7)
-            item(key = "step1") {
-                DiagStepCard(
-                    number = "1",
-                    title = tr("مشکل", "Issue", "کێشە"),
-                    body = issueText,
-                    accent = accent,
-                    icon = { KurdIconWarning(lerp(accent, Color.White, 0.15f), 18.dp) },
-                )
-            }
-
-            // Card 2: راه حل (Photo 7)
-            item(key = "step2") {
-                DiagStepCard(
-                    number = "2",
-                    title = tr("راه حل", "Solution", "چارەسەر"),
-                    body = fixText,
-                    accent = accent,
-                    icon = { KurdIconRefresh(lerp(accent, Color.White, 0.15f), 18.dp) },
-                )
-            }
-
-            // Card 3: نتیجه (Photo 7 — concise numbered real checks, ZERO Filter Check!)
+            item(key = "step1") { DiagStepCard("1", tr("مشکل", "Issue", "کێشە"), issueText, accent) { KurdIconWarning(lerp(accent, Color(0xFFFF4D62), 0.3f), 19.dp) } }
+            item(key = "step2") { DiagStepCard("2", tr("راه حل", "Solution", "چارەسەر"), fixText, accent) { KurdIconRefresh(lerp(accent, Color(0xFFFF4D62), 0.3f), 19.dp) } }
             item(key = "step3") {
                 DiagStepCard(
-                    number = "3",
-                    title = tr("نتیجه بررسی", "Check result", "ئەنجام"),
-                    body = if (resultLines.isEmpty()) tr("در حال دریافت نتایج...", "Gathering checks...", "ئەنجامەکان کۆدەکرێنەوە...")
+                    "3",
+                    tr("نتیجه", "Result", "ئەنجام"),
+                    if (resultLines.isEmpty()) tr("در حال دریافت نتایج...", "Gathering checks...", "کۆدەکرێتەوە...")
                     else resultLines.mapIndexed { idx, s -> "${idx + 1}. $s" }.joinToString("\n"),
-                    accent = accent,
-                    icon = { KurdIconCheckCircle(lerp(accent, Color.White, 0.15f), 18.dp) },
-                )
+                    accent,
+                ) { KurdIconCheckCircle(lerp(accent, Color(0xFFFF4D62), 0.3f), 19.dp) }
             }
 
-            // Open protocol settings / log quick row
             item(key = "diagActions") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KurdDarkButton(tr("تنظیمات پروتکل", "Protocol settings", "ڕێکخستنی پرۆتۆکۆڵ"), Modifier.weight(1f), 44.dp) {
-                        openDetail(targetDef.id)
-                    }
-                    KurdDarkButton(tr("راهنما", "Guide", "ڕێنمایی"), Modifier.weight(1f), 44.dp) {
-                        showGuide = true
-                    }
+                    KurdDarkButton(tr("تنظیمات پروتکل", "Protocol settings", "ڕێکخستنی پرۆتۆکۆڵ"), Modifier.weight(1f), 46.dp) { openDetail(targetDef.id) }
+                    KurdDarkButton(tr("راهنما", "Guide", "ڕێنمایی"), Modifier.weight(1f), 46.dp) { showGuide = true }
                 }
             }
-
             item(key = "sp") { Spacer(Modifier.height(6.dp)) }
         }
 
-        // Bottom primary button (Photo 7)
         KurdRedButton(
             text = tr("تلاش برای اتصال مجدد", "Try reconnecting", "هەوڵدانەوە بۆ پەیوەندی"),
             heightDp = 50.dp,
@@ -1890,37 +1479,26 @@ fun WhyCantConnectScreen(
 }
 
 @Composable
-private fun DiagStepCard(
-    number: String,
-    title: String,
-    body: String,
-    accent: Color,
-    icon: @Composable () -> Unit,
-) {
-    GlassCard(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Number badge (Photo 7: crisp dark-red ring with English digit)
+private fun DiagStepCard(number: String, title: String, body: String, accent: Color, icon: @Composable () -> Unit) {
+    GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 14.dp, verticalPaddingDp = 13.dp) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(30.dp)
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.22f))
-                    .border(1.2.dp, accent.copy(alpha = 0.65f), CircleShape),
+                    .background(Color(0xFF2B0A10))
+                    .border(1.3.dp, lerp(accent, Color.White, 0.25f).copy(alpha = 0.78f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text(number, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Text(number, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Text(body, fontSize = 12.5.sp, color = KurdColors.TextDim, lineHeight = 19.sp)
+                Text(body, fontSize = 12.5.sp, color = KurdColors.TextDim, lineHeight = 18.sp)
             }
-            KurdSmallIconBadge(34.dp, accent) { icon() }
+            KurdSmallIconBadge(40.dp, accent) { icon() }
         }
     }
 }

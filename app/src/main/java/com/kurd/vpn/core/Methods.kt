@@ -13,9 +13,7 @@ package com.kurd.vpn.core
  *  XRAY    -> config stored for this method, run on the engine named in
  *             the engine field: "xray" / "singbox" (config link or file),
  *             or a dedicated Go core built from source at build time:
- *             "brook" (libbrook.so), "cottendns" (libcottendns.so,
- *             also runs WhiteDNS profiles), "dnstt" (libdnstt.so,
- *             SlipNet). If that core is missing from the APK the
+ *             "brook" (libbrook.so), "chisel" (libchisel.so). If that core is missing from the APK the
  *             service must error honestly, never connect something else.
  *  POOL    -> free-config pool: fetch subscriptions, real-test, connect best
  *  AUTO    -> real-test pool + remembered winner, connect the winner
@@ -63,7 +61,7 @@ data class MethodDef(
     val descFa: String,
     val category: String,       // == group, kept for older callers
     val aetherId: String = "",  // for Kind.AETHER
-    val engine: String = "",    // "aether"|"xray"|"singbox"|"brook"|"cottendns"|"dnstt" ("" = by kind)
+    val engine: String = "",    // "aether"|"xray"|"singbox"|"brook"|"chisel" ("" = by kind)
     val guideFa: String = "",   // short Persian how-to
     val group: String = "",     // parent protocol id (Methods.groups)
     val hasConfig: Boolean = false,
@@ -280,26 +278,6 @@ object Methods {
             "کانفیگ فرانتینگ خودت (دامنهٔ جلویی CDN، هاست واقعی و مسیر WebSocket روی TLS) را وارد کن؛ با هستهٔ Xray وصل می‌شود تا فیلتر فقط دامنهٔ جلویی را ببیند.", "fronting", engine = "xray",
             guideFa = "دامنهٔ جلویی باید روی همان CDN سرورت باشد وگرنه وصل نمی‌شود؛ مشخصات را دقیق از کانفیگ سرورت کپی کن. کشور همان کشور سرور است.",
             group = "fronting", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("whitedns", "WhiteDNS", "WhiteDNS", "WD", 0xFFCE653B, Kind.XRAY,
-            "پروفایل WhiteDNS خودت (دامنهٔ تونل، کلید و رزولورها) را وارد کن؛ با هستهٔ CottenDNS (libcottendns.so) داخل DNS تونل می‌زند. کندتر از VPN معمولی است و برای وقتی است که فقط DNS باز است.", "whitedns", engine = "cottendns",
-            guideFa = "دامنه و کلید پروفایل WhiteDNS را دقیق بچسبان؛ اولین اتصال اسکن رزولور طول می‌کشد. کشور همان کشور سرور تونل است.",
-            group = "whitedns", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("cottendns", "CottenDNS", "CottenDNS", "CD", 0xFF3B3CCE, Kind.XRAY,
-            "کانفیگ CottenDNS خودت (دامنهٔ تونل، کلید و رزولورها، به شکل TOML یا مشخصات سرور) را وارد کن؛ با هستهٔ CottenDNS (libcottendns.so) ترافیک داخل پرسش‌های DNS رد می‌شود.", "cottendns", engine = "cottendns",
-            guideFa = "کانفیگ کلاینت CottenDNS سرور خودت را بچسبان؛ اسکن رزولور در اولین اتصال طول می‌کشد و سرعت DNS تونل پایین است. کشور همان کشور سرور است.",
-            group = "cottendns", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("slipnet", "SlipNet", "SlipNet (dnstt)", "Sl", 0xFF67CE3B, Kind.XRAY,
-            "مشخصات سرور dnstt خودت (دامنهٔ تونل، کلید عمومی سرور و رزولور DoH/DoT/UDP) را وارد کن؛ با هستهٔ dnstt (libdnstt.so) ترافیک داخل DNS رد می‌شود.", "slipnet", engine = "dnstt",
-            guideFa = "دامنهٔ تونل و کلید عمومی سرور dnstt را دقیق بچسبان؛ کلید خصوصی سرور را هیچ‌وقت اینجا نگذار. سرعتش پایین است و کشور همان کشور سرور است.",
-            group = "slipnet", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("masterdns", "MasterDNS", "MasterDNS", "MD", 0xFF3BCEB5, Kind.XRAY,
-            "تانل DNS اضطراری: دامنه و کلید سرور خودت را وارد کن؛ ترافیک داخل DNS رد می‌شود. سرور و دامنهٔ خودت لازم است، رایگان بدون سرور نیست و سرعتش پایین است.", "masterdns", engine = "masterdns",
-            guideFa = "دامنهٔ تونل و کلید رمز سرورت را این‌طور وارد کن:\ndomain=t.example.com\nkey=کلید سرور\nmethod=1\nresolver=8.8.8.8\nکشور همان کشور سرور است.",
-            group = "masterdns", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("vaydns", "VayDNS", "VayDNS", "Va", 0xFF67CE3B, Kind.XRAY,
-            "تانل DNS اضطراری: دامنه و کلید عمومی سرور خودت را وارد کن؛ ترافیک داخل DNS رد می‌شود. سرور و دامنهٔ خودت لازم است.", "vaydns", engine = "vaydns",
-            guideFa = "دامنهٔ تونل و کلید عمومی سرور را این‌طور وارد کن:\ndomain=t.example.com\npubkey=کلید عمومی\nudp=8.8.8.8:53\nسرعت پایین است و کشور همان کشور سرور است.",
-            group = "vaydns", hasConfig = true, hasSettings = true, countries = true),
         MethodDef("chisel", "Chisel", "Chisel", "Ch", 0xFF3B97CE, Kind.XRAY,
             "کانفیگ Chisel سرور خودت؛ داخل v2kurd استفاده می‌شود.", "chisel", engine = "chisel",
             guideFa = "سرور و نام کاربری و رمز را وارد کن:\nserver=https://example.com\nusername=user\npassword=pass",
@@ -341,7 +319,7 @@ object Methods {
     val v2kurdHiddenIds: Set<String> = setOf(
         "studio", "outline", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
-        "whitedns", "cottendns", "slipnet", "brook", "chisel",
+        "brook", "chisel",
     )
 
     /** Parent protocols in display order: the Aether group plus every
@@ -363,6 +341,9 @@ object Methods {
         // quick connect instead of stranding Home.
         "proton", "windscribe" -> all.first { it.id == "wireguard_own" }
         "kurd_tunnel" -> all.first { it.id == "quick" }
+        // v6.13.38 (akma): all DNS tunnels deleted.
+        "whitedns", "cottendns", "slipnet", "masterdns",
+        "vaydns", "dnstt" -> all.first { it.id == "quick" }
         else -> all.firstOrNull { it.id == id } ?: all[0]
     }
 
@@ -399,7 +380,7 @@ object Methods {
         // app that runs that config (Xray/sing-box/bundled Go cores).
         "v2kurd", "studio", "outline", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
-        "whitedns", "cottendns", "slipnet", "brook",
+        "brook",
         // v6.5.0 real engines: AmneziaWG (libawg.so) and the sing-box
         // openvpn-client / sstp-client endpoints.
         "amneziawg", "openvpn", "wireguard_own",
