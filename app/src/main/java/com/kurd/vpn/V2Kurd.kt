@@ -438,7 +438,12 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             e.name = V2Store.info(e).first
             cur.add(0, e); added++
         }
-        persist(cur); return added
+        persist(cur)
+        val warn = texts.firstNotNullOfOrNull {
+            com.kurd.vpn.core.ConfigGuard.warnText(it)
+                .takeIf { w -> w.isNotBlank() } }
+        if (warn != null) toast(ctx, warn)
+        return added
     }
     fun pingAll() {
         if (busy.isNotEmpty()) return

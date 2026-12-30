@@ -773,6 +773,102 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
             }
         }
 
+
+        // IPv6 guard + share app + reset settings (akma)
+        item(key = "tools2") {
+            SectionCard(tr("محافظ IPv6 و ابزارها", "IPv6 guard & tools", "پارێزەری IPv6"), "", open == "tools2", { toggle("tools2") }) {
+                SwitchLine(tr("محافظ نشت IPv6", "IPv6 leak guard", "پارێزەری IPv6"), "ipv6_guard", true,
+                    tr("1. روشن باشد IPv6 داخل تونل مهار می‌شود و بیرون نشت نمی‌کند.\n2. از اتصال بعدی اثر می‌گذارد.",
+                       "1. IPv6 stays inside the tunnel.\n2. Applies from next connect.", "IPv6 لە ناو تونێل دەمێنێتەوە."))
+                var ipv6Result by remember { mutableStateOf("") }
+                val scope2 = rememberCoroutineScope()
+                KurdDarkButton(tr("تست نشت IPv6", "Test IPv6 leak", "تاقیکردنەوەی IPv6"), Modifier.fillMaxWidth(), 44.dp) {
+                    ipv6Result = "در حال تست…"
+                    scope2.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val ip6 = try {
+                            val c = java.net.URL("https://api6.ipify.org")
+                                .openConnection() as java.net.HttpURLConnection
+                            c.connectTimeout = 6000; c.readTimeout = 6000
+                            val t = c.inputStream.bufferedReader().readText().trim()
+                            c.disconnect(); t
+                        } catch (_: Throwable) { "" }
+                        val live = com.kurd.vpn.core.VpnState.state.value ==
+                            com.kurd.vpn.core.ConnState.CONNECTED
+                        ipv6Result = when {
+                            ip6.isBlank() -> "🟡 نامشخص: شبکه‌ات IPv6 بیرونی نداد (یا بسته است)."
+                            live -> "🟢 IPv6 از داخل تونل دیده شد: $ip6"
+                            else -> "🔴 VPN وصل نیست و IPv6 مستقیم دیده شد: $ip6"
+                        }
+                    }
+                }
+                if (ipv6Result.isNotBlank())
+                    Text(ipv6Result, fontSize = 12.5.sp, color = Color.White)
+                val apkFile = remember { java.io.File(ctx.applicationInfo.sourceDir) }
+                Text(tr("حجم برنامه: ${apkFile.length() / 1048576} مگابایت", "App size: ${apkFile.length() / 1048576} MB", "قەبارە: ${apkFile.length() / 1048576} MB"),
+                    fontSize = 12.sp, color = KurdColors.TextDim)
+                KurdDarkButton(tr("اشتراک‌گذاری برنامه (بدون اینترنت)", "Share app offline", "هاوبەشکردنی بەرنامە"), Modifier.fillMaxWidth(), 44.dp) {
+                    try {
+                        val copy = java.io.File(ctx.cacheDir,
+                            "KURD-VPN.apk")
+                        if (!copy.exists() ||
+                            copy.length() != apkFile.length())
+                            apkFile.inputStream().use { i ->
+                                copy.outputStream().use { o ->
+                                    i.copyTo(o) } }
+                        val uri = FileProvider.getUriForFile(ctx,
+                            ctx.packageName + ".files", copy)
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/vnd.android.package-archive"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        ctx.startActivity(Intent.createChooser(send,
+                            "فرستادن KURD VPN"))
+                    } catch (t: Throwable) {
+                        toast(ctx, "اشتراک‌گذاری نشد: ${t.message}")
+                    }
+                }
+                Text(tr("1. با بلوتوث یا وای‌فای مستقیم بفرست.\n2. گوشی گیرنده روی فایل بزند و نصب کند.\n3. اگر اجازه خواست، «نصب از این منبع» را اجازه بده.",
+                    "1. Send via Bluetooth/Wi-Fi Direct.\n2. Receiver taps the file to install.\n3. Allow install from this source if asked.",
+                    "1. بە بلوتوث بینێرە.\n2. وەرگرەکە دایبمەزرێنێت."),
+                    fontSize = 11.5.sp, color = KurdColors.TextDim, lineHeight = 17.sp)
+                var showReset by remember { mutableStateOf(false) }
+                KurdDarkButton(tr("ریست تنظیمات", "Reset settings", "ڕێکخستنەوە"), Modifier.fillMaxWidth(), 44.dp) {
+                    showReset = true
+                }
+                if (showReset) AlertDialog(
+                    onDismissRequest = { showReset = false },
+                    containerColor = Color(0xFF1A1012),
+                    title = { Text(tr("ریست تنظیمات؟", "Reset settings?", "ڕێکخستنەوە؟")) },
+                    text = { Text(tr("فقط تنظیمات به پیش‌فرض برمی‌گردد. کانفیگ‌ها، حساب‌ها و کلیدهایت حذف نمی‌شوند.",
+                        "Only settings reset. Configs, accounts and keys stay.",
+                        "تەنیا ڕێکخستنەکان دەگەڕێنەوە.")) },
+                    confirmButton = { Button(onClick = {
+                        showReset = false
+                        val keep = listOf("config_", "saved_configs_",
+                            "geph", "freesocks", "firefox", "account",
+                            "key", "token", "sub", "v2kurd", "free_",
+                            "tg_proxy", "selected_method", "country")
+                        try {
+                            val sp = ctx.getSharedPreferences(
+                                "kurd_vpn", android.content.Context.MODE_PRIVATE)
+                            val ed = sp.edit()
+                            sp.all.keys.filter { k ->
+                                keep.none { k.contains(it, true) }
+                            }.forEach { ed.remove(it) }
+                            ed.apply()
+                            ctx.cacheDir.deleteRecursively()
+                        } catch (_: Throwable) {}
+                        toast(ctx, tr("تنظیمات ریست شد؛ برنامه را ببند و باز کن.",
+                            "Settings reset; reopen the app.", "ڕێکخرایەوە."))
+                    }) { Text(tr("بله، ریست کن", "Yes, reset", "بەڵێ")) } },
+                    dismissButton = { OutlinedButton(onClick = {
+                        showReset = false }) {
+                        Text(tr("نه", "No", "نەخێر")) } },
+                )
+            }
+        }
+
         // Guide for every section, each row opens its numbered help
         item(key = "helpall") {
             SectionCard(tr("راهنمای همهٔ بخش‌ها", "Guide for all sections", "ڕێنمایی هەموو بەشەکان"), "", open == "helpall", { toggle("helpall") }) {

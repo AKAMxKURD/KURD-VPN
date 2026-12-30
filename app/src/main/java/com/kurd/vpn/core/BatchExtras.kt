@@ -90,6 +90,46 @@ object SubInfo {
     }
 }
 
+/** Config security check: simple numbered warnings, never blocks. */
+object ConfigGuard {
+    fun check(text: String): List<String> {
+        val t = text.trim(); val w = mutableListOf<String>()
+        if (t.isBlank()) return listOf("کانفیگ خالی است.")
+        val known = listOf("vless://","vmess://","trojan://","ss://",
+            "hysteria2://","hy2://","tuic://","wireguard","openvpn",
+            "[Interface]","client","socks","http")
+        if (known.none { t.lowercase().contains(it.lowercase()) })
+            w += "قالب کانفیگ شناخته نشد؛ شاید خراب باشد."
+        if (t.contains("allowInsecure=true", true) ||
+            t.contains("\"allowInsecure\":true", true) ||
+            t.contains("insecure=1"))
+            w += "بررسی گواهی سرور خاموش است (allowInsecure)؛ امنیت کمتر است."
+        if ((t.startsWith("vless://") || t.startsWith("vmess://")) &&
+            !t.contains("security=tls", true) &&
+            !t.contains("security=reality", true) &&
+            !t.contains("\"tls\"", true))
+            w += "رمزنگاری TLS دیده نشد؛ ترافیک شاید خوانا باشد."
+        val port = Regex(":(\\d{2,5})(?:[/?#]|$)").find(t)
+            ?.groupValues?.get(1)?.toIntOrNull()
+        if (port != null && port !in listOf(443,80,8443,2053,2083,
+                2087,2096,53,1194,51820,8388,1080,8080,3128,9000,10000))
+            w += "پورت $port غیرمعمول است؛ مطمئن شو درست است."
+        if (t.contains("@") && !Regex("@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+                .containsMatchIn(t) &&
+            !Regex("@\\d+\\.\\d+\\.\\d+\\.\\d+")
+                .containsMatchIn(t))
+            w += "آدرس سرور واضح نیست."
+        return w
+    }
+    fun warnText(text: String): String {
+        val w = check(text)
+        return if (w.isEmpty()) "" else
+            "⚠️ بررسی امنیت کانفیگ:\n" + w.mapIndexed { i, x ->
+                "${i + 1}. $x" }.joinToString("\n") +
+            "\nبا آگاهی ادامه می‌دهی."
+    }
+}
+
 /** Low volume / near-expiry reminder (silent, once a day per sub). */
 object QuotaReminder {
     fun maybeNotify(ctx: android.content.Context, name: String,

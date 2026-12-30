@@ -3979,7 +3979,7 @@ class KurdVpnService : VpnService() {
         // of leaking out of the physical interface. Apps fall back
         // to IPv4 (Happy Eyeballs); QUIC/UDP 443 rides hev udp:tcp.
         val scope = V2Settings.activeScope
-        val ipv6 = ipv6Tun && Prefs.bool("ipv6", true) &&
+        val ipv6 = ipv6Tun && Prefs.bool("ipv6_guard", true) && Prefs.bool("ipv6", true) &&
             (scope.isBlank() || V2Settings.bool(scope, "ipv6", true))
         if (!ipv6) LogStore.net(
             "IPv6 داخل تونل بسته است (نشت نمی‌کند؛ برنامه‌ها روی IPv4 می‌روند)")
@@ -4108,7 +4108,7 @@ class KurdVpnService : VpnService() {
             else "warn"
         // No ipv6 line when blocked: hev drops IPv6 packets that the
         // TUN route captured (see establishTun), nothing leaks.
-        val ipv6 = ipv6Tun && Prefs.bool("ipv6", true) &&
+        val ipv6 = ipv6Tun && Prefs.bool("ipv6_guard", true) && Prefs.bool("ipv6", true) &&
             (scope.isBlank() || V2Settings.bool(scope, "ipv6", true))
         // udp:tcp when the chain is TCP-only (Psiphon/Tor/AI) or when
         // real UDP DNS did not answer but DNS-over-TCP was proven: app

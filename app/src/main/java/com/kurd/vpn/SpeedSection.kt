@@ -1576,6 +1576,29 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
                 mainIssue = "یک فیلترشکن دیگر روی گوشی روشن است."
                 mainFix = "فیلترشکن دیگر را خاموش کن و دوباره اتصال را بزن."
             }
+            // Clock: TLS fails when phone time is far off.
+            val autoTime = try { android.provider.Settings.Global
+                .getInt(ctx.contentResolver,
+                    android.provider.Settings.Global.AUTO_TIME, 1) == 1
+            } catch (_: Throwable) { true }
+            if (!autoTime) {
+                checks += "ساعت گوشی: خودکار نیست"
+                if (mainIssue.isEmpty()) {
+                    mainIssue = "ساعت/تاریخ گوشی خودکار نیست؛ گواهی سرورها رد می‌شود."
+                    mainFix = "1. تنظیمات گوشی ← تاریخ و ساعت\n2. «تنظیم خودکار» را روشن کن\n3. دوباره وصل شو."
+                }
+            }
+            // Private DNS
+            val pdns = try { android.provider.Settings.Global
+                .getString(ctx.contentResolver, "private_dns_mode")
+            } catch (_: Throwable) { null }
+            if (pdns == "hostname") {
+                checks += "Private DNS: دستی روشن است"
+                if (mainIssue.isEmpty()) {
+                    mainIssue = "Private DNS دستی ممکن است DNS تونل را خراب کند."
+                    mainFix = "1. تنظیمات گوشی ← شبکه ← Private DNS\n2. روی «خودکار» بگذار\n3. دوباره وصل شو."
+                }
+            }
             val freeMb = try { StatFs(ctx.filesDir.absolutePath).availableBytes / (1024 * 1024) } catch (_: Throwable) { -1L }
             if (freeMb >= 0L) checks += "حافظه آزاد: $freeMb MB"
             if (mainIssue.isEmpty() && freeMb in 0L..199L) {
@@ -1617,6 +1640,32 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
         )
 
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "path") {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    val netOk = resultLines.any {
+                        it.contains("اینترنت گوشی: فعال") }
+                    val vpnOk = live
+                    Row(Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("📱 گوشی", color = if (netOk || vpnOk)
+                            Color(0xFF2ECC71) else Color(0xFFFF5066),
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("←", color = KurdColors.TextDim)
+                        Text("🛡 VPN", color = if (vpnOk)
+                            Color(0xFF2ECC71) else Color(0xFFFF5066),
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("←", color = KurdColors.TextDim)
+                        Text("🌐 اینترنت", color = if (vpnOk)
+                            Color(0xFF2ECC71) else KurdColors.TextDim,
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(if (vpnOk) "مسیر کامل است: گوشی از VPN به اینترنت می‌رسد."
+                        else if (netOk) "اینترنت گوشی هست ولی VPN وصل نیست؛ قطع وسط راه همین‌جاست."
+                        else "اینترنت گوشی پاسخ نمی‌دهد؛ اول نت گوشی را درست کن.",
+                        fontSize = 12.sp, color = KurdColors.TextDim)
+                }
+            }
             item(key = "proto") {
                 GlassCard(Modifier.fillMaxWidth()) {
                 Box {
