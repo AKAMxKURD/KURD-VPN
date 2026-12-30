@@ -168,6 +168,9 @@ object V2Store {
         "tuic://", "hysteria2://", "hy2://", "hysteria://", "anytls://",
         "naive://", "naive+https://", "naive+quic://", "shadowtls://",
         "socks://", "socks5://", "brook://", "tt://", "wireguard://",
+        "ssh://", "openconnect://", "anyconnect://", "ikev2://",
+        "mieru://", "mierus://", "juicity://", "shadowquic://",
+        "sq://", "sudoku://", "trusttunnel://", "l2tp://",
     )
 
     /** Extract config links / WireGuard conf / raw text from pasted or

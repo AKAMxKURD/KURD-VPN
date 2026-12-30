@@ -449,10 +449,6 @@ fun SpeedSectionScreen(
                     Prefs.setLong("direct_speed_up", up)
                     Prefs.setLong("direct_speed_at", now)
                 }
-                if (live && (down in 1 until 2_000_000L || ping > 800)) {
-                    val best = bestTestedMethod()
-                    if (best != null && best.id != active) suggestion = best
-                }
             } catch (t: Throwable) {
                 out += "خطا در تست: ${t.message ?: t.javaClass.simpleName}"
             }
@@ -500,14 +496,14 @@ fun SpeedSectionScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     KurdSpeedGauge(
-                        mbps = if (down > 0L) downMbps else if (running) 0.0 else -1.0,
+                        mbps = if (down > 0L) downMbps else if (up > 0L) up / 1e6 else if (running) 0.0 else -1.0,
                         maxMbps = gaugeMax,
                         running = running,
                         accent = accent,
                         subtitle = if (running) tr("در حال اندازه‌گیری...", "Measuring...", "دەپێورێت...")
                         else tr("سرعت فعلی", "Current speed", "خێرایی ئێستا"),
                         sizeDp = 216.dp,
-                        displayText = if (running && down <= 0L) "…" else if (down <= 0L) "—" else null,
+                        displayText = if (running && down <= 0L && up <= 0L) "…" else if (down <= 0L && up <= 0L) "0.0" else null,
                     )
                     if (running) {
                         LinearProgressIndicator(
@@ -715,31 +711,6 @@ fun SpeedSectionScreen(
                         Prefs.str("net_exit_loc", ""),
                     ).forEach {
                         Text(it, fontSize = 12.5.sp, color = KurdColors.TextDim)
-                    }
-                }
-            }
-        }
-
-        // Real suggestion when slow
-        suggestion?.let { best ->
-            item(key = "suggest") {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            tr("روش سریع‌تر پیشنهادی: ", "Faster tested option: ", "ڕێگای خێراتر: ") + methodName(best),
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                        KurdRedButton(
-                            text = tr("وصل شو به ", "Connect to ", "پەیوەست ببە بە ") + methodName(best),
-                            heightDp = 44.dp,
-                            accent = accent,
-                        ) {
-                            Prefs.setSelectedMethod(best.id)
-                            ConnectionController.start(best.id, Prefs.country)
-                            goHome()
-                        }
                     }
                 }
             }
@@ -1287,12 +1258,16 @@ fun SignalFinderScreen(
         val sources = if (dataSaver) {
             listOf(
                 "https://speed.cloudflare.com/__down?bytes=400000",
+                "https://cachefly.cachefly.net/1mb.test",
+                "http://speedtest.tele2.net/1MB.zip",
                 "https://proof.ovh.net/files/1Mb.dat",
             )
         } else {
             listOf(
                 "https://speed.cloudflare.com/__down?bytes=1500000",
-                "https://proof.ovh.net/files/1Mb.dat",
+                "https://cachefly.cachefly.net/10mb.test",
+                "http://speedtest.tele2.net/10MB.zip",
+                "https://proof.ovh.net/files/10Mb.dat",
             )
         }
         while (running) {
@@ -1352,7 +1327,7 @@ fun SignalFinderScreen(
                         }
                     }
                     val totalSec = (System.nanoTime() - tStart) / 1e9
-                    if (totalBytes >= 32_000L && totalSec >= 0.04) {
+                    if (totalBytes >= 8_000L && totalSec >= 0.04) {
                         val measured = totalBytes * 8.0 / totalSec / 1_000_000.0
                         mbpsLive = measured
                         if (measured > best) best = measured

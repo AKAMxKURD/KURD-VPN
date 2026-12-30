@@ -78,7 +78,7 @@ internal fun SectionCard(
     title: String, value: String, open: Boolean, onToggle: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    GlassCard(Modifier.fillMaxWidth()) {
+    GlassCard(Modifier.fillMaxWidth().clickable(enabled = !open) { onToggle() }) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 Modifier.fillMaxWidth().clickable { onToggle() },
@@ -488,44 +488,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                     tr("تست نت با حجم کمتر انجام می‌شود (۲ مگابایت به جای ۸) تا اینترنتت کمتر مصرف شود؛ سرعت اتصال خود فیلترشکن عوض نمی‌شود",
                         "Net test uses less data (2 MB instead of 8); VPN speed itself is unchanged",
                         "تاقیکردنەوەی خێرایی بە قەبارەی کەمتر دەکرێت"))
-            }
-        }
-        item(key = "usage") {
-            val day = java.text.SimpleDateFormat("yyyyMMdd",
-                java.util.Locale.US).format(java.util.Date())
-            val d = Prefs.long("usage_${day}_down", 0L)
-            val u = Prefs.long("usage_${day}_up", 0L)
-            GlassPanel(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement =
-                    Arrangement.spacedBy(6.dp)) {
-                    Text(tr("حجم مصرف امروز از فیلترشکن",
-                        "Today's VPN data usage",
-                        "قەبارەی بەکارهێنانی ئەمڕۆ"),
-                        fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("↓ " + tr("دانلود: ", "Download: ",
-                            "داگرتن: ") + fmtBytes(d) +
-                        "    ↑ " + tr("آپلود: ", "Upload: ",
-                            "بارکردن: ") + fmtBytes(u),
-                        fontSize = 14.sp)
-                    Box(Modifier.fillMaxWidth().height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.White.copy(alpha = 0.10f))) {
-                        Box(Modifier.fillMaxWidth(
-                            ((d + u).toFloat() / (1024f * 1024f * 1024f))
-                                .coerceIn(0.02f, 1f)).height(8.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Brush.horizontalGradient(
-                                listOf(Color(0xFFB71C1C), Color(0xFFFF5252)))))
-                    }
-                    Text(tr("فقط ترافیکی که از داخل فیلترشکن رد شده؛ " +
-                            "از امروز شروع به شمردن می‌کند.",
-                            "Only traffic through the VPN; counting " +
-                            "starts today.",
-                            "تەنیا ئەو هاتوچۆیەی بە VPNدا ڕۆیشتووە."),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                            .copy(alpha = 0.65f))
-                }
             }
         }
         item(key = "conn") {

@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 110
-        versionName = "6.13.36"
+        versionCode = 111
+        versionName = "6.13.37"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -411,6 +411,51 @@ val fetchCores by tasks.registering {
         }
 
 
+        // --- Firefox/Mozilla core (v6.13.37, OPTIONAL) ---
+        // Arman VPN core (armanlife/arman-vpn-client, GPL-3.0),
+        // official linux-arm64 release asset, run UNMODIFIED as a
+        // separate process (libfox.so) like Bridge ships it; our
+        // own UI/service drives its local API. Optional: a failed
+        // download is logged and skipped, never fails the build,
+        // and the Firefox card then errors honestly.
+        try {
+            val foxAsset = "arman-vpn-core-linux-arm64.tar.gz"
+            val foxTmp = File(tmpDir, foxAsset)
+            download(
+                "https://github.com/armanlife/arman-vpn-client/" +
+                    "releases/download/v1.0.24/$foxAsset", foxTmp)
+            val foxDest = File(outDir, "arm64-v8a")
+                .apply { mkdirs() }
+            project.copy {
+                from(project.tarTree(project.resources.gzip(foxTmp)))
+                into(foxDest)
+                eachFile {
+                    val base = relativePath.pathString
+                        .substringAfterLast("/")
+                    if (base.contains("arman") ||
+                        base == "firefox-vpn-core" ||
+                        base == "core")
+                        setRelativePath(RelativePath(true, "libfox.so"))
+                    else exclude()
+                }
+                includeEmptyDirs = false
+            }
+            val foxLib = File(foxDest, "libfox.so")
+            if (foxLib.isFile && foxLib.length() > 1_000_000)
+                println("fetchCores: OK firefox libfox.so = " +
+                    "${foxLib.length()} bytes (Arman core v1.0.24, GPL-3.0)")
+            else {
+                foxLib.delete()
+                println("fetchCores: WARNING firefox core asset " +
+                    "had no usable binary; Firefox card will " +
+                    "error honestly")
+            }
+        } catch (e: Exception) {
+            println("fetchCores: WARNING optional firefox core " +
+                "FAILED, skipping it (build continues): ${e.message}")
+            File(outDir, "arm64-v8a/libfox.so").delete()
+        }
+
         // --- Go cores built from pinned source (v6.2, OPTIONAL) ---
         // brook (txthinking/brook, cli/brook), cottendns
         // (WhiteDNS/CottenDNS, cmd/client; also runs WhiteDNS profiles),
@@ -532,6 +577,21 @@ val fetchCores by tasks.registering {
                     "dnstt", "libdnstt.so", "./dnstt-client",
                     null,
                     "https://www.bamsoftware.com/git/dnstt.git", "v0.20200506.0",
+                ),
+                GoCore(
+                    "masterdns", "libmasterdns.so", "./cmd/client",
+                    "https://github.com/masterking32/MasterDnsVPN/archive/f6432df54cbc6f4c3a3ee30591f0ea663c67f7d4.tar.gz",
+                    null, null,
+                ),
+                GoCore(
+                    "chisel", "libchisel.so", ".",
+                    "https://github.com/jpillora/chisel/archive/refs/tags/v1.11.3.tar.gz",
+                    null, null,
+                ),
+                GoCore(
+                    "vaydns", "libvaydns.so", "./vaydns-client",
+                    "https://github.com/net2share/vaydns/archive/refs/heads/main.tar.gz",
+                    null, null,
                 ),
             )
             val goAbis = listOf(
@@ -753,7 +813,7 @@ val fetchCores by tasks.registering {
                 "methods must error honestly: ${e.message}")
             // Remove any partial optional core so nothing empty ships.
             for (abi in listOf("arm64-v8a")) {
-                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so")) {
+                for (lib in listOf("libbrook.so", "libcottendns.so", "libdnstt.so", "libawg.so", "libmasterdns.so", "libvaydns.so", "libchisel.so", "libfox.so")) {
                     val f = File(outDir, "$abi/$lib")
                     if (f.isFile && f.length() < 500_000) f.delete()
                 }

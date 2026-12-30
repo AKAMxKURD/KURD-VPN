@@ -549,6 +549,11 @@ object Aether {
             args += listOf("--exit-loc", exitLocOverride)
         }
         if (handshakeVia != null &&
+            handshakeVia.startsWith("socks5://127.0.0.1:")) {
+            // Handshake through a saved WireGuard config (helper SOCKS):
+            // WARP exit takes that config's country, then direct.
+            args += listOf("--handshake-via", handshakeVia)
+        } else if (handshakeVia != null &&
             handshakeVia.uppercase() in Catalog.psiphonRegions) {
             // Start via Psiphon in that country, then QUIC migrates to
             // the direct line: exit stays that country, game UDP is
@@ -1649,7 +1654,8 @@ object NetTools {
         val result = try {
             withTimeoutOrNull(25_000L) {
                 withContext(Dispatchers.IO) {
-                    val down = speedDownload(port)
+                    var down = speedDownload(port)
+                    if (down <= 0L) down = speedDownload(port, fallback = true)
                     val up = speedUpload(port)
                     down to up
                 }
@@ -1667,7 +1673,7 @@ object NetTools {
         return result
     }
 
-    private suspend fun speedDownload(port: Int): Long {
+    private suspend fun speedDownload(port: Int, fallback: Boolean = false): Long {
         var conn: HttpsURLConnection? = null
         // Disconnect on cancellation so a blocked read/write unblocks
         // and no socket outlives the test.
@@ -1677,7 +1683,10 @@ object NetTools {
         }
         return try {
             val capBytes = if (Prefs.bool("data_saver", false)) 2_000_000L else 8_000_000L
-            val c = URL("https://speed.cloudflare.com/__down?bytes=$capBytes")
+            val url = if (fallback)
+                "https://cachefly.cachefly.net/10mb.test"
+            else "https://speed.cloudflare.com/__down?bytes=$capBytes"
+            val c = URL(url)
                 .openConnection(proxyFor(port)) as HttpsURLConnection
             conn = c
             c.connectTimeout = 8_000; c.readTimeout = 5_000
@@ -1738,18 +1747,22 @@ object NetTools {
             val t0 = System.currentTimeMillis()
             // Write side is time-capped too: a stalled uplink must not
             // hang the test (readTimeout does not cover writes).
-            c.outputStream.use { out ->
-                var sent = 0
-                while (sent < size) {
-                    currentCoroutineContext().ensureActive()
-                    if (System.currentTimeMillis() - t0 >= 10_000) {
-                        throw java.io.IOException("upload timeout")
+            var sentBytes = 0
+            try {
+                c.outputStream.use { out ->
+                    while (sentBytes < size) {
+                        currentCoroutineContext().ensureActive()
+                        if (System.currentTimeMillis() - t0 >= 10_000) break
+                        val n = minOf(chunk.size, size - sentBytes)
+                        out.write(chunk, 0, n)
+                        sentBytes += n
                     }
-                    val n = minOf(chunk.size, size - sent)
-                    out.write(chunk, 0, n)
-                    sent += n
+                    out.flush()
                 }
-                out.flush()
+            } catch (_: Throwable) { }
+            if (sentBytes in 65_536 until size) {
+                val el = (System.currentTimeMillis() - t0).coerceAtLeast(1)
+                return sentBytes.toLong() * 8 * 1000 / el
             }
             val code = c.responseCode
             // Bounded response read (never readText() unbounded).

@@ -54,6 +54,15 @@ object SingBox {
             t.startsWith("anytls://") || t.startsWith("naive://") ||
             t.startsWith("naive+https://") || t.startsWith("naive+quic://") ||
             t.startsWith("shadowtls://") ||
+            t.startsWith("mieru://") || t.startsWith("mierus://") ||
+            t.startsWith("juicity://") || t.startsWith("shadowquic://") ||
+            t.startsWith("sq://") || t.startsWith("tt://") ||
+            t.startsWith("ssh://") || t.startsWith("trusttunnel://") ||
+            t.startsWith("sudoku://") || t.startsWith("openconnect://") ||
+            t.startsWith("anyconnect://") ||
+            t.startsWith("ikev2://") || t.startsWith("l2tp://") ||
+            (t.startsWith("{") && (t.contains("\"outbounds\"") ||
+                t.contains("\"endpoints\""))) ||
             (t.startsWith("ss://") &&
                 (t.contains("plugin=shadow-tls") ||
                     t.contains("plugin=shadowtls")))
@@ -345,12 +354,157 @@ object SingBox {
                             JSONArray().put(carrier))
                     }
                 }
+                t.startsWith("{") -> parseSingBoxJson(t)
+                t.startsWith("ssh://") -> parseGenericLink(t, "ssh")
+                t.startsWith("openconnect://") ||
+                    t.startsWith("anyconnect://") -> parseOpenConnectLink(t)
+                t.startsWith("ikev2://") -> parseIkeV2Link(t)
+                unsupportedConfigReason(t) != null -> {
+                    LogStore.error("NET", unsupportedConfigReason(t)!!)
+                    null
+                }
                 else -> null
             }
         } catch (e: Exception) {
             LogStore.error("NET", "sing-box parse config: ${e.message}")
             null
         }
+    }
+
+
+    /** Config kinds the pinned upstream sing-box really cannot run
+     *  (verified against sing-box 1.15.0-beta.6 docs, 2026-12-30):
+     *  Mieru, TrustTunnel, Sudoku, Juicity and ShadowQUIC exist only
+     *  in fork cores, and L2TP has no endpoint at all. Emitting those
+     *  type names would fail `sing-box check`, so they are recognised
+     *  on import and refused honestly at connect instead of faked.
+     *  SSH, OpenConnect and IKEv2 below are real upstream support. */
+    fun unsupportedConfigReason(text: String): String? {
+        val t = text.trim().lowercase()
+        val name = when {
+            t.startsWith("mieru://") || t.startsWith("mierus://") -> "Mieru"
+            t.startsWith("juicity://") -> "Juicity"
+            t.startsWith("shadowquic://") || t.startsWith("sq://") ->
+                "ShadowQUIC"
+            t.startsWith("trusttunnel://") || t.startsWith("tt://") ->
+                "TrustTunnel"
+            t.startsWith("sudoku://") -> "Sudoku"
+            t.startsWith("l2tp://") -> "L2TP"
+            else -> return null
+        }
+        return "کانفیگ $name شناخته شد ولی موتورش داخل این نسخه نیست؛ " +
+            "هستهٔ رسمی sing-box این پروتکل را ندارد و اتصال جعلی " +
+            "ساخته نمی‌شود. کانفیگ SSH یا OpenConnect یا IKEv2 یا " +
+            "vless/tuic/hysteria2 بده."
+    }
+
+    /** openconnect://user:pass@host:443?flavor=anyconnect&auth_group=
+     *  -> sing-box openconnect endpoint (real since 1.14). */
+    private fun parseOpenConnectLink(t: String): Parsed? {
+        val scheme = if (t.startsWith("anyconnect://"))
+            "anyconnect://" else "openconnect://"
+        val (name, userInfo, p) = splitLink(t, scheme)
+        val host = p["_host"]!!; val port = p["_port"]!!.toInt()
+        val ep = JSONObject().put("type", "openconnect")
+            .put("tag", "proxy")
+            .put("server", "https://$host" +
+                if (port == 443) "" else ":$port")
+            .put("flavor", p["flavor"] ?: "anyconnect")
+            .put("username", URLDecoder.decode(
+                userInfo.substringBefore(":"), "UTF-8"))
+            .put("password", URLDecoder.decode(
+                userInfo.substringAfter(":", ""), "UTF-8"))
+        p["auth_group"]?.let { ep.put("auth_group", it) }
+        p["cookie"]?.let { ep.put("cookie", it) }
+        if (p["allowInsecure"] == "1" || p["insecure"] == "1")
+            ep.put("tls", JSONObject().put("insecure", true))
+        return Parsed(name.ifBlank { "OpenConnect" }, "openconnect",
+            host, port, null, ep, t)
+    }
+
+    /** ikev2://user:pass@host:500?remote_id=&psk= -> sing-box
+     *  ikev2-client endpoint (real since 1.15). Exactly one auth:
+     *  psk, or username+password (EAP-MSCHAPv2). */
+    private fun parseIkeV2Link(t: String): Parsed? {
+        val (name, userInfo, p) = splitLink(t, "ikev2://")
+        val host = p["_host"]!!; val port = p["_port"]!!.toInt()
+        val ep = JSONObject().put("type", "ikev2-client")
+            .put("tag", "proxy").put("server", host)
+            .put("server_port", port)
+        val psk = p["psk"] ?: p["pre_shared_key"] ?: ""
+        if (psk.isNotBlank()) {
+            ep.put("pre_shared_key", psk)
+        } else {
+            ep.put("username", URLDecoder.decode(
+                userInfo.substringBefore(":"), "UTF-8"))
+            ep.put("password", URLDecoder.decode(
+                userInfo.substringAfter(":", ""), "UTF-8"))
+        }
+        p["remote_id"]?.let { ep.put("remote_id", it) }
+        p["local_id"]?.let { ep.put("local_id", it) }
+        return Parsed(name.ifBlank { "IKEv2" }, "ikev2",
+            host, port, null, ep, t)
+    }
+
+    /** Full sing-box JSON config (outbounds/endpoints) from the user:
+     *  first real outbound becomes proxy, rest kept as extra. */
+    private fun parseSingBoxJson(t: String): Parsed? {
+        val root = try { JSONObject(t) } catch (_: Throwable) { return null }
+        val eps = root.optJSONArray("endpoints")
+        if (eps != null && eps.length() > 0) {
+            val ep = JSONObject(eps.getJSONObject(0).toString())
+            val type = ep.optString("type")
+            if (type.isBlank()) return null
+            ep.put("tag", "proxy")
+            val server = ep.optString("server",
+                ep.optString("server_address", ""))
+            return Parsed(type, type, server,
+                ep.optInt("server_port", 0), null, ep, t)
+        }
+        val obs = root.optJSONArray("outbounds") ?: return null
+        var main: JSONObject? = null
+        val extra = JSONArray()
+        for (i in 0 until obs.length()) {
+            val ob = obs.getJSONObject(i)
+            val type = ob.optString("type")
+            if (type in listOf("direct", "block", "dns", "selector",
+                    "urltest")) continue
+            if (main == null) main = JSONObject(ob.toString())
+            else extra.put(JSONObject(ob.toString()))
+        }
+        val m = main ?: return null
+        val type = m.optString("type")
+        m.put("tag", "proxy")
+        return Parsed(m.optString("tag", type).ifBlank { type }, type,
+            m.optString("server"), m.optInt("server_port", 0),
+            m, null, t, if (extra.length() > 0) extra else null)
+    }
+
+    /** ssh://user:pass@host:22 -> sing-box ssh outbound (TCP only).
+     *  Extra query params pass through with dashes as underscores. */
+    private fun parseGenericLink(t: String, type: String): Parsed? {
+        val scheme = t.substringBefore("://") + "://"
+        val (name, userInfo, p) = splitLink(t, scheme)
+        val host = p["_host"]!!; val port = p["_port"]!!.toInt()
+        val user = URLDecoder.decode(
+            userInfo.substringBefore(":"), "UTF-8")
+        val pass = URLDecoder.decode(
+            userInfo.substringAfter(":", ""), "UTF-8")
+        val ob = base(type, host, port)
+        if (user.isNotBlank()) ob.put("user", user)
+        if (pass.isNotBlank()) ob.put("password", pass)
+        val skip = setOf("_host", "_port", "security", "sni", "host",
+            "alpn", "fp", "allowInsecure", "insecure", "type", "path")
+        for ((k, v) in p) {
+            if (k in skip || v.isBlank()) continue
+            val key = k.replace("-", "_")
+            when {
+                v == "true" || v == "false" -> ob.put(key, v == "true")
+                v.toIntOrNull() != null -> ob.put(key, v.toInt())
+                else -> ob.put(key, v)
+            }
+        }
+        return Parsed(name.ifBlank { type }, type, host, port, ob, null, t)
     }
 
     // ---------------- v6.5.0 endpoint engines ----------------
@@ -653,7 +807,13 @@ object SingBox {
             .put("log", JSONObject().put("level", logLevel))
             .put("dns", JSONObject()
                 .put("servers", JSONArray()
-                    .put(JSONObject().put("type", "tcp").put("tag", "dns")
+                    .put(if (Prefs.bool("doh_enabled", false))
+                        JSONObject().put("type", "https").put("tag", "dns")
+                            .put("server", Prefs.str("doh_server", "dns.google"))
+                            .put("server_port", 443)
+                            .put("path", "/dns-query")
+                            .put("detour", "proxy")
+                    else JSONObject().put("type", "tcp").put("tag", "dns")
                         .put("server", dns).put("server_port", 53)
                         .put("detour", "proxy"))
                     // v6.8.7 (akma's OpenVPN log): detour:"direct" to

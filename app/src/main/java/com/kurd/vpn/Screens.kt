@@ -295,7 +295,7 @@ fun SmallChip(text: String, enabled: Boolean = true, onClick: () -> Unit) {
                 Color.White.copy(alpha = 0.35f),
                 Gold.copy(alpha = 0.55f))), RoundedCornerShape(24.dp))
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 11.dp, vertical = 7.dp),
+            .padding(horizontal = 8.dp, vertical = 7.dp),
     ) {
         Text(text, fontSize = 12.5.sp, maxLines = 1, softWrap = false,
             color = MaterialTheme.colorScheme.onSurface.copy(
@@ -860,6 +860,7 @@ fun ProtocolSettingsBody(
         }
         def.id == "wayout" -> WayoutBody()
         def.id in listOf("opera", "veepn") -> FreeProxyBody(def)
+        def.id == "firefox" -> FirefoxBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id in listOf("brook", "whitedns", "cottendns",
@@ -1188,6 +1189,19 @@ fun PsiphonTransportCards(prefKey: String) {
             "Straight to a Psiphon server", "ڕاستەوخۆ بۆ ڕاژەی سایفۆن"),
         glyph = "➔", color = 0xFF0288D1, selected = transport == "direct",
     ) { Prefs.setStr(prefKey, "direct") }
+    SwitchLine(
+        tr("هندشیک Aether با کانفیگ وایرگارد ذخیره‌شده",
+            "Aether handshake via saved WireGuard config",
+            "دەستپێکردنی Aether بە کانفیگی وایەرگارد"),
+        "aether_handshake_wg", false,
+        tr("اول با کانفیگ وایرگارد/AmneziaWG ذخیره‌شده وصل می‌شود تا کشور خروجی واقعی همان کانفیگ باشد، بعد مستقیم ادامه می‌دهد. کانفیگ خارجی لازم است.",
+            "Starts through your saved WireGuard/AmneziaWG config so the real exit country is that config's, then continues direct. A foreign config is needed.",
+            "سەرەتا بە کانفیگە پاشەکەوتکراوەکە دەست پێدەکات."))
+    Text(
+        tr("اشتراک اینترنت سایفون (Conduit): برای روشن‌کردنش کانفیگ رسمی سایفون لازم است و فقط با اینترنت مستقیم خارجی کار می‌کند؛ داخل ایران یا از داخل فیلترشکن فایده ندارد، برای همین کلیدش فعلاً نیست.",
+            "Psiphon Conduit sharing needs an official Psiphon config and only works on a direct foreign connection; no switch until that config exists.",
+            "Conduit کانفیگی فەرمی سایفۆنی دەوێت."),
+        fontSize = 12.sp, color = KurdColors.TextDim)
 }
 
 /** Exit-country choices as big stacked cards with flag + saved real
@@ -1465,6 +1479,18 @@ fun DnsChangerBody() {
         else -> ip
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SwitchLine(
+                    tr("DNS رمزنگاری‌شده داخل تونل (DoH)",
+                        "Encrypted DNS inside tunnel (DoH)",
+                        "DNSی شفرەکراو لە ناو تونێل (DoH)"),
+                    "doh_enabled", false,
+                    tr("داخل تونل، DNS با HTTPS رمزنگاری می‌شود (dns.google). آی‌پی و کشور را عوض نمی‌کند؛ فقط جلوی دستکاری DNS را می‌گیرد.",
+                        "DNS over HTTPS inside the tunnel (dns.google). Does not change IP/country; stops DNS tampering.",
+                        "DNS بە HTTPS شفرە دەکرێت."))
+            }
+        }
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr("DNS انتخاب‌شده", "Selected DNS", "DNSی هەڵبژێردراو"),
@@ -2865,6 +2891,99 @@ fun FreeProxyBody(def: MethodDef) {
             Text(tr("استفادهٔ غیررسمی از شبکهٔ رایگان است و ممکن است یک روز بسته شود؛ آن وقت این کارت صادقانه خطا می‌دهد.",
                 "Unofficial use of the free network; it may be closed one day, and then this card errors honestly.",
                 "بەکارهێنانی نافەرمییە و لەوانەیە ڕۆژێک دابخرێت."),
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.65f))
+        }
+    }
+}
+
+/** Firefox/Mozilla own settings (v6.13.37): free Mozilla account
+ *  (email/password/code, encrypted) + exit country. No guest mode
+ *  exists; the card says so honestly. */
+@Composable
+fun FirefoxBody() {
+    val ctx = LocalContext.current
+    var email by remember {
+        mutableStateOf(SecretStore.get("firefox_email")) }
+    var password by remember {
+        mutableStateOf(SecretStore.get("firefox_password")) }
+    var code by remember {
+        mutableStateOf(SecretStore.get("firefox_code")) }
+    var saved by remember { mutableStateOf(false) }
+    val country = prefStr("firefox_country", "")
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("تنظیمات فایرفاکس", "Firefox settings",
+                "ڕێکخستنی فایرفاکس"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr(
+                "1) حساب رایگان موزیلا لازم است (ماهی 50 گیگ، کارت نمی‌خواهد).\n" +
+                "2) ایمیل و رمز حسابت را اینجا وارد و ذخیره کن.\n" +
+                "3) برگرد صفحهٔ اصلی و وصل شو؛ اگر کد تأیید خواست، کد ایمیل را اینجا وارد کن و دوباره وصل شو.",
+                "1) A free Mozilla account is required (50 GB/month, no card).\n" +
+                "2) Enter and save your account email and password here.\n" +
+                "3) Go Home and connect; if a verification code is asked, enter it here and connect again.",
+                "هەژماری خۆڕایی مۆزیلا پێویستە (50 گیگ لە مانگێکدا)."),
+                fontSize = 13.sp)
+            OutlinedTextField(email, { email = it; saved = false },
+                label = { Text(tr("ایمیل حساب موزیلا",
+                    "Mozilla account email", "ئیمەیڵی مۆزیلا")) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Email),
+                modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(password, { password = it; saved = false },
+                label = { Text(tr("رمز حساب موزیلا",
+                    "Mozilla account password", "وشەی نهێنی مۆزیلا")) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(code, { code = it; saved = false },
+                label = { Text(tr("کد تأیید (فقط اگر خواست)",
+                    "Verification code (only if asked)",
+                    "کۆدی پشتڕاستکردنەوە")) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth())
+            Button(onClick = {
+                val ok = SecretStore.put("firefox_email",
+                        email.trim()) &&
+                    SecretStore.put("firefox_password", password) &&
+                    SecretStore.put("firefox_code", code.trim())
+                saved = ok
+                toast(ctx, if (ok) tr("ذخیره شد", "Saved", "پاشەکەوت کرا")
+                    else tr("ذخیره نشد", "Save failed", "پاشەکەوت نەکرا"))
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (saved) "✓ " + tr("ذخیره شد", "Saved",
+                    "پاشەکەوت کرا")
+                    else tr("ذخیرهٔ حساب موزیلا",
+                        "Save Mozilla account", "پاشەکەوتکردنی هەژمار"))
+            }
+            OutlinedButton(onClick = {
+                try {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://accounts.firefox.com/")))
+                } catch (_: Throwable) {}
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("ساخت حساب رایگان موزیلا",
+                    "Create a free Mozilla account",
+                    "دروستکردنی هەژماری خۆڕایی مۆزیلا"))
+            }
+            Text(tr("کشور خروجی", "Exit country", "وڵاتی دەرچوون"),
+                fontSize = 14.sp)
+            ChoiceChips(
+                listOf("" to L("auto"), "US" to "آمریکا",
+                    "DE" to "آلمان", "FR" to "فرانسه",
+                    "GB" to "انگلیس", "NL" to "هلند",
+                    "JP" to "ژاپن"),
+                country,
+            ) { Prefs.setStr("firefox_country", it) }
+            Text(tr(
+                "کشور واقعی بعد از اتصال با آی‌پی خروجی اثبات می‌شود؛ اگر موزیلا آن کشور را ندهد، کشور واقعی نشان داده می‌شود، نه انتخاب تو. رمزت فقط روی گوشی خودت و رمزنگاری‌شده می‌ماند و به هیچ‌کس داده نمی‌شود. استفادهٔ غیررسمی است و ممکن است موزیلا یک روز جلویش را بگیرد.",
+                "The real country is proven from the exit IP after connecting. Your password stays encrypted on your phone only. Unofficial use; Mozilla may close it one day.",
+                "وڵاتی ڕاستەقینە دوای پەیوەندی دەردەکەوێت."),
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colorScheme.onSurface
                     .copy(alpha = 0.65f))
@@ -6292,11 +6411,11 @@ fun ProtocolCard(
     GlassPanel(modifier.fillMaxWidth(), selected = selected,
         selectedRed = selectedRed, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MethodGlyph(m, 62)
-            Spacer(Modifier.width(16.dp))
+            MethodGlyph(m, 56)
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(methodName(m), fontSize = 19.sp,
+                Text(methodName(m), fontSize = 17.sp, softWrap = false,
                     fontWeight = FontWeight.Bold, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
                 if (showTest) PingBadge(pingMs, testingThis)

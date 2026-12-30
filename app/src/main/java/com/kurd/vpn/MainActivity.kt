@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -326,7 +328,7 @@ fun KurdApp() {
 /**
  * Splash v7 (3 seconds exact): detailed shaded crimson bald eagle (pure white
  * feathered head & ruff, layered flight feathers, hooked amber beak, golden talons)
- * swooping down from above, chasing a shaded running white rabbit along a glowing
+ * swooping down from above, flying along a glowing
  * red progress line with English 0%..100% readout.
  */
 @Composable
@@ -377,11 +379,9 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
                 val lineY = h * 0.84f
                 val startX = w * 0.06f
                 val endX = w * 0.94f
-                val run = ((t - 0.14f) / 0.86f).coerceIn(0f, 1f)
+                val run = t.coerceIn(0f, 1f)
                 val rx = startX + (endX - startX) * run
-                val stride = run * 30f
-                val hop = kotlin.math.abs(kotlin.math.sin(stride)) *
-                    (h * 0.08f) * if (run in 0.01f..0.99f) 1f else 0f
+                val rScale = (minOf(w, h * 2.2f) / 380f).coerceIn(0.75f, 1.35f)
 
                 // Track line
                 drawLine(
@@ -422,240 +422,10 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
                     center = Offset(rx, lineY),
                 )
 
-                // Soft ground shadow beneath rabbit
-                val rScale = (minOf(w, h * 2.2f) / 380f).coerceIn(0.75f, 1.35f)
-                val ry = lineY - 22f * rScale - hop
-                val shadowW = (34f - hop * 0.3f).coerceAtLeast(18f) * rScale
-                drawOval(
-                    color = Color.Black.copy(alpha = 0.55f),
-                    topLeft = Offset(rx - shadowW, lineY - 4f),
-                    size = Size(shadowW * 2f, 9f),
-                )
-
-                // ---- Detailed shaded running white rabbit (side profile) ----
-                val swing = kotlin.math.sin(stride) * 14f * rScale
-                val liftF = (kotlin.math.cos(stride) * 5f).coerceAtLeast(-2f) * rScale
-                val liftB = (-kotlin.math.cos(stride) * 5f).coerceAtLeast(-2f) * rScale
-                val furLight = Color(0xFFFFFFFF)
-                val furMid = Color(0xFFE7E8EE)
-                val furShade = Color(0xFFBDC0CC)
-                val earPink = Color(0xFFF3B2BC)
-
-                // Far hind leg (shaded)
-                val farHind = Path().apply {
-                    moveTo(rx - 14f * rScale, ry + 4f * rScale)
-                    quadraticBezierTo(
-                        rx - 30f * rScale, ry + 14f * rScale,
-                        rx - 36f * rScale - swing * 0.9f, lineY - hop * 0.3f - liftB,
-                    )
-                    lineTo(rx - 22f * rScale - swing * 0.9f, lineY - hop * 0.3f - liftB)
-                    quadraticBezierTo(
-                        rx - 14f * rScale, ry + 10f * rScale,
-                        rx - 4f * rScale, ry + 6f * rScale,
-                    )
-                    close()
-                }
-                drawPath(farHind, furShade)
-
-                // Far front paw
-                val farFront = Path().apply {
-                    moveTo(rx + 12f * rScale, ry + 6f * rScale)
-                    quadraticBezierTo(
-                        rx + 22f * rScale + swing * 0.6f, ry + 15f * rScale,
-                        rx + 30f * rScale + swing * 0.9f, lineY - hop * 0.3f - liftF,
-                    )
-                    lineTo(rx + 22f * rScale + swing * 0.9f, lineY - hop * 0.3f - liftF)
-                    quadraticBezierTo(
-                        rx + 14f * rScale, ry + 14f * rScale,
-                        rx + 6f * rScale, ry + 8f * rScale,
-                    )
-                    close()
-                }
-                drawPath(farFront, furShade)
-
-                // Fluffy tail
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(furLight, furShade),
-                        center = Offset(rx - 29f * rScale, ry - 4f * rScale),
-                        radius = 12f * rScale,
-                    ),
-                    radius = 10.5f * rScale,
-                    center = Offset(rx - 28f * rScale, ry - 3f * rScale),
-                )
-
-                // Muscular torso with arched running spine
-                val torso = Path().apply {
-                    moveTo(rx - 26f * rScale, ry + 2f * rScale)
-                    cubicTo(
-                        rx - 28f * rScale, ry - 18f * rScale,
-                        rx - 4f * rScale, ry - 21f * rScale,
-                        rx + 14f * rScale, ry - 13f * rScale,
-                    )
-                    cubicTo(
-                        rx + 26f * rScale, ry - 9f * rScale,
-                        rx + 28f * rScale, ry + 6f * rScale,
-                        rx + 18f * rScale, ry + 13f * rScale,
-                    )
-                    cubicTo(
-                        rx + 6f * rScale, ry + 18f * rScale,
-                        rx - 14f * rScale, ry + 17f * rScale,
-                        rx - 26f * rScale, ry + 2f * rScale,
-                    )
-                    close()
-                }
-                drawPath(
-                    torso,
-                    brush = Brush.verticalGradient(
-                        listOf(furLight, furMid, furShade),
-                        startY = ry - 21f * rScale,
-                        endY = ry + 18f * rScale,
-                    ),
-                )
-
-                // Near muscular hind haunch & long running foot
-                val nearHind = Path().apply {
-                    moveTo(rx - 22f * rScale, ry - 6f * rScale)
-                    cubicTo(
-                        rx - 30f * rScale, ry - 2f * rScale,
-                        rx - 30f * rScale, ry + 12f * rScale,
-                        rx - 14f * rScale, ry + 15f * rScale,
-                    )
-                    quadraticBezierTo(
-                        rx - 24f * rScale - swing * 0.6f, ry + 20f * rScale,
-                        rx - 34f * rScale - swing, lineY - hop * 0.25f - liftB,
-                    )
-                    lineTo(rx - 16f * rScale - swing * 0.9f, lineY - hop * 0.25f - liftB)
-                    quadraticBezierTo(
-                        rx - 10f * rScale, ry + 14f * rScale,
-                        rx - 4f * rScale, ry + 6f * rScale,
-                    )
-                    close()
-                }
-                drawPath(
-                    nearHind,
-                    brush = Brush.verticalGradient(
-                        listOf(furLight, furMid, Color(0xFFC9CCD8)),
-                        startY = ry - 6f * rScale,
-                        endY = lineY,
-                    ),
-                )
-
-                // Near front leg
-                val nearFront = Path().apply {
-                    moveTo(rx + 10f * rScale, ry + 4f * rScale)
-                    quadraticBezierTo(
-                        rx + 19f * rScale + swing * 0.5f, ry + 14f * rScale,
-                        rx + 28f * rScale + swing * 1.1f, lineY - hop * 0.25f - liftF,
-                    )
-                    lineTo(rx + 19f * rScale + swing * 1.1f, lineY - hop * 0.25f - liftF)
-                    quadraticBezierTo(
-                        rx + 11f * rScale, ry + 13f * rScale,
-                        rx + 4f * rScale, ry + 7f * rScale,
-                    )
-                    close()
-                }
-                drawPath(nearFront, furLight)
-
-                // Far swept ear
-                val earFar = Path().apply {
-                    moveTo(rx + 26f * rScale, ry - 20f * rScale)
-                    cubicTo(
-                        rx + 16f * rScale, ry - 44f * rScale,
-                        rx - 2f * rScale, ry - 52f * rScale,
-                        rx - 10f * rScale, ry - 49f * rScale,
-                    )
-                    cubicTo(
-                        rx - 2f * rScale, ry - 38f * rScale,
-                        rx + 10f * rScale, ry - 28f * rScale,
-                        rx + 20f * rScale, ry - 17f * rScale,
-                    )
-                    close()
-                }
-                drawPath(earFar, furShade)
-
-                // Detailed head + cheek contour
-                val rHead = Path().apply {
-                    moveTo(rx + 16f * rScale, ry - 14f * rScale)
-                    cubicTo(
-                        rx + 22f * rScale, ry - 26f * rScale,
-                        rx + 36f * rScale, ry - 26f * rScale,
-                        rx + 44f * rScale, ry - 14f * rScale,
-                    )
-                    cubicTo(
-                        rx + 48f * rScale, ry - 8f * rScale,
-                        rx + 44f * rScale, ry - 1f * rScale,
-                        rx + 34f * rScale, ry + 1f * rScale,
-                    )
-                    cubicTo(
-                        rx + 24f * rScale, ry + 3f * rScale,
-                        rx + 16f * rScale, ry - 4f * rScale,
-                        rx + 16f * rScale, ry - 14f * rScale,
-                    )
-                    close()
-                }
-                drawPath(
-                    rHead,
-                    brush = Brush.verticalGradient(
-                        listOf(furLight, furMid, furShade),
-                        startY = ry - 25f * rScale,
-                        endY = ry + 3f * rScale,
-                    ),
-                )
-
-                // Near swept ear with pink inner ear shading
-                val earNear = Path().apply {
-                    moveTo(rx + 23f * rScale, ry - 20f * rScale)
-                    cubicTo(
-                        rx + 10f * rScale, ry - 42f * rScale,
-                        rx - 12f * rScale, ry - 49f * rScale,
-                        rx - 19f * rScale, ry - 44f * rScale,
-                    )
-                    cubicTo(
-                        rx - 8f * rScale, ry - 34f * rScale,
-                        rx + 4f * rScale, ry - 25f * rScale,
-                        rx + 17f * rScale, ry - 14f * rScale,
-                    )
-                    close()
-                }
-                drawPath(earNear, furLight)
-                val earInner = Path().apply {
-                    moveTo(rx + 18f * rScale, ry - 20f * rScale)
-                    quadraticBezierTo(
-                        rx + 2f * rScale, ry - 36f * rScale,
-                        rx - 12f * rScale, ry - 41f * rScale,
-                    )
-                    quadraticBezierTo(
-                        rx - 2f * rScale, ry - 31f * rScale,
-                        rx + 14f * rScale, ry - 17f * rScale,
-                    )
-                    close()
-                }
-                drawPath(earInner, earPink.copy(alpha = 0.85f))
-
-                // Eye with specular catchlight, nose, whiskers
-                drawCircle(Color(0xFFD62235), 3.4f * rScale, Offset(rx + 33f * rScale, ry - 14f * rScale))
-                drawCircle(Color(0xFF1A080A), 1.9f * rScale, Offset(rx + 33.4f * rScale, ry - 14f * rScale))
-                drawCircle(Color.White, 1.0f * rScale, Offset(rx + 34.2f * rScale, ry - 15.1f * rScale))
-                drawCircle(earPink, 2.8f * rScale, Offset(rx + 43f * rScale, ry - 10f * rScale))
-                drawLine(
-                    Color(0xFFAEB3C2),
-                    Offset(rx + 40f * rScale, ry - 8f * rScale),
-                    Offset(rx + 51f * rScale, ry - 9.5f * rScale),
-                    strokeWidth = 1.2f * rScale,
-                )
-                drawLine(
-                    Color(0xFFAEB3C2),
-                    Offset(rx + 40f * rScale, ry - 6.5f * rScale),
-                    Offset(rx + 50f * rScale, ry - 4.5f * rScale),
-                    strokeWidth = 1.2f * rScale,
-                )
-
                 // ---- Detailed shaded swooping crimson eagle with white head ----
-                val swoop = (t / 0.58f).coerceIn(0f, 1f)
-                val easedSwoop = 1f - (1f - swoop) * (1f - swoop)
-                val ex = w * 0.12f + (rx - 44f * rScale - w * 0.12f) * easedSwoop.coerceIn(0f, 0.96f)
-                val ey = h * 0.18f + (lineY - 98f * rScale - h * 0.18f) * easedSwoop +
+                // Eagle only: flies from the start of the line to its end.
+                val ex = rx - 18f * rScale
+                val ey = lineY - 58f * rScale +
                     kotlin.math.sin(t * 16f) * 4f * rScale
                 val flap = kotlin.math.sin(t * 32f) * 18f * rScale
                 val eScale = rScale * 1.08f
@@ -1524,7 +1294,7 @@ fun MainScaffold(accent: Color) {
             tab != "home" -> tab = "home"
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Box(Modifier.weight(1f)) {
             when {
                 detailId.isNotEmpty() -> MethodDetailScreen(
@@ -1572,7 +1342,7 @@ fun MainScaffold(accent: Color) {
                     goProtocols = { goTab("protocols") },
                     goSpeed = { goTab("speed") },
                     back = { backOne() },
-                    canBack = tabHistory.isNotEmpty(),
+                    canBack = false,
                 )
                 tab == "protocols" -> ProtocolsScreen(
                     accent,
@@ -2291,7 +2061,6 @@ private val CountryShapes = mapOf(
     "IN" to listOf(68.2f to 23.8f, 72.5f to 20.5f, 76.5f to 9.0f, 79.8f to 9.5f, 82.0f to 16.5f, 88.2f to 22.0f, 95.5f to 27.5f, 88.0f to 27.8f, 78.0f to 32.5f, 72.0f to 29.0f),
     "RO" to listOf(20.5f to 46.0f, 23.0f to 48.1f, 27.0f to 48.2f, 29.6f to 45.2f, 28.4f to 43.7f, 23.5f to 43.8f, 20.5f to 44.8f),
     "AT" to listOf(9.5f to 47.4f, 13.5f to 48.5f, 17.0f to 48.4f, 16.5f to 46.8f, 12.2f to 46.7f),
-    "CH" to listOf(6.0f to 46.2f, 7.6f to 47.6f, 9.6f to 47.5f, 10.4f to 46.6f, 8.9f to 45.9f, 6.8f to 46.0f),
 )
 
 /** Unified Home status card matching Photo 1 (100% real data, English digits, zero fake placeholders). */
@@ -2612,12 +2381,18 @@ fun RouteMapCard(
             // Very faint dim world map silhouettes in background
             fun worldPt(lon: Float, lat: Float) = Offset((lon + 180f) / 360f * w, (85f - lat) / 160f * h)
             val dimContinents = listOf(
-                listOf(-168f to 66f, -130f to 70f, -85f to 66f, -65f to 52f, -80f to 26f, -97f to 16f, -124f to 42f),
-                listOf(-78f to 7f, -45f to -4f, -38f to -20f, -62f to -45f, -74f to -40f, -80f to -4f),
-                listOf(-10f to 37f, 0f to 52f, 25f to 68f, 45f to 66f, 38f to 46f, 22f to 40f, 3f to 43f),
-                listOf(-17f to 15f, -6f to 34f, 32f to 31f, 48f to 10f, 34f to -28f, 18f to -34f, 10f to -4f),
-                listOf(30f to 42f, 65f to 58f, 125f to 56f, 142f to 42f, 118f to 22f, 92f to 22f, 75f to 12f, 52f to 26f),
-                listOf(114f to -22f, 130f to -12f, 152f to -25f, 142f to -38f, 115f to -33f),
+                // North America
+                listOf(-168f to 66f, -158f to 71f, -140f to 70f, -125f to 70f, -110f to 68f, -95f to 69f, -85f to 66f, -80f to 62f, -78f to 58f, -65f to 50f, -60f to 46f, -70f to 42f, -74f to 39f, -76f to 35f, -81f to 31f, -81f to 25f, -84f to 30f, -89f to 29f, -94f to 29f, -97f to 26f, -97f to 22f, -94f to 18f, -90f to 21f, -87f to 21f, -88f to 16f, -83f to 9f, -79f to 9f, -83f to 15f, -92f to 15f, -97f to 16f, -102f to 18f, -105f to 20f, -110f to 24f, -114f to 29f, -117f to 33f, -122f to 37f, -124f to 42f, -124f to 47f, -130f to 54f, -140f to 60f, -152f to 58f, -162f to 61f),
+                // South America
+                listOf(-79f to 9f, -72f to 12f, -64f to 10f, -52f to 5f, -44f to -3f, -35f to -8f, -39f to -15f, -40f to -22f, -48f to -26f, -52f to -33f, -58f to -39f, -65f to -41f, -65f to -45f, -67f to -50f, -69f to -54f, -71f to -54f, -74f to -50f, -74f to -44f, -72f to -37f, -70f to -30f, -70f to -20f, -75f to -15f, -77f to -12f, -80f to -5f, -80f to 1f, -77f to 4f),
+                // Europe
+                listOf(-9f to 37f, -9f to 43f, -2f to 44f, -1f to 46f, -5f to 48f, 0f to 49f, 2f to 51f, 5f to 53f, 8f to 54f, 8f to 57f, 10f to 59f, 5f to 59f, 5f to 61f, 10f to 64f, 14f to 67f, 18f to 69f, 25f to 71f, 31f to 70f, 40f to 68f, 45f to 66f, 40f to 60f, 32f to 55f, 28f to 50f, 28f to 45f, 23f to 40f, 22f to 37f, 19f to 40f, 15f to 38f, 16f to 40f, 12f to 44f, 8f to 44f, 3f to 43f, 3f to 42f, 0f to 39f, -2f to 37f),
+                // Africa
+                listOf(-6f to 35f, 0f to 36f, 10f to 37f, 11f to 34f, 20f to 32f, 30f to 31f, 32f to 31f, 34f to 28f, 35f to 24f, 38f to 20f, 40f to 15f, 43f to 12f, 48f to 11f, 51f to 12f, 51f to 10f, 48f to 5f, 42f to -2f, 40f to -10f, 38f to -18f, 35f to -24f, 32f to -29f, 27f to -34f, 20f to -35f, 17f to -32f, 15f to -27f, 13f to -18f, 12f to -12f, 13f to -5f, 9f to 0f, 9f to 4f, 4f to 6f, -2f to 5f, -8f to 5f, -13f to 8f, -17f to 15f, -17f to 21f, -16f to 24f, -13f to 28f, -10f to 31f),
+                // Asia
+                listOf(30f to 46f, 36f to 45f, 40f to 43f, 47f to 42f, 48f to 38f, 54f to 38f, 54f to 34f, 61f to 34f, 66f to 35f, 71f to 36f, 74f to 37f, 78f to 35f, 80f to 31f, 85f to 28f, 88f to 28f, 92f to 24f, 92f to 21f, 89f to 22f, 86f to 20f, 82f to 16f, 80f to 13f, 77f to 8f, 75f to 13f, 72f to 19f, 70f to 22f, 66f to 25f, 61f to 25f, 57f to 26f, 52f to 26f, 50f to 29f, 48f to 30f, 50f to 26f, 55f to 24f, 59f to 22f, 55f to 17f, 52f to 15f, 45f to 12f, 43f to 12f, 40f to 15f, 38f to 21f, 35f to 28f, 34f to 31f, 36f to 36f, 30f to 36f, 27f to 37f, 27f to 41f, 30f to 46f, 38f to 47f, 47f to 47f, 51f to 51f, 55f to 51f, 60f to 55f, 70f to 55f, 80f to 55f, 90f to 55f, 100f to 56f, 110f to 54f, 120f to 53f, 127f to 50f, 132f to 48f, 135f to 45f, 132f to 43f, 129f to 40f, 126f to 38f, 122f to 38f, 120f to 34f, 122f to 31f, 118f to 25f, 110f to 20f, 108f to 15f, 109f to 12f, 106f to 9f, 103f to 6f, 100f to 6f, 98f to 10f, 97f to 16f, 94f to 17f, 92f to 21f),
+                // Australia
+                listOf(113f to -22f, 114f to -28f, 115f to -34f, 118f to -35f, 124f to -33f, 130f to -32f, 135f to -35f, 138f to -36f, 140f to -38f, 145f to -38f, 150f to -37f, 153f to -32f, 153f to -27f, 151f to -24f, 149f to -20f, 146f to -19f, 143f to -15f, 142f to -11f, 142f to -14f, 141f to -17f, 140f to -18f, 136f to -15f, 136f to -12f, 132f to -11f, 130f to -13f, 126f to -14f, 122f to -17f, 118f to -20f, 114f to -22f),
             )
             dimContinents.forEach { poly ->
                 val p = Path()
@@ -2626,8 +2401,8 @@ fun RouteMapCard(
                     if (i == 0) p.moveTo(q.x, q.y) else p.lineTo(q.x, q.y)
                 }
                 p.close()
-                drawPath(p, Color.White.copy(alpha = 0.035f))
-                drawPath(p, Color.White.copy(alpha = 0.07f), style = Stroke(width = 1f))
+                drawPath(p, Color.White.copy(alpha = 0.07f))
+                drawPath(p, Color.White.copy(alpha = 0.16f), style = Stroke(width = 1f))
             }
 
             // Helper to render any country polygon large & centered inside an inset box
@@ -2895,7 +2670,7 @@ fun KurdSpeedGauge(
             drawCircle(Color.White.copy(alpha = 0.9f), pivotR, Offset(cx, cy), style = Stroke(width = 2.5f))
         }
         Column(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = sizeDp * 0.06f),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = sizeDp * 0.14f),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {

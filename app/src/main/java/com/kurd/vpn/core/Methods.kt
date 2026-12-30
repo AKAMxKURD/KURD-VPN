@@ -245,6 +245,15 @@ object Methods {
             "veepn", engine = "singbox",
             guideFa = "فقط روشنش کن و صبر کن؛ حساب و کانفیگ نمی‌خواهد. مکان را در تنظیماتش عوض کن یا روی خودکار بگذار تا بهترین مکان رایگان انتخاب شود. فقط TCP رد می‌کند؛ بازی و تماس روی آن خوب نیست.",
             group = "veepn", hasConfig = false, hasSettings = true, countries = true),
+        // v6.13.37 (akma): Firefox/Mozilla free VPN. NOT no-account:
+        // Mozilla IP Protection needs a free Mozilla account
+        // (50 GB/month). Arman core (GPL-3.0) runs unmodified as a
+        // separate process, like Bridge does; own UI/service code.
+        MethodDef("firefox", "فایرفاکس", "Firefox", "Fx", 0xFFCE6B3B, Kind.XRAY,
+            "فیلترشکن رایگان موزیلا (Firefox) با حساب رایگان موزیلا: ماهی 50 گیگ، بدون کارت. اول در تنظیماتش ایمیل و رمز حساب موزیلایت را وارد کن؛ ورود از داخل یک تونل خارجی انجام می‌شود چون موزیلا آی‌پی ایران را قبول نمی‌کند و کشور واقعی بعد از اتصال اثبات می‌شود. استفادهٔ غیررسمی است و ممکن است موزیلا یک روز جلویش را بگیرد.",
+            "firefox", engine = "firefox",
+            guideFa = "1) اگر حساب موزیلا نداری با دکمهٔ «ساخت حساب رایگان موزیلا» بساز (ایمیل و رمز، کارت نمی‌خواهد). 2) ایمیل و رمز را در تنظیمات فایرفاکس وارد و ذخیره کن. 3) برگرد صفحهٔ اصلی و وصل شو؛ اگر کد ایمیل یا کد تأیید خواست، کد را در همان تنظیمات وارد کن و دوباره وصل شو. رمزت فقط روی گوشی خودت و رمزنگاری‌شده می‌ماند.",
+            group = "firefox", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("openvpn", "OpenVPN", "OpenVPN", "OV", 0xFF3BCEC1, Kind.XRAY,
             "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ موتور واقعی OpenVPN داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
@@ -283,6 +292,18 @@ object Methods {
             "مشخصات سرور dnstt خودت (دامنهٔ تونل، کلید عمومی سرور و رزولور DoH/DoT/UDP) را وارد کن؛ با هستهٔ dnstt (libdnstt.so) ترافیک داخل DNS رد می‌شود.", "slipnet", engine = "dnstt",
             guideFa = "دامنهٔ تونل و کلید عمومی سرور dnstt را دقیق بچسبان؛ کلید خصوصی سرور را هیچ‌وقت اینجا نگذار. سرعتش پایین است و کشور همان کشور سرور است.",
             group = "slipnet", hasConfig = true, hasSettings = true, countries = true),
+        MethodDef("masterdns", "MasterDNS", "MasterDNS", "MD", 0xFF3BCEB5, Kind.XRAY,
+            "تانل DNS اضطراری: دامنه و کلید سرور خودت را وارد کن؛ ترافیک داخل DNS رد می‌شود. سرور و دامنهٔ خودت لازم است، رایگان بدون سرور نیست و سرعتش پایین است.", "masterdns", engine = "masterdns",
+            guideFa = "دامنهٔ تونل و کلید رمز سرورت را این‌طور وارد کن:\ndomain=t.example.com\nkey=کلید سرور\nmethod=1\nresolver=8.8.8.8\nکشور همان کشور سرور است.",
+            group = "masterdns", hasConfig = true, hasSettings = true, countries = true),
+        MethodDef("vaydns", "VayDNS", "VayDNS", "Va", 0xFF67CE3B, Kind.XRAY,
+            "تانل DNS اضطراری: دامنه و کلید عمومی سرور خودت را وارد کن؛ ترافیک داخل DNS رد می‌شود. سرور و دامنهٔ خودت لازم است.", "vaydns", engine = "vaydns",
+            guideFa = "دامنهٔ تونل و کلید عمومی سرور را این‌طور وارد کن:\ndomain=t.example.com\npubkey=کلید عمومی\nudp=8.8.8.8:53\nسرعت پایین است و کشور همان کشور سرور است.",
+            group = "vaydns", hasConfig = true, hasSettings = true, countries = true),
+        MethodDef("chisel", "Chisel", "Chisel", "Ch", 0xFF3B97CE, Kind.XRAY,
+            "کانفیگ Chisel سرور خودت؛ داخل v2kurd استفاده می‌شود.", "chisel", engine = "chisel",
+            guideFa = "سرور و نام کاربری و رمز را وارد کن:\nserver=https://example.com\nusername=user\npassword=pass",
+            group = "chisel", hasConfig = true, hasSettings = true, countries = true),
         MethodDef("telegram", "پروکسی تلگرام", "Telegram Proxy", "✈", 0xFFCE3B92, Kind.TOOL,
             "لینک MTProto پروکسی تلگرام (tg://proxy) را وارد کن؛ فقط خود تلگرام از پروکسی رد می‌شود و بقیهٔ گوشی و برنامه‌ها فیلترشکن نمی‌شوند.", "telegram",
             guideFa = "لینک tg://proxy را بچسبان و در تلگرام تأییدش کن؛ این روش فقط برای تلگرام است، نه کل گوشی.",
@@ -320,7 +341,7 @@ object Methods {
     val v2kurdHiddenIds: Set<String> = setOf(
         "studio", "outline", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
-        "whitedns", "cottendns", "slipnet", "brook",
+        "whitedns", "cottendns", "slipnet", "brook", "chisel",
     )
 
     /** Parent protocols in display order: the Aether group plus every
@@ -384,7 +405,7 @@ object Methods {
         "amneziawg", "openvpn", "wireguard_own",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
-        "freesocks" -> Readiness.CONFIG
+        "freesocks", "firefox" -> Readiness.CONFIG
         // v6.6.0: real geph5 engine in app; own account secret needed.
         "geph" -> Readiness.READY
         // No engine for the named brand/protocol in the app (v6.2.2):

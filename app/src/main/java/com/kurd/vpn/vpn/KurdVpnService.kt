@@ -1774,6 +1774,8 @@ class KurdVpnService : VpnService() {
             // v6.13.6: Opera/VeePN free guest proxies (FreeProxy).
             "opera", "veepn" -> return startFreeProxy(
                 def, port, cancelled, dnsOverride, coreDeadline, opts)
+            "firefox" -> return startFirefox(
+                port, cancelled, dnsOverride, coreDeadline, opts)
             "openvpn", "wireguard_own" -> return startEndpointConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)
             "tor_conjure" -> return Result.failure(IllegalStateException(
@@ -1790,6 +1792,9 @@ class KurdVpnService : VpnService() {
                     source == "cottendns" -> "cottendns"
                     source == "whitedns" -> "whitedns"
                     source == "slipnet" -> "slipnet"
+                    source == "chisel" -> "chisel"
+                    source == "masterdns" -> "masterdns"
+                    source == "vaydns" -> "vaydns"
                     else -> ""
                 }
                 if (genericId.isNotEmpty()) {
@@ -1798,6 +1803,9 @@ class KurdVpnService : VpnService() {
                     val engine = when (genericId) {
                         "brook" -> com.kurd.vpn.core.BrookEngine.impl
                         "slipnet" -> com.kurd.vpn.core.DnsttEngine.impl
+                        "chisel" -> com.kurd.vpn.core.ChiselEngine.impl
+                        "masterdns" -> com.kurd.vpn.core.MasterDnsEngine.impl
+                        "vaydns" -> com.kurd.vpn.core.VayDnsEngine.impl
                         else -> com.kurd.vpn.core.CottenDnsEngine.impl
                     }
                     VpnState.setActiveEngine(engine.id.name)
@@ -1848,14 +1856,43 @@ class KurdVpnService : VpnService() {
                     val routeId = opts.fallbackAetherId ?: def.aetherId
                     if (opts.fallbackAetherId != null) LogStore.net(
                         "تلاش دوم با راه جایگزین: $routeId")
+                    // Handshake via saved WireGuard/AmneziaWG config:
+                    // helper SOCKS first, MASQUE handshake exits in the
+                    // config's country, then traffic goes direct.
+                    var handshakeSocks: String? = null
+                    if (Prefs.bool("aether_handshake_wg", false) &&
+                        routeId in listOf("masque", "wgmasque", "smart")) {
+                        val conf = Prefs.str("config_wireguard_own", "")
+                            .ifBlank { Prefs.str("config_amneziawg", "") }
+                        if (conf.contains("[Interface]")) {
+                            val helperPort = try {
+                                ServerSocket(0).use { it.localPort }
+                            } catch (_: Exception) { 0 }
+                            if (helperPort > 0) {
+                                val hr = com.kurd.vpn.core.AwgEngine.start(
+                                    this, helperPort, cancelled, 30_000,
+                                    configOverride = conf)
+                                if (hr.isSuccess) {
+                                    handshakeSocks =
+                                        "socks5://127.0.0.1:$helperPort"
+                                    LogStore.net("هندشیک Aether از راه کانفیگ وایرگارد ذخیره‌شده")
+                                } else {
+                                    LogStore.error("NET",
+                                        "هندشیک وایرگارد آماده نشد؛ اتصال عادی ادامه دارد")
+                                }
+                            }
+                        }
+                    }
                     Aether.start(this, catalogMethodOr(routeId, "masque"),
-                        country, port, forceH2 = forceH2,
+                        country, port,
+                        forceH2 = if (handshakeSocks != null) false else forceH2,
                         deadlineMs = aetherDeadline, cancelled = cancelled,
                         peerOverride = opts.cachedPeer,
                         scanOverride = opts.scanOverride,
                         psiphonModeOverride = opts.psiphonMode,
                         torModeOverride = opts.torMode,
-                        torBridgeLines = opts.torBridgeLines)
+                        torBridgeLines = opts.torBridgeLines,
+                        handshakeVia = handshakeSocks)
                 }
             }
             Kind.AI -> {
@@ -2498,6 +2535,133 @@ class KurdVpnService : VpnService() {
                     "وارپ امتحان شدند. ${lastError.take(160)}"
             else "${def.fa} وصل نشد؛ مستقیم و از داخل تونل " +
                 "وارپ هر دو امتحان شدند. ${lastError.take(160)}"))
+    }
+
+    /** Firefox/Mozilla (v6.13.37): free Mozilla account required.
+     *  Direct first; Mozilla refuses Iranian addresses, so then a
+     *  foreign-exit entry (Psiphon, Geph if key, Lantern) carries
+     *  sign-in + proxy dial, exit verified non-IR like Opera. */
+    private suspend fun startFirefox(
+        port: Int, cancelled: () -> Boolean,
+        dnsOverride: String, deadlineMs: Long, opts: Opts,
+    ): Result<Unit> {
+        VpnState.setActiveEngine(EngineId.FIREFOX.name)
+        try {
+            LogStore.net("فایرفاکس: ورود مستقیم به حساب موزیلا…")
+            val direct = com.kurd.vpn.core.FirefoxEngine.start(
+                this, port, 0, cancelled, dnsOverride, deadlineMs)
+            if (direct.isSuccess) return direct
+            if (cancelled()) return direct
+            val msg = direct.exceptionOrNull()?.message.orEmpty()
+            // Missing account/code will not heal via a tunnel.
+            if (msg.contains("ایمیل و رمز") ||
+                msg.contains("کد تأیید می‌خواهد") ||
+                msg.contains("داخل این نسخه نیست")) return direct
+            LogStore.error("NET", "فایرفاکس: مستقیم نشد ($msg)؛ " +
+                "ورود از داخل تونل خارجی امتحان می‌شود")
+            SingBox.stop()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            if (cancelled()) return Result.failure(
+                IllegalStateException("اتصال لغو شد"))
+            LogStore.error("NET", "فایرفاکس: مستقیم نشد " +
+                "(${t.message})؛ تونل خارجی امتحان می‌شود")
+            SingBox.stop()
+        }
+        val entryPort = port + 10
+        var lastError = ""
+        for (carrier in listOf("psiphon", "geph", "lantern")) {
+            if (cancelled()) {
+                Aether.stop()
+                com.kurd.vpn.core.GephEngine.stop()
+                com.kurd.vpn.core.LanternEngine.stop()
+                return Result.failure(
+                    IllegalStateException("اتصال لغو شد"))
+            }
+            val slice = if (opts.testMode)
+                minOf(180_000L,
+                    (opts.remainingMs() / 2).coerceAtLeast(0L))
+                else 180_000L
+            if (slice <= 5_000L) continue
+            val label = when (carrier) {
+                "psiphon" -> "سایفون (خروجی خارجی)"
+                "geph" -> "گف (خروجی خارجی)"
+                else -> "لنترن (خروجی خارجی)"
+            }
+            fun stopCarrier() {
+                when (carrier) {
+                    "geph" -> com.kurd.vpn.core.GephEngine.stop()
+                    "lantern" ->
+                        com.kurd.vpn.core.LanternEngine.stop()
+                    else -> Aether.stop()
+                }
+            }
+            LogStore.net("فایرفاکس: ساخت تونل ورود با $label…")
+            val entry = when (carrier) {
+                "psiphon" -> Aether.start(this,
+                    Catalog.method("psiphon"), "",
+                    entryPort, deadlineMs = slice,
+                    cancelled = cancelled, scanOverride = null)
+                "geph" -> com.kurd.vpn.core.GephEngine.start(
+                    this, entryPort, "", cancelled, slice)
+                else -> com.kurd.vpn.core.LanternEngine.start(
+                    this, entryPort, cancelled, slice)
+            }
+            if (entry.isFailure) {
+                lastError = entry.exceptionOrNull()?.message ?: ""
+                LogStore.error("NET",
+                    "فایرفاکس: تونل ورود $label نشد؛ $lastError")
+                stopCarrier()
+                if (!waitPortsFree(listOf(entryPort), 2_500L)) break
+                continue
+            }
+            val info = NetTools.exitInfoFull(entryPort,
+                timeoutMs = 12_000)
+            val cc = info?.loc?.uppercase().orEmpty()
+            if (cc == "IR") {
+                lastError = "خروجی $label ایران بود"
+                LogStore.error("NET", "فایرفاکس: خروجی $label " +
+                    "ایران است؛ موزیلا قبول نمی‌کند، حامل بعدی…")
+                stopCarrier()
+                if (!waitPortsFree(listOf(entryPort), 2_500L)) break
+                continue
+            }
+            LogStore.net("فایرفاکس: خروجی $label: " +
+                if (cc.isNotBlank()) cc else "نامشخص (ادامه می‌دهیم)")
+            VpnState.setActiveEngine(EngineId.FIREFOX.name)
+            try {
+                val chained = com.kurd.vpn.core.FirefoxEngine.start(
+                    this, port, entryPort, cancelled, dnsOverride,
+                    deadlineMs)
+                if (chained.isSuccess) {
+                    LogStore.net("فایرفاکس: زنجیره کامل شد " +
+                        "(ورود $label ← خروجی موزیلا)")
+                    return chained
+                }
+                lastError = chained.exceptionOrNull()?.message ?: ""
+                LogStore.error("NET",
+                    "فایرفاکس: از داخل تونل ورود هم نشد؛ $lastError")
+                if (lastError.contains("ایمیل و رمز") ||
+                    lastError.contains("کد تأیید می‌خواهد")) {
+                    stopCarrier()
+                    return chained
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                stopCarrier(); throw e
+            } catch (t: Throwable) {
+                lastError = t.message ?: ""
+                LogStore.error("NET",
+                    "فایرفاکس: از داخل تونل ورود هم نشد؛ $lastError")
+            }
+            SingBox.stop(); stopCarrier()
+            if (cancelled()) return Result.failure(
+                IllegalStateException("اتصال لغو شد"))
+            if (!waitPortsFree(listOf(entryPort, port), 2_500L)) break
+        }
+        return Result.failure(IllegalStateException(
+            "فایرفاکس وصل نشد؛ مستقیم، سایفون، گف و لنترن " +
+                "امتحان شدند. ${lastError.take(160)}"))
     }
 
     private suspend fun startWayout(
