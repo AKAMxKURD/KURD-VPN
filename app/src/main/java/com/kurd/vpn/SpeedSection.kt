@@ -435,10 +435,13 @@ fun SignalFinderCard() {
     var mbps by remember { mutableStateOf(-1.0) }
     var pingMs by remember { mutableLongStateOf(-1L) }
     var best by remember { mutableStateOf(0.0) }
+    var running by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     val state by VpnState.state.collectAsState()
     val vpnOn = state == ConnState.CONNECTED ||
         state == ConnState.PROXY
-    LaunchedEffect(Unit) {
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
         while (true) {
             val (m, pg) = withContext(Dispatchers.IO) {
                 var ping = -1L
@@ -453,13 +456,16 @@ fun SignalFinderCard() {
                     ping = System.currentTimeMillis() - t0
                 } catch (_: Throwable) { }
                 var speed = -1.0
-                // Several real download sources; first that
-                // answers wins (one blocked source must not
-                // kill the finder).
+                // Deadline measure: count real bytes for up to
+                // 2.5s from the first source that answers;
+                // partial bytes count (weak net still moves
+                // the gauge). Old code waited for full 1.2MB
+                // per source and rejected the 204 source, so
+                // the gauge could stay empty forever.
                 val sources = listOf(
-                    "https://speed.cloudflare.com/__down?bytes=1200000",
-                    "https://proof.ovh.net/files/1Mb.dat",
-                    "https://www.gstatic.com/generate_204",
+                    "https://speed.cloudflare.com/__down?bytes=3000000",
+                    "https://proof.ovh.net/files/10Mb.dat",
+                    "https://speed.hetzner.de/10MB.bin",
                 )
                 for (src in sources) {
                     if (speed >= 0) break
@@ -467,22 +473,25 @@ fun SignalFinderCard() {
                         val c = java.net.URL(src)
                             .openConnection() as
                             javax.net.ssl.HttpsURLConnection
-                        c.connectTimeout = 4_000
-                        c.readTimeout = 6_000
+                        c.connectTimeout = 3_000
+                        c.readTimeout = 3_000
                         c.setRequestProperty("User-Agent", "KURD-VPN")
+                        val input = c.inputStream
                         val t0 = System.nanoTime()
                         var got = 0L
-                        c.inputStream.use { input ->
-                            val buf = ByteArray(32 * 1024)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                got += n
-                            }
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            if ((System.nanoTime() - t0) / 1e9 > 2.5)
+                                break
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            got += n
+                            if (got >= 3_000_000) break
                         }
+                        try { input.close() } catch (_: Throwable) { }
                         c.disconnect()
                         val sec = (System.nanoTime() - t0) / 1e9
-                        if (got > 30_000 && sec > 0.05)
+                        if (got > 8_000 && sec > 0.05)
                             speed = got * 8.0 / sec / 1_000_000.0
                     } catch (_: Throwable) { }
                 }
@@ -495,7 +504,8 @@ fun SignalFinderCard() {
                     String.format(java.util.Locale.US, "%.2f", m))
             }
             if (pg >= 0) pingMs = pg
-            kotlinx.coroutines.delay(600)
+            failed = m < 0
+            kotlinx.coroutines.delay(400)
         }
     }
     GlassPanel(Modifier.fillMaxWidth()) {
@@ -516,6 +526,20 @@ fun SignalFinderCard() {
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface
                     .copy(alpha = 0.7f))
+            Button(onClick = { running = !running },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(16.dp)) {
+                Text(if (running)
+                    tr("توقف تست", "Stop test", "وەستاندنی تاقیکردنەوە")
+                    else tr("شروع تست", "Start test",
+                        "دەستپێکردنی تاقیکردنەوە"),
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+            if (failed && running) Text(tr(
+                "سرعت خوانده نشد؛ اینترنت را چک کن و دوباره شروع تست را بزن.",
+                "Speed could not be read; check internet.",
+                "خێرایی نەخوێندرایەوە؛ ئینتەرنێت بپشکنە."),
+                fontSize = 13.sp, color = Color(0xFFFFC107))
             // Speedometer gauge (akma): needle rises as the
             // real measured speed rises, falls as it drops —
             // like a metal detector / car speedometer.
@@ -571,7 +595,9 @@ fun SignalFinderCard() {
                     androidx.compose.ui.geometry.Offset(cx, cy))
             }
             if (mbps < 0) Text(tr(
-                "در حال اندازه‌گیری سرعت واقعی… اگر عدد نیامد، اینترنت را چک کن.",
+                if (running)
+                    "در حال اندازه‌گیری سرعت واقعی…"
+                else "شروع تست را بزن و آرام جابه‌جا شو.",
                 "Measuring real speed…",
                 "خێرایی ڕاستەقینە دەپێورێت…"),
                 fontSize = 13.sp,
