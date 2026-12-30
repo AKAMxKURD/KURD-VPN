@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 113
-        versionName = "6.13.39"
+        versionCode = 114
+        versionName = "6.13.40"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -682,6 +682,44 @@ val fetchCores by tasks.registering {
                 }
             }
 
+
+            // v6.13.40 Firefox fix: GOOS=android also matches the
+            // linux build tag, so tray.go pulled fyne.io/systray
+            // (undefined on android) and the fox core silently fell
+            // back to a GOOS=linux binary, which never brought its
+            // dashboard API up on akma's phone (30s, no token).
+            // Exclude the desktop-linux files on android so the
+            // real GOOS=android build succeeds (verified locally).
+            srcDirs["fox"]?.let { src ->
+                fun retag(rel: String, from: String, to: String) {
+                    val f = File(src, rel)
+                    if (!f.isFile) return
+                    val t = f.readText()
+                    if (t.contains(from)) {
+                        f.writeText(t.replace(from, to))
+                        println("fetchCores: fox retagged $rel")
+                    }
+                }
+                retag("internal/desktop/tray.go",
+                    "//go:build windows || linux",
+                    "//go:build windows || (linux && !android)")
+                retag("internal/desktop/tray_other.go",
+                    "//go:build !windows && !linux",
+                    "//go:build (!windows && !linux) || android")
+                retag("internal/desktop/programs_other.go",
+                    "//go:build !windows && !linux",
+                    "//go:build (!windows && !linux) || android")
+                retag("internal/desktop/programs_linux.go",
+                    "package desktop",
+                    "//go:build linux && !android\n\npackage desktop")
+                retag("internal/desktop/sysproxy_linux.go",
+                    "//go:build linux\n",
+                    "//go:build linux && !android\n")
+                retag("internal/desktop/sysproxy_other.go",
+                    "//go:build !windows && !linux && !darwin",
+                    "//go:build (!windows && !linux && !darwin) || android")
+            }
+
             // Build every (core, ABI) in parallel; GOOS=android first,
             // GOOS=linux as fallback (pure-Go static binaries run on
             // Android either way, same as the armv7 Xray core above).
@@ -697,7 +735,7 @@ val fetchCores by tasks.registering {
                                 destFile.parentFile.mkdirs()
                                 var lastOut = ""
                                 var built = false
-                                for (goos in listOf("android", "linux")) {
+                                for (goos in if (core.name == "fox") listOf("android") else listOf("android", "linux")) {
                                     val env = goEnv + mapOf(
                                         "GOOS" to goos, "GOARCH" to goarch,
                                     ) + (if (goarm != null)

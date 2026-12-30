@@ -83,6 +83,40 @@ object FirefoxEngine : Engine {
     private fun jsonOf(text: String): JSONObject =
         try { JSONObject(text) } catch (_: Throwable) { JSONObject() }
 
+
+    /** Redact anything credential-shaped from a core log line. */
+    private fun redact(line: String): String = line
+        .replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"), "<mail>")
+        .replace(Regex("(?i)(password|token|secret|authorization)[=:]\\S+"),
+            "$1=<hidden>")
+        .take(300)
+
+    /** The -app core logs to a FILE only (stdout stays silent);
+     *  that is why akma's log showed no Firefox core lines at all.
+     *  Surface the tail so the real reason is visible. */
+    private fun dumpCoreLog(dir: File, why: String) {
+        try {
+            val logs = File(dir, "logs").listFiles()
+                ?.filter { it.isFile }
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+            if (logs.isEmpty()) {
+                LogStore.error("NET",
+                    "Firefox core: no log file yet ($why); " +
+                        "data dir files=" +
+                        (dir.list()?.joinToString(",") ?: "?"))
+                return
+            }
+            val tail = logs.first().readLines().takeLast(15)
+            LogStore.error("NET",
+                "Firefox core log tail ($why):")
+            tail.forEach { LogStore.net("fox: " + redact(it)) }
+        } catch (t: Throwable) {
+            LogStore.error("NET",
+                "Firefox core log unreadable: ${t.message}")
+        }
+    }
+
     /** Start the core process and wait for its local API. */
     private suspend fun ensureCore(ctx: Context): Boolean {
         if (isRunning() && token.isNotBlank()) {
@@ -93,8 +127,14 @@ object FirefoxEngine : Engine {
         }
         if (!isInstalled(ctx)) return false
         val dir = File(ctx.filesDir, "firefox").apply { mkdirs() }
+        // A token left by a dead instance must not be trusted:
+        // only the token THIS instance writes counts.
+        try { File(dir, "local-api.token").delete() } catch (_: Throwable) {}
+        token = ""
+        LogStore.net("Firefox core: starting " +
+            binary(ctx).name + " " + binary(ctx).length() + "B")
         val pb = ProcessBuilder(
-            binary(ctx).absolutePath, "-app",
+            binary(ctx).absolutePath, "-app", "-verbose",
             "-data-dir", dir.absolutePath)
             .directory(dir).redirectErrorStream(true)
         // NOTE: -app mode stops when stdin ends; feeding /dev/null
@@ -112,20 +152,19 @@ object FirefoxEngine : Engine {
                 p.inputStream.bufferedReader().forEachLine { line ->
                     // Core logs may echo account mail; keep only
                     // short status-ish lines, never credentials.
-                    if (line.length in 1..200 &&
-                        !line.contains("@") &&
-                        !line.lowercase().contains("password") &&
-                        !line.lowercase().contains("token"))
-                        LogStore.net("Firefox core: $line")
+                    if (line.isNotBlank())
+                        LogStore.net("Firefox core: " + redact(line))
                 }
             } catch (_: Throwable) {}
         }.apply { isDaemon = true }.start()
         val tokenFile = File(dir, "local-api.token")
         repeat(60) {
             if (!p.isAlive) {
+                val code = try { p.exitValue() }
+                    catch (_: Throwable) { -1 }
                 LogStore.error("NET",
-                    "Firefox core exited early (code " +
-                        try { p.exitValue() } catch (_: Throwable) { -1 } + ")")
+                    "Firefox core exited early (code $code)")
+                dumpCoreLog(dir, "exit $code")
                 return false
             }
             if (tokenFile.isFile) {
@@ -139,6 +178,11 @@ object FirefoxEngine : Engine {
             }
             delay(500)
         }
+        LogStore.error("NET",
+            "Firefox core alive but API/token never appeared " +
+                "(30s); token file=" +
+                File(dir, "local-api.token").exists())
+        dumpCoreLog(dir, "api timeout")
         return false
     }
 
@@ -251,6 +295,14 @@ object FirefoxEngine : Engine {
         // with a clear prompt instead of carrier retries.
         if (SecretStore.get("firefox_email").isBlank() ||
             SecretStore.get("firefox_password").isBlank()) {
+            val savedAccounts = File(ctx.filesDir, "firefox/accounts")
+                .listFiles()?.any { it.isDirectory } == true
+            if (!savedAccounts) {
+                return@withContext Result.failure(IllegalStateException(
+                    "اول در تنظیمات فایرفاکس ایمیل و رمز حساب رایگان " +
+                        "موزیلایت را وارد و ذخیره کن، بعد وصل شو. " +
+                        "حساب موزیلا لازم است؛ بدون حساب وصل نمی‌شود."))
+            }
             if (!ensureCore(ctx)) {
                 stop()
                 return@withContext Result.failure(IllegalStateException(
