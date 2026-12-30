@@ -635,6 +635,9 @@ class KurdVpnService : VpnService() {
             def.id == "firefox" ->
                 Prefs.str("firefox_country", "").trim().uppercase()
                     .takeIf { it.matches(Regex("^[A-Z]{2}$")) } ?: ""
+            def.id == "warp_country" ->
+                Prefs.str("warp_country_cc", "DE").trim().uppercase()
+                    .takeIf { it.matches(Regex("^[A-Z]{2}$")) } ?: "DE"
             def.id == "veepn" ->
                 Methods.veepnRegionCountry(
                     Prefs.str("veepn_region", ""))
@@ -664,7 +667,7 @@ class KurdVpnService : VpnService() {
         val expectedCountries: Set<String> = when (def.id) {
             "opera" -> Methods.operaRegionCountries(
                 Prefs.str("opera_region", ""))
-            "veepn", "firefox", "vpngate" ->
+            "veepn", "firefox", "vpngate", "warp_country" ->
                 if (countryEff.isNotBlank()) setOf(countryEff)
                 else emptySet()
             else -> emptySet()
@@ -954,6 +957,43 @@ class KurdVpnService : VpnService() {
                     continue
                 }
                 break
+            }
+            // v6.13.44 item 3: Psiphon throughput check. A proven
+            // but slow (<0.9 Mbps) Psiphon server is switched once:
+            // same chosen country = fresh server, auto = next
+            // region. Toggle in Psiphon settings, default on.
+            if (opts.isPsiphon && !testMode && attempt == 1 &&
+                Prefs.bool("psiphon_speed_switch", true) &&
+                !Prefs.bool("data_saver", false)) {
+                val bps = com.kurd.vpn.core.FreeExtras
+                    .measureBps(port)
+                if (bps > 0) {
+                    val mbps = bps / 1_000_000.0
+                    LogStore.net("سایفون: سرعت واقعی " +
+                        String.format(java.util.Locale.US,
+                            "%.2f", mbps) + " Mbps")
+                    if (bps < 900_000) {
+                        val regions = listOf("DE", "NL", "GB",
+                            "CA", "FR", "US")
+                        val next = if (countryEff.isBlank())
+                            regions.first()
+                        else countryEff
+                        LogStore.error("NET",
+                            "سایفون کند است (کمتر از 0.9 Mbps)؛ " +
+                                "سرور عوض می‌شود" +
+                                if (countryEff.isBlank())
+                                    " و کشور $next امتحان می‌شود"
+                                else " (همان کشور $countryEff)")
+                        countryEff = next
+                        cleanupLocked(joinTimeoutMs = 2_000L)
+                        if (!waitPortsFree(portsNeeded, 5_000L))
+                            break
+                        continue
+                    }
+                } else {
+                    LogStore.net("سایفون: سنجش سرعت جواب نداد؛ " +
+                        "همان سرور می‌ماند")
+                }
             }
             val detail = detailFor(def, dnsServers, proof, privateDnsWarn)
             if (proxyOnly) {
@@ -1951,6 +1991,9 @@ class KurdVpnService : VpnService() {
                 def, port, cancelled, dnsOverride, coreDeadline, opts)
             "firefox" -> return startFirefox(
                 port, cancelled, dnsOverride, coreDeadline, opts)
+            "warp_country" -> return startWarpCountry(
+                port, country, cancelled, dnsOverride,
+                coreDeadline, opts)
             "vpngate" -> {
                 VpnState.setActiveEngine(EngineId.SINGBOX.name)
                 // Cache-date log: when a cached server list exists
@@ -2017,6 +2060,52 @@ class KurdVpnService : VpnService() {
                     return engine.start(this, genericId, port,
                         cancelled, coreDeadline)
                 }
+            }
+            "revive" -> {
+                // v6.13.44 (akma): revive a dead config — repaired
+                // variants (alt ports, clean IP, same SNI) are all
+                // traffic-tested; only a proven one connects.
+                val original = Prefs.str("config_revive", "").trim()
+                if (original.isBlank()) return Result.failure(
+                    IllegalStateException(
+                        "اول در تنظیمات «زنده‌کردن کانفیگ» کانفیگ " +
+                            "مرده را بچسبان و ثبت کن."))
+                val variants = com.kurd.vpn.core.ConfigReviver
+                    .variants(original)
+                LogStore.net("زنده‌کردن کانفیگ: ${variants.size} " +
+                    "تعمیر ساخته شد؛ همه با ترافیک واقعی تست می‌شوند…")
+                val candidates = listOf("کانفیگ اصلی" to original) +
+                    variants.map { it.labelFa to it.text }
+                val delays = com.kurd.vpn.core.RealDelay.testAll(
+                    this, candidates.map { it.second })
+                val winner = candidates
+                    .map { it to (delays[it.second] ?: 0L) }
+                    .filter { it.second > 0 }
+                    .minByOrNull { it.second }
+                    ?: return Result.failure(IllegalStateException(
+                        "زنده نشد؛ هیچ تعمیری ترافیک نداد. این کانفیگ " +
+                            "احتمالاً کاملاً مرده است؛ کانفیگ تازه بگیر."))
+                LogStore.net("زنده شد ✅ تعمیر برنده: " +
+                    "${winner.first.first} · پینگ ${winner.second} ms")
+                Prefs.setStr("config_revive_winner", winner.first.second)
+                val picked = winner.first.second
+                if (Engines.forConfig("revive", picked) ==
+                    EngineId.SINGBOX) {
+                    val parsed = SingBox.parseAny(picked)
+                        ?: return Result.failure(IllegalStateException(
+                            "نسخهٔ زنده‌شده خوانده نشد؛ دوباره امتحان کن."))
+                    VpnState.setActiveEngine(EngineId.SINGBOX.name)
+                    return SingBox.start(this, parsed, port,
+                        cancelled, dnsOverride = dnsOverride,
+                        deadlineMs = coreDeadline)
+                }
+                val parsed = Xray.parseAny(picked)
+                    ?: return Result.failure(IllegalStateException(
+                        "نسخهٔ زنده‌شده خوانده نشد؛ دوباره امتحان کن."))
+                VpnState.setActiveEngine(EngineId.XRAY.name)
+                return Xray.start(this, parsed, port, cancelled,
+                    dnsOverride = dnsOverride,
+                    deadlineMs = coreDeadline)
             }
             "free" -> {
                 // A free config the user picked in the list connects
@@ -2813,6 +2902,86 @@ class KurdVpnService : VpnService() {
             .any { it.lowercase() in msg }
     }
 
+
+    /** v6.13.44 item 11: WARP chosen country. WARP entry first,
+     *  then a free proxy of the chosen country chained after it;
+     *  the proxy is only used after a real trace through the
+     *  whole chain proves loc == chosen country. Dead proxies are
+     *  skipped automatically. Free proxy owner unknown (warned). */
+    private suspend fun startWarpCountry(
+        port: Int, country: String, cancelled: () -> Boolean,
+        dnsOverride: String, deadlineMs: Long, opts: Opts,
+    ): Result<Unit> {
+        val cc = country.trim().uppercase()
+            .ifBlank { "DE" }
+        val entryPort = port + 10
+        LogStore.net("کشور دلخواه وارپ: کشور انتخابی $cc؛ اول " +
+            "وارپ، بعد پروکسی رایگان همان کشور با اثبات خروجی…")
+        LogStore.error("NET", "هشدار: صاحب پروکسی رایگان " +
+            "ناشناس است؛ برای بانک و کار حساس استفاده نکن.")
+        val entry = Aether.start(this, Catalog.method("wg"), "",
+            entryPort, deadlineMs = if (opts.testMode)
+                minOf(90_000L, opts.remainingMs() / 2) else 120_000L,
+            cancelled = cancelled, scanOverride = null)
+        if (entry.isFailure) {
+            // MASQUE carrier fallback (UDP-blocked networks).
+            Aether.stop()
+            val h2 = Aether.start(this, Catalog.method("masque"),
+                "", entryPort, forceH2 = true,
+                deadlineMs = if (opts.testMode)
+                    minOf(120_000L, opts.remainingMs() / 2)
+                else 180_000L,
+                cancelled = cancelled, scanOverride = "turbo")
+            if (h2.isFailure) {
+                Aether.stop()
+                return Result.failure(IllegalStateException(
+                    "کشور دلخواه وارپ: خود وارپ وصل نشد؛ " +
+                        (h2.exceptionOrNull()?.message ?: "")))
+            }
+        }
+        if (cancelled()) { Aether.stop()
+            return Result.failure(IllegalStateException("اتصال لغو شد")) }
+        val proxies = com.kurd.vpn.core.FreeExtras
+            .fetchCountryProxies(cc)
+        if (proxies.isEmpty()) {
+            Aether.stop()
+            return Result.failure(IllegalStateException(
+                "کشور دلخواه وارپ: پروکسی رایگانی برای $cc پیدا " +
+                    "نشد؛ کشور دیگری انتخاب کن."))
+        }
+        val winner = com.kurd.vpn.core.FreeExtras
+            .pickProvenProxy(entryPort, proxies, cc, cancelled)
+        if (winner == null) {
+            Aether.stop()
+            return Result.failure(IllegalStateException(
+                "کشور دلخواه وارپ: هیچ پروکسی رایگانی خروجی " +
+                    "$cc را اثبات نکرد؛ کشور جعل نمی‌شود. " +
+                    "دوباره بزن یا کشور دیگری انتخاب کن."))
+        }
+        val outbound = org.json.JSONObject()
+            .put("type", if (winner.scheme == "socks5")
+                "socks" else "http")
+            .put("tag", "proxy")
+            .put("server", winner.host)
+            .put("server_port", winner.port)
+            .put("detour", "entry")
+        if (winner.scheme == "socks5")
+            outbound.put("version", "5")
+        val extra = org.json.JSONArray().put(org.json.JSONObject()
+            .put("type", "socks").put("tag", "entry")
+            .put("server", "127.0.0.1")
+            .put("server_port", entryPort).put("version", "5"))
+        VpnState.setActiveEngine(EngineId.SINGBOX.name)
+        val served = SingBox.start(this,
+            SingBox.Parsed("کشور دلخواه وارپ", winner.scheme,
+                winner.host, winner.port, outbound, null, "", extra),
+            port, cancelled, dnsOverride = dnsOverride,
+            deadlineMs = deadlineMs, internalMethod = "warp_country",
+            skipCheck = true)
+        if (served.isFailure) Aether.stop()
+        return served
+    }
+
     private suspend fun startFirefox(
         port: Int, cancelled: () -> Boolean,
         dnsOverride: String, deadlineMs: Long, opts: Opts,
@@ -2831,8 +3000,13 @@ class KurdVpnService : VpnService() {
         var lastError = ""
         var captchaExits = 0
         val remembered = Prefs.str("firefox_carrier_ok", "")
-        val carriers = (listOf(remembered, "psiphon_wg", "tor",
-            "geph", "lantern", "direct"))
+        // v6.13.44: more clean exits (Psiphon other countries,
+        // real classic Tor) + Mozilla browser-check page in-app
+        // on captcha. Opera/VeePN cannot carry here: they run on
+        // the same single sing-box the Firefox exit needs.
+        val carriers = (listOf(remembered, "psiphon_wg",
+            "psiphon_de", "psiphon_gb", "psiphon_ca",
+            "psiphon_nl", "tor", "geph", "lantern", "direct"))
             .filter { it.isNotBlank() }.distinct()
         for (carrier in carriers) {
             com.kurd.vpn.core.FirefoxEngine.stop()
@@ -2851,6 +3025,10 @@ class KurdVpnService : VpnService() {
             if (slice <= 5_000L) continue
             val label = when (carrier) {
                 "psiphon_wg" -> "سایفون + وایرگارد (آمریکا)"
+                "psiphon_de" -> "سایفون (آلمان)"
+                "psiphon_gb" -> "سایفون (بریتانیا)"
+                "psiphon_ca" -> "سایفون (کانادا)"
+                "psiphon_nl" -> "سایفون (هلند)"
                 "tor" -> "تور"
                 "geph" -> "گف"
                 "lantern" -> "لنترن"
@@ -2861,6 +3039,7 @@ class KurdVpnService : VpnService() {
                     "geph" -> com.kurd.vpn.core.GephEngine.stop()
                     "lantern" ->
                         com.kurd.vpn.core.LanternEngine.stop()
+                    "tor" -> com.kurd.vpn.core.TorClassic.stop()
                     "direct" -> Unit
                     else -> Aether.stop()
                 }
@@ -2876,10 +3055,22 @@ class KurdVpnService : VpnService() {
                         Catalog.method("psiphon_wg"), "US",
                         entryPort, deadlineMs = slice,
                         cancelled = cancelled, scanOverride = null)
-                    "tor" -> Aether.start(this,
-                        Catalog.method("tor"), "",
+                    "psiphon_de", "psiphon_gb", "psiphon_ca",
+                    "psiphon_nl" -> Aether.start(this,
+                        Catalog.method("psiphon_wg"),
+                        carrier.substringAfter("_").uppercase(),
                         entryPort, deadlineMs = slice,
                         cancelled = cancelled, scanOverride = null)
+                    // Real classic Tor (the old aether "tor"
+                    // carrier secretly rode MASQUE with IR exit).
+                    "tor" -> com.kurd.vpn.core.TorClassic.start(
+                        this, entryPort, "",
+                        bridgeLines = Prefs.str(
+                            "tor_bridge_lines", "").lines()
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() },
+                        cancelled = cancelled,
+                        deadlineMs = slice)
                     "geph" -> com.kurd.vpn.core.GephEngine.start(
                         this, entryPort, "", cancelled, slice)
                     else -> com.kurd.vpn.core.LanternEngine.start(
@@ -2909,9 +3100,28 @@ class KurdVpnService : VpnService() {
             }
             VpnState.setActiveEngine(EngineId.FIREFOX.name)
             try {
-                val chained = com.kurd.vpn.core.FirefoxEngine.start(
+                var chained = com.kurd.vpn.core.FirefoxEngine.start(
                     this, port, useEntryPort, cancelled, dnsOverride,
                     deadlineMs)
+                // v6.13.44 item 1: Mozilla browser-check page
+                // in-app through THIS carrier exit, then sign-in
+                // retries on the same exit. User types nothing.
+                val captchaEx = chained.exceptionOrNull() as?
+                    com.kurd.vpn.core.FirefoxException
+                if (captchaEx?.kind ==
+                    com.kurd.vpn.core.FirefoxFailKind.CAPTCHA &&
+                    useEntryPort > 0 && !opts.testMode &&
+                    !cancelled()) {
+                    com.kurd.vpn.core.FirefoxEngine.stop()
+                    SingBox.stop()
+                    val checked = com.kurd.vpn.core.FirefoxCheck
+                        .run(useEntryPort, captchaEx.checkUrl)
+                    if (checked && !cancelled()) {
+                        chained = com.kurd.vpn.core.FirefoxEngine
+                            .start(this, port, useEntryPort,
+                                cancelled, dnsOverride, deadlineMs)
+                    }
+                }
                 if (chained.isSuccess) {
                     Prefs.setStr("firefox_carrier_ok", carrier)
                     LogStore.net("فایرفاکس: زنجیره کامل شد " +
@@ -3442,22 +3652,25 @@ class KurdVpnService : VpnService() {
             var tick = 0
             while (gen == generation.get() &&
                 VpnState.state.value in listOf(ConnState.CONNECTED, ConnState.PROXY)) {
-                // v6.11.12: 30s live ping (60s screen off) instead of
-                // a full HTTPS handshake every 10s (battery/weak line).
+                // v6.13.44 (akma): tunnel watchdog every 10 seconds
+                // (not minutes) — ONE lightweight generate_204 probe
+                // through the tunnel, short timeout, tiny data.
+                // Screen off: 20s to spare battery, still fast.
                 val interactive = try {
                     getSystemService(android.os.PowerManager::class.java)
                         .isInteractive
                 } catch (_: Throwable) { true }
-                delay(if (interactive) 30_000 else 60_000)
+                delay(if (interactive) 10_000 else 20_000)
                 tick++
                 if (gen != generation.get()) return@launch
-                val ping = NetTools.pingThroughSocks(port)
+                val ping = NetTools.pingThroughSocks(port,
+                    timeoutMs = 3_500)
                 if (gen != generation.get()) return@launch
                 VpnState.setPing(ping)
                 if (ping < 0) {
                     failures++
-                    LogStore.error("NET", "تست زنده جواب نداد ($failures از 3)")
-                    if (failures >= 3) {
+                    LogStore.error("NET", "نگهبان تونل: تست ۱۰ ثانیه‌ای جواب نداد ($failures از 2)")
+                    if (failures >= 2) {
                         scope.launch {
                             try {
                                 lock.withLock {
@@ -3477,7 +3690,7 @@ class KurdVpnService : VpnService() {
                         return@launch
                     }
                 } else failures = 0
-                if (Prefs.bool("auto_ip_refresh", true) && tick % 2 == 0) {
+                if (Prefs.bool("auto_ip_refresh", true) && tick % 6 == 0) {
                     val info = NetTools.exitInfoFull(port)
                     if (info != null && gen == generation.get() &&
                         VpnState.state.value in
@@ -3673,13 +3886,21 @@ class KurdVpnService : VpnService() {
 
     /** Measured safe MTU: underlying link MTU minus tunnel overhead. */
     private fun effectiveMtu(game: Boolean): Int {
+        // v6.13.44 (akma): per-protocol MTU (settings of each
+        // protocol, mtu_<id>); blank/auto keeps the measured one.
+        val perMethod = Prefs.str("mtu_$lastMethodId", "").trim()
+            .toIntOrNull()?.takeIf { it in 1200..1500 }
+        if (perMethod != null) {
+            LogStore.vpn("MTU این پروتکل: $perMethod (تنظیم خودت)")
+            return perMethod
+        }
         // v6.11.12: v2kurd/free MTU setting (only when the user
         // actually wrote it; the untouched 1500 default keeps auto).
         val scope = V2Settings.activeScope
         if (scope.isNotBlank() &&
             Prefs.all().containsKey(V2Settings.key(scope, "mtu"))) {
             val m = V2Settings.str(scope, "mtu", "").trim()
-                .toIntOrNull()?.coerceIn(576, 1500)
+                .toIntOrNull()?.takeIf { it in 1200..1500 }
             if (m != null) return m
         }
         if (game) return minOf(Prefs.mtu, 1280)
@@ -3999,7 +4220,7 @@ class KurdVpnService : VpnService() {
         }
         if (def.id == "wayout") return listOf(port, port + 10, port + 11)
         // Opera/VeePN chained entry SOCKS on port+10.
-        if (def.id in listOf("opera", "veepn"))
+        if (def.id in listOf("opera", "veepn", "warp_country"))
             return listOf(port, port + 10)
         // Firefox: entry port+10 plus the core's fixed dashboard
         // 10820 and SOCKS 10810.

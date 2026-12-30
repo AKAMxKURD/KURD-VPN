@@ -60,6 +60,9 @@ class FirefoxException(
     val kind: FirefoxFailKind,
     message: String,
     val httpCode: Int = 0,
+    /** Mozilla browser-check page for this exit (captcha kind);
+     *  opened in-app through the same carrier, user types nothing. */
+    val checkUrl: String = "",
 ) : IllegalStateException(message) {
     /** Another entry carrier cannot fix this; break the loop. */
     val fastBreak: Boolean get() = kind in FAST_BREAK_KINDS
@@ -109,8 +112,9 @@ object FirefoxEngine : Engine {
 
     private fun fail(
         kind: FirefoxFailKind, message: String, httpCode: Int = 0,
+        checkUrl: String = "",
     ): Result<Unit> = Result.failure(
-        FirefoxException(kind, message, httpCode))
+        FirefoxException(kind, message, httpCode, checkUrl))
 
     /**
      * Local dashboard API over a RAW socket. HttpURLConnection to
@@ -636,13 +640,24 @@ object FirefoxEngine : Engine {
                     SecretStore.put("firefox_code", "")
                 }
                 "need_captcha" -> {
-                    // Never log the captcha image/data and never
-                    // show it: this exit is flagged, switch carrier.
-                    LogStore.error("NET", "Firefox: این خروجی " +
-                        "کپچا خواست؛ حامل تمیز بعدی…")
+                    // Never log captcha data and never ask the
+                    // user to type it: Mozilla's own browser-check
+                    // page runs in-app through this same exit
+                    // (FirefoxCheck), then sign-in retries here.
+                    val checkUrl = listOf(
+                        "check_url", "captcha_url", "url",
+                        "browser_check_url", "challenge_url",
+                    ).firstNotNullOfOrNull { k ->
+                        view.optString(k, "").takeIf {
+                            it.startsWith("https://")
+                        }
+                    } ?: "https://accounts.firefox.com/"
+                    LogStore.error("NET", "Firefox: موزیلا روی این " +
+                        "خروجی بررسی مرورگر خواست؛ صفحهٔ بررسی " +
+                        "داخل برنامه باز می‌شود…")
                     return fail(FirefoxFailKind.CAPTCHA,
-                        "این خروجی کپچا خواست؛ خروجی تمیز بعدی " +
-                            "امتحان می‌شود.", c)
+                        "موزیلا بررسی مرورگر خواست؛ صفحهٔ بررسی " +
+                            "داخل برنامه خودش رد می‌شود.", c, checkUrl)
                 }
                 "need_email_link" -> {
                     logApiFailure("لینک ایمیل موزیلا", c, t)

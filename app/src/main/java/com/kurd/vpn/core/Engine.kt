@@ -50,6 +50,8 @@ enum class EngineId(val fa: String, val libName: String) {
     TOR("Tor", "libtor.so"),
     // v6.13.37: Arman core (GPL-3.0) unmodified, Mozilla account.
     FIREFOX("Firefox", "libfox.so"),
+    // v6.13.44: native SoftEther, VPN Gate second path only.
+    SOFTETHER("SoftEther", "libsoftether.so"),
     // v6.7.0: native SoftEther (govpn) + TrustTunnel (sing-trusttunnel).
 }
 
@@ -103,6 +105,7 @@ object CoreProcesses {
         "libpsiphon-tunnel-core.so", "liblyrebird.so",
         "libbrook.so", "libawg.so", "libchisel.so",
         "libgeph.so", "liblanternd.so", "libtor.so", "libfox.so",
+        "libsoftether.so",
     )
 
     /** v6.8.5 root cause (KURD BRIDGE, akma's phone): killOrphans killed
@@ -1421,6 +1424,7 @@ object Engines {
         AetherEngine, XrayEngine, SingBoxEngine,
         BrookEngine, AwgEngine, ChiselEngine,
         GephEngine, LanternEngine, TorClassic, FirefoxEngine,
+        SoftEtherEngine,
             )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
 

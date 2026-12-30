@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 117
-        versionName = "6.13.43"
+        versionCode = 118
+        versionName = "6.13.44"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -89,15 +89,14 @@ val generateLauncherIcon by tasks.registering {
             .forEach { density ->
                 val dir = outDir.resolve("mipmap-$density")
                 dir.mkdirs()
-                dir.resolve("ic_launcher.png").writeBytes(bytes)
-                dir.resolve("ic_launcher_round.png").writeBytes(bytes)
+                // v6.13.44 cleanup: old icon names no longer
+                // generated (same PNG was duplicated 6x/density).
                 // v6.13.43: NEW resource names force launcher refresh
                 // (old name stayed cached on his phone).
                 dir.resolve("ic_launcher_eagle.png").writeBytes(bytes)
                 dir.resolve("ic_launcher_eagle_round.png").writeBytes(bytes)
                 val fg = outDir.resolve("drawable-$density")
                 fg.mkdirs()
-                fg.resolve("ic_launcher_fg.png").writeBytes(bytes)
                 fg.resolve("ic_launcher_eagle_fg.png").writeBytes(bytes)
             }
         // Same eagle emblem inside the app (welcome screen logo).
@@ -120,6 +119,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // v6.8.7: real QR decoding from gallery images (ZXing core, Apache-2.0).
     implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.webkit:webkit:1.12.1")
 }
 
 // ---------------------------------------------------------------------------
@@ -538,6 +538,12 @@ val fetchCores by tasks.registering {
                 ),
                 // Arman Firefox core (GPL-3.0), unmodified, separate
                 // process; module lives in core/ subdir.
+                // v6.13.44: native SoftEther client, OUR source in
+                // app/softether (govpn MIT), VPN Gate second path.
+                GoCore(
+                    "softether", "libsoftether.so", ".",
+                    null, null, null,
+                ),
                 GoCore(
                     "fox", "libfox.so", "./cmd/arman-vpn-core",
                     "https://github.com/armanlife/arman-vpn-client/archive/refs/tags/v1.0.24.tar.gz",
@@ -554,7 +560,11 @@ val fetchCores by tasks.registering {
             for (core in goCores) {
                 try {
                     val dest = File(tmpDir, "src-${core.name}").apply { mkdirs() }
-                    if (core.archiveUrl != null) {
+                    if (core.archiveUrl == null && core.gitUrl == null) {
+                        // Local source shipped in the repo (softether).
+                        srcDirs[core.name] = layout.projectDirectory
+                            .file(core.name).asFile
+                    } else if (core.archiveUrl != null) {
                         val tar = File(tmpDir, "${core.name}-src.tar.gz")
                         download(core.archiveUrl, tar)
                         project.copy {
@@ -818,7 +828,7 @@ val fetchCores by tasks.registering {
                 "methods must error honestly: ${e.message}")
             // Remove any partial optional core so nothing empty ships.
             for (abi in listOf("arm64-v8a")) {
-                for (lib in listOf("libbrook.so", "libawg.so", "libchisel.so", "libfox.so")) {
+                for (lib in listOf("libbrook.so", "libawg.so", "libchisel.so", "libfox.so", "libsoftether.so")) {
                     val f = File(outDir, "$abi/$lib")
                     if (f.isFile && f.length() < 500_000) f.delete()
                 }
@@ -836,6 +846,10 @@ val fetchCores by tasks.registering {
         // loudly, never ship green with a dead Firefox card.
         requireCore(File(outDir, "arm64-v8a/libfox.so"), 500_000,
             "fox arm64-v8a libfox.so (mandatory)")
+        // v6.13.44: SoftEther is VPN Gate's promised second path;
+        // a build without it must fail loudly, not ship silently.
+        requireCore(File(outDir, "arm64-v8a/libsoftether.so"), 500_000,
+            "softether arm64-v8a libsoftether.so (mandatory)")
 
         // --- Geph + Lantern engines (v6.6.0, MANDATORY) ---
         // geph5-client (MPL-2.0, Rust) and Lantern Radiance lanternd

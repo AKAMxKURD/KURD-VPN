@@ -139,6 +139,25 @@ class MainActivity : ComponentActivity() {
         ExpiryWatch.checkAndNotify(this)
     }
 
+    override fun onStart() {
+        super.onStart()
+        try {
+            Prefs.setLong("app_last_foreground",
+                System.currentTimeMillis())
+        } catch (_: Throwable) {}
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // v6.13.44 battery guard: 2 min after leaving the app,
+        // leftover engines die (never while VPN connected).
+        try {
+            Prefs.setLong("app_last_foreground",
+                System.currentTimeMillis())
+            com.kurd.vpn.core.BatteryGuardReceiver.schedule(this)
+        } catch (_: Throwable) {}
+    }
+
     override fun onDestroy() {
         // v6.11.19 (akma): ALL logs auto-clear on app exit.
         if (isFinishing) LogStore.clear()
@@ -339,6 +358,7 @@ fun KurdApp() {
                     else MainScaffold(accent)
                     BatteryDialog()
                     CrashDialog()
+                    FirefoxCheckDialog()
                 }
             }
         }
@@ -544,6 +564,114 @@ fun BatteryDialog() {
     )
 }
 
+/** v6.13.44 item 1: Mozilla browser-check page in-app through
+ *  the carrier exit (WebView proxy override to the carrier
+ *  SOCKS). The JS check runs itself; the user types nothing and
+ *  no captcha is shown to solve. Auto-confirms a few seconds
+ *  after the page finishes loading. */
+@Composable
+fun FirefoxCheckDialog() {
+    val req by com.kurd.vpn.core.FirefoxCheck.request
+        .collectAsState()
+    val r = req ?: return
+    var finished by remember(r.id) { mutableStateOf(false) }
+    LaunchedEffect(r.id, finished) {
+        if (finished) {
+            kotlinx.coroutines.delay(4_000)
+            com.kurd.vpn.core.FirefoxCheck.complete(true)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = {
+            com.kurd.vpn.core.FirefoxCheck.complete(false)
+        },
+        containerColor = Color(0xFF1A1012),
+        title = {
+            Text(tr("بررسی موزیلا", "Mozilla check",
+                "پشکنینی مۆزیلا"))
+        },
+        text = {
+            Column {
+                Text(tr(
+                    "1. موزیلا روی این خروجی بررسی مرورگر خواسته است.\n" +
+                        "2. کپچا ننویس؛ بررسی خودش انجام می‌شود، " +
+                        "شاید فقط یک ضربه لازم شود.\n" +
+                        "3. چند ثانیه صبر کن تا ورود ادامه پیدا کند.",
+                    "1. Mozilla asked for a browser check on " +
+                        "this exit.\n2. Type nothing; the check " +
+                        "runs itself.\n3. Wait a few seconds.",
+                    "1. مۆزیلا پشکنینی وێبگەڕی دەوێت.\n" +
+                        "2. هیچ مەنووسە؛ خۆی تەواو دەبێت."))
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            android.webkit.CookieManager
+                                .getInstance()
+                                .setAcceptCookie(true)
+                            try {
+                                android.webkit.CookieManager
+                                    .getInstance()
+                                    .setAcceptThirdPartyCookies(
+                                        this, true)
+                            } catch (_: Throwable) {}
+                            webViewClient = object :
+                                android.webkit.WebViewClient() {
+                                override fun onPageFinished(
+                                    view: android.webkit.WebView?,
+                                    url: String?,
+                                ) {
+                                    // Challenge passed when the
+                                    // "Client Challenge" title is
+                                    // gone (or never appeared).
+                                    val title = view?.title ?: ""
+                                    if (!title.contains(
+                                            "Client Challenge", true))
+                                        finished = true
+                                }
+                            }
+                            try {
+                                if (androidx.webkit.WebViewFeature
+                                        .isFeatureSupported(
+                                            androidx.webkit
+                                                .WebViewFeature
+                                                .PROXY_OVERRIDE)) {
+                                    val cfg = androidx.webkit
+                                        .ProxyConfig.Builder()
+                                        .addProxyRule(
+                                            "socks5://127.0.0.1:" +
+                                                r.entryPort)
+                                        .build()
+                                    androidx.webkit.ProxyController
+                                        .getInstance()
+                                        .setProxyOverride(cfg,
+                                            { it.run() }, {})
+                                }
+                            } catch (_: Throwable) {}
+                            loadUrl(r.url)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                        .height(420.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                com.kurd.vpn.core.FirefoxCheck.complete(true)
+            }) { Text(tr("تمام شد، ادامه بده",
+                "Done, continue", "تەواو بوو")) }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                com.kurd.vpn.core.FirefoxCheck.complete(false)
+            }) { Text(tr("رد کن", "Skip", "بپەڕە")) }
+        },
+    )
+}
+
 @Composable
 fun CrashDialog() {
     val ctx = LocalContext.current
@@ -577,7 +705,7 @@ fun CrashDialog() {
         },
         confirmButton = {
             TextButton(onClick = {
-                clipboard.setText(AnnotatedString(crash))
+                try { clipboard.setText(AnnotatedString(crash.take(90_000))) } catch (_: Throwable) {}
                 toast(ctx, tr("کپی شد ✅", "Copied ✅", "کۆپی کرا ✅"))
             }) { Text(L("copy")) }
         },

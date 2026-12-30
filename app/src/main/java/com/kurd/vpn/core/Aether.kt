@@ -875,7 +875,7 @@ object Aether {
         isBusy() || VpnState.state.value in
             listOf(ConnState.CONNECTED, ConnState.CONNECTING, ConnState.PROXY)
 
-    suspend fun registerKeys(ctx: Context, choice: String): Result<String> =
+    private suspend fun registerKeysOnce(ctx: Context, choice: String): Result<String> =
         withContext(Dispatchers.IO) {
             if (!isInstalled(ctx)) return@withContext Result.failure(
                 IllegalStateException("هستهٔ aether داخل برنامه نیست"))
@@ -955,6 +955,61 @@ object Aether {
                 Xray.stopExitHop()
             }
         }
+
+    /**
+     * v6.13.44 (akma): WARP account-creation fallback. If making a
+     * fresh WARP identity fails one way, try the next way by
+     * itself: 1) current settings 2) small ClientHello fragments
+     * 3) fragments + clean api SNI/host. User prefs are restored
+     * afterwards; the old identity is never touched on failure
+     * (registerKeysOnce only replaces on full success).
+     */
+    suspend fun registerKeys(ctx: Context, choice: String): Result<String> {
+        val saved = listOf(
+            "reg_fragment", "reg_fragment_size", "reg_fragment_delay",
+            "reg_api_sni", "reg_api_host", "fragment_hello",
+        ).associateWith { Prefs.str(it, "") }
+        val savedBool = Prefs.bool("fragment_hello", false)
+        val strategies: List<Pair<String, () -> Unit>> = listOf(
+            "تنظیم فعلی" to {},
+            "تکه‌تکه کوچک" to {
+                Prefs.setBool("fragment_hello", true)
+                Prefs.setStr("reg_fragment_size", "8-16")
+                Prefs.setStr("reg_fragment_delay", "2-10")
+            },
+            "تکه‌تکه + SNI تمیز" to {
+                Prefs.setBool("fragment_hello", true)
+                Prefs.setStr("reg_fragment_size", "5-10")
+                Prefs.setStr("reg_fragment_delay", "5-15")
+                Prefs.setStr("reg_api_sni", "www.cloudflare.com")
+                Prefs.setStr("reg_api_host", "api.cloudflareclient.com")
+            },
+        )
+        var last: Result<String>? = null
+        try {
+            for ((i, strat) in strategies.withIndex()) {
+                if (i > 0) LogStore.net(
+                    "ساخت حساب WARP: راه ${i + 1} (${strat.first}) " +
+                        "خودش امتحان می‌شود…")
+                strat.second()
+                val r = registerKeysOnce(ctx, choice)
+                if (r.isSuccess) return r
+                last = r
+                val msg = r.exceptionOrNull()?.message ?: ""
+                // Live connection / missing core: retrying other
+                // strategies cannot help; stop honestly.
+                if (msg.contains("قطع کن") || msg.contains("داخل برنامه نیست"))
+                    return r
+            }
+            return last ?: Result.failure(
+                IllegalStateException("کلید تازه ساخته نشد"))
+        } finally {
+            saved.forEach { (k, v) ->
+                if (k != "fragment_hello") Prefs.setStr(k, v)
+            }
+            Prefs.setBool("fragment_hello", savedBool)
+        }
+    }
 
     fun cancelScan() {
         scanCancelled = true

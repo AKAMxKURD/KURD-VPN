@@ -748,6 +748,15 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                     tr("آدرس و مسیرهای IPv6 را به رابط VPN اضافه کنید.",
                         "Add IPv6 address/routes to the VPN interface.",
                         "ناونیشانی IPv6 زیاد بکە."), true, tick = bump)
+                SwitchRow(scope, "quic_reject",
+                    tr("جلوگیری از هنگ Gemini/YouTube",
+                        "Stop Gemini/YouTube hanging",
+                        "ڕێگری لە هەڵواسینی Gemini/YouTube"),
+                    tr("مسیر مردهٔ QUIC سریع بسته می‌شود تا برنامه " +
+                        "فوراً از راه سالم برود و هنگ نکند.",
+                        "Dead QUIC path is cut fast; apps fall back at once.",
+                        "ڕێگای مردووی QUIC خێرا دەبڕدرێت."),
+                    true, tick = bump)
                 SwitchRow(scope, "prefer_ipv6", tr("ترجیح دادن IPv6",
                     "Prefer IPv6", "پێشخستنی IPv6"),
                     tr("هنگام بازیابی نام دامنه، آدرس‌های IPv6 را ترجیح دهید.",

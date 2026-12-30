@@ -248,6 +248,34 @@ object V2Store {
             } catch (_: Throwable) { null }
         }
 
+    /** Fetch a subscription AND its Subscription-Userinfo header
+     *  (remaining volume/days, v6.13.44 akma). Header absent =
+     *  usage stays blank, never invented. */
+    suspend fun fetchSub(url: String): Pair<String, String>? =
+        withContext(Dispatchers.IO) {
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 20_000; conn.readTimeout = 20_000
+                conn.setRequestProperty("User-Agent", "KURD-VPN")
+                if (conn.responseCode != 200) {
+                    conn.disconnect(); return@withContext null
+                }
+                val usage = com.kurd.vpn.core.SubInfo.parse(
+                    conn.getHeaderField("Subscription-Userinfo"))
+                    ?.fa() ?: ""
+                val cap = 2_000_000
+                val out = StringBuilder()
+                conn.inputStream.bufferedReader().use { r ->
+                    val buf = CharArray(8192)
+                    while (out.length < cap) {
+                        val n = r.read(buf); if (n < 0) break
+                        out.append(buf, 0, minOf(n, cap - out.length))
+                    }
+                }
+                conn.disconnect(); out.toString() to usage
+            } catch (_: Throwable) { null }
+        }
+
     /** Real TCP ping to the config server (v2rayNG TCPing style). */
     suspend fun tcpPing(host: String, port: Int, timeoutMs: Int = 4_000): Long =
         withContext(Dispatchers.IO) {
@@ -272,10 +300,10 @@ object V2Store {
 }
 
 fun copyText(ctx: Context, label: String, text: String) {
-    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
-        as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText(label, text))
-    toast(ctx, tr("کپی شد", "Copied", "کۆپی کرا"))
+    val ok = com.kurd.vpn.core.SafeCopy.copy(ctx, label, text)
+    toast(ctx, if (ok) tr("کپی شد", "Copied", "کۆپی کرا")
+        else tr("کپی نشد؛ متن خیلی بزرگ است",
+            "Copy failed; text too large", "کۆپی نەبوو"))
 }
 
 fun shareText(ctx: Context, text: String) {
@@ -443,7 +471,8 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             var added = 0
             var current = entries
             for (sub in subs) {
-                val body = V2Store.fetchText(sub.url) ?: continue
+                val (body, usage) = V2Store.fetchSub(sub.url) ?: continue
+                if (usage.isNotBlank()) sub.usage = usage
                 val texts = V2Store.extract(body)
                 if (texts.isEmpty()) continue
                 val kept = current.filter { it.sub != sub.url || it.saved }
@@ -518,7 +547,15 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             }
             busy = "subs"
             scope.launch {
-                val body = V2Store.fetchText(url)
+                val fetched = V2Store.fetchSub(url)
+                val body = fetched?.first
+                if (fetched != null && fetched.second.isNotBlank()) {
+                    val all = V2Settings.subs("v2kurd")
+                    all.firstOrNull { it.url == url.trim() }?.let {
+                        it.usage = fetched.second
+                        V2Settings.saveSubs("v2kurd", all)
+                    }
+                }
                 busy = ""
                 if (body == null) toast(ctx, tr(
                     "اشتراک دانلود نشد", "Subscription download failed",
@@ -537,7 +574,13 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         "menu" -> { V2MenuScreen("v2kurd", "v2kurd",
             back = { page = "" }, open = { page = it }); return }
         "subs" -> { SubsScreen("v2kurd", back = { page = "menu" }) { sub ->
-            val body = V2Store.fetchText(sub.url) ?: return@SubsScreen -1
+            val (body, usage) = V2Store.fetchSub(sub.url)
+                ?: return@SubsScreen -1
+            if (usage.isNotBlank()) {
+                sub.usage = usage
+                V2Settings.saveSubs("v2kurd", V2Settings.subs("v2kurd")
+                    .map { if (it.id == sub.id) sub else it })
+            }
             val texts = V2Store.extract(body)
             val kept = entries.filter { it.sub != sub.url || it.saved }
             val fresh = texts.filter { t -> kept.none { it.text == t } }
@@ -658,6 +701,31 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item(key = "free-keys") {
+                FreeKeysPanel { imported ->
+                    // imported: (link, source, pingMs, label)
+                    val cur = entries.toMutableList()
+                    var fastest: V2Entry? = null
+                    for (row in imported) {
+                        val link = row[0] as String
+                        val source = row[1] as String
+                        val ping = row[2] as Long
+                        val label = row[3] as String
+                        val existing = cur.firstOrNull { it.text == link }
+                        val e = existing ?: V2Entry(
+                            UUID.randomUUID().toString(), label, link,
+                            source = source, pingMs = ping).also {
+                            cur.add(0, it)
+                        }
+                        if (existing != null) existing.pingMs = ping
+                        if (fastest == null || ping < fastest.pingMs)
+                            fastest = e
+                    }
+                    persist(cur)
+                    fastest?.let { select(it) }
+                    imported.size
+                }
+            }
             if (shown.isEmpty()) item(key = "empty") {
                 GlassPanel(Modifier.fillMaxWidth()) {
                     Column(
@@ -1184,7 +1252,13 @@ fun FreeConfigsScreen(back: () -> Unit) {
             tr("کانفیگ رایگان", "Free configs", "کانفیگی خۆڕایی"),
             back = { page = "" }, open = { page = it }); return }
         "subs" -> { SubsScreen("free", back = { page = "menu" }) { sub ->
-            val body = V2Store.fetchText(sub.url) ?: return@SubsScreen -1
+            val (body, usage) = V2Store.fetchSub(sub.url)
+                ?: return@SubsScreen -1
+            if (usage.isNotBlank()) {
+                sub.usage = usage
+                V2Settings.saveSubs("v2kurd", V2Settings.subs("v2kurd")
+                    .map { if (it.id == sub.id) sub else it })
+            }
             val texts = V2Store.extract(body)
             val kept = entries.filter { it.saved }
             val fresh = texts.filter { t -> kept.none { it.text == t } }
@@ -1831,6 +1905,109 @@ fun TelegramProxyScreen(back: () -> Unit) {
                 }
             }
             item(key = "foot") { Spacer(Modifier.height(10.dp)) }
+        }
+    }
+}
+
+/**
+ * v6.13.44 (akma items 4+5): free Outline keys + free Amnezia
+ * servers INSIDE v2kurd (config rule: no separate card). Fetch ->
+ * real traffic test -> only proven keys imported, fastest
+ * selected; connect with the pill below. Volunteer/unknown-owner
+ * warning shown plainly.
+ */
+@Composable
+fun FreeKeysPanel(
+    onImport: (List<Array<Any>>) -> Int,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    fun run(kind: String) {
+        if (busy.isNotEmpty()) return
+        busy = kind
+        status = tr("در حال گرفتن لیست تازه…", "Fetching fresh list…",
+            "لیستە نوێکە دەهێنرێت…")
+        scope.launch {
+            try {
+                val keys = if (kind == "outline")
+                    com.kurd.vpn.core.FreeExtras.fetchOutlineKeys()
+                else com.kurd.vpn.core.FreeExtras.fetchAmneziaFree()
+                if (keys.isEmpty()) {
+                    status = tr(
+                        "لیست گرفته نشد؛ اینترنت را چک کن و دوباره بزن.",
+                        "List fetch failed; check internet.",
+                        "لیستەکە نەهات.")
+                    return@launch
+                }
+                status = tr(
+                    "${keys.size} سرور آمد؛ تست واقعی ترافیک…",
+                    "${keys.size} servers; real traffic test…",
+                    "${keys.size} ڕاژە؛ تاقیکردنەوەی ڕاستەقینە…")
+                val proven = com.kurd.vpn.core.FreeExtras.testKeys(
+                    ctx, keys) { done, total ->
+                    status = tr("تست واقعی: $done از $total",
+                        "Real test: $done of $total",
+                        "تاقیکردنەوە: $done لە $total")
+                }
+                if (proven.isEmpty()) {
+                    status = tr(
+                        "هیچ‌کدام روی خط تو ترافیک نداد؛ بعداً دوباره بزن.",
+                        "None carried traffic on your line.",
+                        "هیچیان کاری نەکرد.")
+                    return@launch
+                }
+                val n = onImport(proven.map {
+                    arrayOf<Any>(it.link, kind, it.delayMs,
+                        (if (kind == "outline") "Outline " else "Amnezia ") +
+                            it.label.ifBlank { it.country })
+                })
+                val best = proven.first()
+                status = tr(
+                    "✅ $n سرور سالم آمد؛ سریع‌ترین انتخاب شد " +
+                        "(پینگ ${best.delayMs} ms" +
+                        (if (best.country.isNotBlank())
+                            " · ${best.country}" else "") +
+                        "). دکمهٔ اتصال پایین را بزن.",
+                    "✅ $n working; fastest selected. Tap connect.",
+                    "✅ $n ڕاژەی ساغ هات؛ خێراترین هەڵبژێردرا.")
+            } catch (t: Throwable) {
+                status = tr("نشد: ", "Failed: ", "نەبوو: ") +
+                    (t.message ?: t.javaClass.simpleName)
+            } finally { busy = "" }
+        }
+    }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("سرور رایگان تست‌شده", "Tested free servers",
+                "ڕاژەی خۆڕایی تاقیکراوە"),
+                fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(tr(
+                "1. Outline رایگان و Amnezia رایگان اینجاست (داخل v2kurd).\n" +
+                    "2. همه با ترافیک واقعی تست می‌شوند؛ فقط سالم‌ها می‌آیند.\n" +
+                    "3. صاحب این سرورها ناشناس/داوطلب است؛ برای بانک و کار حساس استفاده نکن.",
+                "Tested free Outline/Amnezia. Unknown owners; not for sensitive use.",
+                "خاوەنەکانیان نەناسراون؛ بۆ کاری هەستیار بەکاری مەهێنە."),
+                fontSize = 12.5.sp, lineHeight = 19.sp,
+                color = Color(0xFFFFB74D))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = busy.isEmpty(),
+                    onClick = { run("outline") },
+                    modifier = Modifier.weight(1f)) {
+                    Text(if (busy == "outline") "…" else
+                        tr("Outline رایگان", "Free Outline",
+                            "Outline خۆڕایی"), fontSize = 13.sp)
+                }
+                Button(enabled = busy.isEmpty(),
+                    onClick = { run("amnezia") },
+                    modifier = Modifier.weight(1f)) {
+                    Text(if (busy == "amnezia") "…" else
+                        tr("Amnezia رایگان", "Free Amnezia",
+                            "Amnezia خۆڕایی"), fontSize = 13.sp)
+                }
+            }
+            if (status.isNotBlank()) Text(status, fontSize = 13.sp)
         }
     }
 }

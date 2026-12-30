@@ -950,6 +950,8 @@ fun ProtocolSettingsBody(
         def.id == "wayout" -> WayoutBody()
         def.id in listOf("opera", "veepn") -> FreeProxyBody(def)
         def.id == "firefox" -> FirefoxBody()
+        def.id == "warp_country" -> WarpCountryBody()
+        def.id == "revive" -> ReviveBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id in listOf("brook", "hysteria2", "tuic", "shadowtls", "naiveproxy",
@@ -969,6 +971,11 @@ fun ProtocolSettingsBody(
         def.kind == Kind.TOOL -> ToolBody(def, accent, openSub)
         def.kind == Kind.INFO -> InfoBody(def, openSub)
         else -> AutoBody(def)
+    }
+    // v6.13.44 (akma): per-protocol MTU for tunnel methods.
+    if (def.kind != Kind.DNS && def.kind != Kind.TOOL &&
+        def.kind != Kind.INFO && def.id != "dns_changer") {
+        MtuCard(def)
     }
 }
 
@@ -1053,6 +1060,24 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                         "direct" to tr("مستقیم", "Direct", "ڕاستەوخۆ")),
                     transport,
                 ) { Prefs.setStr("psiphon_transport", it) }
+                // v6.13.44 item 3: slow Psiphon server auto-switch
+                val psiSpeed = prefBool("psiphon_speed_switch", true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("تعویض خودکار سرور کند سایفون",
+                            "Auto-switch slow Psiphon server",
+                            "گۆڕینی خۆکارانەی سێرڤەری هێواش"),
+                            fontSize = 14.sp)
+                        Text(tr("بعد از اتصال سرعت واقعی سنجیده می‌شود؛ اگر کمتر از 0.9 Mbps بود سرور خودش عوض می‌شود.",
+                            "Real speed is measured after connect; below 0.9 Mbps the server switches itself.",
+                            "خێرایی ڕاستەقینە دەپێورێت."),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.6f))
+                    }
+                    Switch(psiSpeed,
+                        { Prefs.setBool("psiphon_speed_switch", it) })
+                }
             }
             if (def.id in listOf("tor", "tor_wg", "tor_masque")) {
                 var torLines by remember(def.id) {
@@ -1079,6 +1104,10 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                         "هێڵی پرد پاشەکەوت کرا"))
                 }) { Text(tr("ذخیرهٔ خط پل", "Save bridge lines",
                     "پاشەکەوتکردنی هێڵی پرد")) }
+                TorBridgeManager { lines ->
+                    torLines = lines
+                    Prefs.setStr("tor_bridge_lines", lines)
+                }
             }
             if (def.id in listOf("tor", "tor_wg", "tor_masque")) {
                 TorCountryCards()
@@ -2857,6 +2886,7 @@ fun ToolsBody(openSub: (String) -> Unit) {
             SpeedTestCard()
         }
     }
+    OperatorScannerCard()
 }
 
 @Composable
@@ -2954,6 +2984,86 @@ fun GameBody() {
             }
         }
     }
+    GameLagCard()
+}
+
+/** v6.13.44 (akma): why is the game lagging? Real measurements,
+ *  numbered verdict, said once. */
+@Composable
+fun GameLagCard() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("علت لگ بازی", "Game lag cause",
+                "هۆکاری لگی یاری"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Button(enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    busy = true; result = tr("در حال اندازه‌گیری…",
+                        "Measuring…", "پێوانە دەکرێت…")
+                    scope.launch {
+                        try {
+                            val direct = com.kurd.vpn.core.NetTools
+                                .pingThroughSocks(0, timeoutMs = 4_000)
+                            val connected = VpnState.state.value in
+                                listOf(ConnState.CONNECTED, ConnState.PROXY)
+                            val samples = mutableListOf<Long>()
+                            if (connected) repeat(3) {
+                                val p = com.kurd.vpn.core.NetTools
+                                    .pingThroughSocks(Prefs.localPort,
+                                        timeoutMs = 4_000)
+                                if (p >= 0) samples += p
+                            }
+                            val tunnel = if (samples.isEmpty()) -1L
+                                else samples.sorted()[samples.size / 2]
+                            val jitter = if (samples.size >= 2)
+                                samples.max() - samples.min() else -1L
+                            val exit = if (connected)
+                                com.kurd.vpn.core.NetTools
+                                    .exitInfoFull(Prefs.localPort, 5_000)
+                                else null
+                            val lines = mutableListOf<String>()
+                            var n = 1
+                            lines += "${n++}. پینگ مستقیم خط تو: " +
+                                if (direct >= 0) "$direct ms"
+                                else "جواب نداد (خط ضعیف/قطع)"
+                            if (!connected) {
+                                lines += "${n++}. بوستر وصل نیست؛ اول وصلش کن بعد تست لگ بگیر."
+                            } else {
+                                lines += "${n++}. پینگ داخل تونل: " +
+                                    if (tunnel >= 0) "$tunnel ms"
+                                    else "جواب نداد؛ تونل مرده است، دوباره وصل شو"
+                                if (jitter >= 0) lines +=
+                                    "${n++}. نوسان پینگ (جیتر): $jitter ms" +
+                                    if (jitter > 60)
+                                        " — زیاد است؛ همین لگ می‌سازد، روش/کشور نزدیک‌تر بزن"
+                                    else " — خوب است"
+                                lines += "${n++}. کشور خروجی: " +
+                                    (exit?.loc?.ifBlank { "نامشخص" }
+                                        ?: "نامشخص") +
+                                    if (exit?.loc in listOf("US", "CA"))
+                                        " — دور است؛ آلمان/هلند برای بازی بهتر است"
+                                    else ""
+                                if (tunnel in 0..90 && jitter in 0..60)
+                                    lines += "${n++}. تونل سالم است؛ لگ احتمالاً از سرور خود بازی یا شلوغی خط است."
+                            }
+                            result = lines.joinToString("\n")
+                        } catch (t: Throwable) {
+                            result = tr("نشد: ", "Failed: ", "نەبوو: ") +
+                                (t.message ?: t.javaClass.simpleName)
+                        } finally { busy = false }
+                    }
+                }) {
+                Text(if (busy) "…" else tr("چرا بازی لگ دارد؟",
+                    "Why is my game lagging?", "بۆچی یارییەکە لگ دەکات؟"))
+            }
+            if (result.isNotBlank()) Text(result, fontSize = 13.5.sp,
+                lineHeight = 21.sp)
+        }
+    }
 }
 
 /** Lantern own settings: only real knobs. Free tier has no country
@@ -2980,6 +3090,159 @@ fun LanternBody(openSub: (String) -> Unit) {
             }
         }
     }
+}
+
+
+/** v6.13.44 item 11: WARP chosen country settings. */
+@Composable
+fun WarpCountryBody() {
+    val cc = prefStr("warp_country_cc", "DE")
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("کشور خروجی وارپ", "WARP exit country",
+                "وڵاتی دەرچوونی WARP"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr(
+                "1. کشور را انتخاب کن و از صفحه اصلی وصل شو.\n" +
+                    "2. اول وارپ وصل می‌شود، بعد پروکسی رایگان " +
+                    "همان کشور پشتش می‌آید.\n" +
+                    "3. کشور فقط با خروجی واقعی اثبات می‌شود؛ " +
+                    "اگر اثبات نشد وصل نمی‌شود.",
+                "1. Pick a country and connect from Home.\n" +
+                    "2. WARP connects first, then a free proxy " +
+                    "of that country chains after it.\n" +
+                    "3. Country is proven from the real exit.",
+                "1. وڵات هەڵبژێرە و لە سەرەکییەوە پەیوەست ببە."),
+                fontSize = 13.sp)
+            Text(tr(
+                "⚠️ صاحب پروکسی رایگان ناشناس است و می‌تواند " +
+                    "ترافیک رمزنشده را ببیند. برای بانک، حساب " +
+                    "حساس و کار مهم استفاده نکن.",
+                "⚠️ The free proxy owner is unknown and can " +
+                    "see unencrypted traffic. Never use it for " +
+                    "banking or sensitive accounts.",
+                "⚠️ خاوەنی پرۆکسییە خۆڕاییەکە نەناسراوە."),
+                fontSize = 13.sp, color = Color(0xFFFF4D62),
+                fontWeight = FontWeight.Bold)
+            ChoiceChips(
+                listOf("DE", "NL", "FR", "GB", "US", "CA", "TR",
+                    "JP", "SG", "SE", "CH", "PL", "IT", "ES")
+                    .map { it to "${flagEmoji(it)} " +
+                        countryFaName(it) },
+                cc,
+            ) { Prefs.setStr("warp_country_cc", it) }
+            Text(tr("کشور انتخابی: ", "Chosen: ",
+                "هەڵبژێردراو: ") + "${flagEmoji(cc)} " +
+                countryFaName(cc), fontSize = 13.sp)
+        }
+    }
+}
+
+/** v6.13.44 item 2: Tor bridge manager. Fetches fresh lines
+ *  when the official site gives them, tests each line on this
+ *  network with real classic Tor, keeps the working one. */
+@Composable
+fun TorBridgeManager(onWorking: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var status by remember {
+        mutableStateOf(Prefs.str("tor_bridge_status", ""))
+    }
+    Text(tr("مدیر پل تور (برای قطعی)",
+        "Tor bridge manager (for shutdowns)",
+        "بەڕێوەبەری پردی تۆر"),
+        fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Text(tr(
+        "1. «تست پل‌ها» هر خط پل را روی اینترنت خودت واقعی " +
+            "امتحان می‌کند و سالم را نگه می‌دارد.\n" +
+            "2. اگر خطی نداری، از ربات تلگرام @GetBridgesBot " +
+            "با /obfs4 یا /webtunnel پل بگیر و اینجا بچسبان.",
+        "1. Test bridges really tries each line on your " +
+            "network and keeps the working one.\n" +
+            "2. No lines? Get them from @GetBridgesBot on " +
+            "Telegram with /obfs4 or /webtunnel and paste here.",
+        "1. پردەکان لەسەر ئینتەرنێتەکەی خۆت تاقی دەکرێنەوە."),
+        fontSize = 12.5.sp,
+        color = MaterialTheme.colorScheme.onSurface
+            .copy(alpha = 0.65f))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled = !busy, onClick = {
+            busy = true
+            status = tr("در حال گرفتن پل تازه…",
+                "Fetching fresh bridges…", "وەرگرتنی پرد…")
+            scope.launch {
+                val fresh = try {
+                    com.kurd.vpn.core.FreeExtras.fetchTorBridges()
+                } catch (_: Throwable) { emptyList() }
+                busy = false
+                status = if (fresh.isEmpty()) tr(
+                    "سایت رسمی پل بدون بررسی انسانی نداد. از " +
+                        "ربات تلگرام @GetBridgesBot پل بگیر و " +
+                        "در خانه بالا بچسبان.",
+                    "The official site gave no bridges without " +
+                        "a human check. Get lines from " +
+                        "@GetBridgesBot and paste them above.",
+                    "پرد نەدرا؛ لە @GetBridgesBot وەریبگرە.")
+                else {
+                    onWorking(fresh.joinToString("\n"))
+                    tr("${fresh.size} خط پل تازه ذخیره شد؛ " +
+                        "حالا «تست پل‌ها» را بزن.",
+                        "${fresh.size} fresh bridge lines " +
+                            "saved; now tap Test bridges.",
+                        "${fresh.size} هێڵی پرد پاشەکەوت کرا.")
+                }
+                Prefs.setStr("tor_bridge_status", status)
+            }
+        }) { Text(tr("گرفتن پل تازه", "Get fresh bridges",
+            "وەرگرتنی پردی نوێ")) }
+        OutlinedButton(enabled = !busy, onClick = {
+            val lines = (Prefs.str("tor_bridge_lines", "").lines()
+                .map { it.trim() }.filter { it.isNotEmpty() } +
+                com.kurd.vpn.core.Aether.SNOWFLAKE_BRIDGES)
+                .distinct().take(5)
+            busy = true
+            scope.launch {
+                var working = ""
+                for ((i, line) in lines.withIndex()) {
+                    status = tr("تست پل ${i + 1} از " +
+                        "${lines.size} روی اینترنت تو…",
+                        "Testing bridge ${i + 1} of " +
+                            "${lines.size} on your network…",
+                        "تاقیکردنەوەی پرد ${i + 1}…")
+                    val r = try {
+                        com.kurd.vpn.core.TorClassic.start(
+                            ctx, 19050, "",
+                            bridgeLines = listOf(line),
+                            deadlineMs = 75_000)
+                    } catch (_: Throwable) {
+                        Result.failure(IllegalStateException("x"))
+                    }
+                    com.kurd.vpn.core.TorClassic.stop()
+                    if (r.isSuccess) { working = line; break }
+                }
+                busy = false
+                status = if (working.isNotBlank()) {
+                    onWorking(working)
+                    tr("✅ پل سالم پیدا و ذخیره شد؛ تور با " +
+                        "همین پل وصل می‌شود.",
+                        "✅ Working bridge found and saved; " +
+                            "Tor will use it.",
+                        "✅ پردی ساغ دۆزرایەوە و پاشەکەوت کرا.")
+                } else tr(
+                    "هیچ پلی روی این اینترنت جواب نداد. پل " +
+                        "تازه از @GetBridgesBot بگیر و دوباره " +
+                        "تست کن.",
+                    "No bridge answered on this network. Get " +
+                        "fresh lines from @GetBridgesBot and " +
+                        "test again.",
+                    "هیچ پردێک وەڵامی نەدایەوە.")
+                Prefs.setStr("tor_bridge_status", status)
+            }
+        }) { Text(tr("تست پل‌ها", "Test bridges",
+            "تاقیکردنەوەی پردەکان")) }
+    }
+    if (status.isNotBlank()) Text(status, fontSize = 12.5.sp)
 }
 
 /** v6.13.6 Opera/VeePN own settings: exit region/location only.
@@ -3938,9 +4201,11 @@ private fun finalMaskValid(raw: String): Boolean {
 }
 
 internal fun copyText(ctx: Context, text: String) {
-    val cm = ctx.getSystemService(ClipboardManager::class.java)
-    cm.setPrimaryClip(ClipData.newPlainText("kurd-aether", text))
-    toast(ctx, tr("کپی شد ✅", "Copied ✅", "کۆپی کرا ✅"))
+    // v6.13.44: copy can never crash the app.
+    val ok = com.kurd.vpn.core.SafeCopy.copy(ctx, "kurd", text)
+    toast(ctx, if (ok) tr("کپی شد ✅", "Copied ✅", "کۆپی کرا ✅")
+        else tr("کپی نشد؛ متن خیلی بزرگ است",
+            "Copy failed; text too large", "کۆپی نەبوو"))
 }
 
 // --- PattNG-style field pieces ---------------------------------------------
@@ -5447,6 +5712,33 @@ object UiTaskController {
     @Volatile private var cancelRequested = false
     @Volatile private var cleanIpCancel = false
 
+    /** v6.13.44 (akma): honest test pause — if the direct line
+     *  itself drops mid test-all, wait for it (max 2 min) instead
+     *  of marking every remaining protocol broken. Returns false
+     *  when the line never came back; caller stops the test and
+     *  the untested cards keep «…», never a fake failure. */
+    private suspend fun waitForNet(done: Int, total: Int): Boolean {
+        if (com.kurd.vpn.core.NetAlive.directAlive()) return true
+        val deadline = System.currentTimeMillis() + 120_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelRequested) return false
+            report(done, total, _testState.value.testingId,
+                tr("اینترنت خودت قطع شده؛ تست مکث کرده و منتظر " +
+                    "برگشت نت است… (پروتکل‌ها خراب حساب نمی‌شوند)",
+                    "Your internet dropped; test paused, waiting…",
+                    "ئینتەرنێتەکەت بڕاوە؛ تاقیکردنەوە وەستاوە…"))
+            kotlinx.coroutines.delay(5_000)
+            if (com.kurd.vpn.core.NetAlive.directAlive()) {
+                report(done, total, _testState.value.testingId,
+                    tr("نت برگشت؛ تست ادامه دارد…",
+                        "Internet back; test continues…",
+                        "ئینتەرنێت گەڕایەوە؛ بەردەوامە…"))
+                return true
+            }
+        }
+        return false
+    }
+
     fun cancelTest() {
         cancelRequested = true
         try { ConnectionController.stop() } catch (_: Throwable) {}
@@ -5625,8 +5917,12 @@ object UiTaskController {
                 Prefs.setLong("test_ping_$id", -1L)
             }
             var done = 0
+            var netGone = false
             for (m in queue) {
                 if (cancelRequested) break
+                if (!waitForNet(done, queue.size)) {
+                    netGone = true; break
+                }
                 done++
                 report(done, queue.size, m.id,
                     tr("تست", "Test", "تاقیکردنەوە") +
@@ -5639,10 +5935,15 @@ object UiTaskController {
             val best = bestTestedMethod()
             if (best != null && !cancelRequested)
                 Prefs.setStr("last_method", best.id)
-            if (connectBestAfter && !cancelRequested) {
+            if (connectBestAfter && !cancelRequested && !netGone) {
                 if (best != null) bestToConnect = best else noBest = true
             }
             report(done, queue.size, "", when {
+                netGone -> tr(
+                    "اینترنت برنگشت؛ تست نصفه ماند و بقیهٔ پروتکل‌ها " +
+                        "تست‌نشده ماندند (خراب حساب نشدند).",
+                    "Internet never returned; rest left untested.",
+                    "ئینتەرنێت نەگەڕایەوە؛ ئەوانی تر تاقی نەکرانەوە.")
                 cancelRequested -> tr("تست متوقف شد؛ اتصال قطع است.",
                     "Test stopped; disconnected.",
                     "تاقیکردنەوە وەستا؛ پەیوەندی بڕاوە.")
@@ -7095,3 +7396,244 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
     }
 }
 
+
+/** v6.13.44 (akma): revive-a-dead-config settings (own card). */
+@Composable
+fun ReviveBody() {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    var tick by remember { mutableStateOf(0) }
+    val has = remember(tick) {
+        Prefs.str("config_revive", "").isNotBlank()
+    }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("زنده‌کردن کانفیگ مرده", "Revive a dead config",
+                "زیندووکردنەوەی کانفیگی مردوو"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr(
+                "1. کانفیگ مرده را اینجا بچسبان و ثبت کن.\n" +
+                    "2. برگرد صفحهٔ اصلی و وصل شو.\n" +
+                    "3. برنامه تعمیرها (پورت جایگزین، آی‌پی تمیز) را " +
+                    "با ترافیک واقعی تست می‌کند؛ فقط سالم وصل می‌شود.",
+                "Paste dead config, save, connect from Home. Repairs are traffic-tested.",
+                "کانفیگە مردووەکە بلکێنە و پاشەکەوت بکە."),
+                fontSize = 13.sp, lineHeight = 20.sp)
+            if (has) Text(tr("✅ کانفیگ ثبت شده است",
+                "✅ Config saved", "✅ کانفیگ پاشەکەوت کراوە"),
+                color = Color(0xFF2ECC71), fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold)
+            Ltr {
+                OutlinedTextField(text, { text = it },
+                    Modifier.fillMaxWidth(), minLines = 2, maxLines = 4,
+                    textStyle = LtrTextStyle,
+                    placeholder = { Text("vless://…") })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = text.isNotBlank(),
+                    modifier = Modifier.weight(1f), onClick = {
+                        Prefs.setStr("config_revive", text.trim())
+                        text = ""; tick++
+                        toast(ctx, tr("ثبت شد ✅ حالا از صفحهٔ اصلی وصل شو",
+                            "Saved ✅ Connect from Home",
+                            "پاشەکەوت کرا ✅"))
+                    }) { Text(tr("ثبت", "Save", "پاشەکەوت")) }
+                OutlinedButton(modifier = Modifier.weight(1f),
+                    onClick = {
+                        text = try {
+                            val cm = ctx.getSystemService(
+                                android.content.ClipboardManager::class.java)
+                            cm?.primaryClip?.getItemAt(0)?.text
+                                ?.toString() ?: ""
+                        } catch (_: Throwable) { "" }
+                    }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
+            }
+        }
+    }
+}
+
+/** v6.13.44 (akma): MTU per protocol. Blank = automatic. */
+@Composable
+fun MtuCard(def: MethodDef) {
+    val ctx = LocalContext.current
+    val saved = prefStr("mtu_${def.id}", "")
+    var text by remember(def.id, saved) { mutableStateOf(saved) }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("MTU این پروتکل", "MTU for this protocol",
+                "MTUی ئەم پرۆتۆکۆڵە"),
+                fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text(tr(
+                "خالی = خودکار (پیشنهادی). اگر وصل می‌شود ولی سایت‌ها " +
+                    "نیمه‌باز می‌شوند، 1280 را امتحان کن.",
+                "Blank = automatic. Try 1280 if sites half-load.",
+                "بەتاڵ = خۆکار. 1280 تاقی بکەرەوە."),
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.65f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Ltr {
+                    OutlinedTextField(text, {
+                        text = it.filter { c -> c.isDigit() }.take(4)
+                    }, Modifier.weight(1f), singleLine = true,
+                        textStyle = LtrTextStyle,
+                        placeholder = { Text("auto") })
+                }
+                Button(onClick = {
+                    val v = text.trim().toIntOrNull()
+                    if (text.isBlank()) {
+                        Prefs.setStr("mtu_${def.id}", "")
+                        toast(ctx, tr("MTU خودکار شد",
+                            "MTU automatic", "MTU خۆکار بوو"))
+                    } else if (v != null && v in 1200..1500) {
+                        Prefs.setStr("mtu_${def.id}", v.toString())
+                        toast(ctx, "MTU = $v ✅")
+                    } else toast(ctx, tr("عدد بین 1200 تا 1500 بزن",
+                        "Enter 1200..1500", "ژمارەیەک بنووسە"))
+                }) { Text(tr("ثبت", "Save", "پاشەکەوت")) }
+            }
+            ChoiceChips(
+                listOf("" to tr("خودکار", "Auto", "خۆکار"),
+                    "1280" to "1280", "1320" to "1320",
+                    "1400" to "1400"),
+                saved,
+            ) { Prefs.setStr("mtu_${def.id}", it); text = it }
+        }
+    }
+}
+
+/**
+ * v6.13.44 (akma): per-operator fragmentation profiles + auto
+ * fragment size test on his line + WireGuard endpoint scanner.
+ * Honest results only; nothing claimed before his line proves it.
+ */
+@Composable
+fun OperatorScannerCard() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    val current = prefStr("operator_profile", "off")
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("روش خط + اسکنر وایرگارد",
+                "Line method + WireGuard scanner",
+                "ڕێگای هێڵ + سکانەری وایەرگارد"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr(
+                "1. یک روش را انتخاب کن (بدون روت).\n" +
+                    "2. «تست روی خط من» اندازهٔ درست تکه‌تکه‌کردن را " +
+                    "روی اینترنت خودت پیدا و ذخیره می‌کند.\n" +
+                    "3. اسکنر وایرگارد سریع‌ترین سرور وارپِ باز روی " +
+                    "خط تو را پیدا می‌کند.",
+                "Pick operator, test fragment size on your line, scan WireGuard endpoints.",
+                "ئۆپەراتۆرەکەت هەڵبژێرە و تاقی بکەرەوە."),
+                fontSize = 13.sp, lineHeight = 20.sp)
+            ChoiceChips(
+                com.kurd.vpn.core.OperatorProfiles.all
+                    .mapIndexed { i, p ->
+                        p.id to if (p.id == "off")
+                            tr("خاموش", "Off", "کوژاوە")
+                        else tr("روش ${i + 1}", "Method ${i + 1}",
+                            "ڕێگا ${i + 1}")
+                    }, current,
+            ) { id ->
+                com.kurd.vpn.core.OperatorProfiles.all
+                    .firstOrNull { it.id == id }?.let {
+                        com.kurd.vpn.core.OperatorProfiles.apply(it)
+                        toast(ctx, tr("روش انتخابی اعمال شد",
+                            "Profile applied", "پڕۆفایلەکە جێبەجێ کرا"))
+                    }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = busy.isEmpty(),
+                    modifier = Modifier.weight(1f), onClick = {
+                        busy = "frag"
+                        status = tr("تست روی خط تو…",
+                            "Testing on your line…", "تاقیکردنەوە…")
+                        scope.launch {
+                            try {
+                                val r = com.kurd.vpn.core
+                                    .FragmentAutoTune.tune { size, ok ->
+                                        status = tr(
+                                            "اندازهٔ $size: " +
+                                                if (ok) "✅ رد شد"
+                                                else "❌ رد نشد",
+                                            "Size $size: $ok",
+                                            "قەبارە $size")
+                                    }
+                                status = if (r.size > 0) tr(
+                                    "✅ اندازهٔ درست روی خط تو: ${r.size} " +
+                                        "— ذخیره شد و از این به بعد " +
+                                        "خودش استفاده می‌شود.",
+                                    "✅ Best size ${r.size}, saved.",
+                                    "✅ قەبارەی دروست ${r.size}")
+                                else tr(
+                                    "هیچ اندازه‌ای روی خط تو رد نشد؛ " +
+                                        "فرگمنت برای این خط جواب نمی‌دهد.",
+                                    "No size passed on your line.",
+                                    "هیچ قەبارەیەک تێنەپەڕی.")
+                            } catch (t: Throwable) {
+                                status = tr("نشد: ", "Failed: ",
+                                    "نەبوو: ") +
+                                    (t.message ?: t.javaClass.simpleName)
+                            } finally { busy = "" }
+                        }
+                    }) {
+                    Text(if (busy == "frag") "…" else tr(
+                        "تست روی خط من", "Test on my line",
+                        "تاقیکردنەوە لەسەر هێڵەکەم"), fontSize = 13.sp)
+                }
+                Button(enabled = busy.isEmpty(),
+                    modifier = Modifier.weight(1f), onClick = {
+                        busy = "wg"
+                        status = tr("اسکن سرورهای وایرگارد…",
+                            "Scanning WireGuard endpoints…",
+                            "سکانکردن…")
+                        scope.launch {
+                            try {
+                                val hits = com.kurd.vpn.core
+                                    .WgEndpointScanner.scan { done, total ->
+                                        status = tr(
+                                            "اسکن وایرگارد: $done از $total",
+                                            "WG scan: $done/$total",
+                                            "سکان: $done/$total")
+                                    }
+                                if (hits.isEmpty()) {
+                                    status = tr(
+                                        "هیچ سرور وایرگاردی روی خط تو " +
+                                            "جواب نداد؛ وایرگارد روی این " +
+                                            "خط بسته است.",
+                                        "No WireGuard endpoint answered.",
+                                        "هیچ ڕاژەیەک وەڵامی نەدایەوە.")
+                                } else {
+                                    val best = hits.first()
+                                    Prefs.setStr("wg_scan_best",
+                                        best.endpoint)
+                                    Prefs.setStr("aether_scan_ready",
+                                        best.endpoint)
+                                    status = tr(
+                                        "✅ ${hits.size} سرور باز است؛ " +
+                                            "سریع‌ترین: ${best.endpoint} " +
+                                            "(${best.ms} ms) — ذخیره شد.",
+                                        "✅ Fastest ${best.endpoint} (${best.ms} ms), saved.",
+                                        "✅ خێراترین ${best.endpoint}")
+                                }
+                            } catch (t: Throwable) {
+                                status = tr("نشد: ", "Failed: ",
+                                    "نەبوو: ") +
+                                    (t.message ?: t.javaClass.simpleName)
+                            } finally { busy = "" }
+                        }
+                    }) {
+                    Text(if (busy == "wg") "…" else tr(
+                        "اسکنر وایرگارد", "WireGuard scanner",
+                        "سکانەری وایەرگارد"), fontSize = 13.sp)
+                }
+            }
+            if (status.isNotBlank()) Text(status, fontSize = 13.sp,
+                lineHeight = 20.sp)
+        }
+    }
+}

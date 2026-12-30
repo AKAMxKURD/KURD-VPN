@@ -472,6 +472,15 @@ object Xray {
             .put(JSONObject().put("type", "field")
                 .put("inboundTag", JSONArray().put("dns-in"))
                 .put("outboundTag", "proxy"))
+        // v6.13.44 (akma): Gemini/YouTube no-hang — reject QUIC
+        // (UDP/443) fast in config scopes so apps fall back to
+        // TCP immediately instead of hanging. Toggle in v2kurd
+        // settings (quic_reject, default on).
+        if (scope.isNotBlank() && (scope.isBlank() || V2Settings.bool(scope, "quic_reject", true))) {
+            rules.put(JSONObject().put("type", "field")
+                .put("network", "udp").put("port", "443")
+                .put("outboundTag", "block"))
+        }
         val extra = V2Settings.xrayRules()
         for (i in 0 until extra.length()) rules.put(extra.getJSONObject(i))
         // Mux (v6.4.0 settings): real mux block on the proxy outbound.
@@ -640,8 +649,18 @@ object Xray {
         ctx: Context, parsed: Xray.Parsed, port: Int,
         cancelled: () -> Boolean = { false },
         dnsOverride: String = "", deadlineMs: Long = 30_000,
-    ): Result<Unit> = startWithOutbound(ctx, parsed.outbound, port, parsed.name,
-        dnsOverride, cancelled, deadlineMs)
+    ): Result<Unit> {
+        // v6.13.44 faster connect: race the host's IPs, dial the
+        // fastest (SNI untouched). Failure keeps the domain.
+        val ob = JSONObject(parsed.outbound.toString())
+        try {
+            val ip = FastConnect.fastestIp(parsed.address, parsed.port)
+            if (ip != null) FastConnect.swapAddress(
+                ob, parsed.address, ip)
+        } catch (_: Throwable) {}
+        return startWithOutbound(ctx, ob, port, parsed.name,
+            dnsOverride, cancelled, deadlineMs)
+    }
 
     /** KURD BRIDGE exit: [parsed] chained behind the entry SOCKS on
      *  [entryPort]; the exit server is never dialed directly. */

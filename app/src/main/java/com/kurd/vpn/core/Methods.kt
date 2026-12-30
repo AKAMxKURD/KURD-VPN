@@ -302,6 +302,20 @@ object Methods {
             "wayout", engine = "wayout",
             guideFa = "فقط روشنش کن؛ ورود با وارپ و خروجی با کانفیگ سالم خودش انجام می‌شود. اگر کشور انتخاب کنی فقط خروجی همان کشور قبول می‌شود. صاحب سرور کانفیگ ناشناس است؛ برای کار حساس استفاده نکن.",
             group = "wayout", hasConfig = false, hasSettings = true, countries = true),
+        // v6.13.44 (akma item 11): WARP + free proxy chain for a
+        // chosen country. Country proven by real exit trace;
+        // free proxy owner unknown, red warning in settings.
+        MethodDef("warp_country", "کشور دلخواه وارپ", "WARP Country", "WC", 0xFFCE5A3B, Kind.XRAY,
+            "کشور خروجی را خودت انتخاب می‌کنی: اول وارپ وصل می‌شود، بعد یک پروکسی رایگان همان کشور پشتش زنجیره می‌شود و کشور با خروجی واقعی اثبات می‌شود. صاحب پروکسی رایگان ناشناس است و می‌تواند ترافیک رمزنشده را ببیند؛ برای بانک و کار حساس استفاده نکن.",
+            "warp_country", engine = "singbox",
+            guideFa = "1) در تنظیماتش کشور را انتخاب کن. 2) هشدار قرمز را بخوان. 3) از صفحه اصلی وصل شو؛ کشور فقط وقتی قبول می‌شود که خروجی واقعی همان کشور اثبات شود. برای کار حساس استفاده نکن.",
+            group = "warp_country", hasConfig = false, hasSettings = true, countries = true),
+        // v6.13.44 (akma): revive a dead config as its OWN card.
+        MethodDef("revive", "زنده‌کردن کانفیگ", "Revive Config", "♻", 0xFF3BCE9C, Kind.XRAY,
+            "کانفیگ مرده‌ات را بچسبان؛ برنامه نسخه‌های تعمیرشده می‌سازد (پورت جایگزین و آی‌پی تمیز با همان SNI)، همه را با ترافیک واقعی تست می‌کند و فقط نسخه‌ای که واقعاً جواب داد وصل می‌شود. اگر هیچ‌کدام جواب نداد، صادقانه می‌گوید نشد.",
+            "revive", engine = "xray",
+            guideFa = "1) کانفیگ مرده را در تنظیماتش بچسبان و ثبت کن. 2) از صفحه اصلی وصل شو؛ برنامه خودش تعمیرها را تست می‌کند. 3) فقط نسخهٔ اثبات‌شده وصل می‌شود.",
+            group = "revive", hasConfig = true, hasSettings = true, countries = false),
         MethodDef("clean_ip", "اسکن IP تمیز", "Clean IP Scan", "IP", 0xFFCE3B42, Kind.TOOL,
             "آی‌پی‌های تمیز کلادفلر را روی اینترنت خودت واقعی اسکن و رتبه‌بندی می‌کند (پینگ و سالم‌بودن) تا بهترین را در کانفیگ‌ها و Aether استفاده کنی؛ خودش تونل نیست و به‌تنهایی وصل نمی‌کند.", "clean_ip",
             guideFa = "اسکن را بزن و صبر کن تمام شود؛ آی‌پی‌های سالم با پینگ کمتر را بردار و در کانفیگ یا ساخت کانفیگ Aether بگذار.",
@@ -368,7 +382,7 @@ object Methods {
         "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
         // v6.13.41: Firefox (saved Mozilla account) and VPN Gate
         // (free volunteer list) are testable like Opera/VeePN.
-        "firefox", "vpngate",
+        "firefox", "vpngate", "warp_country",
     )
     fun isTestable(id: String): Boolean = id in testableIds
 
@@ -421,10 +435,10 @@ object Methods {
         // v6.13.6: Opera/VeePN guest sign-in, free, no account.
         "opera", "veepn",
         // v6.13.41: VPN Gate free volunteer list, no account.
-        "vpngate" -> Readiness.READY
+        "vpngate", "warp_country" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).
-        "v2kurd", "studio", "outline", "private", "singbox", "hysteria2", "tuic",
+        "v2kurd", "revive", "studio", "outline", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
         "brook",
         // v6.5.0 real engines: AmneziaWG (libawg.so) and the sing-box

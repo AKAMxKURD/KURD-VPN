@@ -661,6 +661,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 SwitchLine(tr("بررسی خودکار بروزرسانی", "Auto-check for updates", "پشکنینی خۆکاری نوێکردنەوە"), "auto_update_check", true, tr("نسخه جدید هنگام باز کردن برنامه بررسی می‌شود.", "Checks on startup.", "پشکنین کاتی کردنەوە."))
                 SwitchLine(tr("رفرش خودکار IP بعد از اتصال", "Auto-refresh IP after connect", "نوێکردنەوەی خۆکاری IP"), "auto_ip_refresh", true)
                 SwitchLine(tr("لرزش هنگام وصل و قطع VPN", "Vibrate on connect/disconnect", "لەرین کاتی پەیوەندی و بڕین"), "vibrate_on_toggle", true)
+                SwitchLine(tr("نگهبان باتری", "Battery guard", "پارێزەری پاتری"), "battery_guard", true, tr("۲ دقیقه بعد از بستن برنامه موتورهای اضافه خاموش می‌شوند؛ وقتی VPN وصل است هرگز.", "Kills leftover engines 2 min after app close; never while connected.", "دوای داخستنی بەرنامە مۆتۆرەکان دەکوژێنەوە."))
             }
         }
 
@@ -949,9 +950,10 @@ fun LogScreen(back: () -> Unit, methodId: String = "") {
                 scope.launch(Dispatchers.IO) {
                     val text = LogStore.dump(filter, methodId, appOnly = methodId.isBlank())
                     withContext(Dispatchers.Main) {
-                        val cm = ctx.getSystemService(ClipboardManager::class.java)
-                        cm.setPrimaryClip(ClipData.newPlainText("kurd-log", text))
-                        toast(ctx, "کپی شد")
+                        val ok = com.kurd.vpn.core.SafeCopy
+                            .copy(ctx, "kurd-log", text)
+                        toast(ctx, if (ok) "کپی شد"
+                            else "کپی نشد؛ لاگ خیلی بزرگ است")
                     }
                 }
             }

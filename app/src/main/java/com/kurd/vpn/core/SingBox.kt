@@ -889,9 +889,21 @@ object SingBox {
         // proxy instead of leaking/failing UDP. Never for user
         // configs, which may carry UDP fine. Caller passes
         // internalMethod = def.id ("opera" / "veepn").
-        if (internalMethod in listOf("opera", "veepn")) {
+        // v6.13.44 (akma): Gemini/YouTube no-hang — configs whose
+        // protocol has no real UDP get UDP/443 (QUIC) rejected
+        // FAST so apps fall back to TCP at once instead of
+        // hanging on a dead QUIC path. UDP-native protocols
+        // (Hysteria2/TUIC/WireGuard/OpenVPN) are never touched.
+        val udpNative = parsed.protocol.lowercase() in listOf(
+            "hysteria2", "hy2", "hysteria", "tuic", "wireguard",
+            "openvpn", "amneziawg")
+        if (internalMethod in listOf("opera", "veepn") ||
+            (!udpNative && (scope.isBlank() || V2Settings.bool(scope, "quic_reject", true)) &&
+                (scope.isNotBlank() ||
+                    internalMethod in listOf("revive", "v2kurd",
+                        "free", "warp_country")))) {
             rules.put(JSONObject().put("network", "udp")
-                .put("port", 443).put("outbound", "block"))
+                .put("port", 443).put("action", "reject"))
         }
         // socks_udp off (v2kurd/free): mixed inbound has no UDP
         // toggle in sing-box, so block UDP at routing (DNS hijack
@@ -1086,9 +1098,24 @@ object SingBox {
         openVpnTerminalError = null
         delay(60)
         lastConfigName = parsed.name
+        // v6.13.44 faster connect for user configs only; proven
+        // internal paths (Opera/VeePN/VPN Gate/Firefox/WARP
+        // country) keep their exact dial behaviour.
+        val effParsed = if (internalMethod.isBlank() &&
+            parsed.outbound != null) {
+            try {
+                val ip = FastConnect.fastestIp(
+                    parsed.address, parsed.port)
+                if (ip != null) {
+                    val ob = JSONObject(parsed.outbound.toString())
+                    FastConnect.swapAddress(ob, parsed.address, ip)
+                    parsed.copy(outbound = ob)
+                } else parsed
+            } catch (_: Throwable) { parsed }
+        } else parsed
         val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }
         val cfg = File(dir, "config.json")
-        cfg.writeText(buildConfig(parsed, port, dnsOverride,
+        cfg.writeText(buildConfig(effParsed, port, dnsOverride,
             internalMethod).toString())
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}

@@ -647,8 +647,66 @@ object VpnGateEngine {
                 "VPN Gate: $lastError؛ سرور بعدی…")
             SingBox.stop()
         }
+        // v6.13.44 (akma): SoftEther second path — ONLY here,
+        // after every OpenVPN server failed. Real native engine,
+        // same traffic + country proof; never a fake connect.
+        if (!cancelled() && SoftEtherEngine.isInstalled(ctx)) {
+            LogStore.net("VPN Gate: راه OpenVPN نشد؛ راه دوم " +
+                "SoftEther روی همان سرورها امتحان می‌شود…")
+            var seTried = 0
+            for (server in ranked.take(4)) {
+                if (cancelled()) break
+                for (sePort in listOf(443, 992, 5555)) {
+                    if (cancelled() || seTried >= 6) break
+                    seTried++
+                    LogStore.net("VPN Gate/SoftEther: " +
+                        "${server.countryLong} (${server.countryShort}) " +
+                        "${server.ip}:$sePort امتحان می‌شود…")
+                    val r = SoftEtherEngine.start(ctx, server.ip,
+                        sePort, port, cancelled, waitMs = 20_000)
+                    if (r.isFailure) {
+                        lastError = r.exceptionOrNull()?.message ?: ""
+                        SoftEtherEngine.stop()
+                        continue
+                    }
+                    val proofDeadline =
+                        System.currentTimeMillis() + 25_000L
+                    var proven = false
+                    var exitLoc = ""
+                    while (System.currentTimeMillis() < proofDeadline) {
+                        if (cancelled()) break
+                        val ping = NetTools.pingThroughSocks(port,
+                            timeoutMs = 4_000)
+                        if (ping >= 0) {
+                            val exit = NetTools.exitInfoFull(port, 6_000)
+                            exitLoc = exit?.loc?.uppercase().orEmpty()
+                            if (exitLoc.isNotBlank() &&
+                                exitLoc != server.countryShort &&
+                                want.isNotBlank()) break
+                            proven = true
+                            break
+                        }
+                        kotlinx.coroutines.delay(1_500)
+                    }
+                    if (proven) {
+                        LogStore.net("VPN Gate/SoftEther: سرور " +
+                            "${server.countryLong} وصل شد و ترافیک " +
+                            "اثبات شد" +
+                            if (exitLoc.isNotBlank())
+                                " (خروجی واقعی: $exitLoc)" else "")
+                        return@withContext Result.success(Unit)
+                    }
+                    lastError = "SoftEther سرور ${server.ip} " +
+                        "ترافیک نداد"
+                    LogStore.error("NET",
+                        "VPN Gate/SoftEther: $lastError؛ بعدی…")
+                    SoftEtherEngine.stop()
+                }
+            }
+        }
         Result.failure(IllegalStateException(
-            "VPN Gate وصل نشد؛ $tried سرور از لیست امتحان شدند و هیچ‌کدام ترافیک ندادند. " +
+            "VPN Gate وصل نشد؛ $tried سرور OpenVPN و راه دوم " +
+                "SoftEther امتحان شدند و هیچ‌کدام ترافیک ندادند. " +
                 lastError.take(160)))
     }
 }
