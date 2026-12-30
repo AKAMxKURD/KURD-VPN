@@ -426,13 +426,13 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             BoxWithConstraints(Modifier.fillMaxWidth().height(238.dp)) {
                 val trackW = maxWidth
-                val eagleSize = 148.dp
+                val eagleSize = 128.dp
                 val travel = (trackW - eagleSize).coerceAtLeast(0.dp)
                 val bob = kotlin.math.sin(t * 18f) * 4f
                 // Soft red glow following the eagle
                 Box(
                     Modifier
-                        .offset(x = travel * t, y = (18 + bob).dp)
+                        .offset(x = travel * t, y = (86 + bob).dp)
                         .size(eagleSize)
                         .background(
                             Brush.radialGradient(
@@ -445,7 +445,7 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
                         bitmap = eagle,
                         contentDescription = "KURD VPN",
                         modifier = Modifier
-                            .offset(x = travel * t, y = (14 + bob).dp)
+                            .offset(x = travel * t, y = (82 + bob).dp)
                             .size(eagleSize)
                             .shadow(22.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.75f))
                             .clip(CircleShape)
@@ -455,7 +455,7 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
                 // Red progress line under the eagle, start to end
                 Canvas(Modifier.fillMaxWidth().height(238.dp)) {
                     val w = size.width
-                    val lineY = size.height - 26f
+                    val lineY = size.height * 0.90f
                     val startX = w * 0.04f
                     val endX = w * 0.96f
                     val rx = startX + (endX - startX) * t.coerceIn(0f, 1f)
@@ -2683,18 +2683,30 @@ fun RouteMapCard(
             }
 
             val irPoly = CountryShapes["IR"]!!
-            // Inset boxes stay in the upper ~58% so shapes never
-            // overlap the bottom labels (akma screenshot bug:
-            // huge Iran over the route text).
-            val irLeft = if (hasDest) w * 0.65f else w * 0.37f
-            val irWidth = if (hasDest) w * 0.30f else w * 0.26f
-            val irCenter = drawCountryInset(
-                irPoly, irLeft, h * 0.07f, irWidth, h * 0.52f,
-                if (hasDest) accent else Color.White.copy(alpha = 0.45f),
-            )
+            // Connected: Iran inset right. Disconnected: Iran at
+            // true geographic position/size on the world map
+            // (small, red outline) - never a huge centre shape.
+            val irLeft = w * 0.65f
+            val irWidth = w * 0.30f
+            val irCenter = if (hasDest) {
+                drawCountryInset(
+                    irPoly, irLeft, h * 0.07f, irWidth, h * 0.52f,
+                    accent,
+                )
+            } else {
+                val ip = Path()
+                irPoly.forEachIndexed { i, (lon, lat) ->
+                    val q = worldPt(lon, lat)
+                    if (i == 0) ip.moveTo(q.x, q.y) else ip.lineTo(q.x, q.y)
+                }
+                ip.close()
+                drawPath(ip, accent.copy(alpha = 0.35f))
+                drawPath(ip, KurdColors.RedBright, style = Stroke(width = 2f, join = StrokeJoin.Round))
+                worldPt(53.7f, 32.4f)
+            }
             val irAnchor = if (hasDest) Offset(irCenter.x - irWidth * 0.34f, irCenter.y - h * 0.02f) else irCenter
-            drawCircle((if (hasDest) accent else Color.White).copy(alpha = 0.42f), 14f, irAnchor)
-            drawCircle(if (hasDest) KurdColors.RedBright else Color.White.copy(alpha = 0.85f), 5.5f, irAnchor)
+            drawCircle(accent.copy(alpha = 0.42f), 14f, irAnchor)
+            drawCircle(KurdColors.RedBright, 5.5f, irAnchor)
             drawCircle(Color.White, 2.5f, irAnchor)
 
             // Destination country + dotted arc + paper plane ONLY when connected AND known AND != IR
