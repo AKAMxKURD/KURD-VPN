@@ -424,9 +424,9 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
                 }.getOrNull()
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            BoxWithConstraints(Modifier.fillMaxWidth().height(196.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(238.dp)) {
                 val trackW = maxWidth
-                val eagleSize = 102.dp
+                val eagleSize = 148.dp
                 val travel = (trackW - eagleSize).coerceAtLeast(0.dp)
                 val bob = kotlin.math.sin(t * 18f) * 4f
                 // Soft red glow following the eagle
@@ -447,13 +447,13 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
                         modifier = Modifier
                             .offset(x = travel * t, y = (14 + bob).dp)
                             .size(eagleSize)
-                            .shadow(18.dp, RoundedCornerShape(24.dp), clip = false, spotColor = accent.copy(alpha = 0.65f))
-                            .clip(RoundedCornerShape(24.dp))
-                            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(24.dp)),
+                            .shadow(22.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.75f))
+                            .clip(CircleShape)
+                            .border(2.dp, accent.copy(alpha = 0.65f), CircleShape),
                     )
                 }
                 // Red progress line under the eagle, start to end
-                Canvas(Modifier.fillMaxWidth().height(196.dp)) {
+                Canvas(Modifier.fillMaxWidth().height(238.dp)) {
                     val w = size.width
                     val lineY = size.height - 26f
                     val startX = w * 0.04f
@@ -575,101 +575,214 @@ fun FirefoxCheckDialog() {
         .collectAsState()
     val r = req ?: return
     var finished by remember(r.id) { mutableStateOf(false) }
+    var failed by remember(r.id) { mutableStateOf(false) }
     LaunchedEffect(r.id, finished) {
         if (finished) {
             kotlinx.coroutines.delay(4_000)
             com.kurd.vpn.core.FirefoxCheck.complete(true)
         }
     }
-    AlertDialog(
+    // v6.13.45 crash fix: full-screen Dialog (not AlertDialog,
+    // whose window sizing + WebView renderer killed the app on
+    // Akam's phone), every WebView step guarded, renderer-gone
+    // handled, proxy set BEFORE load, WebView destroyed on exit,
+    // failure falls back to next carrier instead of crashing.
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = {
             com.kurd.vpn.core.FirefoxCheck.complete(false)
         },
-        containerColor = Color(0xFF1A1012),
-        title = {
-            Text(tr("بررسی موزیلا", "Mozilla check",
-                "پشکنینی مۆزیلا"))
-        },
-        text = {
-            Column {
-                Text(tr(
-                    "1. موزیلا روی این خروجی بررسی مرورگر خواسته است.\n" +
-                        "2. کپچا ننویس؛ بررسی خودش انجام می‌شود، " +
-                        "شاید فقط یک ضربه لازم شود.\n" +
-                        "3. چند ثانیه صبر کن تا ورود ادامه پیدا کند.",
-                    "1. Mozilla asked for a browser check on " +
-                        "this exit.\n2. Type nothing; the check " +
-                        "runs itself.\n3. Wait a few seconds.",
-                    "1. مۆزیلا پشکنینی وێبگەڕی دەوێت.\n" +
-                        "2. هیچ مەنووسە؛ خۆی تەواو دەبێت."))
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFF140608),
+        ) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                Text(
+                    tr("بررسی موزیلا", "Mozilla check",
+                        "پشکنینی مۆزیلا"),
+                    color = Color.White, fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                androidx.compose.ui.viewinterop.AndroidView(
-                    factory = { ctx ->
-                        android.webkit.WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            android.webkit.CookieManager
-                                .getInstance()
-                                .setAcceptCookie(true)
-                            try {
-                                android.webkit.CookieManager
-                                    .getInstance()
-                                    .setAcceptThirdPartyCookies(
-                                        this, true)
-                            } catch (_: Throwable) {}
-                            webViewClient = object :
-                                android.webkit.WebViewClient() {
-                                override fun onPageFinished(
-                                    view: android.webkit.WebView?,
-                                    url: String?,
-                                ) {
-                                    // Challenge passed when the
-                                    // "Client Challenge" title is
-                                    // gone (or never appeared).
-                                    val title = view?.title ?: ""
-                                    if (!title.contains(
-                                            "Client Challenge", true))
-                                        finished = true
+                Text(
+                    tr(
+                        "1. موزیلا روی این خروجی بررسی مرورگر خواسته است.\n" +
+                            "2. کپچا ننویس؛ بررسی خودش انجام می‌شود، " +
+                            "شاید فقط یک ضربه لازم شود.\n" +
+                            "3. چند ثانیه صبر کن تا ورود ادامه پیدا کند.",
+                        "1. Mozilla asked for a browser check on " +
+                            "this exit.\n2. Type nothing; the check " +
+                            "runs itself.\n3. Wait a few seconds.",
+                        "1. مۆزیلا پشکنینی وێبگەڕی دەوێت.\n" +
+                            "2. هیچ مەنووسە؛ خۆی تەواو دەبێت."),
+                    color = Color.White.copy(alpha = 0.85f))
+                Spacer(Modifier.height(12.dp))
+                if (failed) {
+                    Text(
+                        tr("صفحهٔ بررسی باز نشد؛ برنامه خودش خروجی بعدی را امتحان می‌کند.",
+                            "Check page failed; trying next exit.",
+                            "پەڕەکە نەکرایەوە."),
+                        color = Color(0xFFFF8A8A))
+                    LaunchedEffect(r.id) {
+                        kotlinx.coroutines.delay(1_500)
+                        com.kurd.vpn.core.FirefoxCheck.complete(false)
+                    }
+                } else {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx ->
+                            val wv = try {
+                                android.webkit.WebView(ctx)
+                            } catch (e: Throwable) {
+                                com.kurd.vpn.core.LogStore.net(
+                                    "فایرفاکس: ساخت صفحهٔ بررسی نشد: " +
+                                        (e.message ?: e.javaClass.simpleName))
+                                failed = true
+                                android.widget.TextView(ctx)
+                            }
+                            if (wv is android.webkit.WebView) {
+                                try {
+                                    wv.setLayerType(
+                                        android.view.View.LAYER_TYPE_HARDWARE,
+                                        null)
+                                    wv.settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        allowFileAccess = false
+                                        allowContentAccess = false
+                                        mediaPlaybackRequiresUserGesture = true
+                                        loadsImagesAutomatically = true
+                                    }
+                                    android.webkit.CookieManager
+                                        .getInstance()
+                                        .setAcceptCookie(true)
+                                    try {
+                                        android.webkit.CookieManager
+                                            .getInstance()
+                                            .setAcceptThirdPartyCookies(
+                                                wv, true)
+                                    } catch (_: Throwable) {}
+                                    wv.webChromeClient =
+                                        android.webkit.WebChromeClient()
+                                    wv.webViewClient = object :
+                                        android.webkit.WebViewClient() {
+                                        override fun onPageFinished(
+                                            view: android.webkit.WebView?,
+                                            url: String?,
+                                        ) {
+                                            val title = view?.title ?: ""
+                                            if (!title.contains(
+                                                    "Client Challenge", true))
+                                                finished = true
+                                        }
+                                        override fun onRenderProcessGone(
+                                            view: android.webkit.WebView?,
+                                            detail: android.webkit.RenderProcessGoneDetail?,
+                                        ): Boolean {
+                                            com.kurd.vpn.core.LogStore.net(
+                                                "فایرفاکس: موتور صفحهٔ بررسی بسته شد؛ " +
+                                                    "برنامه نمی‌بندد، خروجی بعدی…")
+                                            failed = true
+                                            return true
+                                        }
+                                        override fun onReceivedError(
+                                            view: android.webkit.WebView?,
+                                            request: android.webkit.WebResourceRequest?,
+                                            error: android.webkit.WebResourceError?,
+                                        ) {
+                                            if (request?.isForMainFrame == true) {
+                                                com.kurd.vpn.core.LogStore.net(
+                                                    "فایرفاکس: صفحهٔ بررسی خطا داد: " +
+                                                        (error?.description ?: ""))
+                                            }
+                                        }
+                                    }
+                                    // Proxy FIRST, load only in its
+                                    // callback (race before could load
+                                    // direct and crash/challenge).
+                                    var loaded = false
+                                    fun loadOnce() {
+                                        if (!loaded) {
+                                            loaded = true
+                                            try { wv.loadUrl(r.url) }
+                                            catch (e: Throwable) {
+                                                failed = true
+                                            }
+                                        }
+                                    }
+                                    try {
+                                        if (androidx.webkit.WebViewFeature
+                                                .isFeatureSupported(
+                                                    androidx.webkit
+                                                        .WebViewFeature
+                                                        .PROXY_OVERRIDE)) {
+                                            val cfg = androidx.webkit
+                                                .ProxyConfig.Builder()
+                                                .addProxyRule(
+                                                    "socks5://127.0.0.1:" +
+                                                        r.entryPort)
+                                                .build()
+                                            androidx.webkit.ProxyController
+                                                .getInstance()
+                                                .setProxyOverride(cfg,
+                                                    { cmd ->
+                                                        android.os.Handler(
+                                                            android.os.Looper
+                                                                .getMainLooper())
+                                                            .post { cmd.run(); loadOnce() }
+                                                    },
+                                                    { loadOnce() })
+                                        } else loadOnce()
+                                    } catch (_: Throwable) { loadOnce() }
+                                } catch (e: Throwable) {
+                                    com.kurd.vpn.core.LogStore.net(
+                                        "فایرفاکس: صفحهٔ بررسی خطا: " +
+                                            (e.message ?: e.javaClass.simpleName))
+                                    failed = true
                                 }
                             }
+                            wv
+                        },
+                        onRelease = { view ->
+                            try {
+                                if (view is android.webkit.WebView) {
+                                    view.stopLoading()
+                                    view.webChromeClient = null
+                                    view.destroy()
+                                }
+                            } catch (_: Throwable) {}
                             try {
                                 if (androidx.webkit.WebViewFeature
                                         .isFeatureSupported(
-                                            androidx.webkit
-                                                .WebViewFeature
+                                            androidx.webkit.WebViewFeature
                                                 .PROXY_OVERRIDE)) {
-                                    val cfg = androidx.webkit
-                                        .ProxyConfig.Builder()
-                                        .addProxyRule(
-                                            "socks5://127.0.0.1:" +
-                                                r.entryPort)
-                                        .build()
                                     androidx.webkit.ProxyController
                                         .getInstance()
-                                        .setProxyOverride(cfg,
+                                        .clearProxyOverride(
                                             { it.run() }, {})
                                 }
                             } catch (_: Throwable) {}
-                            loadUrl(r.url)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                        .height(420.dp),
-                )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                            .weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    TextButton(onClick = {
+                        com.kurd.vpn.core.FirefoxCheck.complete(false)
+                    }) { Text(tr("رد کن", "Skip", "بپەڕە")) }
+                    TextButton(onClick = {
+                        com.kurd.vpn.core.FirefoxCheck.complete(true)
+                    }) { Text(tr("تمام شد، ادامه بده",
+                        "Done, continue", "تەواو بوو")) }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                com.kurd.vpn.core.FirefoxCheck.complete(true)
-            }) { Text(tr("تمام شد، ادامه بده",
-                "Done, continue", "تەواو بوو")) }
-        },
-        dismissButton = {
-            TextButton(onClick = {
-                com.kurd.vpn.core.FirefoxCheck.complete(false)
-            }) { Text(tr("رد کن", "Skip", "بپەڕە")) }
-        },
-    )
+        }
+    }
 }
 
 @Composable
