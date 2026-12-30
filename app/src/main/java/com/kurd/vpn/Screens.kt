@@ -5763,6 +5763,8 @@ object UiTaskController {
     private val cleanIpGuard = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile private var cancelRequested = false
+    @Volatile var testPaused = false
+    fun pauseTest(p: Boolean) { testPaused = p }
     @Volatile private var cleanIpCancel = false
 
     /** v6.13.44 (akma): honest test pause — if the direct line
@@ -5881,7 +5883,8 @@ object UiTaskController {
         launchTest("group", members.size) {
             var done = 0
             for (m in members) {
-                if (cancelRequested) break
+                while (testPaused && !cancelRequested) kotlinx.coroutines.delay(500)
+                    if (cancelRequested) break
                 done++
                 report(done, members.size, m.id,
                     tr("تست", "Test", "تاقیکردنەوە") +
@@ -5908,7 +5911,8 @@ object UiTaskController {
         launchTest("configs", configs.size) {
             var done = 0
             for (cfg in configs) {
-                if (cancelRequested) break
+                while (testPaused && !cancelRequested) kotlinx.coroutines.delay(500)
+                    if (cancelRequested) break
                 done++
                 report(done, configs.size, cfg.name,
                     tr("تست کانفیگ", "Test config", "تاقیکردنەوەی کانفیگ") +
@@ -5972,7 +5976,8 @@ object UiTaskController {
             var done = 0
             var netGone = false
             for (m in queue) {
-                if (cancelRequested) break
+                while (testPaused && !cancelRequested) kotlinx.coroutines.delay(500)
+                    if (cancelRequested) break
                 if (!waitForNet(done, queue.size)) {
                     netGone = true; break
                 }

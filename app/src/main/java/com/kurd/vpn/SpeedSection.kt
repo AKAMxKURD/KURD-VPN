@@ -1222,99 +1222,112 @@ fun cellSignalLine(ctx: Context): String {
     }
 }
 
-@Composable
-fun SignalFinderScreen(accent: Color, back: () -> Unit) {
-    var running by remember { mutableStateOf(true) }
-    var mbpsLive by remember { mutableStateOf(-1.0) }
-    var pingMs by remember { mutableLongStateOf(-1L) }
-    var best by remember { mutableStateOf(0.0) }
-    var samples by remember { mutableStateOf<List<Double>>(emptyList()) }
-    var sessionBytes by remember { mutableLongStateOf(0L) }
-    val ctx = LocalContext.current
-    val state by VpnState.state.collectAsState()
-    val vpnOn = state == ConnState.CONNECTED || state == ConnState.PROXY
 
-    // Fast continuous real internet speed stream (fixed HttpURLConnection so http:// never throws ClassCastException!)
-    LaunchedEffect(running) {
-        if (!running) return@LaunchedEffect
-        val sources = listOf(
+/** Signal finder runs in app scope: leaving the section/app never
+ *  cancels it; only its stop button does (akma). */
+object SignalBg {
+    data class St(val running: Boolean = false, val mbps: Double = -1.0,
+        val ping: Long = -1L, val best: Double = 0.0,
+        val samples: List<Double> = emptyList(), val bytes: Long = 0L)
+    private val _st = kotlinx.coroutines.flow.MutableStateFlow(St())
+    val st: kotlinx.coroutines.flow.StateFlow<St> = _st
+    private var job: kotlinx.coroutines.Job? = null
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() +
+            kotlinx.coroutines.Dispatchers.IO)
+    fun start() {
+        if (job?.isActive == true) return
+        _st.value = _st.value.copy(running = true)
+        job = scope.launch {
+            val sources = listOf(
                 "https://speed.cloudflare.com/__down?bytes=1500000",
                 "https://cachefly.cachefly.net/10mb.test",
-            "https://proof.ovh.net/files/10Mb.dat",
-        )
-        while (running) {
-            val pg = withContext(Dispatchers.IO) {
+                "https://proof.ovh.net/files/10Mb.dat")
+            while (_st.value.running) {
                 try {
                     val t0 = System.currentTimeMillis()
-                    val c = URL("https://www.gstatic.com/generate_204").openConnection() as HttpURLConnection
-                    c.connectTimeout = 2500
-                    c.readTimeout = 2500
-                    c.responseCode
-                    c.disconnect()
-                    System.currentTimeMillis() - t0
-                } catch (e: CancellationException) { throw e }
-                catch (_: Throwable) { -1L }
-            }
-            if (pg >= 0L) pingMs = pg
-
-            var gotValid = false
-            for (src in sources) {
-                if (gotValid || !running) break
-                try {
-                    val conn = withContext(Dispatchers.IO) {
-                        val c = URL(src).openConnection() as HttpURLConnection
+                    val pc = java.net.URL(
+                        "https://www.gstatic.com/generate_204")
+                        .openConnection() as java.net.HttpURLConnection
+                    pc.connectTimeout = 2500; pc.readTimeout = 2500
+                    pc.responseCode; pc.disconnect()
+                    _st.value = _st.value.copy(
+                        ping = System.currentTimeMillis() - t0)
+                } catch (_: Throwable) {}
+                var got = false
+                for (src in sources) {
+                    if (got || !_st.value.running) break
+                    try {
+                        val c = java.net.URL(src).openConnection()
+                            as java.net.HttpURLConnection
                         c.instanceFollowRedirects = true
-                        c.connectTimeout = 3000
-                        c.readTimeout = 4500
+                        c.connectTimeout = 3000; c.readTimeout = 4500
                         c.setRequestProperty("User-Agent", "KURD-VPN")
                         c.setRequestProperty("Cache-Control", "no-store")
-                        c
-                    }
-                    val tStart = System.nanoTime()
-                    var lastEmit = tStart
-                    var totalBytes = 0L
-                    var countedBytes = 0L
-                    val maxSampleBytes = 1_500_000L
-                    withContext(Dispatchers.IO) {
+                        val ts = System.nanoTime(); var tot = 0L
+                        var counted = 0L; var lastEmit = ts
                         try {
-                            conn.inputStream.use { input ->
+                            c.inputStream.use { input ->
                                 val buf = ByteArray(16 * 1024)
-                                while (running && totalBytes < maxSampleBytes) {
+                                while (_st.value.running &&
+                                    tot < 1_500_000L) {
                                     val n = input.read(buf)
                                     if (n < 0) break
-                                    totalBytes += n
+                                    tot += n
                                     val now = System.nanoTime()
-                                    val elapsed = (now - tStart) / 1e9
-                                    if (totalBytes >= 32_000L && elapsed >= 0.08 && (now - lastEmit) >= 120_000_000L) {
-                                        val live = totalBytes * 8.0 / elapsed / 1_000_000.0
+                                    val el = (now - ts) / 1e9
+                                    if (tot >= 32_000L && el >= 0.08 &&
+                                        now - lastEmit >= 120_000_000L) {
                                         lastEmit = now
-                                        val delta = totalBytes - countedBytes
-                                        countedBytes = totalBytes
-                                        withContext(Dispatchers.Main) {
-                                            mbpsLive = live
-                                            sessionBytes += delta
-                                        }
+                                        val delta = tot - counted
+                                        counted = tot
+                                        _st.value = _st.value.copy(
+                                            mbps = tot * 8.0 / el / 1e6,
+                                            bytes = _st.value.bytes + delta)
                                     }
                                 }
                             }
-                        } finally { conn.disconnect() }
-                    }
-                    sessionBytes += totalBytes - countedBytes
-                    val totalSec = (System.nanoTime() - tStart) / 1e9
-                    if (totalBytes >= 8_000L && totalSec >= 0.04) {
-                        val measured = totalBytes * 8.0 / totalSec / 1_000_000.0
-                        mbpsLive = measured
-                        if (measured > best) best = measured
-                        samples = (samples + measured).takeLast(14)
-                        Prefs.setStr("signal_live_mbps", String.format(Locale.US, "%.2f", measured))
-                        gotValid = true
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Throwable) { }
+                        } finally { c.disconnect() }
+                        val sec = (System.nanoTime() - ts) / 1e9
+                        if (tot >= 8_000L && sec >= 0.04) {
+                            val m = tot * 8.0 / sec / 1e6
+                            _st.value = _st.value.copy(mbps = m,
+                                best = maxOf(_st.value.best, m),
+                                samples = (_st.value.samples + m)
+                                    .takeLast(14),
+                                bytes = _st.value.bytes + tot - counted)
+                            try { com.kurd.vpn.core.Prefs.setStr(
+                                "signal_live_mbps",
+                                String.format(java.util.Locale.US,
+                                    "%.2f", m)) } catch (_: Throwable) {}
+                            got = true
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {}
+                }
+                kotlinx.coroutines.delay(if (got) 220L else 600L)
             }
-            delay(if (gotValid) 220L else 600L)
         }
     }
+    fun stop() { _st.value = _st.value.copy(running = false)
+        job?.cancel(); job = null }
+    fun toggle() { if (_st.value.running) stop() else start() }
+}
+
+@Composable
+fun SignalFinderScreen(accent: Color, back: () -> Unit) {
+    val sig by SignalBg.st.collectAsState()
+    val running = sig.running
+    val mbpsLive = sig.mbps
+    val pingMs = sig.ping
+    val best = sig.best
+    val samples = sig.samples
+    val sessionBytes = sig.bytes
+    LaunchedEffect(Unit) { SignalBg.start() }
+    val ctx = LocalContext.current
+    val state by VpnState.state.collectAsState()
+    val vpnOn = state == ConnState.CONNECTED || state == ConnState.PROXY
 
     val gaugeMax = maxOf(50.0, best * 1.15)
     val avg = if (samples.isNotEmpty()) samples.average() else -1.0
@@ -1430,7 +1443,7 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
             accent = accent,
             leadingIcon = { KurdIconRadar(if (isLightColor(accent)) Color(0xFF141414) else Color.White, 18.dp) },
             modifier = Modifier.padding(bottom = 8.dp),
-        ) { running = !running }
+        ) { SignalBg.toggle() }
     }
 }
 

@@ -131,6 +131,7 @@ class KurdVpnService : VpnService() {
     // v6.13.0 (akma): auto-reconnect on network change/drop.
     // Manual disconnect always wins and never auto-reconnects.
     @Volatile private var manualStop = false
+    @Volatile private var pausedByNotif = false
     @Volatile private var lastMethodId: String = ""
     @Volatile private var lastCountry: String = ""
     @Volatile private var reconnectAttempts = 0
@@ -158,7 +159,22 @@ class KurdVpnService : VpnService() {
         try {
             Prefs.init(this)
             when (intent?.action) {
-                ACTION_STOP -> requestStop()
+                ACTION_STOP -> { pausedByNotif = false; requestStop() }
+                ACTION_PAUSE -> { pausedByNotif = true; requestStop()
+                    ensureForeground("مکث کرده · برای ادامه «شروع» را بزن") }
+                ACTION_RESUME -> { pausedByNotif = false
+                    val m = lastMethodId.ifBlank { Prefs.selectedMethod }
+                    val c = lastCountry.ifBlank { Prefs.country }
+                    ensureForeground("در حال اتصال…")
+                    requestStart(m, c, null) }
+                ACTION_REFRESH -> { pausedByNotif = false
+                    val m = lastMethodId.ifBlank { Prefs.selectedMethod }
+                    val c = lastCountry.ifBlank { Prefs.country }
+                    requestStop()
+                    scope.launch { kotlinx.coroutines.delay(1500)
+                        requestStart(m, c, null) } }
+                ACTION_TEST_PAUSE -> com.kurd.vpn.UiTaskController.pauseTest(true)
+                ACTION_TEST_RESUME -> com.kurd.vpn.UiTaskController.pauseTest(false)
                 ACTION_START -> {
                     val methodId = intent.getStringExtra(EXTRA_METHOD)
                         ?: Prefs.selectedMethod
@@ -4457,6 +4473,10 @@ class KurdVpnService : VpnService() {
      */
     private fun stopForegroundBounded(gen: Int) {
         if (gen != generation.get()) return
+        if (pausedByNotif) {
+            ensureForeground("مکث کرده · برای ادامه «شروع» را بزن")
+            return
+        }
         if (activeDepth != null) {
             ensureForeground("KURD VPN · آمادهٔ تست بعدی")
             scheduleIdleStop(gen)
@@ -4585,20 +4605,42 @@ class KurdVpnService : VpnService() {
         val open = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 1,
-            Intent(this, KurdVpnService::class.java).setAction(ACTION_STOP),
+        fun svc(code: Int, act: String) = PendingIntent.getService(this, code,
+            Intent(this, KurdVpnService::class.java).setAction(act),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
+        val b = Notification.Builder(this, CHANNEL)
             .setContentTitle("KURD VPN").setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_k)
-            .setContentIntent(open)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "قطع", stop)
-            .setOngoing(true).build()
+            .setContentIntent(open).setOngoing(true)
+        if (activeDepth != null) {
+            b.addAction(android.R.drawable.ic_media_pause, "توقف",
+                svc(11, ACTION_TEST_PAUSE))
+            b.addAction(android.R.drawable.ic_media_play, "ادامه",
+                svc(12, ACTION_TEST_RESUME))
+        } else if (pausedByNotif) {
+            b.addAction(android.R.drawable.ic_media_play, "شروع",
+                svc(13, ACTION_RESUME))
+            b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "قطع",
+                svc(1, ACTION_STOP))
+        } else {
+            b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "قطع",
+                svc(1, ACTION_STOP))
+            b.addAction(android.R.drawable.ic_menu_rotate, "رفرش",
+                svc(14, ACTION_REFRESH))
+            b.addAction(android.R.drawable.ic_media_pause, "مکث",
+                svc(15, ACTION_PAUSE))
+        }
+        return b.build()
     }
 
     companion object {
         const val ACTION_START = "com.kurd.vpn.START"
         const val ACTION_STOP = "com.kurd.vpn.STOP"
+        const val ACTION_PAUSE = "com.kurd.vpn.PAUSE"
+        const val ACTION_RESUME = "com.kurd.vpn.RESUME"
+        const val ACTION_REFRESH = "com.kurd.vpn.REFRESH"
+        const val ACTION_TEST_PAUSE = "com.kurd.vpn.TEST_PAUSE"
+        const val ACTION_TEST_RESUME = "com.kurd.vpn.TEST_RESUME"
         const val EXTRA_METHOD = "method"
         const val EXTRA_COUNTRY = "country"
         const val EXTRA_TEST_MODE = "test_mode"

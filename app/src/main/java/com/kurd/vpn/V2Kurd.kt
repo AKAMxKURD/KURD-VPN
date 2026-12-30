@@ -251,7 +251,7 @@ object V2Store {
     /** Fetch a subscription AND its Subscription-Userinfo header
      *  (remaining volume/days, v6.13.44 akma). Header absent =
      *  usage stays blank, never invented. */
-    suspend fun fetchSub(url: String): Pair<String, String>? =
+    suspend fun fetchSub(url: String, ctx: android.content.Context? = null): Pair<String, String>? =
         withContext(Dispatchers.IO) {
             try {
                 val conn = URL(url).openConnection() as HttpURLConnection
@@ -260,9 +260,11 @@ object V2Store {
                 if (conn.responseCode != 200) {
                     conn.disconnect(); return@withContext null
                 }
-                val usage = com.kurd.vpn.core.SubInfo.parse(
+                val subInfo = com.kurd.vpn.core.SubInfo.parse(
                     conn.getHeaderField("Subscription-Userinfo"))
-                    ?.fa() ?: ""
+                if (ctx != null) com.kurd.vpn.core.QuotaReminder
+                    .maybeNotify(ctx, url, subInfo)
+                val usage = subInfo?.fa() ?: ""
                 val cap = 2_000_000
                 val out = StringBuilder()
                 conn.inputStream.bufferedReader().use { r ->
@@ -471,7 +473,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             var added = 0
             var current = entries
             for (sub in subs) {
-                val (body, usage) = V2Store.fetchSub(sub.url) ?: continue
+                val (body, usage) = V2Store.fetchSub(sub.url, ctx) ?: continue
                 if (usage.isNotBlank()) sub.usage = usage
                 val texts = V2Store.extract(body)
                 if (texts.isEmpty()) continue
@@ -547,7 +549,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             }
             busy = "subs"
             scope.launch {
-                val fetched = V2Store.fetchSub(url)
+                val fetched = V2Store.fetchSub(url, ctx)
                 val body = fetched?.first
                 if (fetched != null && fetched.second.isNotBlank()) {
                     val all = V2Settings.subs("v2kurd")
@@ -574,7 +576,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         "menu" -> { V2MenuScreen("v2kurd", "v2kurd",
             back = { page = "" }, open = { page = it }); return }
         "subs" -> { SubsScreen("v2kurd", back = { page = "menu" }) { sub ->
-            val (body, usage) = V2Store.fetchSub(sub.url)
+            val (body, usage) = V2Store.fetchSub(sub.url, ctx)
                 ?: return@SubsScreen -1
             if (usage.isNotBlank()) {
                 sub.usage = usage
@@ -1252,7 +1254,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
             tr("کانفیگ رایگان", "Free configs", "کانفیگی خۆڕایی"),
             back = { page = "" }, open = { page = it }); return }
         "subs" -> { SubsScreen("free", back = { page = "menu" }) { sub ->
-            val (body, usage) = V2Store.fetchSub(sub.url)
+            val (body, usage) = V2Store.fetchSub(sub.url, ctx)
                 ?: return@SubsScreen -1
             if (usage.isNotBlank()) {
                 sub.usage = usage

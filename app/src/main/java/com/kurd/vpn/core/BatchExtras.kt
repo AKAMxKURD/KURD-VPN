@@ -90,6 +90,37 @@ object SubInfo {
     }
 }
 
+/** Low volume / near-expiry reminder (silent, once a day per sub). */
+object QuotaReminder {
+    fun maybeNotify(ctx: android.content.Context, name: String,
+                    info: SubInfo.Info?) {
+        if (info == null) return
+        val lowGb = info.remainingBytes in 0 until 5_000_000_000L
+        val lowDays = info.remainingDays in 0..3
+        if (!lowGb && !lowDays) return
+        try {
+            Prefs.init(ctx)
+            val key = "quota_remind_" + name.hashCode()
+            val today = System.currentTimeMillis() / 86_400_000L
+            if (Prefs.str(key, "") == today.toString()) return
+            Prefs.setStr(key, today.toString())
+            val nm = ctx.getSystemService(
+                android.app.NotificationManager::class.java)
+            nm.createNotificationChannel(android.app.NotificationChannel(
+                "quota_silent", "یادآوری حجم (بی‌صدا)",
+                android.app.NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null, null); enableVibration(false) })
+            nm.notify(7100 + (name.hashCode() and 0xFF),
+                android.app.Notification.Builder(ctx, "quota_silent")
+                    .setSound(null).setOnlyAlertOnce(true)
+                    .setContentTitle("حجم/زمان اشتراک کم شده")
+                    .setContentText(info.fa())
+                    .setSmallIcon(android.R.drawable.stat_sys_warning)
+                    .setAutoCancel(true).build())
+        } catch (_: Throwable) {}
+    }
+}
+
 /** Is the direct (no-VPN) internet alive right now? Used to pause
  *  test-all honestly when the line itself drops mid-test. */
 object NetAlive {

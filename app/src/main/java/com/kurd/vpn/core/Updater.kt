@@ -522,6 +522,7 @@ object UpdateManager {
         val speedBps: Long = 0,
         val status: String = "",
         val readyPath: String = "",
+        val paused: Boolean = false,
     )
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -549,7 +550,15 @@ object UpdateManager {
 
     fun startDownload(ctx: Context) {
         val info = _state.value.info ?: return
-        if (_state.value.downloading >= 0) return
+        if (_state.value.downloading >= 0 && !_state.value.paused) return
+        _state.value = _state.value.copy(paused = false)
+        try { Prefs.init(ctx)
+            Prefs.setStr("upd_version", info.versionName)
+            Prefs.setStr("upd_url", info.apkUrl)
+            Prefs.setStr("upd_sha", info.sha256)
+            Prefs.setStr("upd_code", info.versionCode.toString())
+            Prefs.setStr("upd_notes", info.notes)
+        } catch (_: Throwable) {}
         _state.value = _state.value.copy(downloading = 0,
             status = "در حال دانلود نسخهٔ ${info.versionName}…")
         val intent = Intent(ctx, UpdateDownloadService::class.java)
@@ -566,6 +575,18 @@ object UpdateManager {
         }
     }
 
+    fun pauseDownload(ctx: Context) {
+        try { ctx.startService(Intent(ctx,
+            UpdateDownloadService::class.java)
+            .setAction(UpdateDownloadService.ACTION_PAUSE)) }
+        catch (_: Throwable) {}
+        _state.value = _state.value.copy(paused = true,
+            status = "دانلود متوقف شد؛ «ادامه» از همان‌جا ادامه می‌دهد")
+    }
+    internal fun onPaused() {
+        _state.value = _state.value.copy(paused = true,
+            status = "دانلود متوقف شد؛ «ادامه» از همان‌جا ادامه می‌دهد")
+    }
     internal fun onProgress(pct: Int, speedBps: Long) {
         _state.value = _state.value.copy(
             downloading = pct, speedBps = speedBps)
@@ -586,17 +607,49 @@ object UpdateManager {
 /** Foreground service so the update download survives leaving the
  *  app (akma). Progress + tap-to-install via notification. */
 class UpdateDownloadService : Service() {
+    private var job: kotlinx.coroutines.Job? = null
+    @Volatile private var pausedFlag = false
+    companion object {
+        const val ACTION_PAUSE = "com.kurd.vpn.UPDATE_PAUSE"
+        const val ACTION_RESUME = "com.kurd.vpn.UPDATE_RESUME"
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(
         intent: Intent?, flags: Int, startId: Int,
     ): Int {
+        if (intent?.action == ACTION_PAUSE) {
+            pausedFlag = true
+            job?.cancel()
+            UpdateManager.onPaused()
+            val nm0 = getSystemService(NotificationManager::class.java)
+            val resume = PendingIntent.getService(this, 7010,
+                Intent(this, UpdateDownloadService::class.java)
+                    .setAction(ACTION_RESUME),
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE)
+            nm0.notify(7002, Notification.Builder(this, "updates_silent")
+                .setSound(null).setOnlyAlertOnce(true)
+                .setContentTitle("بروزرسانی KURD VPN")
+                .setContentText("دانلود متوقف شد؛ ادامه از همان‌جا")
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setOngoing(true)
+                .addAction(android.R.drawable.ic_media_play, "ادامه", resume)
+                .build())
+            return START_STICKY
+        }
+        pausedFlag = false
+        try { Prefs.init(this) } catch (_: Throwable) {}
         val info = Updater.Info(
-            intent?.getIntExtra("versionCode", 0) ?: 0,
-            intent?.getStringExtra("versionName") ?: "",
-            intent?.getStringExtra("apkUrl") ?: "",
-            intent?.getStringExtra("notes") ?: "",
-            intent?.getStringExtra("sha256") ?: "")
+            intent?.getIntExtra("versionCode", 0)?.takeIf { it > 0 }
+                ?: Prefs.str("upd_code", "0").toIntOrNull() ?: 0,
+            intent?.getStringExtra("versionName")?.ifBlank { null }
+                ?: Prefs.str("upd_version", ""),
+            intent?.getStringExtra("apkUrl")?.ifBlank { null }
+                ?: Prefs.str("upd_url", ""),
+            intent?.getStringExtra("notes") ?: Prefs.str("upd_notes", ""),
+            intent?.getStringExtra("sha256")?.ifBlank { null }
+                ?: Prefs.str("upd_sha", ""))
         val nm = getSystemService(NotificationManager::class.java)
         // v6.13.5 (akma): update notification sound OFF
         // completely — first, progress, completion, new version.
@@ -616,12 +669,22 @@ class UpdateDownloadService : Service() {
                 .apply {
                     if (pct in 0..100) setProgress(100, pct, false)
                     if (tap != null) setContentIntent(tap)
+                    if (pct in 0..99) addAction(
+                        android.R.drawable.ic_media_pause, "توقف",
+                        PendingIntent.getService(
+                            this@UpdateDownloadService, 7011,
+                            Intent(this@UpdateDownloadService,
+                                UpdateDownloadService::class.java)
+                                .setAction(ACTION_PAUSE),
+                            PendingIntent.FLAG_UPDATE_CURRENT or
+                                PendingIntent.FLAG_IMMUTABLE))
                 }.build()
         val fg = note("در حال دانلود…", 0)
         if (Build.VERSION.SDK_INT >= 29) startForeground(
             7002, fg, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(7002, fg)
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        job?.cancel()
+        job = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             var lastPct = -1
             val result = Updater.downloadOnly(
                 this@UpdateDownloadService, info) { pct, bps ->
@@ -635,6 +698,7 @@ class UpdateDownloadService : Service() {
                         note("در حال دانلود… ٪$pct$spd", pct))
                 }
             }
+            if (pausedFlag) return@launch
             result.fold(
                 onSuccess = { file ->
                     UpdateManager.onDone(file)
@@ -655,6 +719,6 @@ class UpdateDownloadService : Service() {
             stopForeground(STOP_FOREGROUND_DETACH)
             stopSelf()
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 }

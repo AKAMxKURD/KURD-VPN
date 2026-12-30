@@ -243,18 +243,22 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                         text = when {
                             update.downloading >= 0 -> {
                                 val spd = if (update.speedBps > 0L) " · ${String.format(Locale.US, "%.1f", update.speedBps / 1048576.0)} MB/s" else ""
-                                "${tr("در حال دانلود...", "Downloading...", "دادەگیرێت...")} ${update.downloading}%$spd"
+                                if (update.paused) "${tr("ادامه دانلود", "Resume download", "بەردەوامبوون")} ${update.downloading}%"
+                                else "${tr("توقف دانلود", "Pause download", "وەستاندن")} · ${update.downloading}%$spd"
                             }
                             update.readyPath.isNotBlank() -> tr("نصب بروزرسانی", "Install update", "دامەزراندنی نوێکردنەوە")
                             update.info != null -> tr("دانلود بروزرسانی", "Download update", "داگرتنی نوێکردنەوە")
                             else -> tr("بررسی بروزرسانی", "Check for updates", "پشکنینی نوێکردنەوە")
                         },
-                        enabled = update.downloading < 0,
+                        enabled = true,
                         heightDp = 48.dp,
                         accent = accent,
                     ) {
                         when {
-                            update.downloading >= 0 -> Unit
+                            update.downloading >= 0 ->
+                                if (update.paused)
+                                    UpdateManager.startDownload(ctx)
+                                else UpdateManager.pauseDownload(ctx)
                             update.readyPath.isNotBlank() -> ctx.startActivity(Updater.installIntent(ctx, File(update.readyPath)))
                             update.info != null -> UpdateManager.startDownload(ctx)
                             else -> {
@@ -775,6 +779,24 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 var helpKey by remember { mutableStateOf("") }
                 if (helpKey.isNotBlank())
                     SectionGuideDialog(helpKey) { helpKey = "" }
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("home" to "خانه", "protocols" to "پروتکل‌ها",
+                        "speed" to "تست نت", "settings" to "تنظیمات")
+                        .forEach { (k, t) ->
+                            Box(Modifier.weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accent.copy(alpha = 0.18f))
+                                .clickable { helpKey = k }
+                                .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center) {
+                                Text(t, fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White)
+                            }
+                        }
+                }
+                Spacer(Modifier.height(8.dp))
                 sectionHelpTitles.forEach { (key, title) ->
                     Row(
                         Modifier.fillMaxWidth().clickable { helpKey = key }
