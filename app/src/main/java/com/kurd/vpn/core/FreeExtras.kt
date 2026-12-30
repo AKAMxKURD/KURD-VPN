@@ -233,29 +233,82 @@ object FreeExtras {
         var ms: Long = -1,
     )
 
-    /** Free proxies for one country from a public list API. */
+    /** Free proxies for one country, many public sources.
+     *  v6.13.47: one source + 36 tested found nothing for US on
+     *  Akam's phone. Now: cached proven first, then ProxyScrape
+     *  (country-filtered), Proxifly, monosans, TheSpeedX, hookzof
+     *  (unfiltered; real loc is proven through WARP anyway). */
     suspend fun fetchCountryProxies(
-        country: String, limit: Int = 60,
+        country: String, limit: Int = 220,
     ): List<ChainProxy> = withContext(Dispatchers.IO) {
         val cc = country.trim().uppercase()
-        val body = httpGet(
+        val out = mutableListOf<ChainProxy>()
+        val seen = mutableSetOf<String>()
+        fun add(scheme: String, host: String, port: Int) {
+            val k = "$scheme://$host:$port"
+            if (host.isNotBlank() && port in 1..65535 && seen.add(k))
+                out += ChainProxy(scheme, host, port)
+        }
+        // Cached proven proxies for this country first.
+        Prefs.str("warp_country_cache_$cc", "")
+            .split(",").forEach { item ->
+                val m = Regex("""(socks5|http)://([^:/]+):(\d+)""")
+                    .matchEntire(item.trim()) ?: return@forEach
+                add(m.groupValues[1], m.groupValues[2],
+                    m.groupValues[3].toIntOrNull() ?: return@forEach)
+            }
+        val sources = listOf(
             "https://api.proxyscrape.com/v4/free-proxy-list/get" +
                 "?request=display_proxies&proxy_format=protocolipport" +
                 "&format=text&country=$cc&protocol=socks5,http" +
-                "&timeout=8000", 20_000) ?: return@withContext emptyList()
-        val out = mutableListOf<ChainProxy>()
-        for (line in body.lineSequence()) {
-            val t = line.trim()
-            val m = Regex("""(socks5|http)://([^:/]+):(\d+)""")
-                .matchEntire(t) ?: continue
-            out += ChainProxy(m.groupValues[1], m.groupValues[2],
-                m.groupValues[3].toIntOrNull() ?: continue)
+                "&timeout=8000",
+            "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt",
+            "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt",
+            "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
+            "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+            "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
+            "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+            "https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt",
+        )
+        for (url in sources) {
             if (out.size >= limit) break
+            val body = httpGet(url, 15_000) ?: continue
+            for (line in body.lineSequence()) {
+                val t = line.trim()
+                val m1 = Regex("""(socks5|http)://([^:/\s]+):(\d+)""")
+                    .find(t)
+                if (m1 != null) {
+                    add(m1.groupValues[1], m1.groupValues[2],
+                        m1.groupValues[3].toIntOrNull() ?: continue)
+                } else {
+                    val m2 = Regex("""^([0-9.]+):(\d+)$""")
+                        .matchEntire(t) ?: continue
+                    val scheme = if ("http" in url) "http" else "socks5"
+                    add(scheme, m2.groupValues[1],
+                        m2.groupValues[2].toIntOrNull() ?: continue)
+                }
+                if (out.size >= limit) break
+            }
         }
         LogStore.net("کشور دلخواه وارپ: ${out.size} پروکسی رایگان " +
-            "برای $cc گرفته شد؛ حالا از داخل وارپ تست و کشورشان " +
-            "اثبات می‌شود")
-        out
+            "برای $cc از چند منبع گرفته شد؛ حالا از داخل وارپ " +
+            "تست و کشورشان اثبات می‌شود")
+        out.shuffled().sortedBy {
+            if (Prefs.str("warp_country_cache_$cc", "")
+                    .contains("${it.scheme}://${it.host}:${it.port}"))
+                0 else 1
+        }
+    }
+
+    fun cacheProvenProxy(country: String, p: ChainProxy) {
+        val cc = country.trim().uppercase()
+        val key = "warp_country_cache_$cc"
+        val old = Prefs.str(key, "").split(",")
+            .filter { it.isNotBlank() }
+        val item = "${p.scheme}://${p.host}:${p.port}"
+        Prefs.setStr(key,
+            (listOf(item) + old.filter { it != item })
+                .take(12).joinToString(","))
     }
 
     private fun socks5Connect(
@@ -370,8 +423,8 @@ object FreeExtras {
         entryPort: Int, proxies: List<ChainProxy>, country: String,
         cancelled: () -> Boolean,
     ): ChainProxy? = coroutineScope {
-        val sem = Semaphore(6)
-        val jobs = proxies.take(36).map { p ->
+        val sem = Semaphore(10)
+        val jobs = proxies.take(90).map { p ->
             async(Dispatchers.IO) {
                 sem.withPermit {
                     if (cancelled()) null
@@ -382,7 +435,7 @@ object FreeExtras {
         }
         val proven = jobs.awaitAll().filterNotNull()
             .sortedBy { it.ms }
-        proven.firstOrNull()?.also {
+        proven.firstOrNull()?.also { cacheProvenProxy(country, it) }?.also {
             LogStore.net("کشور دلخواه وارپ: پروکسی سالم پیدا شد؛ " +
                 "خروجی واقعی ${it.exitCountry} اثبات شد " +
                 "(${it.ms} ms)")

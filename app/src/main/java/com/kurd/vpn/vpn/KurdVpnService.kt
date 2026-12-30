@@ -2941,6 +2941,38 @@ class KurdVpnService : VpnService() {
         }
         if (cancelled()) { Aether.stop()
             return Result.failure(IllegalStateException("اتصال لغو شد")) }
+        // Wait until WARP entry really passes traffic (stale WG
+        // tunnel reconnecting made every proxy test fail).
+        var entryOk = false
+        repeat(8) { attempt ->
+            if (cancelled()) return@repeat
+            val probe = com.kurd.vpn.core.FreeExtras.ChainProxy(
+                "socks5", "cloudflare.com", 443)
+            // Direct trace through entry: reuse prove with a
+            // dummy proxy is wrong, so simple socket+SOCKS check:
+            entryOk = try {
+                java.net.Socket().use { sock ->
+                    sock.connect(java.net.InetSocketAddress(
+                        "127.0.0.1", entryPort), 3_000)
+                    sock.soTimeout = 6_000
+                    val o = sock.getOutputStream()
+                    val i = sock.getInputStream()
+                    o.write(byteArrayOf(5, 1, 0)); o.flush()
+                    val g = ByteArray(2); i.read(g)
+                    g[0].toInt() == 5 && g[1].toInt() == 0
+                }
+            } catch (_: Throwable) { false }
+            if (entryOk) return@repeat
+            LogStore.net("کشور دلخواه وارپ: وارپ هنوز آماده نیست؛ " +
+                "صبر برای اتصال دوباره (${attempt + 1})…")
+            kotlinx.coroutines.delay(4_000)
+        }
+        if (!entryOk) {
+            Aether.stop()
+            return Result.failure(IllegalStateException(
+                "کشور دلخواه وارپ: خود وارپ ترافیک رد نکرد؛ " +
+                    "اول وارپ ساده را تست کن، بعد دوباره بزن."))
+        }
         val proxies = com.kurd.vpn.core.FreeExtras
             .fetchCountryProxies(cc)
         if (proxies.isEmpty()) {
