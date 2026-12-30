@@ -77,7 +77,13 @@ object LogStore {
             // Strip ANSI colours; drop known core spam (Lantern
             // build-dep/DNS-race debug, sing-box endpoint-not-ready
             // repeats) — our own summary lines say the outcome.
-            val line = raw.replace(Regex("\u001B\\[[0-9;]*m"), "")
+            var line = raw.replace(Regex("\u001B\\[[0-9;]*m"), "")
+            // v6.13.56: never log secrets/config private keys.
+            line = line.replace(Regex(
+                "(?i)(private[_ ]?key|password|token|secret|uuid)" +
+                    "\\s*[:=]\\s*\\S+"), "$1=***")
+            line = line.replace(Regex(
+                "\\b(vless|vmess|trojan|ss)://\\S+"), "$1://***")
             val spam = line.contains("endpoint is not ready yet") ||
                 line.contains("build dep") ||
                 line.contains("run DNS:") ||
