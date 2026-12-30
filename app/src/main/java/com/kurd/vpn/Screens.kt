@@ -911,6 +911,7 @@ fun ProtocolSettingsBody(
         }
         def.id == "wayout" -> WayoutBody()
         def.id in listOf("opera", "veepn") -> FreeProxyBody(def)
+        def.id == "firefox" -> FirefoxBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id in listOf("brook", "hysteria2", "tuic", "shadowtls", "naiveproxy",
@@ -2876,6 +2877,63 @@ fun LanternBody(openSub: (String) -> Unit) {
 
 /** v6.13.6 Opera/VeePN own settings: exit region/location only.
  *  No account/config fields — guest sign-in is automatic. */
+
+/** Firefox/Mozilla account fields (were missing: guide told the
+ *  user to enter email/password but no field existed). Stored
+ *  encrypted in SecretStore, never logged. */
+@Composable
+fun FirefoxBody() {
+    val ctx = LocalContext.current
+    var email by remember { mutableStateOf(SecretStore.get("firefox_email")) }
+    var password by remember { mutableStateOf(SecretStore.get("firefox_password")) }
+    var code by remember { mutableStateOf(SecretStore.get("firefox_code")) }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("حساب رایگان موزیلا (لازم است)", "Free Mozilla account (required)", "هەژماری خۆڕایی مۆزیلا (پێویستە)"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("1. بدون حساب موزیلا وصل نمی‌شود؛ حساب رایگان است و کارت نمی‌خواهد (ماهی 50 گیگ).\n2. اگر حساب نداری با دکمه پایین بساز.\n3. ایمیل و رمز را اینجا وارد و ذخیره کن، بعد از صفحه اصلی وصل شو.\n4. اگر موزیلا کد ایمیل خواست، کد را در خانه کد وارد و ذخیره کن و دوباره وصل شو.",
+                "1. A free Mozilla account is required (50 GB/month, no card).\n2. Create one with the button below if needed.\n3. Enter email and password here, save, then connect from Home.\n4. If Mozilla asks for an email code, enter it below and connect again.",
+                "1. هەژماری خۆڕایی مۆزیلا پێویستە.\n2. ئیمەیڵ و وشەی نهێنی لێرە بنووسە و پاشەکەوتی بکە."),
+                fontSize = 13.sp)
+            Ltr {
+                OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("email@example.com") },
+                    label = { Text(tr("ایمیل موزیلا", "Mozilla email", "ئیمەیڵی مۆزیلا")) })
+            }
+            Ltr {
+                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(tr("رمز موزیلا", "Mozilla password", "وشەی نهێنی مۆزیلا")) })
+            }
+            Ltr {
+                OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(tr("کد تأیید (فقط اگر خواست)", "Verification code (only if asked)", "کۆدی پشتڕاستکردنەوە")) })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    SecretStore.put("firefox_email", email.trim())
+                    SecretStore.put("firefox_password", password)
+                    SecretStore.put("firefox_code", code.trim())
+                    toast(ctx, tr("حساب فایرفاکس ذخیره شد", "Firefox account saved", "هەژمارەکە پاشەکەوت کرا"))
+                }) { Text(tr("ذخیره حساب", "Save account", "پاشەکەوتکردن")) }
+                OutlinedButton(onClick = {
+                    try {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://accounts.firefox.com/signup")))
+                    } catch (_: Throwable) {
+                        toast(ctx, tr("مرورگر باز نشد", "Browser did not open", "وێبگەڕ نەکرایەوە"))
+                    }
+                }) { Text(tr("ساخت حساب رایگان موزیلا", "Create free Mozilla account", "دروستکردنی هەژمار")) }
+            }
+            if (SecretStore.get("firefox_email").isNotBlank())
+                Text(tr("✅ ایمیل ذخیره شده است", "✅ Email saved", "✅ ئیمەیڵ پاشەکەوت کراوە"), fontSize = 13.sp)
+        }
+    }
+}
+
 @Composable
 fun FreeProxyBody(def: MethodDef) {
     val accent = MaterialTheme.colorScheme.primary
@@ -6288,6 +6346,9 @@ fun ProtocolsScreen(
                         Prefs.setBool("auto_connect", true)
                         Prefs.setSelectedMethod("quick")
                         goHome()
+                        // Like a protocol card: tapping connects
+                        // itself to the best protocol (akma).
+                        ConnectionController.start("quick", Prefs.country)
                     }
                 },
             ) {

@@ -1650,13 +1650,17 @@ object NetTools {
      * trickling in the background. Caps: 8 MB / 10 s download,
      * 2 MB / 10 s upload (write side included).
      */
-    suspend fun speedTest(port: Int): Pair<Long, Long> {
+    suspend fun speedTest(
+        port: Int,
+        onLive: ((downBps: Long, upBps: Long) -> Unit)? = null,
+    ): Pair<Long, Long> {
         val result = try {
-            withTimeoutOrNull(25_000L) {
+            withTimeoutOrNull(35_000L) {
                 withContext(Dispatchers.IO) {
-                    var down = speedDownload(port)
-                    if (down <= 0L) down = speedDownload(port, fallback = true)
-                    val up = speedUpload(port)
+                    var down = speedDownload(port, onLive = onLive)
+                    if (down <= 0L) down = speedDownload(port, fallback = true, onLive = onLive)
+                    if (down <= 0L) down = speedDownload(port, small = true, onLive = onLive)
+                    val up = speedUpload(port, onLive)
                     down to up
                 }
             }
@@ -1673,7 +1677,10 @@ object NetTools {
         return result
     }
 
-    private suspend fun speedDownload(port: Int, fallback: Boolean = false): Long {
+    private suspend fun speedDownload(
+        port: Int, fallback: Boolean = false, small: Boolean = false,
+        onLive: ((Long, Long) -> Unit)? = null,
+    ): Long {
         var conn: HttpsURLConnection? = null
         // Disconnect on cancellation so a blocked read/write unblocks
         // and no socket outlives the test.
@@ -1682,17 +1689,21 @@ object NetTools {
             try { conn?.disconnect() } catch (_: Throwable) {}
         }
         return try {
-            val capBytes = if (Prefs.bool("data_saver", false)) 2_000_000L else 8_000_000L
+            val capBytes = when {
+                small -> 2_000_000L
+                Prefs.bool("data_saver", false) -> 2_000_000L
+                else -> 10_000_000L
+            }
             val url = if (fallback)
                 "https://cachefly.cachefly.net/10mb.test"
             else "https://speed.cloudflare.com/__down?bytes=$capBytes"
             val c = URL(url)
                 .openConnection(proxyFor(port)) as HttpsURLConnection
             conn = c
-            c.connectTimeout = 8_000; c.readTimeout = 5_000
-            c.setRequestProperty("User-Agent", "KURD-VPN")
+            c.connectTimeout = 8_000; c.readTimeout = 8_000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
             c.setRequestProperty("Accept-Encoding", "identity")
-            val t0 = System.currentTimeMillis()
+            var t0 = System.currentTimeMillis()
             if (c.responseCode != 200) {
                 LogStore.error("NET",
                     "تست سرعت دانلود: جواب HTTP ${c.responseCode}")
@@ -1701,24 +1712,39 @@ object NetTools {
             else {
                 var total = 0L
                 val buf = ByteArray(32_768)
+                // Ookla-style: clock starts at first byte, needle
+                // reports the live window speed while downloading.
+                t0 = System.currentTimeMillis()
+                var winBytes = 0L
+                var winStart = t0
                 c.inputStream.use { inp ->
                     while (total < capBytes &&
-                        System.currentTimeMillis() - t0 < 10_000) {
+                        System.currentTimeMillis() - t0 < 12_000) {
                         currentCoroutineContext().ensureActive()
                         val want = minOf(buf.size.toLong(), capBytes - total)
                             .toInt()
                         val r = inp.read(buf, 0, want)
                         if (r < 0) break
-                        total += r
+                        if (total == 0L) { t0 = System.currentTimeMillis(); winStart = t0 }
+                        total += r; winBytes += r
+                        val now = System.currentTimeMillis()
+                        if (onLive != null && now - winStart >= 250) {
+                            onLive(winBytes * 8 * 1000 / (now - winStart).coerceAtLeast(1), 0L)
+                            winBytes = 0L; winStart = now
+                        }
                     }
                 }
                 val elapsed = (System.currentTimeMillis() - t0)
                     .coerceAtLeast(1)
-                if (total < 65_536) 0L else total * 8 * 1000 / elapsed
+                if (total < 32_768) {
+                    LogStore.error("NET", "تست سرعت دانلود: فقط $total بایت آمد")
+                    0L
+                } else total * 8 * 1000 / elapsed
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            LogStore.error("NET", "تست سرعت دانلود نشد: ${e.javaClass.simpleName} ${e.message ?: ""}")
             0L
         } finally {
             cancelHook?.dispose()
@@ -1726,7 +1752,9 @@ object NetTools {
         }
     }
 
-    private suspend fun speedUpload(port: Int): Long {
+    private suspend fun speedUpload(
+        port: Int, onLive: ((Long, Long) -> Unit)? = null,
+    ): Long {
         var conn: HttpsURLConnection? = null
         val cancelHook = currentCoroutineContext()[
             kotlinx.coroutines.Job]?.invokeOnCompletion { cause -> if (cause is CancellationException)
@@ -1748,14 +1776,21 @@ object NetTools {
             // Write side is time-capped too: a stalled uplink must not
             // hang the test (readTimeout does not cover writes).
             var sentBytes = 0
+            var winBytes = 0L
+            var winStart = t0
             try {
                 c.outputStream.use { out ->
                     while (sentBytes < size) {
                         currentCoroutineContext().ensureActive()
-                        if (System.currentTimeMillis() - t0 >= 10_000) break
+                        if (System.currentTimeMillis() - t0 >= 12_000) break
                         val n = minOf(chunk.size, size - sentBytes)
                         out.write(chunk, 0, n)
-                        sentBytes += n
+                        sentBytes += n; winBytes += n
+                        val now = System.currentTimeMillis()
+                        if (onLive != null && now - winStart >= 250) {
+                            onLive(0L, winBytes * 8 * 1000 / (now - winStart).coerceAtLeast(1))
+                            winBytes = 0L; winStart = now
+                        }
                     }
                     out.flush()
                 }

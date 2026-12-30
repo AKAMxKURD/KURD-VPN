@@ -35,6 +35,7 @@ import java.net.URL
 object FirefoxEngine : Engine {
     override val id = EngineId.FIREFOX
     @Volatile private var proc: Process? = null
+    @Volatile private var stdinPipe: java.io.OutputStream? = null
     @Volatile private var token: String = ""
 
     fun binary(ctx: Context): File =
@@ -44,6 +45,8 @@ object FirefoxEngine : Engine {
     override fun isRunning(): Boolean = proc?.isAlive == true
 
     override fun stop() {
+        try { stdinPipe?.close() } catch (_: Throwable) {}
+        stdinPipe = null
         val p = proc ?: return
         proc = null
         token = ""
@@ -94,12 +97,15 @@ object FirefoxEngine : Engine {
             binary(ctx).absolutePath, "-app",
             "-data-dir", dir.absolutePath)
             .directory(dir).redirectErrorStream(true)
-            .redirectInput(File("/dev/null"))
+        // NOTE: -app mode stops when stdin ends; feeding /dev/null
+        // killed the core instantly (akma log 2026-12-30). Keep the
+        // pipe open for the process lifetime instead.
         pb.environment()["HOME"] = dir.absolutePath
         pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
         pb.environment()["SSL_CERT_DIR"] = "/system/etc/security/cacerts"
         val p = pb.start()
         proc = p
+        stdinPipe = p.outputStream
         CoreProcesses.protect(p)
         Thread {
             try {
@@ -116,7 +122,12 @@ object FirefoxEngine : Engine {
         }.apply { isDaemon = true }.start()
         val tokenFile = File(dir, "local-api.token")
         repeat(60) {
-            if (!p.isAlive) return false
+            if (!p.isAlive) {
+                LogStore.error("NET",
+                    "Firefox core exited early (code " +
+                        try { p.exitValue() } catch (_: Throwable) { -1 } + ")")
+                return false
+            }
             if (tokenFile.isFile) {
                 token = tokenFile.readText().trim()
                 if (token.isNotBlank()) {
@@ -235,6 +246,22 @@ object FirefoxEngine : Engine {
             return@withContext Result.failure(IllegalStateException(
                 "هستهٔ فایرفاکس داخل این نسخه نیست (دانلود هنگام " +
                     "ساخت ناموفق بوده)؛ اتصال جعلی ساخته نمی‌شود."))
+        }
+        // No stored account and none saved in the core: fail fast
+        // with a clear prompt instead of carrier retries.
+        if (SecretStore.get("firefox_email").isBlank() ||
+            SecretStore.get("firefox_password").isBlank()) {
+            if (!ensureCore(ctx)) {
+                stop()
+                return@withContext Result.failure(IllegalStateException(
+                    "هستهٔ فایرفاکس آماده نشد؛ لاگ را ببین و دوباره تلاش کن."))
+            }
+            if (!hasReadyAccount()) {
+                return@withContext Result.failure(IllegalStateException(
+                    "اول در تنظیمات فایرفاکس ایمیل و رمز حساب رایگان " +
+                        "موزیلایت را وارد و ذخیره کن، بعد وصل شو. " +
+                        "حساب موزیلا لازم است؛ بدون حساب وصل نمی‌شود."))
+            }
         }
         if (!ensureCore(ctx)) {
             stop()

@@ -259,6 +259,8 @@ object NetTest {
     val detailLinesS = mutableStateOf<List<String>>(emptyList())
     val suggestionS = mutableStateOf<MethodDef?>(null)
     val tickS = mutableIntStateOf(0)
+    val liveDownS = mutableStateOf(0L)
+    val liveUpS = mutableStateOf(0L)
 }
 
 fun sensitiveVerdict(methodId: String, live: Boolean, leakBad: Boolean?, exitLoc: String): List<String> {
@@ -310,6 +312,8 @@ fun SpeedSectionScreen(
     var ping by NetTest.pingS
     var detailLines by NetTest.detailLinesS
     var tick by NetTest.tickS
+    var liveDown by NetTest.liveDownS
+    var liveUp by NetTest.liveUpS
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(live, since) {
@@ -330,6 +334,8 @@ fun SpeedSectionScreen(
         running = true
         down = 0L
         up = 0L
+        liveDown = 0L
+        liveUp = 0L
         ping = -1L
         detailLines = listOf("در حال اندازه‌گیری واقعی سرعت و نشتی...")
         scope.launch {
@@ -337,7 +343,10 @@ fun SpeedSectionScreen(
             try {
                 val port = if (live) Prefs.localPort else 0
                 ping = NetTools.pingThroughSocks(port)
-                val (d, u) = NetTools.speedTest(port)
+                val (d, u) = NetTools.speedTest(port) { ld, lu ->
+                    if (ld > 0L) { liveDown = ld; down = ld }
+                    if (lu > 0L) { liveUp = lu; up = lu }
+                }
                 down = d
                 up = u
                 val exit = NetTools.exitInfoFull(port)
@@ -393,8 +402,13 @@ fun SpeedSectionScreen(
     val durSec = if (live && since > 0L) ((nowMs - since) / 1000L).coerceAtLeast(0L) else -1L
     val durStr = if (durSec >= 0L) String.format(Locale.US, "%02d:%02d:%02d", durSec / 3600L, (durSec % 3600L) / 60L, durSec % 60L) else "—"
     val downMbps = if (down > 0L) down / 1e6 else 0.0
-    val gaugeMax = maxOf(50.0, downMbps * 1.15)
-    val maxCompare = maxOf(directDown, vpnDown, up)
+    val liveMbps = when {
+        running && liveUp > 0L && liveDown <= 0L -> liveUp / 1e6
+        running && liveDown > 0L -> liveDown / 1e6
+        else -> downMbps
+    }
+    val gaugeMax = maxOf(50.0, liveMbps * 1.15, downMbps * 1.15)
+    val maxCompare = maxOf(directDown, vpnDown)
 
     LazyColumn(
         state = SectionScroll.speed,
@@ -419,11 +433,11 @@ fun SpeedSectionScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     KurdSpeedGauge(
-                        mbps = if (down > 0L) downMbps else if (up > 0L) up / 1e6 else if (running) 0.0 else -1.0,
+                        mbps = if (running) liveMbps else if (down > 0L) downMbps else if (up > 0L) up / 1e6 else -1.0,
                         maxMbps = gaugeMax,
                         running = running,
                         accent = accent,
-                        subtitle = if (running) tr("در حال اندازه‌گیری...", "Measuring...", "دەپێورێت...") else tr("سرعت فعلی", "Current speed", "خێرایی ئێستا"),
+                        subtitle = if (running && liveUp > 0L) tr("آپلود...", "Upload...", "بارکردن...") else if (running) tr("دانلود...", "Download...", "داگرتن...") else tr("سرعت فعلی", "Current speed", "خێرایی ئێستا"),
                         sizeDp = 224.dp,
                         displayText = if (running && down <= 0L && up <= 0L) "…" else if (down <= 0L && up <= 0L) "—" else null,
                     )
@@ -547,12 +561,6 @@ fun SpeedSectionScreen(
                     GlowingCompareBar(
                         label = tr("با VPN", "With VPN", "بە VPN") + if (vpnAt > 0L) " (${fmt.format(Date(vpnAt))})" else "",
                         bps = vpnDown,
-                        maxBps = maxCompare,
-                        accent = accent,
-                    )
-                    GlowingCompareBar(
-                        label = tr("آپلود فعلی", "Current upload", "بارکردنی ئێستا"),
-                        bps = up,
                         maxBps = maxCompare,
                         accent = accent,
                     )

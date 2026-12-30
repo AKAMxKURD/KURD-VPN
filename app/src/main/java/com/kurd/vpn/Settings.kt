@@ -187,6 +187,9 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
     val ctx = LocalContext.current
     var open by remember { mutableStateOf("") }
     var hotspotExpanded by remember { mutableStateOf(false) }
+    var themeOpen by remember { mutableStateOf(false) }
+    var langOpen by remember { mutableStateOf(false) }
+    var saverOpen by remember { mutableStateOf(false) }
     val update by UpdateManager.state.collectAsState()
     LaunchedEffect(Unit) { UpdateManager.checkQuiet(ctx) }
 
@@ -218,18 +221,23 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
             GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 16.dp, verticalPaddingDp = 14.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier.fillMaxWidth().clickable { themeOpen = !themeOpen },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             tr("تم و ظاهر برنامه", "Theme & appearance", "ڕووکار و ڕەنگ"),
+                            Modifier.weight(1f),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                         )
                         KurdIconPalette(KurdColors.TextDim, 17.dp)
+                        if (themeOpen) KurdIconChevronDown(accent, 15.dp)
+                        else if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 14.dp)
+                        else KurdIconChevronRight(KurdColors.TextDim, 14.dp)
                     }
+                    if (themeOpen) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -418,6 +426,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                         true,
                         tr("سرعت دانلود و آپلود روی اعلان اتصال", "Download/upload speed on notification", "خێرایی داگرتن و بارکردن"),
                     )
+                    }
                 }
             }
         }
@@ -426,8 +435,14 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
         item(key = "lang") {
             GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 16.dp, verticalPaddingDp = 14.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(tr("زبان", "Language", "زمان"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Row(
+                    Row(Modifier.fillMaxWidth().clickable { langOpen = !langOpen },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("زبان", "Language", "زمان"), Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        if (langOpen) KurdIconChevronDown(accent, 15.dp)
+                        else if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 14.dp)
+                        else KurdIconChevronRight(KurdColors.TextDim, 14.dp)
+                    }
+                    if (langOpen) Row(
                         Modifier
                             .fillMaxWidth()
                             .height(44.dp)
@@ -532,7 +547,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
         item(key = "datasaver") {
             GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 16.dp, verticalPaddingDp = 13.dp) {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().clickable { saverOpen = !saverOpen },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -544,17 +559,19 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                             color = KurdColors.TextDim,
                         )
                     }
-                    KurdSwitch(
+                    if (saverOpen) KurdSwitch(
                         checked = dataSaverOn,
                         onCheckedChange = { Prefs.setBool("data_saver", it) },
                         accent = accent,
-                    )
+                    ) else if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 14.dp)
+                    else KurdIconChevronRight(KurdColors.TextDim, 14.dp)
                 }
             }
         }
 
-        // 6. App Update card (always visible, exact match to reference)
-        item(key = "update") {
+        // 6. App Update card: only when an update really exists
+        if (update.info != null || update.downloading >= 0 ||
+            update.readyPath.isNotBlank()) item(key = "update") {
             GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 16.dp, verticalPaddingDp = 14.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(

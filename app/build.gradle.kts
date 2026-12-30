@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 112
-        versionName = "6.13.38"
+        versionCode = 113
+        versionName = "6.13.39"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -411,50 +411,9 @@ val fetchCores by tasks.registering {
         }
 
 
-        // --- Firefox/Mozilla core (v6.13.37, OPTIONAL) ---
-        // Arman VPN core (armanlife/arman-vpn-client, GPL-3.0),
-        // official linux-arm64 release asset, run UNMODIFIED as a
-        // separate process (libfox.so) like Bridge ships it; our
-        // own UI/service drives its local API. Optional: a failed
-        // download is logged and skipped, never fails the build,
-        // and the Firefox card then errors honestly.
-        try {
-            val foxAsset = "arman-vpn-core-linux-arm64.tar.gz"
-            val foxTmp = File(tmpDir, foxAsset)
-            download(
-                "https://github.com/armanlife/arman-vpn-client/" +
-                    "releases/download/v1.0.24/$foxAsset", foxTmp)
-            val foxDest = File(outDir, "arm64-v8a")
-                .apply { mkdirs() }
-            project.copy {
-                from(project.tarTree(project.resources.gzip(foxTmp)))
-                into(foxDest)
-                eachFile {
-                    val base = relativePath.pathString
-                        .substringAfterLast("/")
-                    if (base.contains("arman") ||
-                        base == "firefox-vpn-core" ||
-                        base == "core")
-                        setRelativePath(RelativePath(true, "libfox.so"))
-                    else exclude()
-                }
-                includeEmptyDirs = false
-            }
-            val foxLib = File(foxDest, "libfox.so")
-            if (foxLib.isFile && foxLib.length() > 1_000_000)
-                println("fetchCores: OK firefox libfox.so = " +
-                    "${foxLib.length()} bytes (Arman core v1.0.24, GPL-3.0)")
-            else {
-                foxLib.delete()
-                println("fetchCores: WARNING firefox core asset " +
-                    "had no usable binary; Firefox card will " +
-                    "error honestly")
-            }
-        } catch (e: Exception) {
-            println("fetchCores: WARNING optional firefox core " +
-                "FAILED, skipping it (build continues): ${e.message}")
-            File(outDir, "arm64-v8a/libfox.so").delete()
-        }
+        // Firefox core is built from pinned source below with the
+        // other Go cores (GOOS=android); the linux release binary
+        // is not used on Android.
 
         // --- Go cores built from pinned source (v6.2, OPTIONAL) ---
         // brook (txthinking/brook, cli/brook), chisel and awg
@@ -553,6 +512,7 @@ val fetchCores by tasks.registering {
             data class GoCore(
                 val name: String, val lib: String, val pkg: String,
                 val archiveUrl: String?, val gitUrl: String?, val gitRef: String?,
+                val subDir: String = "",
             )
             val goCores = listOf(
                 GoCore(
@@ -569,6 +529,13 @@ val fetchCores by tasks.registering {
                     "chisel", "libchisel.so", ".",
                     "https://github.com/jpillora/chisel/archive/refs/tags/v1.11.3.tar.gz",
                     null, null,
+                ),
+                // Arman Firefox core (GPL-3.0), unmodified, separate
+                // process; module lives in core/ subdir.
+                GoCore(
+                    "fox", "libfox.so", "./cmd/arman-vpn-core",
+                    "https://github.com/armanlife/arman-vpn-client/archive/refs/tags/v1.0.24.tar.gz",
+                    null, null, "core",
                 ),
             )
             val goAbis = listOf(
@@ -591,9 +558,10 @@ val fetchCores by tasks.registering {
                         }
                         // Archive wraps everything in one top folder.
                         val top = dest.listFiles()
-                            ?.firstOrNull { it.isDirectory && File(it, "go.mod").isFile }
+                            ?.firstOrNull { it.isDirectory }
                             ?: dest
-                        srcDirs[core.name] = top
+                        srcDirs[core.name] = if (core.subDir.isNotBlank())
+                            File(top, core.subDir) else top
                     } else {
                         val cloneDir = File(dest, core.name)
                         val (code, out) = runCmd(
