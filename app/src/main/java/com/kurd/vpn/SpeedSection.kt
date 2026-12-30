@@ -482,8 +482,7 @@ fun SpeedSectionScreen(
 
         item(key = "helpchip") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHelpChip("speed")
-                SectionHelpChip("mtu")
+                SectionHelpChipCombined(listOf("speed", "mtu"))
             }
         }
 
@@ -1293,7 +1292,6 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
                                         countedBytes = totalBytes
                                         withContext(Dispatchers.Main) {
                                             mbpsLive = live
-                                            if (live > best) best = live
                                             sessionBytes += delta
                                         }
                                     }
@@ -1378,7 +1376,8 @@ fun SignalFinderScreen(accent: Color, back: () -> Unit) {
                     Text(fmtBytes(sessionBytes), fontSize = 15.sp,
                         fontWeight = FontWeight.Bold, color = accent)
                 }
-                Text(cellSignalLine(ctx), fontSize = 12.sp,
+                val cellLine = remember(samples.size / 5) { cellSignalLine(ctx) }
+                Text(cellLine, fontSize = 12.sp,
                     color = KurdColors.TextDim, lineHeight = 18.sp)
             }
         }
@@ -1656,9 +1655,7 @@ fun WhyCantConnectScreen(accent: Color, back: () -> Unit, goHome: () -> Unit, op
                             Text(tr("بررسی شبکه", "Network check", "پشکنینی تۆڕ"),
                                 Modifier.weight(1f), fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold, color = Color.White)
-                            SectionHelpChip("profiler")
-                            Spacer(Modifier.width(8.dp))
-                            SectionHelpChip("why")
+                            SectionHelpChipCombined(listOf("profiler", "why"))
                         }
                         KurdDarkButton(
                             if (profilerRunning) tr("در حال بررسی شبکه…", "Checking network…", "دەپشکنرێت…")

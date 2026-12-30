@@ -464,8 +464,7 @@ fun SectionHelpChipCombined(keys: List<String>) {
         AlertDialog(
             onDismissRequest = { show = false },
             containerColor = Color(0xFF1A1012),
-            title = { Text(tr("راهنمای پروتکل‌ها", "Protocols guide",
-                "ڕێنمایی پرۆتۆکۆڵەکان"), fontWeight = FontWeight.Bold) },
+            title = { Text(tr("راهنما", "Guide", "ڕێنمایی"), fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     keys.joinToString("\n\n") { sectionHelpText(it) },
@@ -897,10 +896,35 @@ fun MethodDetailScreen(
     }
 }
 
+
+/** Volume remaining + expiry, honest: known limit, remaining
+ *  only when the service reports it, else «نامشخص». */
+@Composable
+fun AccountQuotaLine(def: MethodDef) {
+    val text = when (def.id) {
+        "firefox" -> "حجم ماهانه: 50 GB · حجم مانده: نامشخص " +
+            "(موزیلا به برنامه نمی‌گوید) · انقضا: ماهانه تازه می‌شود"
+        "freesocks" -> "حجم ماهانه: حدود 50 GB · حجم مانده: نامشخص · " +
+            "انقضای کلید: حدود 90 روز از ساخت حساب"
+        "geph" -> "حجم مانده: نامشخص (گف به برنامه نمی‌گوید) · " +
+            "انقضا: نامشخص"
+        "outline", "amneziawg", "openvpn", "wireguard_own" ->
+            "حجم مانده و انقضا: نامشخص (صاحب سرور به برنامه نمی‌گوید؛ " +
+                "اگر اشتراک داری در v2kurd نشان داده می‌شود)"
+        else -> return
+    }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Text(text, fontSize = 12.5.sp, lineHeight = 19.sp,
+            color = MaterialTheme.colorScheme.onSurface
+                .copy(alpha = 0.85f))
+    }
+}
+
 /** Config side of a protocol (only reached when hasConfig=true). */
 @Composable
 fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
     goHome: () -> Unit = {}) {
+    AccountQuotaLine(def)
     when {
         def.id == "lantern" -> LanternBody(openSub)
         def.id == "wayout" -> WayoutBody()
@@ -965,6 +989,7 @@ fun ProtocolSettingsBody(
         Text(L("country_note"), fontSize = 12.5.sp,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
     }
+    if (def.id in listOf("geph", "firefox", "freesocks")) AccountQuotaLine(def)
     when {
         def.id == "lantern" -> LanternBody(openSub)
         // v6.7.1: Geph has NO configs section; the account-key field

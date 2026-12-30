@@ -269,8 +269,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
 
         item(key = "helpchip") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHelpChip("settings")
-                SectionHelpChip("update")
+                SectionHelpChipCombined(listOf("settings", "update"))
             }
         }
 
