@@ -763,6 +763,10 @@ object AwgEngine : Engine {
         }
         val userConf = configOverride.ifBlank {
             Prefs.str("config_amneziawg", "") }
+            // Stored free configs carry engage.cloudflareclient.com;
+            // core DNS lookup hits [::1]:53 refused (akma log).
+            // Numeric WARP endpoint, same port, no DNS needed.
+            .replace("engage.cloudflareclient.com", "162.159.192.1")
         if (userConf.isBlank() || !userConf.contains("[Interface]")) {
             return@withContext Result.failure(IllegalStateException(
                 "1. کانفیگ AmneziaWG نیست و ساخت خودکار رایگان هم " +

@@ -330,10 +330,10 @@ object Xray {
                 JSONObject().put("user", cred.substringBefore(":"))
                     .put("pass", cred.substringAfter(":"))))
         }
+        val settings = JSONObject().put("address", host).put("port", port)
+        server.optJSONArray("users")?.let { settings.put("users", it) }
         val outbound = JSONObject().put("tag", "proxy")
-            .put("protocol", protocol)
-            .put("settings", JSONObject()
-                .put("servers", JSONArray().put(server)))
+            .put("protocol", protocol).put("settings", settings)
         return Parsed(name.ifBlank { protocol }, protocol, host, port,
             outbound, link)
     }
@@ -351,9 +351,10 @@ object Xray {
         val user = JSONObject().put("id", uuid).put("encryption", p["encryption"] ?: "none")
         if (!p["flow"].isNullOrBlank()) user.put("flow", p["flow"])
         val outbound = JSONObject().put("tag", "proxy").put("protocol", "vless")
-            .put("settings", JSONObject().put("vnext", JSONArray().put(
-                JSONObject().put("address", host).put("port", port)
-                    .put("users", JSONArray().put(user)))))
+            .put("settings", JSONObject().put("address", host)
+                .put("port", port).put("id", uuid)
+                .put("encryption", p["encryption"] ?: "none")
+                .apply { if (!p["flow"].isNullOrBlank()) put("flow", p["flow"]) })
             .put("streamSettings", streamSettings(p, "none", host))
         return Parsed(name, "vless", host, port, outbound, link)
     }
@@ -373,12 +374,10 @@ object Xray {
             "serviceName" to json.optString("path"),
         )
         val outbound = JSONObject().put("tag", "proxy").put("protocol", "vmess")
-            .put("settings", JSONObject().put("vnext", JSONArray().put(
-                JSONObject().put("address", host).put("port", port)
-                    .put("users", JSONArray().put(JSONObject()
-                        .put("id", json.optString("id"))
-                        .put("alterId", json.optInt("aid", 0))
-                        .put("security", json.optString("scy", "auto")))))))
+            .put("settings", JSONObject().put("address", host)
+                .put("port", port).put("id", json.optString("id"))
+                .put("alterId", json.optInt("aid", 0))
+                .put("security", json.optString("scy", "auto")))
             .put("streamSettings", streamSettings(p, "none", host))
         return Parsed(json.optString("ps", "VMess"), "vmess", host, port, outbound, link)
     }
@@ -394,8 +393,8 @@ object Xray {
         val port = hostPort.substringAfterLast(":").toInt()
         val p = queryParams(main.substringAfter("?", ""))
         val outbound = JSONObject().put("tag", "proxy").put("protocol", "trojan")
-            .put("settings", JSONObject().put("servers", JSONArray().put(
-                JSONObject().put("address", host).put("port", port).put("password", password))))
+            .put("settings", JSONObject().put("address", host)
+                .put("port", port).put("password", password))
             .put("streamSettings", streamSettings(p, "tls", host))
         return Parsed(name, "trojan", host, port, outbound, link)
     }
@@ -432,10 +431,10 @@ object Xray {
                 hostPort.substringAfterLast(":"))
         }
         val outbound = JSONObject().put("tag", "proxy").put("protocol", "shadowsocks")
-            .put("settings", JSONObject().put("servers", JSONArray().put(
-                JSONObject().put("address", host).put("port", port.toInt())
-                    .put("method", method.trim().lowercase())
-                    .put("password", password))))
+            .put("settings", JSONObject().put("address", host)
+                .put("port", port.toInt())
+                .put("method", method.trim().lowercase())
+                .put("password", password))
         return Parsed(name, "shadowsocks", host, port.toInt(), outbound, link, plugin, pluginOpts)
     }
 
@@ -650,10 +649,9 @@ object Xray {
                 .apply {
                     if (entryPort > 0) put(JSONObject()
                         .put("tag", "wayout-entry").put("protocol", "socks")
-                        .put("settings", JSONObject().put("servers",
-                            JSONArray().put(JSONObject()
-                                .put("address", "127.0.0.1")
-                                .put("port", entryPort)))))
+                        .put("settings", JSONObject()
+                            .put("address", "127.0.0.1")
+                            .put("port", entryPort)))
                 }
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom")
                     .put("streamSettings", JSONObject().put("sockopt",

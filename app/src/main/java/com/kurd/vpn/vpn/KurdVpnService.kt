@@ -2736,7 +2736,7 @@ class KurdVpnService : VpnService() {
                             "فرانکفورت (MASQUE H3)؛ کشور فقط با خروجی " +
                             "واقعی گفته می‌شود")
                         Aether.start(this, Catalog.method("masque"),
-                            "", port, gameMode = true, forceH2 = false,
+                            "", port, gameMode = true, forceH2 = true,
                             deadlineMs = maxOf(aetherDeadline, 180_000L),
                             cancelled = cancelled,
                             scanOverride = "thorough",
@@ -2762,15 +2762,14 @@ class KurdVpnService : VpnService() {
                     }
                     else -> {
                         opts.gameExpected = gameCountry
-                        LogStore.net("گیم: $gameCountry مستقیم (MASQUE H3)؛ " +
-                            "شروع از سایفون $gameCountry و بعد مستقیم و UDP. " +
-                            "ممکن است چند دقیقه طول بکشد.")
+                        LogStore.net("گیم: $gameCountry با MASQUE H2 " +
+                            "ثابت‌شده (H3 روی اینترنت تو کار نمی‌کند)؛ " +
+                            "فقط بازی از تونل می‌رود.")
                         Aether.start(this, Catalog.method("masque"),
-                            "", port, gameMode = true, forceH2 = false,
+                            "", port, gameMode = true, forceH2 = true,
                             deadlineMs = maxOf(aetherDeadline, 180_000L),
                             cancelled = cancelled,
                             peerOverride = opts.cachedPeer,
-                            handshakeVia = gameCountry,
                             exitLocOverride = gameCountry)
                     }
                 }

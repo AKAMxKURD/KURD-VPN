@@ -6370,8 +6370,9 @@ fun deepTestTimeoutMs(def: MethodDef): Long =
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
             "wg", "masque", "wiw", "gool", "mim", "openvpn",
-            "amneziawg", "wireguard_own")) 105_000L
-    else 45_000L // service hard cap 30s + cleanup grace
+            "amneziawg", "wireguard_own", "vpngate", "urnetwork",
+            "firefox", "jumping", "mami", "gatepro", "outline")) 180_000L
+    else 90_000L // service hard cap 30s + cleanup grace
 
 private fun hasStoredConfig(def: MethodDef): Boolean =
     Prefs.str("config_${def.id}", "").isNotBlank() ||
