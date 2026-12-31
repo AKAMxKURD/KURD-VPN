@@ -7879,8 +7879,8 @@ fun ReviveBody() {
                             Prefs.setStr("config_revive_winner", "")
                             setStatus(tr(
                                 "❌ زنده نشد؛ هیچ تعمیری ترافیک نداد. " +
-                                    "این کانفیگ احتمالاً کاملاً مرده " +
-                                    "است؛ کانفیگ تازه بگیر.",
+                                    "سرورش مرده یا کلیدش تمام شده؛ " +
+                                    "بدون سرور زنده نمی‌شود. کانفیگ تازه بگیر.",
                                 "❌ No repair passed traffic.",
                                 "❌ زیندوو نەبووەوە."))
                             LogStore.net("زنده‌کردن کانفیگ: هیچ " +
@@ -7921,6 +7921,30 @@ fun ReviveBody() {
                         minLines = 2, maxLines = 4,
                         textStyle = LtrTextStyle)
                 }
+                Button(
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    onClick = {
+                        val list = V2Store.load()
+                        var e = list.firstOrNull { it.text == winner }
+                        if (e == null) {
+                            e = V2Entry(java.util.UUID.randomUUID()
+                                .toString(), tr("کانفیگ زنده‌شده",
+                                "Revived config", "کانفیگی زیندوو"),
+                                winner, source = "revive", saved = true)
+                            list.add(0, e); V2Store.save(list)
+                        }
+                        Prefs.setStr("v2kurd_selected_id", e.id)
+                        Prefs.setStr("config_v2kurd", winner)
+                        Prefs.setStr("v2kurd_source", "revive")
+                        Prefs.setSelectedMethod("v2kurd")
+                        ConnectionController.start("v2kurd", "")
+                        toast(ctx, tr("در حال وصل شدن با کانفیگ زنده…",
+                            "Connecting with revived config…",
+                            "پەیوەست دەبێت…"))
+                    }) { Text(tr("▶ همین‌جا وصل شو",
+                        "▶ Connect here", "▶ لێرە پەیوەست ببە"),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         modifier = Modifier.weight(1f).height(50.dp),

@@ -147,7 +147,7 @@ object FirefoxEngine : Engine {
         "ورود به حساب موزیلا فعلاً انجام نمی‌شود؛ در نیم ساعت " +
             "گذشته چند بار ورود امتحان شده و تلاش پشت سر هم " +
             "حساب را پرچم‌دارتر می‌کند. حدود $waitMin دقیقه " +
-            "صبر کن، بعد دوباره بزن. کپچا نشان داده نمی‌شود."
+            "صبر کن، بعد دوباره بزن. صفحهٔ بررسی داخل برنامه باز می‌شود."
 
     fun binary(ctx: Context): File =
         File(ctx.applicationInfo.nativeLibraryDir, "libfox.so")
@@ -575,7 +575,7 @@ object FirefoxEngine : Engine {
         forgetFlaggedCarrier()
         return fail(FirefoxFailKind.BLOCKED,
             "$message خروجی تمیز بعدی خودکار امتحان می‌شود؛ " +
-                "کپچا نشان داده نمی‌شود. اگر همهٔ خروجی‌ها " +
+                "صفحهٔ بررسی داخل برنامه باز می‌شود. اگر همهٔ خروجی‌ها " +
                 "پرچم‌دار باشند کمی بعد دوباره بزن تا خروجی " +
                 "عوض شود.", httpCode)
     }
@@ -792,7 +792,7 @@ object FirefoxEngine : Engine {
      * forced — the ready-account shortcut never serves the old
      * account under a new email.
      */
-    private suspend fun signIn(entryPort: Int): Result<Unit> {
+    private suspend fun signIn(entryPort: Int, captchaRetried: Boolean = false): Result<Unit> {
         val email = SecretStore.get("firefox_email").trim()
         val password = SecretStore.get("firefox_password")
         val savedHash = Prefs.str("firefox_email_hash", "")
@@ -844,11 +844,10 @@ object FirefoxEngine : Engine {
         // NOTE (akma log): preflight HTTP 200 does not prove
         // the login will be captcha-free; it only rejects
         // exits already flagged at page level.
-        if (mozillaPreflight(entryPort)) {
-            return captchaFailure(
-                "ورود به حساب موزیلا انجام نشد؛ این خروجی از قبل " +
-                    "پرچم‌دار بود و رد شد.")
-        }
+        // v6.13.64 spider method (akma): NO pre-check flagging.
+        // Real login is attempted directly like firefox-spider;
+        // if Mozilla asks captcha, its own check page opens
+        // in-app through this same exit for him to pass.
         // Human-ish pause + spacing: at least ~45s between
         // credential POSTs across carriers, so sign-ins never
         // fire back-to-back (Mozilla risk signal).
@@ -946,6 +945,16 @@ object FirefoxEngine : Engine {
                             view.optString("error", "")
                                 .ifBlank { "دوباره بزن." }
                     }
+                    if (errCode in listOf("need_captcha","captcha") &&
+                        !captchaRetried) {
+                        val url = view.optString("check_url", "")
+                            .ifBlank { view.optString("url", "") }
+                        LogStore.net("Firefox: موزیلا کپچا خواست؛ " +
+                            "صفحهٔ بررسی داخل برنامه باز می‌شود، " +
+                            "ردش کن تا ورود ادامه پیدا کند…")
+                        if (FirefoxCheck.run(entryPort, url))
+                            return signIn(entryPort, true)
+                    }
                     if (kind == FirefoxFailKind.BLOCKED)
                         forgetFlaggedCarrier()
                     return fail(kind,
@@ -987,15 +996,18 @@ object FirefoxEngine : Engine {
                     SecretStore.put("firefox_code", "")
                 }
                 "need_captcha" -> {
-                    // Never show/type a captcha and never open
-                    // Mozilla's check page (akma 2026-12-31: it
-                    // stuck on "verifying" with a captcha and
-                    // the app did not exit). This exit is
-                    // flagged; BLOCKED makes the service rotate
-                    // to the next clean carrier immediately.
-                    LogStore.error("NET", "Firefox: 2) موزیلا روی " +
-                        "این خروجی کپچا خواست؛ صفحهٔ کپچا نشان " +
-                        "داده نمی‌شود، خروجی تمیز بعدی…")
+                    // Spider method: open Mozilla check in-app
+                    // through same exit, he passes it, retry once.
+                    if (!captchaRetried) {
+                        val url = view.optString("check_url", "")
+                            .ifBlank { view.optString("url", "") }
+                        LogStore.net("Firefox: موزیلا کپچا خواست؛ " +
+                            "صفحهٔ بررسی داخل برنامه باز می‌شود، " +
+                            "ردش کن تا ورود ادامه پیدا کند…")
+                        if (FirefoxCheck.run(entryPort, url)) {
+                            return signIn(entryPort, true)
+                        }
+                    }
                     return captchaFailure(
                         "ورود به حساب موزیلا انجام نشد؛ موزیلا " +
                             "روی این خروجی کپچا خواست.", c)

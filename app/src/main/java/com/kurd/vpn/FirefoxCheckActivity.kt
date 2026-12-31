@@ -62,9 +62,8 @@ class FirefoxCheckActivity : Activity() {
         }
         root.addView(TextView(this).apply {
             text = "بررسی موزیلا\n" +
-                "1. چیزی ننویس؛ بررسی خودش انجام می‌شود.\n" +
-                "2. اگر کپچا بیاید صفحه خودش بسته می‌شود و " +
-                "خروجی تمیز بعدی امتحان می‌شود."
+                "1. کپچا را رد کن (مثل اسپایدر).\n" +
+                "2. تمام شد دکمهٔ «تمام شد» را بزن تا ورود ادامه پیدا کند."
             setTextColor(0xFFFFFFFF.toInt())
             textSize = 16f
         })
@@ -81,8 +80,8 @@ class FirefoxCheckActivity : Activity() {
                 domStorageEnabled = true
                 allowFileAccess = false
                 allowContentAccess = false
-                loadsImagesAutomatically = false
-                blockNetworkImage = true
+                loadsImagesAutomatically = true
+                blockNetworkImage = false
                 mediaPlaybackRequiresUserGesture = true
                 cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
                 setSupportMultipleWindows(false)
@@ -133,7 +132,8 @@ class FirefoxCheckActivity : Activity() {
                                     ) { r ->
                                         if (r != null &&
                                             r.contains("captcha"))
-                                            finishWith(false)
+                                            Handler(Looper.getMainLooper())
+                                                .postDelayed(this, 5_000)
                                         else if (!done)
                                             Handler(
                                                 Looper
@@ -196,13 +196,17 @@ class FirefoxCheckActivity : Activity() {
         root.addView(wv, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(Button(this).apply {
+            text = "تمام شد، ادامه بده"
+            setOnClickListener { finishWith(true) }
+        })
+        root.addView(Button(this).apply {
             text = "رد کن"
             setOnClickListener { finishWith(false) }
         })
         setContentView(root)
         // Hard cap: never hang forever (was 85s; his log stuck).
         Handler(Looper.getMainLooper())
-            .postDelayed({ finishWith(false) }, 45_000)
+            .postDelayed({ finishWith(false) }, 180_000)
     }
 
     override fun onDestroy() {

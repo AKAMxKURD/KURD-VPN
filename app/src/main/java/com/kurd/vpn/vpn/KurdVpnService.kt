@@ -1622,6 +1622,18 @@ class KurdVpnService : VpnService() {
             LogStore.net("خروجی این روش مستقیم است و آی‌پی خروجی گرفته نشد؛ " +
                 "اثبات با ترافیک واقعی و DNS انجام می‌شود.")
         }
+        // Outline/config: cross-check country with second
+        // source; name may say DE while real exit is NL.
+        if (expectedSet.isEmpty() && exit != null &&
+            exit.loc.isNotBlank() && !opts.testMode) {
+            val second = NetTools.exitCountrySecond(port, timeoutMs)
+            if (second.isNotBlank() && second != exit.loc) {
+                LogStore.net("کشور خروجی: منبع اول ${exit.loc}، " +
+                    "منبع دوم $second؛ کشور واقعی منبع دوم " +
+                    "نشان داده می‌شود، اسم کانفیگ ملاک نیست")
+                exit = exit.copy(loc = second)
+            }
+        }
         val expected = expectedSet.joinToString("/")
             .takeIf { it.isNotBlank() }
         if (expected != null && exit != null) {
