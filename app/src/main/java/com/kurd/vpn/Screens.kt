@@ -6479,14 +6479,15 @@ suspend fun runOneTest(
                 // live value (proof/loop of whatever ran last) and
                 // trusting it put other numbers on this card.
                 var ping = -1L
-                for (attempt in 1..3) {
+                for (attempt in 1..6) {
                     ping = withTimeoutOrNull(4_000L) {
                         NetTools.pingThroughSocks(Prefs.localPort)
                     } ?: -1L
                     if (ping > 0) break
-                    if (attempt < 3) delay(600)
+                    if (attempt < 6) delay(600)
                 }
                 // -1 = connected, ping unknown (dash, not red 0).
+                if (ping <= 0 && VpnState.ping.value > 0) ping = VpnState.ping.value
                 resultPing = if (ping > 0) ping else -1L
                 val ip = VpnState.exitIp.value
                 result = "✅ " + tr("وصل شد", "Connected", "پەیوەست بوو") +
