@@ -1178,6 +1178,8 @@ fun ProtocolSettingsBody(
         def.id == "urnetwork" -> UrNetworkBody()
         def.id == "warp_country" -> WarpCountryBody()
         def.id == "jump" -> JumpBody()
+        def.id == "mami" -> MamiBody()
+        def.id == "gatepro" -> GateProBody()
         def.id == "revive" -> ReviveBody()
         def.id == "sni_spoof" -> SniSpoofBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
@@ -1616,6 +1618,49 @@ fun JumpBody() {
         }
     }
     PoolBox(Methods.byId("jump"))
+}
+
+@Composable
+fun MamiBody() {
+    val country = prefStr("mami_country", "")
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("کشور خروجی مامی", "Mami exit country", "وڵاتی مامی"),
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            ChoiceChips(
+                listOf("" to L("auto"), "DE" to "آلمان", "NL" to "هلند",
+                    "FR" to "فرانسه", "GB" to "بریتانیا",
+                    "US" to "آمریکا", "TR" to "ترکیه", "JP" to "ژاپن"),
+                country,
+            ) { Prefs.setStr("mami_country", it) }
+            Text(tr("چند ورودی قبل از اتصال با ترافیک واقعی تست می‌شوند؛ بهترین وصل می‌شود و خراب شد می‌پرد بعدی. ⚠️ صاحب سرور ناشناس؛ برای کار حساس نه.",
+                "Entries pre-tested with real traffic; hop on failure.",
+                "پێش پەیوەندی تاقی دەکرێنەوە."),
+                fontSize = 13.sp, color = KurdColors.RedBright)
+        }
+    }
+    PoolBox(Methods.byId("mami"))
+}
+
+@Composable
+fun GateProBody() {
+    val country = prefStr("gatepro_country", "")
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("کشور Gate Pro", "Gate Pro country", "وڵاتی Gate Pro"),
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            ChoiceChips(
+                listOf("" to L("auto"), "JP" to "ژاپن", "KR" to "کره",
+                    "US" to "آمریکا", "DE" to "آلمان", "NL" to "هلند",
+                    "FR" to "فرانسه", "GB" to "بریتانیا"),
+                country,
+            ) { Prefs.setStr("gatepro_country", it) }
+            Text(tr("لیست رلهٔ داوطلبانه، موتور داخل برنامه و بدون دانلود موتور. سرورها تست سرعت می‌شوند، خراب شد بعدی، و بهترین کشور روی هر شبکه یادش می‌ماند. ⚠️ صاحب سرور داوطلب؛ برای کار حساس نه.",
+                "Volunteer relays, bundled engine, speed test, next on failure, per-network memory.",
+                "مۆتۆرەکە لەناو بەرنامەکەدایە."),
+                fontSize = 13.sp, color = KurdColors.RedBright)
+        }
+    }
 }
 
 @Composable

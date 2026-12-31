@@ -742,6 +742,10 @@ class KurdVpnService : VpnService() {
             // proves a region country SET (expectedCountries).
             def.id == "vpngate" ->
                 Prefs.str("vpngate_country", "").trim().uppercase()
+            def.id == "gatepro" ->
+                Prefs.str("gatepro_country", "").trim().uppercase()
+                    .ifBlank { Prefs.str(
+                        "gatepro_best_${networkKey()}", "") }
                     .ifBlank { country.trim().uppercase() }
                     .takeIf { it.matches(Regex("^[A-Z]{2}$")) } ?: ""
             def.id == "firefox" ->
@@ -760,6 +764,8 @@ class KurdVpnService : VpnService() {
             def.kind == Kind.GAME ->
                 Prefs.str("game_country", "DE").trim().uppercase()
                     .ifBlank { "DE" }
+            def.id == "mami" ->
+                Prefs.str("mami_country", "").trim().uppercase()
             def.kind == Kind.AUTO ->
                 Prefs.str("${def.id}_country", "").trim().uppercase()
             isPsiphon || def.kind == Kind.AI ||
@@ -782,7 +788,7 @@ class KurdVpnService : VpnService() {
         val expectedCountries: Set<String> = when (def.id) {
             "opera" -> Methods.operaRegionCountries(
                 Prefs.str("opera_region", ""))
-            "veepn", "firefox", "vpngate", "warp_country", "urnetwork" ->
+            "veepn", "firefox", "vpngate", "gatepro", "warp_country", "urnetwork" ->
                 if (countryEff.isNotBlank()) setOf(countryEff)
                 else emptySet()
             else -> emptySet()
@@ -2089,6 +2095,10 @@ class KurdVpnService : VpnService() {
                     "✅ وصل شد · پینگ ${proof.ping}ms")
             }
             Prefs.setLastMethod(def.id)
+            if (def.id == "gatepro" &&
+                !proof.exit?.loc.isNullOrBlank())
+                Prefs.setStr("gatepro_best_${networkKey()}",
+                    proof.exit!!.loc)
             Prefs.setStr("mae_best_${networkKey()}", def.id)
             // v6.13.41 smart-route memory per network key.
             Prefs.recordSmartRoute(networkKey(), def.id, true)
@@ -2453,7 +2463,7 @@ class KurdVpnService : VpnService() {
             "warp_country" -> return startWarpCountry(
                 port, country, cancelled, dnsOverride,
                 coreDeadline, opts)
-            "vpngate" -> {
+            "vpngate", "gatepro" -> {
                 VpnState.setActiveEngine(EngineId.SINGBOX.name)
                 // Cache-date log: when a cached server list exists
                 // its date is said plainly; no cache = said too.
@@ -4648,7 +4658,7 @@ class KurdVpnService : VpnService() {
      *  a Wi-Fi/mobile change, with a silent notice. Never after a
      *  manual disconnect, never during tests, max 3 tries. */
     private fun scheduleReconnect(reason: String) {
-        val isJump = lastMethodId == "jump" &&
+        val isJump = lastMethodId in listOf("jump", "mami") &&
             Prefs.bool("jump_hop", true)
         if (manualStop || activeDepth != null ||
             lastMethodId.isBlank() ||

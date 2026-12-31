@@ -88,6 +88,10 @@ object Methods {
             "سرور عمومی سالم پیدا می‌کند و وصل می‌شود؛ اگر وسط کار خراب شد خودش می‌پرد سرور بعدی. صاحب سرور ناشناس است؛ برای بانک و کار حساس استفاده نکن.", "jump",
             guideFa = "1) وصل شو. 2) اگر سرور وسط کار قطع شد، برنامه خودش سرور بعدی را تست و وصل می‌کند. برای بانک استفاده نکن.",
             group = "jump", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("mami", "مامی", "Mami", "Ma", 0xFFCE3B7A, Kind.POOL,
+            "چند ورودی عمومی را قبل از اتصال با ترافیک واقعی تست می‌کند، بهترین را وصل می‌کند و اگر خراب شد می‌پرد بعدی. کشور خروجی را انتخاب می‌کنی و با خروجی واقعی اثبات می‌شود. صاحب سرور ناشناس؛ برای کار حساس نه.", "mami",
+            guideFa = "1) در تنظیمات مامی کشور را انتخاب کن. 2) وصل شو؛ چند ورودی تست و بهترین وصل می‌شود. 3) خراب شد خودش می‌پرد بعدی.",
+            group = "mami", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("mae", "موتور هوشمند", "MAE", "✦", 0xFF91CE3B, Kind.AUTO,
             "یاد می‌گیرد روی این شبکه کدام روش جواب داد و دفعهٔ بعد همان را اول امتحان می‌کند.", "mae",
             guideFa = "بعد از چند بار استفاده خودش یاد می‌گیرد روی این شبکه کدام روش جواب داد و سریع‌تر وصل می‌شود؛ کاری لازم نیست بکنی.",
@@ -274,6 +278,15 @@ object Methods {
         // with no email/card, exit = member devices in the chosen
         // country. Sharing/provide is OFF and locked in our build:
         // this phone never exits other people's traffic.
+        MethodDef("gatepro", "Gate Pro", "Gate Pro", "GP", 0xFF3BCEC1, Kind.XRAY,
+            "لیست رله‌های داوطلبانهٔ VPN Gate با موتور داخل برنامه (بدون دانلود موتور): کشور انتخاب، تست سرعت، سرور بعدی خودکار و حافظهٔ بهترین روی هر شبکه. صاحب سرور داوطلب و ناشناس؛ برای کار حساس نه.",
+            "gatepro", engine = "singbox",
+            guideFa = "1) در تنظیمات Gate Pro کشور را انتخاب کن. 2) وصل شو؛ سرورها تست و بهترین وصل می‌شود، خراب شد بعدی. روی هر شبکه بهترین یادش می‌ماند.",
+            group = "gatepro", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("argo", "Argo", "Argo", "Ar", 0xFF888888, Kind.INFO,
+            "Argo رایگان قانونی بدون سرور خودش نیست: سرور و کلیدش مال سرویس خودش است و استفاده از آن در برنامهٔ دیگر طبق قوانینش ممنوع است. برای همین اینجا فقط توضیح است و اتصال جعلی ساخته نمی‌شود. به‌جایش مامی، جامپینگ یا کانفیگ رایگان را بزن.", "argo",
+            guideFa = "Argo را نمی‌شود قانونی و رایگان داخل برنامهٔ ما آورد؛ مامی یا جامپینگ را بزن.",
+            group = "argo", hasConfig = false, hasSettings = false, countries = false),
         MethodDef("urnetwork", "URnetwork", "URnetwork", "UR", 0xFF3BCE72, Kind.XRAY,
             "شبکهٔ همتا‌به‌همتای URnetwork با SDK رسمی: حساب فوری بدون ایمیل و کارت داخل تنظیمات همین کارت ساخته می‌شود، خروجی دستگاه اعضای شبکه در کشور انتخابی توست (آی‌پی مسکونی) و سهمیهٔ رایگان روزانه دارد. اشتراک‌گذاری اینترنت تو خاموش و قفل است؛ گوشی تو خروجی دیگران نمی‌شود.",
             "urnetwork", engine = "urnetwork",
@@ -401,7 +414,7 @@ object Methods {
      *  methods, tools, DNS changer and Telegram proxy have no
      *  ping/test button and are excluded from test-all. */
     val testableIds: Set<String> = setOf(
-        "quick", "scout", "flux", "jump", "mae", "smart", "masque", "wg", "wiw",
+        "quick", "scout", "flux", "jump", "mami", "mae", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque",
         "tor", "tor_wg", "tor_masque", "tor_snowflake",
         "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
@@ -449,7 +462,7 @@ object Methods {
     fun readiness(id: String): Readiness = when (id) {
         // Aether family + pool/auto + presets + clean-IP scan:
         // self-connecting with bundled cores, nothing to paste.
-        "quick", "scout", "flux", "jump", "mae", "free", "smart", "masque", "wg", "wiw",
+        "quick", "scout", "flux", "jump", "mami", "mae", "free", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
         "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
         "tor_snowflake",
@@ -460,7 +473,7 @@ object Methods {
         // v6.13.6: Opera/VeePN guest sign-in, free, no account.
         "opera", "veepn",
         // v6.13.41: VPN Gate free volunteer list, no account.
-        "vpngate", "warp_country",
+        "vpngate", "gatepro", "warp_country",
         // URnetwork: instant account created in its own panel.
         "urnetwork" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
