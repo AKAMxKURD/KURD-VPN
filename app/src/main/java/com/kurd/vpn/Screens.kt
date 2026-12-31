@@ -7631,26 +7631,29 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
 }
 
 
-/** v6.13.44 (akma): revive-a-dead-config settings (own card). */
+/** v6.13.60 (akma): revive tailored — steps, revive button, result.
+ *  Not a generic client panel, no Home tab for this tool. */
 @Composable
 fun ReviveBody() {
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
-    // Same ways in as the other config panels: file + QR fill
-    // the box, ثبت below saves it.
+    var status by remember { mutableStateOf(
+        Prefs.str("config_revive_status", "")) }
+    var winner by remember { mutableStateOf(
+        Prefs.str("config_revive_winner", "")) }
+    val running by com.kurd.vpn.core.AppScope.running.collectAsState()
+    val busy = "revive" in running
     val fileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val body = withContext(Dispatchers.IO) {
-                try {
-                    ctx.contentResolver.openInputStream(uri)
-                        ?.bufferedReader()?.readText() ?: ""
-                } catch (_: Throwable) { "" }
+                try { ctx.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()?.readText() ?: "" }
+                catch (_: Throwable) { "" }
             }
-            if (body.isBlank()) toast(ctx, tr(
-                "فایل خوانده نشد", "File could not be read",
-                "فایلەکە نەخوێنرایەوە"))
+            if (body.isBlank()) toast(ctx, tr("فایل خوانده نشد",
+                "File could not be read", "فایلەکە نەخوێنرایەوە"))
             else text = body.trim()
         }
     }
@@ -7658,8 +7661,7 @@ fun ReviveBody() {
         ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val decoded = withContext(Dispatchers.IO) {
-                QrScan.decode(ctx, uri)
-            }
+                QrScan.decode(ctx, uri) }
             if (decoded.isNullOrBlank()) toast(ctx, tr(
                 "توی این عکس QR پیدا نشد",
                 "No QR code found in that image",
@@ -7667,27 +7669,26 @@ fun ReviveBody() {
             else text = decoded.trim()
         }
     }
-    var tick by remember { mutableStateOf(0) }
-    val has = remember(tick) {
-        Prefs.str("config_revive", "").isNotBlank()
+    fun setStatus(v: String) {
+        status = v; Prefs.setStr("config_revive_status", v)
     }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("زنده‌کردن کانفیگ مرده", "Revive a dead config",
-                "زیندووکردنەوەی کانفیگی مردوو"),
+            Text(tr("♻ زنده‌کردن کانفیگ مرده",
+                "♻ Revive a dead config",
+                "♻ زیندووکردنەوەی کانفیگی مردوو"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text(tr(
-                "1. کانفیگ مرده را اینجا بچسبان و ثبت کن.\n" +
-                    "2. برگرد صفحهٔ اصلی و وصل شو.\n" +
-                    "3. برنامه تعمیرها (پورت جایگزین، آی‌پی تمیز) را " +
-                    "با ترافیک واقعی تست می‌کند؛ فقط سالم وصل می‌شود.",
-                "Paste dead config, save, connect from Home. Repairs are traffic-tested.",
-                "کانفیگە مردووەکە بلکێنە و پاشەکەوت بکە."),
+            Text(tr("کانفیگی که وصل نمی‌شود را تعمیر می‌کند: " +
+                "پورت جایگزین و آی‌پی تمیز را با ترافیک واقعی " +
+                "تست می‌کند؛ فقط نسخه‌ای که واقعاً جواب بدهد " +
+                "زنده حساب می‌شود.",
+                "Repairs a dead config and traffic-tests each fix.",
+                "کانفیگە مردووەکە چاک دەکاتەوە."),
                 fontSize = 13.sp, lineHeight = 20.sp)
-            if (has) Text(tr("✅ کانفیگ ثبت شده است",
-                "✅ Config saved", "✅ کانفیگ پاشەکەوت کراوە"),
-                color = Color(0xFF2ECC71), fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold)
+            Text(tr("1) کانفیگ مرده را اینجا بچسبان",
+                "1) Paste the dead config here",
+                "1) کانفیگە مردووەکە لێرە بلکێنە"),
+                fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Ltr {
                 OutlinedTextField(text, { text = it },
                     Modifier.fillMaxWidth(), minLines = 2, maxLines = 4,
@@ -7695,38 +7696,156 @@ fun ReviveBody() {
                     placeholder = { Text("vless://…") })
             }
             AddConfigButton(choices = listOf(
-                AddConfigChoice(tr(
-                    "چسباندن از کلیپ‌بورد",
-                    "Paste from clipboard",
-                    "لکاندن لە کلیپبۆرد")) {
+                AddConfigChoice(tr("چسباندن از کلیپ‌بورد",
+                    "Paste from clipboard", "لکاندن لە کلیپبۆرد")) {
                     text = try {
                         val cm = ctx.getSystemService(
-                            android.content.ClipboardManager::class.java)
+                            ClipboardManager::class.java)
                         cm?.primaryClip?.getItemAt(0)?.text
                             ?.toString() ?: ""
                     } catch (_: Throwable) { "" }
                 },
-                AddConfigChoice(tr(
-                    "انتخاب فایل", "Choose file",
+                AddConfigChoice(tr("انتخاب فایل", "Choose file",
                     "هەڵبژاردنی فایل")) {
-                    fileLauncher.launch(arrayOf("*/*"))
-                },
-                AddConfigChoice(tr(
-                    "اسکن QR از گالری",
+                    fileLauncher.launch(arrayOf("*/*")) },
+                AddConfigChoice(tr("اسکن QR از گالری",
                     "Scan QR from gallery",
                     "سکانى QR لە گالێری")) {
-                    qrLauncher.launch(arrayOf("image/*"))
-                },
+                    qrLauncher.launch(arrayOf("image/*")) },
             ))
-            Button(enabled = text.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(50.dp),
+            Text(tr("2) دکمهٔ زنده کن را بزن و صبر کن",
+                "2) Tap Revive and wait",
+                "2) دوگمەی زیندووکردنەوە دابگرە"),
+                fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Button(enabled = !busy && (text.isNotBlank() ||
+                    Prefs.str("config_revive", "").isNotBlank()),
+                modifier = Modifier.fillMaxWidth().height(54.dp),
                 onClick = {
-                    Prefs.setStr("config_revive", text.trim())
-                    text = ""; tick++
-                    toast(ctx, tr("ثبت شد ✅ حالا از صفحهٔ اصلی وصل شو",
-                        "Saved ✅ Connect from Home",
-                        "پاشەکەوت کرا ✅"))
-                }) { Text(tr("ثبت", "Save", "پاشەکەوت")) }
+                    val original = text.trim().ifBlank {
+                        Prefs.str("config_revive", "").trim() }
+                    if (original.isBlank()) return@Button
+                    Prefs.setStr("config_revive", original)
+                    val appCtx = ctx.applicationContext
+                    com.kurd.vpn.core.AppScope.tryLaunch(
+                        "revive", "زنده‌کردن کانفیگ") {
+                        setStatus(tr("در حال تعمیر و تست واقعی…",
+                            "Repairing and traffic-testing…",
+                            "لە چاککردنەوەدایە…"))
+                        val variants = com.kurd.vpn.core
+                            .ConfigReviver.variants(original)
+                        val candidates = listOf(
+                            "کانفیگ اصلی" to original) +
+                            variants.map { it.labelFa to it.text }
+                        LogStore.net("زنده‌کردن کانفیگ: " +
+                            "${variants.size} تعمیر ساخته شد؛ " +
+                            "همه با ترافیک واقعی تست می‌شوند…")
+                        val delays = com.kurd.vpn.core.RealDelay
+                            .testAll(appCtx,
+                                candidates.map { it.second }) {
+                                done, total ->
+                                setStatus(tr(
+                                    "در حال تست تعمیرها: $done از $total",
+                                    "Testing repairs: $done of $total",
+                                    "تاقیکردنەوە: $done لە $total"))
+                            }
+                        val win = candidates
+                            .map { it to (delays[it.second] ?: 0L) }
+                            .filter { it.second > 0 }
+                            .minByOrNull { it.second }
+                        if (win == null) {
+                            winner = ""
+                            Prefs.setStr("config_revive_winner", "")
+                            setStatus(tr(
+                                "❌ زنده نشد؛ هیچ تعمیری ترافیک نداد. " +
+                                    "این کانفیگ احتمالاً کاملاً مرده " +
+                                    "است؛ کانفیگ تازه بگیر.",
+                                "❌ No repair passed traffic.",
+                                "❌ زیندوو نەبووەوە."))
+                            LogStore.net("زنده‌کردن کانفیگ: هیچ " +
+                                "تعمیرى ترافیک نداد")
+                        } else {
+                            winner = win.first.second
+                            Prefs.setStr("config_revive_winner",
+                                win.first.second)
+                            setStatus(tr(
+                                "✅ زنده شد · تعمیر برنده: " +
+                                    "${win.first.first} · پینگ " +
+                                    "${win.second} ms",
+                                "✅ Revived · ${win.first.first} · " +
+                                    "${win.second} ms",
+                                "✅ زیندوو بووەوە · ${win.second} ms"))
+                            LogStore.net("زنده شد ✅ تعمیر برنده: " +
+                                "${win.first.first} · پینگ " +
+                                "${win.second} ms")
+                        }
+                    }
+                }) {
+                Text(if (busy) tr("در حال زنده‌کردن…",
+                    "Reviving…", "لە زیندووکردنەوەدایە…")
+                    else tr("♻ زنده کن", "♻ Revive", "♻ زیندووی بکەرەوە"),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+            Text(tr("3) نتیجه اینجا می‌آید",
+                "3) The result appears here",
+                "3) ئەنجامەکە لێرە دەردەکەوێت"),
+                fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            if (status.isNotBlank()) Text(status, fontSize = 13.5.sp,
+                lineHeight = 20.sp)
+            if (winner.isNotBlank()) {
+                Ltr {
+                    OutlinedTextField(winner, {},
+                        Modifier.fillMaxWidth(), readOnly = true,
+                        minLines = 2, maxLines = 4,
+                        textStyle = LtrTextStyle)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        onClick = {
+                            val cm = ctx.getSystemService(
+                                ClipboardManager::class.java)
+                            cm?.setPrimaryClip(ClipData.newPlainText(
+                                "kurd", winner))
+                            toast(ctx, tr("کانفیگ زنده کپی شد ✅",
+                                "Revived config copied ✅",
+                                "کۆپی کرا ✅"))
+                        }) { Text(tr("کپی کانفیگ زنده",
+                            "Copy revived config", "کۆپی بکە"),
+                            maxLines = 1) }
+                    Button(
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        onClick = {
+                            val list = V2Store.load()
+                            if (list.none { it.text == winner }) {
+                                val e = V2Entry(
+                                    java.util.UUID.randomUUID()
+                                        .toString(),
+                                    tr("کانفیگ زنده‌شده",
+                                        "Revived config",
+                                        "کانفیگی زیندوو"),
+                                    winner, source = "revive",
+                                    saved = true)
+                                list.add(0, e); V2Store.save(list)
+                                toast(ctx, tr(
+                                    "به v2kurd اضافه شد ✅ از آنجا وصل شو",
+                                    "Added to v2kurd ✅",
+                                    "زیاد کرا ✅"))
+                            } else toast(ctx, tr(
+                                "این کانفیگ در v2kurd هست",
+                                "Already in v2kurd", "هەیە"))
+                        }) { Text(tr("افزودن به v2kurd",
+                            "Add to v2kurd", "زیاد بکە"),
+                            maxLines = 1) }
+                }
+                Text(tr("یا همین‌جا از صفحهٔ اصلی وصل شو؛ " +
+                    "برنامه خودش نسخهٔ زنده را استفاده می‌کند.",
+                    "Or connect from Home; the revived one is used.",
+                    "یان لە ماڵەوە پەیوەست ببە."),
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.65f))
+            }
         }
     }
 }
