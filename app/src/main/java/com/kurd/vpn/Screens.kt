@@ -3612,7 +3612,7 @@ fun FirefoxBody() {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("حساب رایگان موزیلا (لازم است)", "Free Mozilla account (required)", "هەژماری خۆڕایی مۆزیلا (پێویستە)"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text(tr("1. بدون حساب موزیلا وصل نمی‌شود؛ حساب رایگان است و کارت نمی‌خواهد (ماهی 50 گیگ).\n2. اگر حساب نداری با دکمه پایین بساز.\n3. ایمیل و رمز را اینجا وارد و ذخیره کن، بعد از صفحه اصلی وصل شو.\n4. اگر موزیلا کد ایمیل خواست، کد را در خانه کد وارد و ذخیره کن و دوباره وصل شو.",
+            Text(tr("1. بدون حساب موزیلا وصل نمی‌شود؛ حساب رایگان است و کارت نمی‌خواهد (ماهی 50 گیگ).\n2. اگر حساب نداری با دکمه پایین بساز.\n3. ایمیل و رمز را وارد کن، بعد دکمهٔ «کپچا / بررسی موزیلا» را بزن.\n4. کپچا را رد کن و «تمام شد» را بزن؛ ورود و اتصال خودش ادامه پیدا می‌کند.",
                 "1. A free Mozilla account is required (50 GB/month, no card).\n2. Create one with the button below if needed.\n3. Enter email and password here, save, then connect from Home.\n4. If Mozilla asks for an email code, enter it below and connect again.",
                 "1. هەژماری خۆڕایی مۆزیلا پێویستە.\n2. ئیمەیڵ و وشەی نهێنی لێرە بنووسە و پاشەکەوتی بکە."),
                 fontSize = 13.sp)
@@ -3632,6 +3632,30 @@ fun FirefoxBody() {
                 OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text(tr("کد تأیید (فقط اگر خواست)", "Verification code (only if asked)", "کۆدی پشتڕاستکردنەوە")) })
+            }
+            Button(
+                onClick = {
+                    if (email.isBlank() || password.isBlank()) {
+                        toast(ctx, tr("اول ایمیل و رمز موزیلا را وارد کن",
+                            "Enter Mozilla email and password first",
+                            "سەرەتا ئیمەیڵ و وشەی نهێنی بنووسە"))
+                    } else {
+                        SecretStore.put("firefox_email", email.trim())
+                        SecretStore.put("firefox_password", password)
+                        SecretStore.put("firefox_code", code.trim())
+                        Prefs.setBool("firefox_manual_captcha", true)
+                        toast(ctx, tr("صفحهٔ کپچای موزیلا باز می‌شود؛ ردش کن تا وصل شود",
+                            "Mozilla captcha opens; pass it to connect",
+                            "پەڕەی کپچا دەکرێتەوە"))
+                        ConnectionController.start("firefox", Prefs.country)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+            ) {
+                Text(tr("کپچا / بررسی موزیلا — بعدش وصل شو",
+                    "Captcha / Mozilla check — then connect",
+                    "کپچا / پشکنینی مۆزیلا — پاشان پەیوەست ببە"),
+                    fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {

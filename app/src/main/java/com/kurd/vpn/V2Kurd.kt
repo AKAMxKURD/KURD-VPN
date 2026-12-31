@@ -1662,13 +1662,6 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     Spacer(Modifier.width(8.dp))
                     Text(tr("کانفیگ رایگان", "Free configs", "کانفیگی خۆڕایی"),
                         fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF26C6DA))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text(tr("رایگان", "FREE", "خۆڕایی"), fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold, color = Color.Black)
-                    }
                 }
                 Text(feedTimeText("free_feed_updated_at") + " · " +
                     tr("منبع عمومیِ تست‌شده، هر آپدیت 30 تای تازه",

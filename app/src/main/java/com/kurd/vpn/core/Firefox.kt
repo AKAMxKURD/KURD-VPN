@@ -908,6 +908,18 @@ object FirefoxEngine : Engine {
         // Real login is attempted directly like firefox-spider;
         // if Mozilla asks captcha, its own check page opens
         // in-app through this same exit for him to pass.
+        // Manual captcha button (akma): he tapped
+        // «کپچا / بررسی موزیلا» after entering email, so open
+        // Mozilla's check page through THIS carrier first; he
+        // passes it, taps done, and sign-in continues below.
+        if (!captchaRetried &&
+            Prefs.bool("firefox_manual_captcha", false)) {
+            Prefs.setBool("firefox_manual_captcha", false)
+            LogStore.net("Firefox: دکمهٔ کپچا زده شد؛ صفحهٔ " +
+                "بررسی موزیلا از همین خروجی باز می‌شود…")
+            FirefoxCheck.run(entryPort,
+                "https://accounts.firefox.com/")
+        }
         // Human-ish pause + spacing: at least ~45s between
         // credential POSTs across carriers, so sign-ins never
         // fire back-to-back (Mozilla risk signal).
@@ -934,7 +946,13 @@ object FirefoxEngine : Engine {
         if (code !in 200..299 || id.isBlank()) {
             logApiFailure("شروع ورود", code, text)
             if (text.contains("captcha", true)) {
-                logApiFailure("شروع ورود", code, text)
+                if (!captchaRetried) {
+                    LogStore.net("Firefox: موزیلا کپچا خواست؛ " +
+                        "صفحهٔ کپچا داخل برنامه باز می‌شود…")
+                    if (FirefoxCheck.run(entryPort,
+                            "https://accounts.firefox.com/"))
+                        return signIn(entryPort, true)
+                }
                 return captchaFailure(
                     "ورود به حساب موزیلا انجام نشد؛ موزیلا روی " +
                         "این خروجی کپچا خواست.", code)
