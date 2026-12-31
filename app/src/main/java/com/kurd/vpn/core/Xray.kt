@@ -190,7 +190,7 @@ object Xray {
             "tls" -> {
                 val t = JSONObject()
                     .put("serverName", (p["sni"] ?: p["host"] ?: host).ifBlank { host })
-                    .put("fingerprint", p["fp"] ?: "chrome")
+                    .put("fingerprint", fpOf(p))
                     .put("allowInsecure", p["allowInsecure"] == "1" || p["insecure"] == "1")
                 if (!p["alpn"].isNullOrBlank()) {
                     t.put("alpn", JSONArray(p["alpn"]!!.split(",")))
@@ -216,7 +216,7 @@ object Xray {
             "reality" -> {
                 val r = JSONObject()
                     .put("serverName", (p["sni"] ?: host).ifBlank { host })
-                    .put("fingerprint", p["fp"] ?: "chrome")
+                    .put("fingerprint", fpOf(p))
                     .put("publicKey", p["pbk"] ?: "")
                     .put("shortId", p["sid"] ?: "")
                 if (!p["spx"].isNullOrBlank()) r.put("spiderX", p["spx"])
@@ -238,7 +238,27 @@ object Xray {
         if (!p["dialMode"].isNullOrBlank())
             sockopt.put("dialMode", p["dialMode"])
         if (sockopt.length() > 0) ss.put("sockopt", sockopt)
+        // finalMask from link (merge): JSON object param.
+        val fm = p["finalMask"] ?: p["finalmask"]
+        if (!fm.isNullOrBlank()) {
+            try { ss.put("finalmask", JSONObject(
+                java.net.URLDecoder.decode(fm, "UTF-8"))) }
+            catch (_: Exception) {
+                LogStore.error("NET", "finalMask کانفیگ خوانده نشد")
+            }
+        }
         return ss
+    }
+
+
+    /** Fingerprint shuffle (Omni idea): fp=random/shuffle picks
+     * a real uTLS fingerprint per connect; explicit fp kept. */
+    private fun fpOf(p: Map<String, String>): String {
+        val fp = p["fp"]?.lowercase().orEmpty()
+        return if (fp in listOf("", "random", "shuffle", "randomized"))
+            listOf("chrome", "firefox", "safari", "edge", "ios")
+                .random()
+        else fp
     }
 
     /** Fragment freedom outbounds (finalmask, same format as the
@@ -953,6 +973,8 @@ object Pool {
         return custom.ifEmpty {
             listOf(
                 // Same proven feed the free-config section uses.
+                "https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt",
+                "https://cdn.jsdelivr.net/gh/patterniha/Free-Configs@main/configs.txt",
                 "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt",
                 "https://cdn.jsdelivr.net/gh/0xRadikal/Free-v2ray-Configs@main/top100.txt",
             )

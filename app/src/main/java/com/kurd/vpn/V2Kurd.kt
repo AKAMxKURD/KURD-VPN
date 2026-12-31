@@ -1410,9 +1410,9 @@ object FeedStore {
 }
 
 const val FREE_FEED =
-    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt"
+    "https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt"
 const val FREE_FEED_MIRROR =
-    "https://cdn.jsdelivr.net/gh/0xRadikal/Free-v2ray-Configs@main/top100.txt"
+    "https://cdn.jsdelivr.net/gh/patterniha/Free-Configs@main/configs.txt"
 const val FREE_FEED_FALLBACK =
     "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt"
 const val TG_FEED =

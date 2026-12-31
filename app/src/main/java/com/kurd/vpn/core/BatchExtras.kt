@@ -343,7 +343,7 @@ object OperatorProfiles {
  * Honest: this proves reachability, not a full tunnel.
  */
 object WgEndpointScanner {
-    data class Hit(val endpoint: String, val ms: Long)
+    data class Hit(val endpoint: String, val ms: Long, val score: Int = 40, val layers: String = "UDP")
 
     private val hosts = listOf(
         "engage.cloudflareclient.com",
@@ -401,7 +401,7 @@ object WgEndpointScanner {
             .shuffled().take(220)
         val done = java.util.concurrent.atomic.AtomicInteger(0)
         val sem = kotlinx.coroutines.sync.Semaphore(24)
-        val hits = combos.map { (host, port) ->
+        val udpHits = combos.map { (host, port) ->
             async(Dispatchers.IO) {
                 sem.acquire()
                 try {
@@ -411,7 +411,32 @@ object WgEndpointScanner {
                 } finally { sem.release() }
             }
         }.awaitAll().filterNotNull().sortedBy { it.ms }
-        hits
+        // Layered scan (Omni idea, own code): top UDP hits also
+        // get real TCP + TLS probes; score 40/30/30, best first.
+        val layered = udpHits.take(20).map { hit ->
+            async(Dispatchers.IO) {
+                val host = hit.endpoint.substringBeforeLast(":")
+                var score = 40; val layers = mutableListOf("UDP")
+                try {
+                    java.net.Socket().use { sock ->
+                        sock.connect(java.net.InetSocketAddress(host, 443), 2_500)
+                        score += 30; layers += "TCP"
+                        val factory = javax.net.ssl.SSLSocketFactory
+                            .getDefault() as javax.net.ssl.SSLSocketFactory
+                        (factory.createSocket(sock, "www.cloudflare.com",
+                            443, true) as javax.net.ssl.SSLSocket).use { tls ->
+                            tls.soTimeout = 3_000
+                            tls.startHandshake()
+                            score += 30; layers += "TLS"
+                        }
+                    }
+                } catch (_: Throwable) { }
+                hit.copy(score = score, layers = layers.joinToString("+"))
+            }
+        }.awaitAll()
+        (layered + udpHits.drop(20))
+            .sortedWith(compareByDescending<Hit> { it.score }
+                .thenBy { it.ms })
     }
 }
 

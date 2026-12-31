@@ -105,6 +105,66 @@ class FirefoxException(
     }
 }
 
+
+/** Multi-account (Omni idea, own code): several Mozilla
+ * accounts encrypted in SecretStore; active one mirrors to
+ * firefox_email/password/code. Auto-switch on quota. */
+object FirefoxAccounts {
+    data class Acc(val email: String, val password: String,
+        val code: String = "")
+    fun list(): List<Acc> {
+        val raw = SecretStore.get("firefox_accounts")
+        val out = mutableListOf<Acc>()
+        try {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out += Acc(o.optString("e"), o.optString("p"),
+                    o.optString("c"))
+            }
+        } catch (_: Throwable) { }
+        if (out.isEmpty()) {
+            val e = SecretStore.get("firefox_email").trim()
+            if (e.isNotBlank()) out += Acc(e,
+                SecretStore.get("firefox_password"),
+                SecretStore.get("firefox_code"))
+        }
+        return out
+    }
+    fun save(list: List<Acc>) {
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(org.json.JSONObject()
+            .put("e", it.email).put("p", it.password)
+            .put("c", it.code)) }
+        SecretStore.put("firefox_accounts", arr.toString())
+    }
+    fun add(acc: Acc): List<Acc> {
+        val l = list().filterNot {
+            it.email.equals(acc.email, true) } + acc
+        save(l); activate(acc); return l
+    }
+    fun remove(email: String): List<Acc> {
+        val l = list().filterNot {
+            it.email.equals(email, true) }
+        save(l); l.firstOrNull()?.let { activate(it) }; return l
+    }
+    fun activate(acc: Acc) {
+        SecretStore.put("firefox_email", acc.email)
+        SecretStore.put("firefox_password", acc.password)
+        SecretStore.put("firefox_code", acc.code)
+    }
+    /** Next account after active; null if only one. */
+    fun rotate(): Acc? {
+        val l = list(); if (l.size < 2) return null
+        val cur = SecretStore.get("firefox_email").trim()
+        val idx = l.indexOfFirst { it.email.equals(cur, true) }
+        val next = l[(idx + 1).mod(l.size)]
+        activate(next)
+        LogStore.net("Firefox: حساب عوض شد؛ حساب بعدی فعال شد")
+        return next
+    }
+}
+
 object FirefoxEngine : Engine {
     override val id = EngineId.FIREFOX
     @Volatile private var proc: Process? = null
@@ -955,6 +1015,12 @@ object FirefoxEngine : Engine {
                         if (FirefoxCheck.run(entryPort, url))
                             return signIn(entryPort, true)
                     }
+                    if ((errCode.contains("quota", true) ||
+                        errCode.contains("volume", true) ||
+                        errCode.contains("limit", true)) &&
+                        Prefs.bool("firefox_auto_switch", true) &&
+                        FirefoxAccounts.rotate() != null)
+                        return signIn(entryPort, captchaRetried)
                     if (kind == FirefoxFailKind.BLOCKED)
                         forgetFlaggedCarrier()
                     return fail(kind,

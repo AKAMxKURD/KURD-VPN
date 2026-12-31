@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 61365
-        versionName = "6.13.65"
+        versionCode = 61366
+        versionName = "6.13.66"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -325,9 +325,9 @@ val fetchCores by tasks.registering {
         for ((arch, abi) in abiOf) {
             val asset = "aether-android-$arch.tar.gz"
             val tmp = File(tmpDir, asset)
-            download("https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/$asset", tmp)
+            download("https://github.com/patterniha/Aether/releases/download/v2.5.4/$asset", tmp)
             verifySha256(tmp,
-                "24e5ada7cab528da4c876c6686c3b67f3500a70e4a146139f18a620800c12c5f",
+                "6e39bf29d07fe5da5424a0a3ce804a830989cc69badacb49c49b346dd1a7ee0a",
                 "aether $asset")
             val destDir = File(outDir, abi).apply { mkdirs() }
             project.copy {
@@ -391,9 +391,9 @@ val fetchCores by tasks.registering {
         )
         for ((abi, asset) in xrayAssets) {
             val tmp = File(tmpDir, asset)
-            download("https://github.com/XTLS/Xray-core/releases/download/v26.11.9/$asset", tmp)
+            download("https://github.com/XTLS/Xray-core/releases/download/v26.12.22/$asset", tmp)
             verifySha256(tmp,
-                "edcefc25b9b3195b11e18624c8269a969d6aabc39c6298a9a5ab29de15d46f3b",
+                "ba5dd0993cb79f43f061cdc786d1b01bd7476782696d787b4e43388daf129373",
                 "xray $asset")
             val destDir = File(outDir, abi).apply { mkdirs() }
             project.copy {
@@ -481,14 +481,14 @@ val fetchCores by tasks.registering {
         // each asset (from the GitHub release digest) is pinned and
         // verified before extraction; a mismatch fails the build.
         val singBoxAssets = mapOf(
-            "arm64-v8a" to ("sing-box-1.15.0-beta.6-android-arm64.tar.gz" to
-                "b32605c9dcd0a13b7cb15e0157b744691efbb9a7d42da5c06f6517abcbf6a8e2"),
+            "arm64-v8a" to ("sing-box-1.15.0-beta.7-android-arm64.tar.gz" to
+                "e967a73fb5678eb3e09d7d1abd754af9f24b4323636894142f6160c2135f811f"),
         )
         for ((abi, assetAndHash) in singBoxAssets) {
             val (asset, expectedSha) = assetAndHash
             val tmp = File(tmpDir, asset)
             download(
-                "https://github.com/SagerNet/sing-box/releases/download/v1.15.0-beta.6/$asset",
+                "https://github.com/SagerNet/sing-box/releases/download/v1.15.0-beta.7/$asset",
                 tmp
             )
             val digest = MessageDigest.getInstance("SHA-256")
@@ -654,6 +654,12 @@ val fetchCores by tasks.registering {
                 GoCore(
                     "softether", "libsoftether.so", ".",
                     null, null, null,
+                ),
+                GoCore(
+                    "trusttunnel", "libtrusttunnel.so",
+                    "./cmd/sing-trusttunnel",
+                    "https://github.com/xchacha20-poly1305/sing-trusttunnel/archive/refs/tags/v0.3.3.tar.gz",
+                    null, null,
                 ),
                 GoCore(
                     "fox", "libfox.so", "./cmd/arman-vpn-core",

@@ -3651,6 +3651,38 @@ fun FirefoxBody() {
             }
             if (SecretStore.get("firefox_email").isNotBlank())
                 Text(tr("✅ ایمیل ذخیره شده است", "✅ Email saved", "✅ ئیمەیڵ پاشەکەوت کراوە"), fontSize = 13.sp)
+            // Multi-account: add current fields as another
+            // account; quota end auto-switches to next.
+            var accounts by remember { mutableStateOf(
+                com.kurd.vpn.core.FirefoxAccounts.list()) }
+            Text(tr("حساب‌های ذخیره‌شده: ${accounts.size} — حجم یکی تموم شد خودش می‌ره بعدی",
+                "Saved accounts: ${accounts.size} — auto-switch on quota",
+                "هەژمارەکان: ${accounts.size}"), fontSize = 13.sp)
+            accounts.forEach { acc ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(acc.email, fontSize = 12.5.sp,
+                        modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = {
+                        com.kurd.vpn.core.FirefoxAccounts.activate(acc)
+                        email = acc.email; password = acc.password
+                        code = acc.code
+                        toast(ctx, tr("حساب فعال شد", "Account active", "چالاک بوو"))
+                    }) { Text(tr("فعال کن", "Activate", "چالاک")) }
+                    OutlinedButton(onClick = {
+                        accounts = com.kurd.vpn.core
+                            .FirefoxAccounts.remove(acc.email)
+                    }) { Text(tr("حذف", "Delete", "سڕینەوە")) }
+                }
+            }
+            OutlinedButton(onClick = {
+                if (email.isNotBlank() && password.isNotBlank()) {
+                    accounts = com.kurd.vpn.core.FirefoxAccounts.add(
+                        com.kurd.vpn.core.FirefoxAccounts.Acc(
+                            email.trim(), password, code.trim()))
+                    toast(ctx, tr("حساب اضافه شد", "Account added", "زیاد کرا"))
+                }
+            }) { Text(tr("➕ افزودن این حساب به لیست", "➕ Add this account", "➕ زیادکردن")) }
         }
     }
 }
@@ -8394,8 +8426,8 @@ fun OperatorScannerCard() {
                                         best.endpoint)
                                     status = tr(
                                         "✅ ${hits.size} سرور باز است؛ " +
-                                            "سریع‌ترین: ${best.endpoint} " +
-                                            "(${best.ms} ms) — ذخیره شد.",
+                                            "بهترین: ${best.endpoint} " +
+                                            "(${best.ms} ms، نمره ${best.score}/100، ${best.layers}) — ذخیره شد.",
                                         "✅ Fastest ${best.endpoint} (${best.ms} ms), saved.",
                                         "✅ خێراترین ${best.endpoint}")
                                 }

@@ -390,6 +390,8 @@ object SingBox {
                             JSONArray().put(carrier))
                     }
                 }
+                t.startsWith("trusttunnel://") || t.startsWith("tt://") ->
+                    parseTrustTunnel(t)
                 t.startsWith("{") -> parseSingBoxJson(t)
                 t.startsWith("ssh://") -> parseGenericLink(t, "ssh")
                 t.startsWith("openconnect://") ||
@@ -408,6 +410,70 @@ object SingBox {
     }
 
 
+
+    /** TrustTunnel real (own parser): tt://user:pass@host:port
+     * ?sni=&quic=1 and official tt://?<base64url TLV> deep link.
+     * Runs on libtrusttunnel.so SOCKS client, not sing-box. */
+    private fun parseTrustTunnel(t: String): Parsed? {
+        var host = ""; var port = 443; var user = ""; var pass = ""
+        var sni = ""; var quic = false; var name = "TrustTunnel"
+        if (t.startsWith("tt://?")) {
+            val payload = t.removePrefix("tt://?")
+                .substringBefore("#")
+            val bytes = android.util.Base64.decode(payload,
+                android.util.Base64.URL_SAFE or
+                    android.util.Base64.NO_PADDING or
+                    android.util.Base64.NO_WRAP)
+            var i = 0
+            fun varint(): Long {
+                var v = 0L; val first = bytes[i].toInt() and 0xff
+                val len = when (first shr 6) { 0 -> 1; 1 -> 2; 2 -> 4; else -> 8 }
+                v = (first and 0x3f).toLong()
+                for (k in 1 until len) v = (v shl 8) or
+                    (bytes[i + k].toInt() and 0xff).toLong()
+                i += len; return v
+            }
+            while (i < bytes.size) {
+                val tag = varint().toInt(); val len = varint().toInt()
+                if (len < 0 || i + len > bytes.size) break
+                val v = bytes.copyOfRange(i, i + len); i += len
+                val str = String(v, Charsets.UTF_8)
+                when (tag) {
+                    1 -> sni = str
+                    2 -> { val a = str.substringBefore(",")
+                        host = a.substringBeforeLast(":")
+                        port = a.substringAfterLast(":", "443")
+                            .toIntOrNull() ?: 443 }
+                    5 -> user = str
+                    6 -> pass = str
+                    3 -> quic = str.contains("http3", true) ||
+                        v.any { it.toInt() == 3 }
+                    4 -> name = str.ifBlank { name }
+                    7 -> sni = str.ifBlank { sni }
+                }
+            }
+            if (host.isBlank()) host = sni
+        } else {
+            val scheme = if (t.startsWith("tt://")) "tt://"
+                else "trusttunnel://"
+            val (n, userInfo, p) = splitLink(t, scheme)
+            name = n.ifBlank { name }
+            host = p["_host"]!!; port = p["_port"]!!.toInt()
+            user = pctDecode(userInfo.substringBefore(":"))
+            pass = pctDecode(userInfo.substringAfter(":", ""))
+            sni = p["sni"] ?: p["host"] ?: host
+            quic = p["quic"] == "1" || p["quic"] == "true" ||
+                p["alpn"] == "h3"
+        }
+        if (host.isBlank() || user.isBlank()) return null
+        val ob = JSONObject().put("type", "trusttunnel")
+            .put("server", host).put("server_port", port)
+            .put("username", user).put("password", pass)
+            .put("server_name", sni.ifBlank { host })
+            .put("quic", quic)
+        return Parsed(name, "trusttunnel", host, port, ob, null, t)
+    }
+
     /** Config kinds the pinned upstream sing-box really cannot run
      *  (verified against sing-box 1.15.0-beta.6 docs, 2026-12-30):
      *  Mieru, TrustTunnel, Sudoku, Juicity and ShadowQUIC exist only
@@ -422,8 +488,6 @@ object SingBox {
             t.startsWith("juicity://") -> "Juicity"
             t.startsWith("shadowquic://") || t.startsWith("sq://") ->
                 "ShadowQUIC"
-            t.startsWith("trusttunnel://") || t.startsWith("tt://") ->
-                "TrustTunnel"
             t.startsWith("sudoku://") -> "Sudoku"
             t.startsWith("l2tp://") -> "L2TP"
             else -> return null
@@ -1089,6 +1153,59 @@ object SingBox {
      * [skipCheck]: skip `sing-box check` for internal configs the
      * app generated itself; user configs keep the honest check.
      */
+
+    private suspend fun startTrustTunnel(
+        ctx: Context, parsed: Parsed, port: Int,
+        cancelled: () -> Boolean, deadlineMs: Long,
+    ): Result<Unit> {
+        val bin = File(ctx.applicationInfo.nativeLibraryDir,
+            "libtrusttunnel.so")
+        if (!bin.exists() || bin.length() < 100_000)
+            return Result.failure(IllegalStateException(
+                "هستهٔ TrustTunnel داخل برنامه نیست؛ اتصال جعلی ساخته نمی‌شود."))
+        val ob = parsed.outbound ?: return Result.failure(
+            IllegalStateException("کانفیگ TrustTunnel خوانده نشد."))
+        val dir = File(ctx.filesDir, "trusttunnel").apply { mkdirs() }
+        val cfg = File(dir, "config.json")
+        cfg.writeText(JSONObject()
+            .put("server", ob.optString("server"))
+            .put("serverPort", ob.optInt("server_port", 443))
+            .put("username", ob.optString("username"))
+            .put("password", ob.optString("password"))
+            .put("serverName", ob.optString("server_name"))
+            .put("allowInsecure", false)
+            .put("healthCheck", true)
+            .put("quic", ob.optBoolean("quic"))
+            .put("listen", "127.0.0.1")
+            .put("listenPort", port).toString())
+        LogStore.net("شروع هستهٔ TrustTunnel روی پورت $port")
+        val p = ProcessBuilder(bin.absolutePath, "-c",
+            cfg.absolutePath, "client").directory(dir)
+            .redirectErrorStream(true)
+            .redirectInput(File("/dev/null")).start()
+        process = p; CoreProcesses.protect(p)
+        Thread { try { p.inputStream.bufferedReader()
+            .forEachLine { LogStore.add("NET", it.take(300),
+                if (it.contains("error", true)) "error" else "info") }
+        } catch (_: Exception) {} }.apply { isDaemon = true }.start()
+        val deadline = System.currentTimeMillis() + deadlineMs
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) { stop(); return Result.failure(
+                IllegalStateException("اتصال لغو شد")) }
+            if (!p.isAlive) return Result.failure(
+                IllegalStateException(
+                    "هستهٔ TrustTunnel متوقف شد (کد ${p.exitValue()}). لاگ را ببین."))
+            if (Aether.socksReady(port, 600)) {
+                LogStore.net("SOCKS آماده شد روی پورت $port (TrustTunnel)")
+                return Result.success(Unit)
+            }
+            delay(150)
+        }
+        stop()
+        return Result.failure(IllegalStateException(
+            "TrustTunnel در ${deadlineMs / 1000} ثانیه آماده نشد."))
+    }
+
     suspend fun start(
         ctx: Context, parsed: Parsed, port: Int,
         cancelled: () -> Boolean = { false },
@@ -1105,6 +1222,9 @@ object SingBox {
         openVpnTerminalError = null
         delay(60)
         lastConfigName = parsed.name
+        if (parsed.protocol == "trusttunnel")
+            return@withContext startTrustTunnel(ctx, parsed, port,
+                cancelled, deadlineMs)
         // v6.13.44 faster connect for user configs only; proven
         // internal paths (Opera/VeePN/VPN Gate/Firefox/WARP
         // country) keep their exact dial behaviour.
