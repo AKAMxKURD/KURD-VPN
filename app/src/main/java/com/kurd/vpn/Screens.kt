@@ -6260,11 +6260,11 @@ suspend fun runOneTest(
             "دەستپێکردنی تاقیکردنەوە نەبوو: ") +
             (t.message ?: t.javaClass.simpleName))
     }
-    // v6.13.12 (akma): timeoutMs <= 0 = NO time limit — keep going
-    // until it really connects or definitively fails (or he taps
-    // «توقف»). Sequential, one protocol at a time.
-    val deadline = if (timeoutMs <= 0L) Long.MAX_VALUE
-        else System.currentTimeMillis() + timeoutMs
+    // v6.13.72: per-protocol cap ALWAYS. timeoutMs<=0 used to mean
+    // infinite, so first protocol (wg) hung test-all 900s+ and never
+    // advanced. Deep cap is patient (105s slow / 45s others).
+    val capMs = if (timeoutMs <= 0L) deepTestTimeoutMs(def) else timeoutMs
+    val deadline = System.currentTimeMillis() + capMs
     var result = ""
     var resultPing = 0L
     while (System.currentTimeMillis() < deadline && !cancelled()) {
@@ -6306,9 +6306,9 @@ suspend fun runOneTest(
     }
     if (result.isEmpty()) result = if (cancelled())
         "⏹ " + tr("تست متوقف شد", "Test stopped", "تاقیکردنەوە وەستا")
-    else "❌ " + tr("وصل نشد",
-        "Did not connect",
-        "پەیوەست نەبوو")
+    else "❌ " + tr("در ${capMs / 1000} ثانیه وصل نشد؛ بعدی",
+        "No connect in ${capMs / 1000}s; next",
+        "لە ${capMs / 1000} چرکەدا نەبوو")
     // Settle after a proven connect before tearing hev/TUN down:
     // rapid native start/stop cycling is the prime crash suspect,
     // and 1.5s of live tunnel also proves stability.

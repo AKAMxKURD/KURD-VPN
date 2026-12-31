@@ -4279,7 +4279,11 @@ class KurdVpnService : VpnService() {
                 else 10_000
             if (r.isSuccess && maeProbeMs > 0 &&
                 NetTools.pingThroughSocks(port, timeoutMs = maeProbeMs) >= 0) return r
-            LogStore.error("NET", "روش حافظه جواب نداد؛ تست بقیهٔ راه‌ها")
+            LogStore.error("NET", "روش حافظه جواب نداد؛ حافظه پاک شد، تست بقیهٔ راه‌ها")
+            // v6.13.72: don't stay stuck on remembered wg forever
+            Prefs.setStr("smart_route_${networkKey()}_best", "")
+            Prefs.setStr("mae_best_${networkKey()}", "")
+            Prefs.setStr("mae_best_${coarseNetworkKey()}", "")
             Aether.stop()
             // Remembered method may be a Psiphon/Tor chain: its hop
             // port (+1) must be free too, nothing beyond that.
