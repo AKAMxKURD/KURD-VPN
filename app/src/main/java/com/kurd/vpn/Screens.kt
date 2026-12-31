@@ -7741,13 +7741,13 @@ fun ReviveBody() {
                             "همه با ترافیک واقعی تست می‌شوند…")
                         val delays = com.kurd.vpn.core.RealDelay
                             .testAll(appCtx,
-                                candidates.map { it.second }) {
-                                done, total ->
+                                candidates.map { it.second },
+                                onProgress = { done, total ->
                                 setStatus(tr(
                                     "در حال تست تعمیرها: $done از $total",
                                     "Testing repairs: $done of $total",
                                     "تاقیکردنەوە: $done لە $total"))
-                            }
+                            })
                         val win = candidates
                             .map { it to (delays[it.second] ?: 0L) }
                             .filter { it.second > 0 }
