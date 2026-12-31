@@ -946,11 +946,11 @@ fun KurdPageHeader(
     showBack: Boolean = onBack != null,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(top = 12.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showBack && onBack != null) {
-            KurdBackButton(onBack, 38.dp)
+            KurdBackButton(onBack, 46.dp)
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {

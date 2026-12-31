@@ -6861,8 +6861,32 @@ object UiTaskController {
                         " $done/${queue.size}: ${methodName(m)}…")
                 // No per-protocol time limit: until it connects or
                 // definitively fails, then the next one.
-                putResult(m.id, runOneTest(::startEx, m,
-                    0L, "deep") { cancelRequested })
+                // Every setting variant inside the protocol too
+                // (akma): game paths, MASQUE H2/H3, tunnel/DNS.
+                val variants: List<Pair<String, () -> Unit>> = when (m.id) {
+                    "game" -> listOf("auto","pulse","nitro","shield","hyper")
+                        .map { v -> v to { Prefs.setStr("game_mode", v)
+                            Prefs.setStr("game_tunnel_mode", "tunnel") } } +
+                        listOf("dns" to { Prefs.setStr("game_tunnel_mode", "dns") })
+                    "masque" -> listOf(
+                        "h2" to { Prefs.setBool("masque_h2", true) },
+                        "h3" to { Prefs.setBool("masque_h2", false) })
+                    else -> listOf("" to {})
+                }
+                var agg = ""
+                for ((vname, apply) in variants) {
+                    if (cancelRequested) break
+                    apply()
+                    if (vname.isNotBlank()) LogStore.net(
+                        "تست ${methodName(m)} — حالت $vname")
+                    val r = runOneTest(::startEx, m,
+                        0L, "deep") { cancelRequested }
+                    if (vname.isBlank()) agg = r
+                    else agg += (if (agg.isBlank()) "" else " · ") +
+                        "$vname: $r"
+                }
+                Prefs.setBool("masque_h2", true)
+                putResult(m.id, agg)
             }
             val best = bestTestedMethod()
             if (best != null && !cancelRequested)
