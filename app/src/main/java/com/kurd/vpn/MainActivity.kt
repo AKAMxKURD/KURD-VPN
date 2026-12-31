@@ -427,13 +427,16 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             BoxWithConstraints(Modifier.fillMaxWidth().height(238.dp)) {
                 val trackW = maxWidth
-                val eagleSize = 104.dp
-                val travel = (trackW - eagleSize).coerceAtLeast(0.dp)
+                val eagleSize = 84.dp
+                // v6.13.59: eagle centre sits exactly on the line tip
+                // (line runs 4%..96% of width, same t), so neither leads.
+                val lineTip = trackW * (0.04f + 0.92f * t.coerceIn(0f, 1f))
+                val eagleX = lineTip - eagleSize / 2
                 val bob = 0f
                 // Soft red glow following the eagle
                 Box(
                     Modifier
-                        .offset(x = travel * t, y = (86 + bob).dp)
+                        .offset(x = eagleX, y = (96 + bob).dp)
                         .size(eagleSize)
                         .background(
                             Brush.radialGradient(
@@ -446,7 +449,7 @@ fun SplashScreen(accent: Color = KurdColors.Red) {
                         bitmap = eagle,
                         contentDescription = "KURD VPN",
                         modifier = Modifier
-                            .offset(x = travel * t, y = (82 + bob).dp)
+                            .offset(x = eagleX, y = (92 + bob).dp)
                             .size(eagleSize),
                     )
                 }

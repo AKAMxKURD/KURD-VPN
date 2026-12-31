@@ -48,7 +48,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kurd.vpn.core.AppScope
 import com.kurd.vpn.core.ConnState
 import com.kurd.vpn.core.Methods
 import com.kurd.vpn.core.Prefs
@@ -78,6 +78,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -329,6 +333,96 @@ object V2Store {
     }
 }
 
+
+/**
+ * App-level state for the v2kurd / free-configs / telegram-proxy
+ * sections (v6.13.58 fix). Entries, busy flags and capsule ping
+ * live here, NOT in composition: a fetch/ping job launched on
+ * [AppScope] keeps running when the user leaves the section,
+ * writes its result here + to Prefs, and returning shows the
+ * live/final state instead of a cancelled, empty one.
+ */
+object SectionTasks {
+    private val _v2 = MutableStateFlow<List<V2Entry>>(emptyList())
+    private val _free = MutableStateFlow<List<V2Entry>>(emptyList())
+    private val _tg = MutableStateFlow<List<V2Entry>>(emptyList())
+    private var v2Loaded = false
+    private var freeLoaded = false
+    private var tgLoaded = false
+
+    @Synchronized fun v2Flow(): StateFlow<List<V2Entry>> {
+        if (!v2Loaded) { _v2.value = V2Store.load(); v2Loaded = true }
+        return _v2.asStateFlow()
+    }
+    @Synchronized fun freeFlow(): StateFlow<List<V2Entry>> {
+        if (!freeLoaded) {
+            _free.value = FeedStore.load("free_configs_list")
+            freeLoaded = true
+        }
+        return _free.asStateFlow()
+    }
+    @Synchronized fun tgFlow(
+        load: () -> List<V2Entry>,
+    ): StateFlow<List<V2Entry>> {
+        if (!tgLoaded) { _tg.value = load(); tgLoaded = true }
+        return _tg.asStateFlow()
+    }
+    fun setV2(list: List<V2Entry>) {
+        synchronized(this) { v2Loaded = true }; _v2.value = list
+    }
+    fun setFree(list: List<V2Entry>) {
+        synchronized(this) { freeLoaded = true }; _free.value = list
+    }
+    fun setTg(list: List<V2Entry>) {
+        synchronized(this) { tgLoaded = true }; _tg.value = list
+    }
+
+    // Busy label per section key ("v2kurd"/"free"/"tg"/"subs_*"),
+    // "" = idle. One guarded job per section at a time, held in
+    // AppScope so leaving/returning cannot start a duplicate.
+    private val _busy = MutableStateFlow<Map<String, String>>(emptyMap())
+    val busy: StateFlow<Map<String, String>> = _busy.asStateFlow()
+
+    fun tryJob(
+        key: String, label: String, fgLabel: String,
+        block: suspend () -> Unit,
+    ): Boolean {
+        var started = false
+        _busy.update { cur ->
+            if (cur[key].isNullOrEmpty()) {
+                started = true; cur + (key to label)
+            } else cur
+        }
+        if (!started) return false
+        val ok = AppScope.tryLaunch(key, fgLabel) {
+            try { block() } finally { _busy.update { it - key } }
+        }
+        if (!ok) _busy.update { it - key }
+        return ok
+    }
+
+    // Bottom-capsule real ping per section: result survives
+    // leaving the section and is shown on return.
+    data class Capsule(val busy: Boolean = false, val ping: String = "")
+    private val _capsule =
+        MutableStateFlow<Map<String, Capsule>>(emptyMap())
+    val capsule: StateFlow<Map<String, Capsule>> = _capsule.asStateFlow()
+
+    fun tryCapsule(key: String): Boolean {
+        var started = false
+        _capsule.update { cur ->
+            if (cur[key]?.busy == true) cur else {
+                started = true
+                cur + (key to Capsule(busy = true, ping = ""))
+            }
+        }
+        return started
+    }
+    fun finishCapsule(key: String, ping: String) {
+        _capsule.update { it + (key to Capsule(false, ping)) }
+    }
+}
+
 fun copyText(ctx: Context, label: String, text: String) {
     val ok = com.kurd.vpn.core.SafeCopy.copy(ctx, label, text)
     toast(ctx, if (ok) tr("کپی شد", "Copied", "کۆپی کرا")
@@ -407,27 +501,8 @@ fun ConnectPill(status: String, sub: String, connected: Boolean,
 }
 
 
-/** v6.13.58 (akma): inside v2kurd / free-configs, two clear tabs.
- *  خانه = status + selected config + share section + capsule.
- *  کانفیگ‌ها = the list with full room. Default tab is the list so
- *  configs are visible at once. */
-@Composable
-fun V2TabRow(tab: String, onTab: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = tab == "home",
-            onClick = { onTab("home") },
-            modifier = Modifier.weight(1f),
-            label = { Text(tr("خانه", "Home", "ماڵ")) })
-        FilterChip(selected = tab == "configs",
-            onClick = { onTab("configs") },
-            modifier = Modifier.weight(1f),
-            label = { Text(tr("کانفیگ‌ها", "Configs", "کانفیگەکان")) })
-    }
-}
-
-/** Bottom capsule, same in both tabs: tap = re-ping selected
- *  config, play button = connect/disconnect. */
+/** Bottom capsule: tap = re-ping selected config,
+ *  play button = connect/disconnect. */
 @Composable
 fun V2Capsule(connected: Boolean, connecting: Boolean,
               selected: V2Entry?, capsulePing: String,
@@ -454,8 +529,8 @@ fun V2Capsule(connected: Boolean, connecting: Boolean,
                 "ضربه روی کپسول = پینگ · دکمهٔ پخش = اتصال",
                 "Tap capsule = ping · play = connect",
                 "دەست لێدان = پینگ")
-            else -> tr("از تب «کانفیگ‌ها» یکی را انتخاب کن",
-                "Pick one in the Configs tab", "یەکێک هەڵبژێرە")
+            else -> tr("از فهرست کانفیگ‌ها یکی را انتخاب کن",
+                "Pick one from the config list", "یەکێک هەڵبژێرە")
         },
         connected = connected, busy = connecting,
         accent = accent,
@@ -463,112 +538,45 @@ fun V2Capsule(connected: Boolean, connecting: Boolean,
     ) { onToggle() }
 }
 
-/** خانه tab inside v2kurd / free-configs, like the main Home:
- *  status, selected config, traffic path when connected, the
- *  share-config section (QR lives ONLY here), connect capsule. */
+/** Share-config section as a dialog (akma: QR lives ONLY in
+ *  share; the v6.13.58 «خانه» tab inside v2kurd/free-configs is
+ *  removed, configs list stays as it was). Opened from a
+ *  config's ⋮ menu (v2kurd) / share chip (free configs). */
 @Composable
-fun V2HomeTab(connected: Boolean, connecting: Boolean,
-              selected: V2Entry?, accent: Color,
-              capsulePing: String, capsuleBusy: Boolean,
-              onPing: () -> Unit, onToggle: () -> Unit,
-              modifier: Modifier = Modifier) {
+fun V2ShareDialog(entry: V2Entry, onClose: () -> Unit) {
     val ctx = LocalContext.current
-    val exitIp by VpnState.exitIp.collectAsState()
-    val exitCountry by VpnState.exitCountry.collectAsState()
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        GlassPanel(Modifier.fillMaxWidth(), selected = connected,
-            selectedRed = true) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(when {
-                    connected -> tr("متصل است", "Connected", "پەیوەستە")
-                    connecting -> tr("در حال اتصال…", "Connecting…",
-                        "پەیوەست دەبێت…")
-                    else -> tr("قطع است", "Disconnected", "پچڕاوە")
-                }, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                    color = if (connected) Color(0xFF2ECC71)
-                        else Color.White)
-                if (selected == null) {
-                    Text(tr("1. هنوز کانفیگی انتخاب نشده.\n" +
-                        "2. از تب «کانفیگ‌ها» یکی را لمس کن.\n" +
-                        "3. برگرد اینجا و دکمهٔ پخش کپسول را بزن.",
-                        "1. No config selected.\n2. Pick one in Configs.\n" +
-                            "3. Come back and tap play.",
-                        "1. کانفیگ هەڵنەبژێردراوە."),
-                        fontSize = 13.sp, lineHeight = 20.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                            .copy(alpha = 0.75f))
-                } else {
-                    val (name, proto, addr) = V2Store.info(selected)
-                    Text("1. " + tr("کانفیگ انتخاب‌شده: ", "Selected: ",
-                        "هەڵبژێردراو: ") + name,
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Ltr {
-                        Text("2. $proto · $addr", fontSize = 12.5.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface
-                                .copy(alpha = 0.65f))
-                    }
-                    Text("3. " + tr("پینگ کانفیگ: ", "Config ping: ",
-                        "پینگ: ") + when {
-                            selected.pingMs > 0 -> "${selected.pingMs} ms"
-                            selected.pingMs == 0L ->
-                                tr("جواب نداد", "failed", "وەڵامی نەدایەوە")
-                            else -> tr("تست نشده؛ روی کپسول ضربه بزن",
-                                "untested; tap the capsule",
-                                "تاقی نەکراوەتەوە")
-                        }, fontSize = 13.sp)
-                    if (connected && exitCountry.isNotBlank()) {
-                        Text("4. " + tr("خروجی: ", "Exit: ", "دەرچوون: ") +
-                            countryFaName(exitCountry) +
-                            if (exitIp.isNotBlank()) " · $exitIp" else "",
-                            fontSize = 13.sp)
-                    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Color(0xFF1A1012),
+        title = {
+            Text(tr("اشتراک‌گذاری کانفیگ", "Share config",
+                "هاوبەشکردنی کانفیگ"))
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(V2Store.info(entry).first, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text(tr("1. این کانفیگ خصوصی است؛ فقط به فرد مطمئن بده.",
+                    "1. Private config; share only with someone trusted.",
+                    "1. ئەم کانفیگە تایبەتە."),
+                    fontSize = 12.sp, color = Color(0xFFFFB74D))
+                QrShareButton { entry.text }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallChip(tr("کپی کانفیگ", "Copy config",
+                        "کۆپی کانفیگ")) {
+                        copyText(ctx, "config", entry.text) }
+                    SmallChip(tr("اشتراک‌گذاری متنی", "Share as text",
+                        "هاوبەشکردن")) {
+                        shareText(ctx, entry.text) }
                 }
             }
-        }
-        if (connected) {
-            GlassPanel(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(tr("مسیر ترافیک", "Traffic path",
-                        "ڕێڕەوی ترافیک"), fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold)
-                    Text(tr("گوشی ← VPN ← اینترنت",
-                        "Phone ← VPN ← Internet",
-                        "مۆبایل ← VPN ← ئینتەرنێت"),
-                        fontSize = 13.sp, color = Color(0xFF2ECC71),
-                        fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-        if (selected != null) {
-            GlassPanel(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tr("اشتراک‌گذاری کانفیگ", "Share config",
-                        "هاوبەشکردنی کانفیگ"), fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold)
-                    Text(tr("1. این کانفیگ خصوصی است؛ فقط به فرد مطمئن بده.",
-                        "1. Private config; share only with someone trusted.",
-                        "1. ئەم کانفیگە تایبەتە."),
-                        fontSize = 12.sp, color = Color(0xFFFFB74D))
-                    QrShareButton { selected.text }
-                    Row(horizontalArrangement =
-                        Arrangement.spacedBy(8.dp)) {
-                        SmallChip(tr("کپی کانفیگ", "Copy config",
-                            "کۆپی کانفیگ")) {
-                            copyText(ctx, "config", selected.text) }
-                        SmallChip(tr("اشتراک‌گذاری متنی", "Share as text",
-                            "هاوبەشکردن")) {
-                            shareText(ctx, selected.text) }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        V2Capsule(connected, connecting, selected, capsulePing,
-            capsuleBusy, accent, onPing, onToggle)
-        Spacer(Modifier.height(14.dp))
-    }
+        },
+        confirmButton = {
+            Button(onClick = onClose) {
+                Text(tr("بستن", "Close", "داخستن")) }
+        },
+    )
 }
 
 /** Protocol log as a dialog, opened from the small لاگ button
@@ -613,18 +621,22 @@ fun sourceForEditedText(text: String, oldSource: String): String {
 @Composable
 fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var entries by remember { mutableStateOf<List<V2Entry>>(V2Store.load()) }
-    var busy by remember { mutableStateOf("") }
+    val appCtx = ctx.applicationContext
+    // Entries/busy/capsule are app-level (SectionTasks): jobs
+    // run on AppScope and survive leaving this section.
+    val entries by remember { SectionTasks.v2Flow() }.collectAsState()
+    val busyMap by SectionTasks.busy.collectAsState()
+    val busy = busyMap["v2kurd"] ?: ""
+    val capsuleState by SectionTasks.capsule.collectAsState()
+    val capsulePing = capsuleState["v2kurd"]?.ping ?: ""
+    val capsuleBusy = capsuleState["v2kurd"]?.busy == true
     var showAdd by remember { mutableStateOf(false) }
     var filterSub by remember { mutableStateOf("") } // ""=all "manual" "saved" or sub url
-    var capsulePing by remember { mutableStateOf("") }
-    var capsuleBusy by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf("") }
-    var tab by remember { mutableStateOf("configs") }
     var showLog by remember { mutableStateOf(false) }
     var editEntry by remember { mutableStateOf<V2Entry?>(null) }
     var deleteEntry by remember { mutableStateOf<V2Entry?>(null) }
+    var shareEntry by remember { mutableStateOf<V2Entry?>(null) }
     val selectedId = prefStr("v2kurd_selected_id", "")
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
@@ -632,8 +644,11 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     val connecting = active == "v2kurd" && state == ConnState.CONNECTING
 
     fun persist(list: List<V2Entry>) {
-        V2Store.save(list); entries = list.toList()
-        if (selectedId.isNotBlank() && list.none { it.id == selectedId }) {
+        V2Store.save(list); SectionTasks.setV2(list.toList())
+        // Read selection fresh: a background job finishing after
+        // the user left/returned must not clear a newer choice.
+        val selNow = Prefs.str("v2kurd_selected_id", "")
+        if (selNow.isNotBlank() && list.none { it.id == selNow }) {
             Prefs.setStr("v2kurd_selected_id", "")
             Prefs.setStr("config_v2kurd", "")
             Prefs.setStr("v2kurd_source", "")
@@ -646,7 +661,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         Prefs.setSelectedMethod("v2kurd")
     }
     fun addTexts(texts: List<String>, sub: String = ""): Int {
-        val cur = entries.toMutableList()
+        val cur = SectionTasks.v2Flow().value.toMutableList()
         var added = 0
         for (t in texts) {
             if (cur.any { it.text == t }) continue
@@ -658,30 +673,33 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         val warn = texts.firstNotNullOfOrNull {
             com.kurd.vpn.core.ConfigGuard.warnText(it)
                 .takeIf { w -> w.isNotBlank() } }
-        if (warn != null) toast(ctx, warn)
+        if (warn != null) toast(appCtx, warn)
         return added
     }
     fun pingAll() {
-        if (busy.isNotEmpty()) return
-        busy = "ping"
-        scope.launch {
-            val list = entries.toMutableList()
-            list.forEach { it.pingMs = -1 }
+        SectionTasks.tryJob("v2kurd", "ping",
+            "پینگ کانفیگ‌ها در پس‌زمینه ادامه دارد") {
+            val list = SectionTasks.v2Flow().value
+                .map { it.copy(pingMs = -1) }
             persist(list)
-            V2Store.pingAll(ctx, list)
-            var out = list.toList()
+            V2Store.pingAll(appCtx, list)
+            // Merge into the CURRENT list: edits made while the
+            // test ran (or while away) are not overwritten.
+            val byId = list.associate { it.id to it.pingMs }
+            var out = SectionTasks.v2Flow().value.map { e ->
+                byId[e.id]?.let { e.copy(pingMs = it) } ?: e
+            }
             if (V2Settings.bool("v2kurd", "delete_invalid_after_ping", false))
                 out = out.filter { it.pingMs > 0 || it.saved }
             if (V2Settings.bool("v2kurd", "sort_after_ping", true))
                 out = out.sortedBy {
                     if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
                 }
-            persist(out); busy = ""
-            toast(ctx, tr("پینگ تمام شد", "Ping finished", "پینگ تەواو بوو"))
+            persist(out)
+            toast(appCtx, tr("پینگ تمام شد", "Ping finished", "پینگ تەواو بوو"))
         }
     }
     fun updateSubs() {
-        if (busy.isNotEmpty()) return
         val subs = V2Settings.subs("v2kurd").filter { it.enabled }
         if (subs.isEmpty()) {
             toast(ctx, tr("اول از «اشتراک‌ها» یک اشتراک اضافه کن",
@@ -689,18 +707,18 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                 "سەرەتا بەشدارییەک زیاد بکە"))
             return
         }
-        busy = "subs"
-        scope.launch {
+        SectionTasks.tryJob("v2kurd", "subs",
+            "آپدیت اشتراک‌ها در پس‌زمینه ادامه دارد") {
             var added = 0
             var failed = 0
-            var current = entries
             for (sub in subs) {
-                val fetchedSub = V2Store.fetchSub(sub.url, ctx)
+                val fetchedSub = V2Store.fetchSub(sub.url, appCtx)
                 if (fetchedSub == null) { failed++; continue }
                 val (body, usage) = fetchedSub
                 if (usage.isNotBlank()) sub.usage = usage
                 val texts = V2Store.extract(body)
                 if (texts.isEmpty()) continue
+                val current = SectionTasks.v2Flow().value
                 val kept = current.filter { it.sub != sub.url || it.saved }
                 val oldByText = current.associateBy { it.text }
                 val fresh = texts.filter { t -> kept.none { it.text == t } }
@@ -708,15 +726,13 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                         ?: V2Entry(UUID.randomUUID().toString(), "", t,
                             sub = sub.url).also {
                             it.name = V2Store.info(it).first } }
-                current = fresh + kept
+                persist(fresh + kept)
                 added += fresh.size
                 sub.updatedAt = System.currentTimeMillis()
                 V2Settings.saveSubs("v2kurd", V2Settings.subs("v2kurd")
                     .map { if (it.id == sub.id) sub else it })
             }
-            persist(current)
-            busy = ""
-            toast(ctx, tr(
+            toast(appCtx, tr(
                 "اشتراک‌ها: $added کانفیگ تازه" +
                     if (failed > 0) " · $failed اشتراک دانلود نشد" else "",
                 "Subs: $added new" +
@@ -736,41 +752,38 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                 subName, url))
             V2Settings.saveSubs("v2kurd", subs)
         }
-        busy = "subs"
-        com.kurd.vpn.core.TaskFg.acquire(ctx,
-            "دانلود اشتراک در پس‌زمینه ادامه دارد")
-        scope.launch {
-            try {
-                val fetched = V2Store.fetchSub(url, ctx)
-                val body = fetched?.first
-                if (fetched != null && fetched.second.isNotBlank()) {
-                    val all = V2Settings.subs("v2kurd")
-                    all.firstOrNull { it.url == url }?.let {
-                        it.usage = fetched.second
-                        it.updatedAt = System.currentTimeMillis()
-                        V2Settings.saveSubs("v2kurd", all)
-                    }
+        val started = SectionTasks.tryJob("v2kurd", "subs",
+            "دانلود اشتراک در پس‌زمینه ادامه دارد") {
+            val fetched = V2Store.fetchSub(url, appCtx)
+            val body = fetched?.first
+            if (fetched != null && fetched.second.isNotBlank()) {
+                val all = V2Settings.subs("v2kurd")
+                all.firstOrNull { it.url == url }?.let {
+                    it.usage = fetched.second
+                    it.updatedAt = System.currentTimeMillis()
+                    V2Settings.saveSubs("v2kurd", all)
                 }
-                if (body == null) toast(ctx, tr(
-                    "اشتراک $subName دانلود نشد؛ لینک را چک کن.",
-                    "Subscription $subName download failed.",
-                    "بەشدارییەکە دانەگیرا."))
-                else {
-                    val n = addTexts(V2Store.extract(body), sub = url)
-                    toast(ctx, tr(
-                        "اشتراک $subName: $n کانفیگ آمد",
-                        "$subName: $n configs", "$subName: $n کانفیگ"))
-                }
-            } finally {
-                busy = ""
-                com.kurd.vpn.core.TaskFg.release()
+            }
+            if (body == null) toast(appCtx, tr(
+                "اشتراک $subName دانلود نشد؛ لینک را چک کن.",
+                "Subscription $subName download failed.",
+                "بەشدارییەکە دانەگیرا."))
+            else {
+                val n = addTexts(V2Store.extract(body), sub = url)
+                toast(appCtx, tr(
+                    "اشتراک $subName: $n کانفیگ آمد",
+                    "$subName: $n configs", "$subName: $n کانفیگ"))
             }
         }
+        if (!started) toast(ctx, tr(
+            "یک کار در حال انجام است؛ تمام شد دوباره بزن.",
+            "Another task is running; try again when it finishes.",
+            "کارێک لە ئارادایە."))
     }
 
     val fileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null) AppScope.launch("افزودن کانفیگ از فایل") {
             val text = withContext(Dispatchers.IO) {
                 try {
                     ctx.contentResolver.openInputStream(uri)
@@ -789,11 +802,11 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     // v6.8.7: QR from gallery -> add config.
     val qrLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null) AppScope.launch("افزودن کانفیگ از QR") {
             val decoded = withContext(Dispatchers.IO) {
-                QrScan.decode(ctx, uri)
+                QrScan.decode(appCtx, uri)
             }
-            if (decoded.isNullOrBlank()) toast(ctx, tr(
+            if (decoded.isNullOrBlank()) toast(appCtx, tr(
                 "توی این عکس QR پیدا نشد",
                 "No QR code found in that image",
                 "لەم وێنەیەدا QR نەدۆزرایەوە"))
@@ -834,7 +847,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         "menu" -> { V2MenuScreen("v2kurd", "v2kurd",
             back = { page = "" }, open = { page = it }); return }
         "subs" -> { SubsScreen("v2kurd", back = { page = "menu" }) { sub ->
-            val (body, usage) = V2Store.fetchSub(sub.url, ctx)
+            val (body, usage) = V2Store.fetchSub(sub.url, appCtx)
                 ?: return@SubsScreen -1
             if (usage.isNotBlank()) {
                 sub.usage = usage
@@ -842,8 +855,9 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                     .map { if (it.id == sub.id) sub else it })
             }
             val texts = V2Store.extract(body)
-            val kept = entries.filter { it.sub != sub.url || it.saved }
-            val oldByText = entries.associateBy { it.text }
+            val current = SectionTasks.v2Flow().value
+            val kept = current.filter { it.sub != sub.url || it.saved }
+            val oldByText = current.associateBy { it.text }
             val fresh = texts.filter { t -> kept.none { it.text == t } }
                 .map { t -> oldByText[t]?.copy(sub = sub.url)
                     ?: V2Entry(UUID.randomUUID().toString(), "", t,
@@ -900,24 +914,31 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     val selected = entries.firstOrNull { it.id == selectedId }
 
     // Capsule: tap = re-ping selected, play = connect/disconnect.
+    // Real ping runs on AppScope: leaving the section does not
+    // cancel it; result is kept in SectionTasks for return.
     fun capsuleTap() {
         val sel = selected
         if (sel == null) toast(ctx, tr(
             "اول یک کانفیگ انتخاب کن",
             "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
-        else if (!capsuleBusy) {
-            capsuleBusy = true; capsulePing = ""
-            scope.launch {
-                val ms = RealDelay.testOne(ctx, sel.text)
-                capsuleBusy = false
-                capsulePing = if (ms > 0)
-                    tr("پینگ واقعی: $ms ms",
-                        "Real ping: $ms ms", "پینگ: $ms ms")
-                else tr("پینگ جواب نداد",
-                    "Ping failed", "پینگ وەڵامی نەدایەوە")
-                persist(entries.map {
-                    if (it.id == sel.id)
-                        it.copy(pingMs = ms) else it })
+        else if (SectionTasks.tryCapsule("v2kurd")) {
+            AppScope.launch("پینگ واقعی کانفیگ در پس‌زمینه ادامه دارد") {
+                try {
+                    val ms = RealDelay.testOne(appCtx, sel.text)
+                    SectionTasks.finishCapsule("v2kurd", if (ms > 0)
+                        tr("پینگ واقعی: $ms ms",
+                            "Real ping: $ms ms", "پینگ: $ms ms")
+                    else tr("پینگ جواب نداد",
+                        "Ping failed", "پینگ وەڵامی نەدایەوە"))
+                    persist(SectionTasks.v2Flow().value.map {
+                        if (it.id == sel.id)
+                            it.copy(pingMs = ms) else it })
+                } catch (t: Throwable) {
+                    SectionTasks.finishCapsule("v2kurd", tr(
+                        "پینگ جواب نداد", "Ping failed",
+                        "پینگ وەڵامی نەدایەوە"))
+                    throw t
+                }
             }
         }
     }
@@ -933,6 +954,7 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         }
     }
     if (showLog) V2LogDialog("v2kurd") { showLog = false }
+    shareEntry?.let { e -> V2ShareDialog(e) { shareEntry = null } }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
@@ -955,15 +977,6 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             SectionHelpChip("v2kurd")
         }
         Spacer(Modifier.height(10.dp))
-        V2TabRow(tab) { tab = it }
-        Spacer(Modifier.height(10.dp))
-        if (tab == "home") {
-            V2HomeTab(connected, connecting, selected,
-                Color(0xFF7C4DFF), capsulePing, capsuleBusy,
-                onPing = { capsuleTap() },
-                onToggle = { capsuleToggle() },
-                modifier = Modifier.weight(1f))
-        } else {
         // Top panel — exact left-to-right order akma asked for:
         // تنظیمات، افزودن، آپدیت اشتراک، مرتب، پینگ، حذف بی‌پینگ‌ها
         GlassPanel(Modifier.fillMaxWidth()) {
@@ -996,11 +1009,12 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                         enabled = busy.isEmpty()) { pingAll() }
                     TopAction("🗑", tr("حذف بی‌پینگ‌ها", "Delete invalid",
                         "سڕینەوەی بێپینگ")) {
-                        val before = entries.size
-                        persist(entries.filter { it.pingMs > 0L || it.saved })
+                        val keptList = entries.filter {
+                            it.pingMs > 0L || it.saved }
+                        persist(keptList)
                         toast(ctx, tr(
-                            "${before - entries.size} کانفیگ بی‌پینگ حذف شد",
-                            "${before - entries.size} invalid configs deleted",
+                            "${entries.size - keptList.size} کانفیگ بی‌پینگ حذف شد",
+                            "${entries.size - keptList.size} invalid configs deleted",
                             "سڕایەوە"))
                     }
                 }
@@ -1113,6 +1127,11 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                                     onDismissRequest = {
                                         menuOpen = false }) {
                                     DropdownMenuItem(text = {
+                                        Text(tr("اشتراک‌گذاری", "Share",
+                                            "هاوبەشکردن")) },
+                                        onClick = { menuOpen = false
+                                            shareEntry = e })
+                                    DropdownMenuItem(text = {
                                         Text(tr("ویرایش", "Edit",
                                             "دەستکاری")) },
                                         onClick = { menuOpen = false
@@ -1140,7 +1159,6 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             onPing = { capsuleTap() },
             onToggle = { capsuleToggle() })
         Spacer(Modifier.height(14.dp))
-        } // else configs tab
     }
 }
 
@@ -1169,20 +1187,35 @@ fun AddConfigDialog(onClose: () -> Unit, onAddText: (String) -> Unit,
                         },
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        val cm = ctx.getSystemService(
-                            Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        text = cm.primaryClip?.getItemAt(0)?.text
-                            ?.toString() ?: ""
-                    }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
-                    OutlinedButton(onClick = onPickFile) {
-                        Text(tr("از فایل", "From file", "لە فایلەوە"))
-                    }
-                    OutlinedButton(onClick = onScanQr) {
-                        Text(tr("QR از گالری", "QR from gallery",
-                            "QR لە گالێری"))
-                    }
+                // Stacked full-width choices: three buttons in
+                // one dialog Row squeeze into a thin vertical
+                // button (Akam's screenshot bug).
+                OutlinedButton(onClick = {
+                    val cm = ctx.getSystemService(
+                        Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    text = cm.primaryClip?.getItemAt(0)?.text
+                        ?.toString() ?: ""
+                }, modifier = Modifier.fillMaxWidth()
+                    .height(50.dp)) {
+                    Text(tr("چسباندن از کلیپ‌بورد",
+                        "Paste from clipboard", "لکاندن لە کلیپبۆرد"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(onClick = onPickFile,
+                    modifier = Modifier.fillMaxWidth()
+                        .height(50.dp)) {
+                    Text(tr("انتخاب فایل", "Choose file",
+                        "هەڵبژاردنی فایل"), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(onClick = onScanQr,
+                    modifier = Modifier.fillMaxWidth()
+                        .height(50.dp)) {
+                    Text(tr("اسکن QR از گالری",
+                        "Scan QR from gallery", "سکانى QR لە گالێری"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
                 }
                 Text(when (V2Store.classifyInput(text)) {
                     "sub" -> tr("تشخیص: لینک اشتراک است؛ خودش اشتراک تازه می‌سازد (sub1، sub2…).",
@@ -1410,11 +1443,12 @@ fun feedTimeText(prefKey: String): String {
 @Composable
 fun FreeConfigsScreen(back: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var entries by remember {
-        mutableStateOf<List<V2Entry>>(FeedStore.load("free_configs_list"))
-    }
-    var busy by remember { mutableStateOf(false) }
+    val appCtx = ctx.applicationContext
+    // App-level state (SectionTasks): jobs on AppScope survive
+    // leaving this section; result shows on return.
+    val entries by remember { SectionTasks.freeFlow() }.collectAsState()
+    val busyMap by SectionTasks.busy.collectAsState()
+    val busy = busyMap["free"]?.isNotEmpty() == true
     var page by remember { mutableStateOf("") }
     val selectedId = prefStr("free_selected_id", "")
     val state by VpnState.state.collectAsState()
@@ -1423,8 +1457,10 @@ fun FreeConfigsScreen(back: () -> Unit) {
     val connecting = active == "free" && state == ConnState.CONNECTING
 
     fun persist(list: List<V2Entry>) {
-        FeedStore.save("free_configs_list", list); entries = list.toList()
-        if (selectedId.isNotBlank() && list.none { it.id == selectedId }) {
+        FeedStore.save("free_configs_list", list)
+        SectionTasks.setFree(list.toList())
+        val selNow = Prefs.str("free_selected_id", "")
+        if (selNow.isNotBlank() && list.none { it.id == selNow }) {
             Prefs.setStr("free_selected_id", "")
             Prefs.setStr("config_free_selected", "")
         }
@@ -1435,42 +1471,44 @@ fun FreeConfigsScreen(back: () -> Unit) {
         Prefs.setSelectedMethod("free")
     }
     fun update() {
-        if (busy) return
-        busy = true
-        scope.launch {
+        SectionTasks.tryJob("free", "update",
+            "آپدیت کانفیگ رایگان در پس‌زمینه ادامه دارد") {
             val body = fetchFeed(listOf(FREE_FEED, FREE_FEED_MIRROR,
                 FREE_FEED_FALLBACK))
-            busy = false
             if (body == null) {
-                toast(ctx, tr("آپدیت نشد؛ اینترنت را بررسی کن",
+                toast(appCtx, tr("آپدیت نشد؛ اینترنت را بررسی کن",
                     "Update failed; check connection", "نوێنەکرایەوە"))
-                return@launch
+                return@tryJob
             }
             val fresh = V2Store.extract(body).take(30)
             if (fresh.isEmpty()) {
-                toast(ctx, tr("منبع خالی بود", "Source was empty",
+                toast(appCtx, tr("منبع خالی بود", "Source was empty",
                     "سەرچاوەکە بەتاڵ بوو"))
-                return@launch
+                return@tryJob
             }
-            val merged = FeedStore.mergeFresh(entries, fresh)
+            val merged = FeedStore.mergeFresh(
+                SectionTasks.freeFlow().value, fresh)
                 .map { e ->
                     if (e.name.isBlank())
                         e.copy(name = V2Store.info(e).first) else e
                 }
             persist(merged)
             Prefs.setLong("free_feed_updated_at", System.currentTimeMillis())
-            toast(ctx, tr("30 کانفیگ تازه آمد", "30 fresh configs arrived",
+            toast(appCtx, tr("30 کانفیگ تازه آمد", "30 fresh configs arrived",
                 "30 کانفیگی نوێ هات"))
         }
     }
     fun pingAll() {
-        if (busy) return
-        busy = true
-        scope.launch {
-            val list = entries.map { it.copy(pingMs = -1) }
+        SectionTasks.tryJob("free", "ping",
+            "پینگ کانفیگ رایگان در پس‌زمینه ادامه دارد") {
+            val list = SectionTasks.freeFlow().value
+                .map { it.copy(pingMs = -1) }
             persist(list)
-            V2Store.pingAll(ctx, list, scope = "free")
-            var out = list.toList()
+            V2Store.pingAll(appCtx, list, scope = "free")
+            val byId = list.associate { it.id to it.pingMs }
+            var out = SectionTasks.freeFlow().value.map { e ->
+                byId[e.id]?.let { e.copy(pingMs = it) } ?: e
+            }
             if (V2Settings.bool("free", "delete_invalid_after_ping", false))
                 out = out.filter { it.pingMs > 0 || it.saved }
             if (V2Settings.bool("free", "sort_after_ping", true))
@@ -1478,13 +1516,13 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
                 }
             persist(out)
-            busy = false
         }
     }
 
     // v6.8.7: QR from gallery + file picker (added as saved).
     fun addOwn(texts: List<String>): Int {
-        val cur = entries.toMutableList(); var added = 0
+        val cur = SectionTasks.freeFlow().value.toMutableList()
+        var added = 0
         for (t in texts) {
             if (cur.any { it.text == t }) continue
             val e = V2Entry(UUID.randomUUID().toString(), "", t,
@@ -1496,42 +1534,43 @@ fun FreeConfigsScreen(back: () -> Unit) {
     }
     val qrLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null) AppScope.launch("افزودن کانفیگ از QR") {
             val decoded = withContext(Dispatchers.IO) {
-                QrScan.decode(ctx, uri)
+                QrScan.decode(appCtx, uri)
             }
-            if (decoded.isNullOrBlank()) toast(ctx, tr(
+            if (decoded.isNullOrBlank()) toast(appCtx, tr(
                 "توی این عکس QR پیدا نشد",
                 "No QR code found in that image",
                 "لەم وێنەیەدا QR نەدۆزرایەوە"))
             else {
                 val n = addOwn(V2Store.extract(decoded))
-                toast(ctx, tr("$n کانفیگ از QR اضافه شد",
+                toast(appCtx, tr("$n کانفیگ از QR اضافه شد",
                     "$n configs added from QR", "$n کانفیگ زیاد کرا"))
             }
         }
     }
     val fileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null) AppScope.launch("افزودن کانفیگ از فایل") {
             val body = withContext(Dispatchers.IO) {
                 try {
-                    ctx.contentResolver.openInputStream(uri)
+                    appCtx.contentResolver.openInputStream(uri)
                         ?.bufferedReader()?.readText() ?: ""
                 } catch (_: Throwable) { "" }
             }
             val n = addOwn(V2Store.extract(body))
-            toast(ctx, tr("$n کانفیگ از فایل اضافه شد",
+            toast(appCtx, tr("$n کانفیگ از فایل اضافه شد",
                 "$n configs added from file", "$n کانفیگ زیاد کرا"))
         }
     }
 
     LaunchedEffect(Unit) { if (entries.isEmpty()) update() }
     var filterSub by remember { mutableStateOf("") }
-    var capsulePing by remember { mutableStateOf("") }
-    var capsuleBusy by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf("configs") }
+    val capsuleState by SectionTasks.capsule.collectAsState()
+    val capsulePing = capsuleState["free"]?.ping ?: ""
+    val capsuleBusy = capsuleState["free"]?.busy == true
     var showLog by remember { mutableStateOf(false) }
+    var shareEntry by remember { mutableStateOf<V2Entry?>(null) }
 
     val subList = remember(entries.size, busy) {
         V2Settings.subs("v2kurd") }
@@ -1547,7 +1586,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
             tr("کانفیگ رایگان", "Free configs", "کانفیگی خۆڕایی"),
             back = { page = "" }, open = { page = it }); return }
         "subs" -> { SubsScreen("free", back = { page = "menu" }) { sub ->
-            val (body, usage) = V2Store.fetchSub(sub.url, ctx)
+            val (body, usage) = V2Store.fetchSub(sub.url, appCtx)
                 ?: return@SubsScreen -1
             if (usage.isNotBlank()) {
                 sub.usage = usage
@@ -1555,7 +1594,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     .map { if (it.id == sub.id) sub else it })
             }
             val texts = V2Store.extract(body)
-            val kept = entries.filter { it.saved }
+            val kept = SectionTasks.freeFlow().value.filter { it.saved }
             val fresh = texts.filter { t -> kept.none { it.text == t } }
                 .map { t -> V2Entry(UUID.randomUUID().toString(), "", t,
                     sub = sub.url).also { it.name = V2Store.info(it).first } }
@@ -1567,26 +1606,32 @@ fun FreeConfigsScreen(back: () -> Unit) {
             back = { page = "menu" }); return }
     }
 
-    // Capsule: tap = re-ping selected (was missing here), play =
-    // connect/disconnect.
+    // Capsule: tap = re-ping selected, play = connect/disconnect.
+    // Real ping on AppScope; result kept for return.
     fun capsuleTap() {
         val sel = selected
         if (sel == null) toast(ctx, tr(
             "اول یک کانفیگ انتخاب کن",
             "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
-        else if (!capsuleBusy) {
-            capsuleBusy = true; capsulePing = ""
-            scope.launch {
-                val ms = RealDelay.testOne(ctx, sel.text, scope = "free")
-                capsuleBusy = false
-                capsulePing = if (ms > 0)
-                    tr("پینگ واقعی: $ms ms",
-                        "Real ping: $ms ms", "پینگ: $ms ms")
-                else tr("پینگ جواب نداد",
-                    "Ping failed", "پینگ وەڵامی نەدایەوە")
-                persist(entries.map {
-                    if (it.id == sel.id)
-                        it.copy(pingMs = ms) else it })
+        else if (SectionTasks.tryCapsule("free")) {
+            AppScope.launch("پینگ واقعی کانفیگ در پس‌زمینه ادامه دارد") {
+                try {
+                    val ms = RealDelay.testOne(appCtx, sel.text,
+                        scope = "free")
+                    SectionTasks.finishCapsule("free", if (ms > 0)
+                        tr("پینگ واقعی: $ms ms",
+                            "Real ping: $ms ms", "پینگ: $ms ms")
+                    else tr("پینگ جواب نداد",
+                        "Ping failed", "پینگ وەڵامی نەدایەوە"))
+                    persist(SectionTasks.freeFlow().value.map {
+                        if (it.id == sel.id)
+                            it.copy(pingMs = ms) else it })
+                } catch (t: Throwable) {
+                    SectionTasks.finishCapsule("free", tr(
+                        "پینگ جواب نداد", "Ping failed",
+                        "پینگ وەڵامی نەدایەوە"))
+                    throw t
+                }
             }
         }
     }
@@ -1602,6 +1647,7 @@ fun FreeConfigsScreen(back: () -> Unit) {
         }
     }
     if (showLog) V2LogDialog("free") { showLog = false }
+    shareEntry?.let { e -> V2ShareDialog(e) { shareEntry = null } }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
@@ -1637,15 +1683,6 @@ fun FreeConfigsScreen(back: () -> Unit) {
             SectionHelpChip("free")
         }
         Spacer(Modifier.height(10.dp))
-        V2TabRow(tab) { tab = it }
-        Spacer(Modifier.height(10.dp))
-        if (tab == "home") {
-            V2HomeTab(connected, connecting, selected,
-                Color(0xFF00ACC1), capsulePing, capsuleBusy,
-                onPing = { capsuleTap() },
-                onToggle = { capsuleToggle() },
-                modifier = Modifier.weight(1f))
-        } else {
         GlassPanel(Modifier.fillMaxWidth()) {
             CompositionLocalProvider(
                 LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -1669,14 +1706,6 @@ fun FreeConfigsScreen(back: () -> Unit) {
                             if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE
                         })
                     }
-                    TopAction("▦", tr("QR گالری", "QR gallery",
-                        "QR گالێری"), modifier = Modifier.weight(1f)) {
-                        qrLauncher.launch(arrayOf("image/*"))
-                    }
-                    TopAction("▤", tr("از فایل", "From file",
-                        "لە فایلەوە"), modifier = Modifier.weight(1f)) {
-                        fileLauncher.launch(arrayOf("*/*"))
-                    }
                     TopAction("★", tr("ذخیره‌شده‌ها", "Saved", "پاشەکەوتکراوەکان"),
                         modifier = Modifier.weight(1f)) {
                         toast(ctx, tr(
@@ -1688,6 +1717,39 @@ fun FreeConfigsScreen(back: () -> Unit) {
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        // One «افزودن کانفیگ» button (QR / file / clipboard as
+        // choices inside it) instead of separate top actions.
+        AddConfigButton(choices = listOf(
+            AddConfigChoice(tr(
+                "چسباندن از کلیپ‌بورد",
+                "Paste from clipboard",
+                "لکاندن لە کلیپبۆرد")) {
+                val cm = ctx.getSystemService(
+                    Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cm.primaryClip?.getItemAt(0)?.text
+                    ?.toString() ?: ""
+                val n = addOwn(V2Store.extract(clip))
+                toast(ctx, if (n > 0) tr(
+                    "$n کانفیگ از کلیپ‌بورد اضافه شد",
+                    "$n configs added from clipboard",
+                    "$n کانفیگ زیاد کرا")
+                else tr("توی کلیپ‌بورد کانفیگی نیست",
+                    "No config in the clipboard",
+                    "لە کلیپبۆرددا کانفیگ نییە"))
+            },
+            AddConfigChoice(tr(
+                "اسکن QR از گالری",
+                "Scan QR from gallery",
+                "سکانى QR لە گالێری")) {
+                qrLauncher.launch(arrayOf("image/*"))
+            },
+            AddConfigChoice(tr(
+                "انتخاب فایل", "Choose file",
+                "هەڵبژاردنی فایل")) {
+                fileLauncher.launch(arrayOf("*/*"))
+            },
+        ))
         Spacer(Modifier.height(8.dp))
         Text(tr("⚠ این کانفیگ‌ها مال صاحب ناشناس‌اند؛ برای کارهای حساس " +
             "استفاده نکن. ★ = ذخیره، با آپدیت نمی‌رود.",
@@ -1761,6 +1823,8 @@ fun FreeConfigsScreen(back: () -> Unit) {
                                         it.copy(saved = !it.saved) else it
                                 })
                             }
+                            SmallChip(tr("اشتراک‌گذاری", "Share",
+                                "هاوبەشکردن")) { shareEntry = e }
                             if (e.saved) SmallChip(tr("حذف", "Delete",
                                 "سڕینەوە")) {
                                 persist(entries.filter { it.id != e.id })
@@ -1777,7 +1841,6 @@ fun FreeConfigsScreen(back: () -> Unit) {
             onPing = { capsuleTap() },
             onToggle = { capsuleToggle() })
         Spacer(Modifier.height(14.dp))
-        } // else configs tab
     }
 }
 
@@ -1810,34 +1873,43 @@ fun parseTgProxy(text: String): TgProxy? {
 @Composable
 fun TelegramProxyScreen(back: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var entries by remember {
-        val loaded = FeedStore.load("tg_proxy_list")
-        if (loaded.isEmpty()) {
-            // Migrate manually added proxies from the old section as saved.
-            Prefs.str("tg_proxies", "").lines().map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .forEach {
-                    loaded += V2Entry(UUID.randomUUID().toString(), "", it,
-                        saved = true)
-                }
-            if (loaded.isNotEmpty()) FeedStore.save("tg_proxy_list", loaded)
+    val appCtx = ctx.applicationContext
+    // App-level state (SectionTasks): update/test jobs on
+    // AppScope survive leaving this section.
+    val entries by remember {
+        SectionTasks.tgFlow {
+            val loaded = FeedStore.load("tg_proxy_list")
+            if (loaded.isEmpty()) {
+                // Migrate manually added proxies as saved.
+                Prefs.str("tg_proxies", "").lines().map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .forEach {
+                        loaded += V2Entry(
+                            UUID.randomUUID().toString(), "", it,
+                            saved = true)
+                    }
+                if (loaded.isNotEmpty())
+                    FeedStore.save("tg_proxy_list", loaded)
+            }
+            loaded.toList()
         }
-        mutableStateOf(loaded.toList())
-    }
-    var busy by remember { mutableStateOf(false) }
-    var testingId by remember { mutableStateOf("") }
+    }.collectAsState()
+    val busyMap by SectionTasks.busy.collectAsState()
+    val busyLabel = busyMap["tg"] ?: ""
+    val busy = busyLabel.isNotEmpty()
+    val testingId = busyLabel.takeIf {
+        it.isNotEmpty() && it != "update" && it != "testall" } ?: ""
     var showAdd by remember { mutableStateOf(false) }
     var addText by remember { mutableStateOf("") }
     var showSecretId by remember { mutableStateOf("") }
     // v6.8.7: QR from gallery + file picker for proxy links.
     val qrLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null) AppScope.launch("خواندن QR پروکسی") {
             val decoded = withContext(Dispatchers.IO) {
-                QrScan.decode(ctx, uri)
+                QrScan.decode(appCtx, uri)
             }
-            if (decoded.isNullOrBlank()) toast(ctx, tr(
+            if (decoded.isNullOrBlank()) toast(appCtx, tr(
                 "توی این عکس QR پیدا نشد",
                 "No QR code found in that image",
                 "لەم وێنەیەدا QR نەدۆزرایەوە"))
@@ -1846,16 +1918,16 @@ fun TelegramProxyScreen(back: () -> Unit) {
     }
     val fileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null) AppScope.launch("خواندن فایل پروکسی") {
             val body = withContext(Dispatchers.IO) {
                 try {
-                    ctx.contentResolver.openInputStream(uri)
+                    appCtx.contentResolver.openInputStream(uri)
                         ?.bufferedReader()?.readText() ?: ""
                 } catch (_: Throwable) { "" }
             }
             val found = Regex("tg://proxy\\?\\S+|https://t\\.me/proxy\\?\\S+")
                 .find(body)?.value
-            if (found == null) toast(ctx, tr(
+            if (found == null) toast(appCtx, tr(
                 "توی این فایل لینک پروکسی پیدا نشد",
                 "No proxy link in that file",
                 "لەم فایلەدا بەستەری پرۆکسی نییە"))
@@ -1864,31 +1936,31 @@ fun TelegramProxyScreen(back: () -> Unit) {
     }
 
     fun persist(list: List<V2Entry>) {
-        FeedStore.save("tg_proxy_list", list); entries = list.toList()
+        FeedStore.save("tg_proxy_list", list)
+        SectionTasks.setTg(list.toList())
     }
     fun update() {
-        if (busy) return
-        busy = true
-        scope.launch {
+        SectionTasks.tryJob("tg", "update",
+            "آپدیت پروکسی تلگرام در پس‌زمینه ادامه دارد") {
             val body = fetchFeed(listOf(TG_FEED, TG_FEED_MIRROR))
-            busy = false
             if (body == null) {
-                toast(ctx, tr("آپدیت نشد؛ اینترنت را بررسی کن",
+                toast(appCtx, tr("آپدیت نشد؛ اینترنت را بررسی کن",
                     "Update failed; check connection", "نوێنەکرایەوە"))
-                return@launch
+                return@tryJob
             }
             val fresh = body.lineSequence().map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .mapNotNull { parseTgProxy(it)?.link }
                 .distinct().take(30).toList()
             if (fresh.isEmpty()) {
-                toast(ctx, tr("منبع خالی بود", "Source was empty",
+                toast(appCtx, tr("منبع خالی بود", "Source was empty",
                     "سەرچاوەکە بەتاڵ بوو"))
-                return@launch
+                return@tryJob
             }
-            persist(FeedStore.mergeFresh(entries, fresh))
+            persist(FeedStore.mergeFresh(
+                SectionTasks.tgFlow { emptyList() }.value, fresh))
             Prefs.setLong("tg_feed_updated_at", System.currentTimeMillis())
-            toast(ctx, tr("30 پروکسی تازه آمد", "30 fresh proxies arrived",
+            toast(appCtx, tr("30 پروکسی تازه آمد", "30 fresh proxies arrived",
                 "30 پرۆکسی نوێ هات"))
         }
     }
@@ -1923,18 +1995,30 @@ fun TelegramProxyScreen(back: () -> Unit) {
                         maxLines = 2) },
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    qrLauncher.launch(arrayOf("image/*"))
-                }) {
-                    Text(tr("QR از گالری", "QR from gallery",
-                        "QR لە گالێری"))
-                }
-                OutlinedButton(onClick = {
-                    fileLauncher.launch(arrayOf("*/*"))
-                }) {
-                    Text(tr("از فایل", "From file", "لە فایلەوە"))
-                }
+            // Stacked full-width choices, never a squeezed Row.
+            OutlinedButton(onClick = {
+                val cm = ctx.getSystemService(
+                    Context.CLIPBOARD_SERVICE) as ClipboardManager
+                addText = cm.primaryClip?.getItemAt(0)?.text
+                    ?.toString()?.trim() ?: ""
+            }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                Text(tr("چسباندن از کلیپ‌بورد",
+                    "Paste from clipboard", "لکاندن لە کلیپبۆرد"),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(onClick = {
+                qrLauncher.launch(arrayOf("image/*"))
+            }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                Text(tr("اسکن QR از گالری",
+                    "Scan QR from gallery", "سکانى QR لە گالێری"),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(onClick = {
+                fileLauncher.launch(arrayOf("*/*"))
+            }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                Text(tr("انتخاب فایل", "Choose file",
+                    "هەڵبژاردنی فایل"), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
             }
             }
         },
@@ -1999,10 +2083,10 @@ fun TelegramProxyScreen(back: () -> Unit) {
                         "نوێکردنەوە"), enabled = !busy) { update() }
                     TopAction("⚡", tr("تست همه", "Test all", "تاقیکردنەوە"),
                         enabled = !busy) {
-                        if (!busy) {
-                            busy = true
-                            scope.launch {
-                                val list = entries.map { it.copy(pingMs = -1) }
+                        SectionTasks.tryJob("tg", "testall",
+                            "تست پروکسی‌ها در پس‌زمینه ادامه دارد") {
+                                val list = SectionTasks.tgFlow { emptyList() }
+                                    .value.map { it.copy(pingMs = -1) }
                                 persist(list)
                                 val sem = Semaphore(4)
                                 coroutineScope {
@@ -2017,12 +2101,16 @@ fun TelegramProxyScreen(back: () -> Unit) {
                                         }
                                     }.awaitAll()
                                 }
-                                persist(list.sortedBy {
-                                    if (it.pingMs > 0) it.pingMs
+                                val byId = list.associate {
+                                    it.id to it.pingMs }
+                                persist(SectionTasks.tgFlow { emptyList() }
+                                    .value.map { e ->
+                                        byId[e.id]?.let {
+                                            e.copy(pingMs = it) } ?: e
+                                    }.sortedBy {
+                                        if (it.pingMs > 0) it.pingMs
                                         else Long.MAX_VALUE
-                                })
-                                busy = false
-                            }
+                                    })
                         }
                     }
                     TopAction("⇅", tr("مرتب", "Sort", "ڕیزکردن")) {
@@ -2145,18 +2233,17 @@ fun TelegramProxyScreen(back: () -> Unit) {
                                     .border(1.dp, Color(0xFF37AEE2),
                                         RoundedCornerShape(999.dp))
                                     .clickable {
-                                        if (testingId.isEmpty()) {
-                                            testingId = e.id
-                                            scope.launch {
-                                                val ms = V2Store.tcpPing(
-                                                    p.server, p.port)
-                                                persist(entries.map {
+                                        SectionTasks.tryJob("tg", e.id,
+                                            "تست پروکسی در پس‌زمینه ادامه دارد") {
+                                            val ms = V2Store.tcpPing(
+                                                p.server, p.port)
+                                            persist(SectionTasks
+                                                .tgFlow { emptyList() }
+                                                .value.map {
                                                     if (it.id == e.id)
                                                         it.copy(pingMs = ms)
                                                     else it
                                                 })
-                                                testingId = ""
-                                            }
                                         }
                                     }
                                     .padding(vertical = 11.dp),
@@ -2266,84 +2353,169 @@ fun V2LogPanel(method: String = "v2kurd", startOpen: Boolean = false) {
 
 /**
  * v6.13.44 (akma items 4+5): free Outline keys + free Amnezia
- * servers INSIDE v2kurd (config rule: no separate card). Fetch ->
- * real traffic test -> only proven keys imported, fastest
- * selected; connect with the pill below. Volunteer/unknown-owner
- * warning shown plainly.
+ * inside their own protocol pages. Outline: fetch -> real
+ * traffic test -> only proven keys imported. Amnezia: no
+ * public free AWG server exists, so free = auto WARP-AWG
+ * .conf variants saved inside AmneziaWG; the real traffic
+ * test is at connect time, one by one (AwgEngine rotation),
+ * because RealDelay cannot run a .conf. Layout/design
+ * unchanged (Gemini); only text/behaviour is honest.
  */
-@Composable
-fun FreeKeysPanel(
-    kind: String,
-    onImport: (List<Array<Any>>) -> Int,
-) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("") }
-    fun run(kind: String) {
-        if (busy.isNotEmpty()) return
-        busy = kind
-        status = tr("در حال گرفتن لیست تازه…", "Fetching fresh list…",
-            "لیستە نوێکە دەهێنرێت…")
-        scope.launch {
+/**
+ * App-level free-keys job (v6.13.58 fix, akma: Outline fetched
+ * 23 keys but navigating away cancelled the real test and no
+ * config was delivered). Fetch + real-delay test run on
+ * [AppScope] with state here + last status in Prefs: leaving
+ * the section/app section does not cancel it, the proven
+ * config is saved via onImport whenever it finishes, and
+ * returning shows live progress or the final result.
+ */
+object FreeKeysTask {
+    data class State(
+        val runningKind: String = "",
+        val status: Map<String, String> = emptyMap(),
+    )
+    private val _state = MutableStateFlow(State(status = mapOf(
+        "outline" to Prefs.str("freekeys_status_outline", ""),
+        "amnezia" to Prefs.str("freekeys_status_amnezia", ""),
+    )))
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    private fun setStatus(kind: String, text: String,
+                          persist: Boolean = true) {
+        _state.update { it.copy(status = it.status + (kind to text)) }
+        if (persist) Prefs.setStr("freekeys_status_$kind", text)
+    }
+
+    fun start(
+        ctx: Context, kind: String,
+        onImport: (List<Array<Any>>) -> Int,
+    ): Boolean {
+        val appCtx = ctx.applicationContext
+        return AppScope.tryLaunch("freekeys",
+            "گرفتن و تست سرور رایگان در پس‌زمینه ادامه دارد") {
+            _state.update { it.copy(runningKind = kind) }
             try {
+                setStatus(kind, tr("در حال گرفتن لیست تازه…",
+                    "Fetching fresh list…",
+                    "لیستە نوێکە دەهێنرێت…"), persist = false)
                 val keys = if (kind == "outline")
                     com.kurd.vpn.core.FreeExtras.fetchOutlineKeys()
                 else com.kurd.vpn.core.FreeExtras.fetchAmneziaFree()
                 if (keys.isEmpty()) {
-                    status = tr(
+                    setStatus(kind, tr(
                         "لیست گرفته نشد؛ اینترنت را چک کن و دوباره بزن.",
                         "List fetch failed; check internet.",
-                        "لیستەکە نەهات.")
-                    return@launch
+                        "لیستەکە نەهات."))
+                    return@tryLaunch
                 }
-                status = tr(
+                if (kind == "amnezia") {
+                    // Already saved inside AmneziaWG by
+                    // fetchAmneziaFree; connect tries each with
+                    // a real traffic probe. No fake test here.
+                    val n = onImport(keys.map {
+                        arrayOf<Any>(it.link, kind, 0L, it.label)
+                    })
+                    setStatus(kind, tr(
+                        "✅ $n کانفیگ رایگان WARP-AWG ساخته و " +
+                            "داخل AmneziaWG ذخیره شد. برگرد " +
+                            "خانه و K را بزن؛ هنگام اتصال " +
+                            "یکی‌یکی با ترافیک واقعی تست " +
+                            "می‌شوند و سالم‌ترین وصل می‌شود.",
+                        "✅ $n free WARP-AWG configs saved in " +
+                            "AmneziaWG. Connect from Home; each " +
+                            "is traffic-tested in turn.",
+                        "✅ $n کۆنفیگی خۆڕایی دروست کرا."))
+                    return@tryLaunch
+                }
+                setStatus(kind, tr(
                     "${keys.size} سرور آمد؛ تست واقعی ترافیک…",
                     "${keys.size} servers; real traffic test…",
-                    "${keys.size} ڕاژە؛ تاقیکردنەوەی ڕاستەقینە…")
+                    "${keys.size} ڕاژە؛ تاقیکردنەوەی ڕاستەقینە…"),
+                    persist = false)
                 val proven = com.kurd.vpn.core.FreeExtras.testKeys(
-                    ctx, keys) { done, total ->
-                    status = tr("تست واقعی: $done از $total",
+                    appCtx, keys) { done, total ->
+                    setStatus(kind, tr("تست واقعی: $done از $total",
                         "Real test: $done of $total",
-                        "تاقیکردنەوە: $done لە $total")
+                        "تاقیکردنەوە: $done لە $total"),
+                        persist = false)
                 }
                 if (proven.isEmpty()) {
-                    status = tr(
+                    setStatus(kind, tr(
                         "هیچ‌کدام روی خط تو ترافیک نداد؛ بعداً دوباره بزن.",
                         "None carried traffic on your line.",
-                        "هیچیان کاری نەکرد.")
-                    return@launch
+                        "هیچیان کاری نەکرد."))
+                    return@tryLaunch
                 }
+                // Deliver + save the tested config even if the
+                // user is no longer on this screen.
                 val n = onImport(proven.map {
                     arrayOf<Any>(it.link, kind, it.delayMs,
                         (if (kind == "outline") "Outline " else "Amnezia ") +
                             it.label.ifBlank { it.country })
                 })
                 val best = proven.first()
-                status = tr(
+                setStatus(kind, tr(
                     "✅ $n سرور سالم آمد؛ سریع‌ترین انتخاب شد " +
                         "(پینگ ${best.delayMs} ms" +
                         (if (best.country.isNotBlank())
                             " · ${best.country}" else "") +
                         "). از خانه دکمهٔ K را بزن.",
                     "✅ $n working; fastest selected. Tap connect.",
-                    "✅ $n ڕاژەی ساغ هات؛ خێراترین هەڵبژێردرا.")
+                    "✅ $n ڕاژەی ساغ هات؛ خێراترین هەڵبژێردرا."))
+                com.kurd.vpn.core.LogStore.net("Outline اوتلاین رایگان: 3) $n کلید " +
+                    "سالم تست و سریع‌ترین ذخیره و انتخاب شد " +
+                    "(پینگ ${best.delayMs} ms).")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (t: Throwable) {
-                status = tr("نشد: ", "Failed: ", "نەبوو: ") +
-                    (t.message ?: t.javaClass.simpleName)
-            } finally { busy = "" }
+                setStatus(kind, tr("نشد: ", "Failed: ", "نەبوو: ") +
+                    (t.message ?: t.javaClass.simpleName))
+            } finally {
+                _state.update { it.copy(runningKind = "") }
+            }
         }
+    }
+}
+
+
+@Composable
+fun FreeKeysPanel(
+    kind: String,
+    onImport: (List<Array<Any>>) -> Int,
+) {
+    val ctx = LocalContext.current
+    val taskState by FreeKeysTask.state.collectAsState()
+    val busy = taskState.runningKind
+    val status = taskState.status[kind] ?: ""
+    fun run(kind: String) {
+        FreeKeysTask.start(ctx, kind, onImport)
     }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("سرور رایگان تست‌شده", "Tested free servers",
                 "ڕاژەی خۆڕایی تاقیکراوە"),
                 fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text(tr(
+            Text(if (kind == "amnezia") tr(
+                "1. سرور رایگان عمومی AmneziaWG در دنیا نیست؛ " +
+                    "این پروتکل سرور شخصی می‌خواهد.\n" +
+                    "2. راه رایگان واقعی اینجاست: چند کانفیگ " +
+                    "خودکار WARP با مبهم‌سازی AmneziaWG ساخته " +
+                    "و داخل همین پروتکل ذخیره می‌شود.\n" +
+                    "3. هنگام اتصال یکی‌یکی با ترافیک واقعی تست " +
+                    "می‌شوند؛ کشور بعد از اتصال واقعی نشان " +
+                    "داده می‌شود. کانفیگ .conf خودت هم پایین " +
+                    "قابل ثبت است.",
+                "No public free AmneziaWG server exists. Free " +
+                    "here = auto WARP-AWG configs saved in this " +
+                    "protocol, traffic-tested at connect.",
+                "ڕاژەی خۆڕایی AmneziaWG نییە؛ کۆنفیگی خۆکاری " +
+                    "WARP-AWG دروست دەکرێت.")
+            else tr(
                 "1. سرور رایگان همین پروتکل اینجاست.\n" +
                     "2. همه با ترافیک واقعی تست می‌شوند؛ فقط سالم‌ها می‌آیند.\n" +
                     "3. صاحب این سرورها ناشناس/داوطلب است؛ برای بانک و کار حساس استفاده نکن.",
-                "Tested free Outline/Amnezia. Unknown owners; not for sensitive use.",
+                "Tested free Outline. Unknown owners; not for sensitive use.",
                 "خاوەنەکانیان نەناسراون؛ بۆ کاری هەستیار بەکاری مەهێنە."),
                 fontSize = 12.5.sp, lineHeight = 19.sp,
                 color = Color(0xFFFFB74D))

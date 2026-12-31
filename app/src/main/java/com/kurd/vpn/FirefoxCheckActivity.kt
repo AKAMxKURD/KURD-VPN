@@ -24,6 +24,13 @@ import java.io.File
  * check page dies; the main app keeps running and falls back
  * to the next carrier. Result is written to a small file the
  * main process polls. User types nothing; no captcha solving.
+ *
+ * v6.13.58+: this page is NOT part of the normal connect flow
+ * anymore (clean carriers rotate instead, akma: never show a
+ * captcha). If it is ever opened and Mozilla turns the check
+ * into a real captcha, it closes ITSELF at once (JS probe for
+ * captcha markers) instead of sticking on "verifying" like
+ * his 2026-12-31 log, and the hard cap is 45s.
  */
 class FirefoxCheckActivity : Activity() {
     private var webView: WebView? = null
@@ -55,8 +62,9 @@ class FirefoxCheckActivity : Activity() {
         }
         root.addView(TextView(this).apply {
             text = "بررسی موزیلا\n" +
-                "1. کپچا ننویس؛ بررسی خودش انجام می‌شود.\n" +
-                "2. چند ثانیه صبر کن تا ورود ادامه پیدا کند."
+                "1. چیزی ننویس؛ بررسی خودش انجام می‌شود.\n" +
+                "2. اگر کپچا بیاید صفحه خودش بسته می‌شود و " +
+                "خروجی تمیز بعدی امتحان می‌شود."
             setTextColor(0xFFFFFFFF.toInt())
             textSize = 16f
         })
@@ -98,6 +106,48 @@ class FirefoxCheckActivity : Activity() {
                     if (!title.contains("Client Challenge", true)) {
                         Handler(Looper.getMainLooper())
                             .postDelayed({ finishWith(true) }, 4_000)
+                    } else {
+                        // Challenge page: probe for a real
+                        // captcha; if present close at once —
+                        // the user must never be left staring
+                        // at a captcha to type (akma order).
+                        val probe = object : Runnable {
+                            override fun run() {
+                                if (done) return
+                                try {
+                                    view?.evaluateJavascript(
+                                        "(function(){var t=" +
+                                            "(document.body?" +
+                                            "document.body.innerText" +
+                                            ":'').toLowerCase();" +
+                                            "var h=document" +
+                                            ".documentElement" +
+                                            ".innerHTML.toLowerCase();" +
+                                            "return (t.indexOf(" +
+                                            "'captcha')>=0||" +
+                                            "h.indexOf('px-captcha')" +
+                                            ">=0||h.indexOf(" +
+                                            "'hcaptcha')>=0||" +
+                                            "h.indexOf('recaptcha')" +
+                                            ">=0)?'captcha':'ok';})()"
+                                    ) { r ->
+                                        if (r != null &&
+                                            r.contains("captcha"))
+                                            finishWith(false)
+                                        else if (!done)
+                                            Handler(
+                                                Looper
+                                                    .getMainLooper())
+                                                .postDelayed(
+                                                    this, 3_000)
+                                    }
+                                } catch (_: Throwable) {
+                                    finishWith(false)
+                                }
+                            }
+                        }
+                        Handler(Looper.getMainLooper())
+                            .postDelayed(probe, 3_000)
                     }
                 }
                 override fun onRenderProcessGone(
@@ -150,9 +200,9 @@ class FirefoxCheckActivity : Activity() {
             setOnClickListener { finishWith(false) }
         })
         setContentView(root)
-        // Hard cap: never hang forever.
+        // Hard cap: never hang forever (was 85s; his log stuck).
         Handler(Looper.getMainLooper())
-            .postDelayed({ finishWith(false) }, 85_000)
+            .postDelayed({ finishWith(false) }, 45_000)
     }
 
     override fun onDestroy() {

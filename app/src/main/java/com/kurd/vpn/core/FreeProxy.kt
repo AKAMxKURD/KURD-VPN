@@ -11,6 +11,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -1096,6 +1097,168 @@ object FreeProxy {
             moved += n
         }
         return moved
+    }
+
+    // ---------------- SOCKS5 -> HTTPS CONNECT bridge ----------------
+    // Firefox sign-in needs a local SOCKS entry, but Opera/VeePN
+    // are HTTPS CONNECT proxies and sing-box is a singleton the
+    // Firefox exit itself needs. This tiny bridge exposes one
+    // proven Opera/VeePN server as a local SOCKS5 on listenPort,
+    // so Mozilla sees the clean Opera/VeePN exit. The proxy host
+    // may itself be dialled through an upstream SOCKS bootstrap
+    // (Opera refuses an Iranian exit, so its list/proxy dial goes
+    // through Psiphon; Mozilla still only sees Opera).
+    // Credentials are used for CONNECT auth only, never logged.
+    @Volatile private var bridgeSocket: ServerSocket? = null
+    private val bridgeClients =
+        java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
+
+    fun bridgeRunning(): Boolean = bridgeSocket?.isClosed == false
+
+    fun stopSocksBridge() {
+        val ss = bridgeSocket ?: return
+        bridgeSocket = null
+        try { ss.close() } catch (_: Throwable) {}
+        synchronized(bridgeClients) {
+            bridgeClients.toList().forEach {
+                try { it.close() } catch (_: Throwable) {}
+            }
+            bridgeClients.clear()
+        }
+    }
+
+    /** Start the bridge; true when listening. Blocking bind only,
+     *  connections are served on daemon threads. */
+    fun startSocksBridge(
+        server: FreeProxyServer, listenPort: Int,
+        upstreamSocksPort: Int = 0,
+    ): Boolean {
+        stopSocksBridge()
+        val ss = try {
+            ServerSocket(listenPort, 50,
+                InetAddress.getByName("127.0.0.1"))
+        } catch (t: Throwable) {
+            LogStore.error("NET", "پل خروجی تمیز روی پورت " +
+                "$listenPort باز نشد (${t.message})")
+            return false
+        }
+        bridgeSocket = ss
+        Thread {
+            while (!ss.isClosed) {
+                val client = try { ss.accept() }
+                    catch (_: Throwable) { break }
+                bridgeClients += client
+                Thread {
+                    try {
+                        serveBridgeClient(client, server,
+                            upstreamSocksPort)
+                    } catch (_: Throwable) {
+                    } finally {
+                        bridgeClients -= client
+                        try { client.close() } catch (_: Throwable) {}
+                    }
+                }.apply { isDaemon = true }.start()
+            }
+        }.apply { isDaemon = true }.start()
+        return true
+    }
+
+    private fun serveBridgeClient(
+        client: Socket, server: FreeProxyServer,
+        upstreamSocksPort: Int,
+    ) {
+        client.soTimeout = 30_000
+        val inp = client.getInputStream()
+        val out = client.getOutputStream()
+        // SOCKS5 greeting (no-auth only; local caller is our core).
+        val greet = ByteArray(2); readFully(inp, greet)
+        if (greet[0].toInt() != 5) return
+        readFully(inp, ByteArray(greet[1].toInt() and 0xFF))
+        out.write(byteArrayOf(5, 0)); out.flush()
+        val head = ByteArray(4); readFully(inp, head)
+        if (head[0].toInt() != 5 || head[1].toInt() != 1) {
+            out.write(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0))
+            out.flush(); return
+        }
+        val target = when (head[3].toInt()) {
+            1 -> { val b = ByteArray(4); readFully(inp, b)
+                b.joinToString(".") { (it.toInt() and 0xFF).toString() } }
+            3 -> { val n = inp.read()
+                if (n <= 0) return
+                val b = ByteArray(n); readFully(inp, b)
+                String(b, Charsets.UTF_8) }
+            4 -> { val b = ByteArray(16); readFully(inp, b)
+                InetAddress.getByAddress(b).hostAddress ?: return }
+            else -> return
+        }
+        val pb = ByteArray(2); readFully(inp, pb)
+        val targetPort = ((pb[0].toInt() and 0xFF) shl 8) or
+            (pb[1].toInt() and 0xFF)
+        val hostForConnect = if (target.contains(":"))
+            "[$target]" else target
+        val ssl = openTls(server.host, server.port, server.sni,
+            true, upstreamSocksPort, connectMs = 8_000)
+        bridgeClients += ssl
+        try {
+            ssl.soTimeout = 30_000
+            val auth = Base64.getEncoder().encodeToString(
+                "${server.user}:${server.pass}"
+                    .toByteArray(Charsets.UTF_8))
+            val req = "CONNECT $hostForConnect:$targetPort " +
+                "HTTP/1.1\r\nHost: $hostForConnect:$targetPort\r\n" +
+                "Proxy-Authorization: Basic $auth\r\n" +
+                "Proxy-Connection: keep-alive\r\n\r\n"
+            ssl.outputStream.write(req.toByteArray(Charsets.US_ASCII))
+            ssl.outputStream.flush()
+            // Unbuffered header drain: bytes after the empty line
+            // are tunnel bytes and must not be swallowed.
+            val sin = ssl.inputStream
+            var status = ""
+            var headerBytes = 0
+            var line = ""
+            while (true) {
+                val b = sin.read()
+                if (b < 0) return
+                headerBytes++
+                if (headerBytes > 16_384) return
+                line += b.toChar()
+                if (line.endsWith("\r\n")) {
+                    if (status.isEmpty()) status = line
+                    if (line == "\r\n") break
+                    line = ""
+                }
+            }
+            if (!status.contains(" 200")) {
+                out.write(byteArrayOf(5, 5, 0, 1, 0, 0, 0, 0, 0, 0))
+                out.flush(); return
+            }
+            out.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+            out.flush()
+            client.soTimeout = 180_000
+            ssl.soTimeout = 180_000
+            val up = Thread {
+                try {
+                    val buf = ByteArray(16_384)
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n < 0) break
+                        ssl.outputStream.write(buf, 0, n)
+                        ssl.outputStream.flush()
+                    }
+                } catch (_: Throwable) {}
+                try { ssl.close() } catch (_: Throwable) {}
+            }.apply { isDaemon = true }
+            up.start()
+            val buf = ByteArray(16_384)
+            while (true) {
+                val n = sin.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n); out.flush()
+            }
+        } finally {
+            bridgeClients -= ssl
+            try { ssl.close() } catch (_: Throwable) {}
+        }
     }
 
     /** sing-box http outbound for one proven proxy server.

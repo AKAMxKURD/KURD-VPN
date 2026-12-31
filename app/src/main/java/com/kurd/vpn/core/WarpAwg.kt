@@ -352,4 +352,55 @@ object WarpAwg {
             LogStore.net("کانفیگ خودکار WARP برای AmneziaWG ساخته شد ✅")
             "خودکار WARP $stamp" to conf
         }
+
+    /**
+     * The free AmneziaWG set (akma ordered free servers INSIDE
+     * AmneziaWG). Research 2026-12-31: no public free AWG
+     * server list exists anywhere — AWG is self-hosted, and
+     * Amnezia's own free key works only in the official
+     * AmneziaVPN app, not as an AWG .conf. The one real free
+     * route every generator uses is a fresh Cloudflare WARP
+     * device packed as an AWG .conf (junk packets only;
+     * S/H stay plain-WireGuard values because Cloudflare is a
+     * standard WireGuard peer). One registration, several
+     * endpoint/port + junk variants, so connect can try them
+     * one by one when one endpoint is filtered. Same key and
+     * address in all variants: only one runs at a time.
+     * Country is whatever WARP really exits as, measured
+     * after connect — never promised here.
+     */
+    suspend fun createConfigs(): List<Pair<String, String>> {
+        val (_, base) = createConfig()
+        val origEndpoint = Regex("(?im)^\\s*Endpoint\\s*=\\s*(\\S+)")
+            .find(base)?.groupValues?.get(1).orEmpty()
+        val endpoints = (listOf(origEndpoint) + listOf(
+            "engage.cloudflareclient.com:2408",
+            "engage.cloudflareclient.com:500",
+            "engage.cloudflareclient.com:1701",
+            "engage.cloudflareclient.com:4500",
+        )).filter { it.isNotBlank() }.distinct()
+        val junk = listOf(
+            Triple(4, 40, 70), Triple(8, 55, 140),
+            Triple(6, 30, 90), Triple(10, 40, 120),
+            Triple(5, 50, 100))
+        val out = endpoints.mapIndexed { i, ep ->
+            val (jc, jmin, jmax) = junk[i % junk.size]
+            var conf = base
+                .replace(Regex("(?im)^\\s*Endpoint\\s*=.*$"),
+                    "Endpoint = $ep")
+                .replace(Regex("(?im)^\\s*Jc\\s*=.*$"), "Jc = $jc")
+                .replace(Regex("(?im)^\\s*Jmin\\s*=.*$"),
+                    "Jmin = $jmin")
+                .replace(Regex("(?im)^\\s*Jmax\\s*=.*$"),
+                    "Jmax = $jmax")
+            val port = ep.substringAfterLast(":", "")
+            val name = "رایگان WARP-AWG ${i + 1}" +
+                if (port.isNotBlank()) " (پورت $port)" else ""
+            name to conf
+        }
+        LogStore.net("AmneziaWG رایگان: ${out.size} کانفیگ " +
+            "خودکار WARP ساخته شد؛ هنگام اتصال یکی‌یکی با " +
+            "ترافیک واقعی تست می‌شوند.")
+        return out
+    }
 }

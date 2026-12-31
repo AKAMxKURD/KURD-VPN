@@ -1,12 +1,15 @@
 package com.kurd.vpn.core
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -35,6 +38,13 @@ object RealDelay {
     private const val BASE_PORT = 21_000
     private const val CHUNK = 8
 
+    // One batch at a time, app-wide: every batch binds the same
+    // local ports (21xxx) and writes the same delaytest.json, so
+    // two overlapping batches (e.g. Outline test + v2kurd ping,
+    // or a ping started, left, and started again) collide and
+    // zero each other. Callers queue on this mutex instead.
+    private val batchMutex = Mutex()
+
     /**
      * Returns map text -> real delay ms (0 = failed).
      * [scope] is "free" or "v2kurd": it picks that section's
@@ -47,6 +57,14 @@ object RealDelay {
         ctx: Context, texts: List<String>,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         scope: String = "v2kurd",
+    ): Map<String, Long> = batchMutex.withLock {
+        testAllLocked(ctx, texts, onProgress, scope)
+    }
+
+    private suspend fun testAllLocked(
+        ctx: Context, texts: List<String>,
+        onProgress: (done: Int, total: Int) -> Unit,
+        scope: String,
     ): Map<String, Long> = withContext(Dispatchers.IO) {
         val out = mutableMapOf<String, Long>()
         val unique = texts.distinct()
@@ -110,7 +128,8 @@ object RealDelay {
             try {
                 val ms = NetTools.pingThroughSocks(port, timeoutMs = timeoutMs)
                 if (ms >= 0) ms else 0L
-            } catch (_: Throwable) { 0L }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Throwable) { 0L }
         }
 
     private suspend fun probeAll(ports: List<Int>): List<Long> =
@@ -195,6 +214,11 @@ object RealDelay {
             delay(250)
             val results = probeAll(items.indices.map { BASE_PORT + it })
             items.forEachIndexed { i, (text, _) -> out[text] = results[i] }
+        } catch (e: CancellationException) {
+            // Not a ping failure: the caller was cancelled.
+            // (v6.13.58 log spam: «The coroutine scope left the
+            // composition» repeated per chunk.)
+            throw e
         } catch (t: Throwable) {
             LogStore.error("NET", "تست واقعی پینگ Xray: ${t.message}")
             return null
@@ -291,6 +315,8 @@ object RealDelay {
             delay(250)
             val results = probeAll(items.indices.map { BASE_PORT + 100 + it })
             items.forEachIndexed { i, (text, _) -> out[text] = results[i] }
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             LogStore.error("NET", "تست واقعی پینگ sing-box: ${t.message}")
             return null

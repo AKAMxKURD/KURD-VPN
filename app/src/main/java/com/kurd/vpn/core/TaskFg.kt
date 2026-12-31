@@ -20,8 +20,9 @@ object TaskFg {
     private val refs = AtomicInteger(0)
     @Volatile private var label = "در حال انجام…"
 
-    fun acquire(ctx: Context?, what: String) {
-        val c = ctx?.applicationContext ?: Prefs.appCtx ?: return
+    /** Returns true when a ref is held and must be released. */
+    fun acquire(ctx: Context?, what: String): Boolean {
+        val c = ctx?.applicationContext ?: Prefs.appCtx ?: return false
         label = what
         if (refs.incrementAndGet() == 1) {
             try {
@@ -30,6 +31,7 @@ object TaskFg {
                         .putExtra("label", what))
             } catch (_: Throwable) {
                 refs.decrementAndGet()
+                return false
             }
         } else {
             try {
@@ -37,6 +39,7 @@ object TaskFg {
                     .putExtra("label", what))
             } catch (_: Throwable) {}
         }
+        return true
     }
 
     fun release(ctx: Context? = null) {

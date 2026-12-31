@@ -667,7 +667,23 @@ object AwgEngine : Engine {
         if (configOverride.isNotBlank())
             return startOne(ctx, port, cancelled, deadlineMs,
                 configOverride)
-        val saved = FreeExtras.awgSavedConfigs()
+        var saved = FreeExtras.awgSavedConfigs()
+        if (saved.isEmpty()) {
+            // Free servers INSIDE AmneziaWG (akma order): with
+            // no config at all, build the free WARP-AWG set
+            // automatically and rotate it below. Never touches
+            // a user's own config (this runs only when none).
+            LogStore.net("AmneziaWG: کانفیگی نیست؛ کانفیگ‌های " +
+                "رایگان WARP-AWG خودکار ساخته می‌شوند…")
+            try {
+                FreeExtras.fetchAmneziaFree()
+                saved = FreeExtras.awgSavedConfigs()
+            } catch (e: CancellationException) { throw e }
+            catch (t: Throwable) {
+                LogStore.error("NET", "AmneziaWG: ساخت کانفیگ " +
+                    "رایگان نشد (${t.message})")
+            }
+        }
         if (saved.size <= 1) {
             val r = startOne(ctx, port, cancelled, deadlineMs, "")
             if (r.isFailure) return r
@@ -681,8 +697,9 @@ object AwgEngine : Engine {
             stop()
             return Result.failure(IllegalStateException(
                 "1. سرور AmneziaWG به هندشیک جواب نداد (ترافیک رد نشد). " +
-                    "2. کانفیگ دیگری ذخیره کن یا کانفیگ تازه بگیر؛ " +
-                    "سرور رایگان عمومی AmneziaWG وجود ندارد."))
+                    "2. در صفحهٔ AmneziaWG دکمهٔ «گرفتن Amnezia " +
+                    "رایگان» را بزن تا کانفیگ‌های تازهٔ WARP-AWG " +
+                    "ساخته شوند، یا کانفیگ .conf خودت را ثبت کن."))
         }
         var lastErr = ""
         for ((i, pair) in saved.withIndex()) {
@@ -719,8 +736,10 @@ object AwgEngine : Engine {
         }
         return Result.failure(IllegalStateException(
             "1. هیچ‌کدام از ${saved.size} کانفیگ AmneziaWG ذخیره‌شده " +
-                "به هندشیک جواب ندادند. 2. کانفیگ تازه بگیر و " +
-                "دوباره بزن. $lastErr"))
+                "به هندشیک جواب ندادند (یکی‌یکی با ترافیک واقعی " +
+                "تست شدند). 2. در صفحهٔ AmneziaWG «گرفتن " +
+                "Amnezia رایگان» را بزن تا مجموعهٔ تازه ساخته " +
+                "شود، یا کانفیگ .conf خودت را ثبت کن. $lastErr"))
     }
 
     private suspend fun startOne(
@@ -738,8 +757,10 @@ object AwgEngine : Engine {
             Prefs.str("config_amneziawg", "") }
         if (userConf.isBlank() || !userConf.contains("[Interface]")) {
             return@withContext Result.failure(IllegalStateException(
-                "اول کانفیگ AmneziaWG (فایل .conf با خط‌های مبهم‌سازی) را " +
-                    "در همین صفحه وارد کن، بعد اتصال را بزن."))
+                "1. کانفیگ AmneziaWG نیست و ساخت خودکار رایگان هم " +
+                    "نشد (اینترنت را چک کن). 2. در صفحهٔ " +
+                    "AmneziaWG «گرفتن Amnezia رایگان» را بزن یا " +
+                    "کانفیگ .conf خودت را ثبت کن."))
         }
         stop()
         val dir = File(ctx.filesDir, "awg").apply { mkdirs() }
@@ -1571,6 +1592,9 @@ object Engines {
         }
         if (!stillCurrent()) return
         try { Xray.stopExitHop() } catch (_: Throwable) {}
+        // Firefox clean-exit bridge (Opera/VeePN as local SOCKS):
+        // never leave it listening after disconnect/cleanup.
+        try { FreeProxy.stopSocksBridge() } catch (_: Throwable) {}
         // v6.11.1 isolation: reap any helper that survived its parent
         // (classic tor / lyrebird / psiphon helpers). A leftover tor
         // kept eating bandwidth/CPU and holding ports, so every next

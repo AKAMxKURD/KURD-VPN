@@ -30,13 +30,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.sp
 import com.kurd.vpn.core.Prefs
 import com.kurd.vpn.core.V2Settings
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -126,38 +125,39 @@ fun IconBtn(glyph: String, desc: String, onClick: () -> Unit) {
 fun SubsScreen(scope: String, back: () -> Unit,
                onUpdate: suspend (V2Settings.Sub) -> Int) {
     val ctx = LocalContext.current
-    val scopeCo = rememberCoroutineScope()
+    val appCtx = ctx.applicationContext
     var tick by remember { mutableIntStateOf(0) }
     val subs = remember(tick) { V2Settings.subs(scope) }
     var editSub by remember { mutableStateOf<V2Settings.Sub?>(null) }
     var deleteSub by remember { mutableStateOf<V2Settings.Sub?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf("") }
+    // Busy is app-level: subscription update runs on AppScope
+    // and survives leaving this screen (v6.13.58 fix).
+    val busyMap by SectionTasks.busy.collectAsState()
+    val busy = busyMap["subs_$scope"] ?: ""
 
     fun persist(list: List<V2Settings.Sub>) {
         V2Settings.saveSubs(scope, list); tick++
     }
     fun updateOne(sub: V2Settings.Sub) {
-        if (busy.isNotEmpty()) return
-        busy = sub.id
-        scopeCo.launch {
+        SectionTasks.tryJob("subs_$scope", sub.id,
+            "آپدیت اشتراک در پس‌زمینه ادامه دارد") {
             val n = onUpdate(sub)
-            busy = ""
             if (n >= 0) {
                 sub.updatedAt = System.currentTimeMillis()
-                persist(V2Settings.subs(scope).map {
+                V2Settings.saveSubs(scope, V2Settings.subs(scope).map {
                     if (it.id == sub.id) sub else it })
-                toast(ctx, tr("$n کانفیگ از اشتراک آمد",
+                tick++
+                toast(appCtx, tr("$n کانفیگ از اشتراک آمد",
                     "$n configs from subscription", "$n کانفیگ هات"))
-            } else toast(ctx, tr("اشتراک دانلود نشد",
+            } else toast(appCtx, tr("اشتراک دانلود نشد",
                 "Subscription download failed", "دانەگیرا"))
         }
     }
     fun updateAll() {
-        if (busy.isNotEmpty()) return
-        busy = "all"
-        scopeCo.launch {
+        SectionTasks.tryJob("subs_$scope", "all",
+            "آپدیت اشتراک‌ها در پس‌زمینه ادامه دارد") {
             var total = 0
             for (sub in V2Settings.subs(scope).filter { it.enabled }) {
                 val n = onUpdate(sub)
@@ -168,8 +168,8 @@ fun SubsScreen(scope: String, back: () -> Unit,
                         .map { if (it.id == sub.id) sub else it })
                 }
             }
-            busy = ""; tick++
-            toast(ctx, tr("اشتراک‌ها به‌روز شد: $total کانفیگ تازه",
+            tick++
+            toast(appCtx, tr("اشتراک‌ها به‌روز شد: $total کانفیگ تازه",
                 "Subscriptions updated: $total new configs",
                 "نوێکرانەوە: $total"))
         }
@@ -345,14 +345,13 @@ fun RoutingScreen(scope: String, back: () -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
     var showQr by remember { mutableStateOf(false) }
     var qrText by remember { mutableStateOf("") }
-    val qrScope = rememberCoroutineScope()
     val qrLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) qrScope.launch {
+        if (uri != null) com.kurd.vpn.core.AppScope.launch("خواندن QR") {
             val decoded = withContext(Dispatchers.IO) {
-                QrScan.decode(ctx, uri)
+                QrScan.decode(ctx.applicationContext, uri)
             }
-            if (decoded.isNullOrBlank()) toast(ctx, tr(
+            if (decoded.isNullOrBlank()) toast(ctx.applicationContext, tr(
                 "توی این عکس QR پیدا نشد",
                 "No QR code found in that image",
                 "لەم وێنەیەدا QR نەدۆزرایەوە"))

@@ -267,8 +267,8 @@ object Methods {
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
             group = "openvpn", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("amneziawg", "AmneziaWG", "AmneziaWG", "AW", 0xFF6B3BCE, Kind.XRAY,
-            "کانفیگ AmneziaWG خودت با پارامترهای مبهم‌سازی (Jc و Jmin و Jmax و S1 تا S4 و H1 تا H4) را وارد کن؛ موتور واقعی AmneziaWG داخل برنامه است (wireproxy-awg روی amneziawg-go) و با همان وصل می‌شود تا وایرگارد از فیلتر رد شود. سرور رایگان عمومی AmneziaWG وجود ندارد (کانفیگش کلید خصوصی و سرور مشخص می‌خواهد)؛ فهرست Hysteria2 رایگان، AmneziaWG نیست و دیگر به‌جای آن گذاشته نمی‌شود.", "amneziawg", engine = "awg",
-            guideFa = "1) کانفیگ .conf خودت را کامل و بدون حذف خط‌های مبهم‌سازی بچسبان و ثبت کن. 2) سرور رایگان آماده برای AmneziaWG نیست؛ دکمهٔ رایگان قبلی Hysteria2 می‌آورد که این پروتکل نیست، برای همین حذف شد. 3) اگر هندشیک جواب نداد سرور کانفیگ مرده یا فیلتر است؛ کانفیگ تازه از سرورت بگیر. کشور همان کشور سرور کانفیگ است.",
+            "موتور واقعی AmneziaWG داخل برنامه است. سرور رایگان عمومی AmneziaWG در دنیا نیست (این پروتکل سرور شخصی می‌خواهد)، پس رایگان داخل خودش ساخته می‌شود: چند کانفیگ خودکار WARP با مبهم‌سازی AmneziaWG، هنگام اتصال یکی‌یکی با ترافیک واقعی تست می‌شوند. کانفیگ .conf خودت با پارامترهای مبهم‌سازی (Jc و Jmin و Jmax و S1 تا S4 و H1 تا H4) هم قابل ثبت است.", "amneziawg", engine = "awg",
+            guideFa = "1) بدون کانفیگ هم وصل شو: کانفیگ‌های رایگان WARP-AWG خودکار ساخته و یکی‌یکی تست می‌شوند؛ یا در همین صفحه «گرفتن Amnezia رایگان» را بزن. 2) کانفیگ .conf خودت را کامل و بدون حذف خط‌های مبهم‌سازی بچسبان و ثبت کن؛ آن‌وقت همان استفاده می‌شود. 3) اگر هندشیک جواب نداد، مجموعهٔ رایگان تازه بساز یا کانفیگ تازه از سرورت بگیر. کشور، کشور واقعی خروجی بعد از اتصال است.",
             group = "amneziawg", hasConfig = true, hasSettings = false, countries = true),
         // v6.8.7 (akma): own WireGuard config card, like the
         // official WireGuard app. Distinct from the WARP WireGuard

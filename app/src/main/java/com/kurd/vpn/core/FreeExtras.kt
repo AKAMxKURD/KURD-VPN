@@ -26,12 +26,13 @@ import javax.net.ssl.SSLSocket
  * v6.13.44 (akma chose MLM-inspired items 1,2,3,4,5,11; method
  * learned, own code, no MLM code/names/lists):
  *  - free Outline keys: public tested-key API fetch + real test
- *  - free AmneziaWG: there is NO public free AWG server list (a
- *    real .conf needs a private key + a named peer; public
- *    wireguard:// links carry neither). Hysteria2 is a different
- *    protocol and is never stuffed into config_amneziawg again
- *    (akma 2026-12-31: 80 Hysteria2 fetched during AWG connect,
- *    handshake then repeated with no answer).
+ *  - free AmneziaWG: there is NO public free AWG server list
+ *    (self-hosted protocol; Amnezia's free key is official-app
+ *    only). The real free route is a fresh WARP device as AWG
+ *    .conf variants (WarpAwg), saved inside AmneziaWG and
+ *    traffic-tested one by one at connect. Hysteria2 is a
+ *    different protocol and is never stuffed into
+ *    config_amneziawg again (akma 2026-12-31).
  *  - WARP chosen country: free proxy chained AFTER WARP, country
  *    proven by a real trace request through the whole chain
  *  - Psiphon throughput measure for slow-server switching
@@ -126,27 +127,63 @@ object FreeExtras {
     // ---------------- 5) free Amnezia-family servers ----------------
 
     /**
-     * No free AmneziaWG servers exist to fetch. A real AWG .conf
-     * carries a private key and one named peer endpoint; no
-     * public list hands those out, and the old code fetched
-     * Hysteria2 links instead and the UI saved the best one into
-     * config_amneziawg — a different protocol in the AWG slot,
-     * so connect either failed at once or handshook forever
-     * against a dead/wrong endpoint (akma 2026-12-31).
-     * Throwing (the panel shows the message) is the honest
-     * behaviour: nothing is fetched, nothing overwrites the
-     * user's own AWG config, and Hysteria2 stays where it
-     * belongs (its own card / v2kurd free configs).
+     * Free AmneziaWG, honestly: no public free AWG server list
+     * exists (checked again 2026-12-31 — AWG is self-hosted;
+     * Amnezia's free key works only in its official app, not
+     * as a .conf; the old Hysteria2 fetch was a different
+     * protocol in the AWG slot and stays deleted). The real
+     * free route is [WarpAwg.createConfigs]: a fresh free
+     * Cloudflare WARP device as AWG .conf variants (junk
+     * packets only), saved inside AmneziaWG and tried one by
+     * one at connect with a real traffic probe (AwgEngine).
+     * The user's own configs are kept; only previous
+     * auto-free entries are replaced. Country is measured
+     * after connect, never promised.
      */
     suspend fun fetchAmneziaFree(limit: Int = 80): List<FreeKey> {
-        LogStore.error("NET", "AmneziaWG رایگان: 1) سرور رایگان " +
-            "عمومی AmneziaWG وجود ندارد؛ کانفیگش کلید خصوصی و " +
-            "سرور مشخص می‌خواهد. 2) Hysteria2 این پروتکل نیست و " +
-            "دیگر گرفته نمی‌شود. 3) کانفیگ .conf خودت را ثبت کن.")
-        throw IllegalStateException(
-            "سرور رایگان AmneziaWG وجود ندارد؛ کانفیگ .conf " +
-                "خودت را در همین صفحه ثبت کن. (Hysteria2 " +
-                "رایگان، AmneziaWG نیست.)")
+        LogStore.net("AmneziaWG رایگان: 1) سرور رایگان عمومی " +
+            "AmneziaWG در دنیا نیست (خودمیزبان است). " +
+            "2) راه رایگان واقعی: کانفیگ خودکار WARP با " +
+            "مبهم‌سازی AmneziaWG ساخته می‌شود…")
+        val configs = WarpAwg.createConfigs()
+        // Persist inside AmneziaWG: keep own configs, replace
+        // only old auto-free ones.
+        try {
+            val kept = mutableListOf<Pair<String, String>>()
+            val arr = org.json.JSONArray(
+                Prefs.str("saved_configs_amneziawg", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val n = o.optString("name")
+                val c = o.optString("text")
+                if (n.isNotBlank() && isAwgConf(c) &&
+                    !n.startsWith("رایگان WARP-AWG"))
+                    kept += n to c
+            }
+            val merged = kept + configs
+            val outArr = org.json.JSONArray()
+            merged.forEach { (n, c) ->
+                outArr.put(org.json.JSONObject()
+                    .put("name", n).put("text", c))
+            }
+            Prefs.setStr("saved_configs_amneziawg",
+                outArr.toString())
+            // Select the first free one only when nothing real
+            // is selected; never override the user's own pick.
+            if (!isAwgConf(Prefs.str("config_amneziawg", "")) &&
+                configs.isNotEmpty()) {
+                Prefs.setStr("config_amneziawg", configs[0].second)
+                Prefs.setStr("config_amneziawg_selected_name",
+                    configs[0].first)
+            }
+        } catch (t: Throwable) {
+            LogStore.error("NET", "AmneziaWG رایگان: ذخیرهٔ " +
+                "کانفیگ‌ها نشد (${t.message})")
+        }
+        return configs.map { (name, conf) ->
+            FreeKey(link = conf, country = "", label = name,
+                lastChecked = "")
+        }
     }
 
     /** True only for a real AWG/WireGuard .conf: [Interface] with

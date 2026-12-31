@@ -3114,32 +3114,40 @@ class KurdVpnService : VpnService() {
         dnsOverride: String, deadlineMs: Long, opts: Opts,
     ): Result<Unit> {
         VpnState.setActiveEngine(EngineId.FIREFOX.name)
-        // Captcha avoidance (akma: never show/type captcha):
-        // sign-in goes through the cleanest foreign exits first
-        // (Psiphon+WG US = the proven AI exit, Tor, Geph, Lantern
-        // last because its datacenter exit got captcha-flagged).
-        // A captcha answer means that exit is flagged: stop the
-        // core and retry sign-in on the NEXT carrier automatically.
-        // Direct (Iran exit) is last; it only burns attempts and
-        // can trigger the captcha. Once signed in, the core's
-        // saved account is reused and sign-in is skipped entirely.
+        // Captcha avoidance (akma: never show/type captcha).
+        // His 2026-12-31 log: Psiphon US/DE/GB/CA/NL, Tor and
+        // Lantern DE ALL got Mozilla login captcha even though
+        // the clean-check page answered HTTP 200 — those are
+        // shared datacenter exits Mozilla flags at login time.
+        // So the CLEANEST exits now go first: VeePN (proven FR)
+        // and Opera (proven US) as local SOCKS via the
+        // FreeProxy bridge (sing-box is the singleton the
+        // Firefox exit needs), FreeSocks (own US config on
+        // Xray, separate core), Geph (free account auto-made
+        // once if missing), then Psiphon/Tor/Lantern, direct
+        // last. A captcha answer = flagged exit: next carrier
+        // automatically, nothing shown or typed. Once signed
+        // in, the core's saved account is reused and sign-in
+        // (and its captcha risk) is skipped entirely.
+        // VPN Gate cannot carry here: it runs on the same
+        // single sing-box as the Firefox exit.
         val entryPort = port + 10
+        val bootstrapPort = port + 12
         var lastError = ""
         var captchaExits = 0
         val remembered = Prefs.str("firefox_carrier_ok", "")
-        // v6.13.44: more clean exits (Psiphon other countries,
-        // real classic Tor) + Mozilla browser-check page in-app
-        // on captcha. Opera/VeePN cannot carry here: they run on
-        // the same single sing-box the Firefox exit needs.
-        val carriers = (listOf(remembered, "psiphon_wg",
-            "psiphon_de", "psiphon_gb", "psiphon_ca",
-            "psiphon_nl", "tor", "geph", "lantern", "direct"))
-            .filter { it.isNotBlank() }.distinct()
+        val cleanOrder = listOf("veepn", "opera", "freesocks",
+            "geph", "psiphon_wg", "psiphon_de", "psiphon_gb",
+            "psiphon_ca", "psiphon_nl", "tor", "lantern",
+            "direct")
+        val carriers = (listOf(remembered) + cleanOrder)
+            .filter { it in cleanOrder }.distinct()
         for (carrier in carriers) {
             com.kurd.vpn.core.FirefoxEngine.stop()
             SingBox.stop()
+            com.kurd.vpn.core.FreeProxy.stopSocksBridge()
             if (cancelled()) {
-                Aether.stop()
+                Aether.stop(); Xray.stop()
                 com.kurd.vpn.core.GephEngine.stop()
                 com.kurd.vpn.core.LanternEngine.stop()
                 return Result.failure(
@@ -3151,6 +3159,9 @@ class KurdVpnService : VpnService() {
                 else 180_000L
             if (slice <= 5_000L) continue
             val label = when (carrier) {
+                "veepn" -> "وی‌پی‌ان (خروجی تمیز)"
+                "opera" -> "اپرا (خروجی تمیز)"
+                "freesocks" -> "FreeSocks (آمریکا)"
                 "psiphon_wg" -> "سایفون + وایرگارد (آمریکا)"
                 "psiphon_de" -> "سایفون (آلمان)"
                 "psiphon_gb" -> "سایفون (بریتانیا)"
@@ -3163,6 +3174,12 @@ class KurdVpnService : VpnService() {
             }
             fun stopCarrier() {
                 when (carrier) {
+                    "veepn", "opera" -> {
+                        com.kurd.vpn.core.FreeProxy
+                            .stopSocksBridge()
+                        Aether.stop()
+                    }
+                    "freesocks" -> Xray.stop()
                     "geph" -> com.kurd.vpn.core.GephEngine.stop()
                     "lantern" ->
                         com.kurd.vpn.core.LanternEngine.stop()
@@ -3177,7 +3194,112 @@ class KurdVpnService : VpnService() {
                 LogStore.net("فایرفاکس: ورود مستقیم (آخرین راه)…")
             } else {
                 LogStore.net("فایرفاکس: ساخت تونل ورود با $label…")
-                val entry = when (carrier) {
+                val entry: Result<Unit> = when (carrier) {
+                    "veepn" -> try {
+                        val servers = com.kurd.vpn.core.FreeProxy
+                            .veepnServers(0, networkKey())
+                        val winner = com.kurd.vpn.core.FreeProxy
+                            .pickWorking(servers, "VeePN", 0,
+                                networkKey())
+                        if (com.kurd.vpn.core.FreeProxy
+                                .startSocksBridge(winner, entryPort))
+                            Result.success(Unit)
+                        else Result.failure(IllegalStateException(
+                            "پل خروجی وی‌پی‌ان باز نشد"))
+                    } catch (e: CancellationException) { throw e }
+                    catch (t: Throwable) {
+                        Result.failure(IllegalStateException(
+                            t.message ?: "وی‌پی‌ان آماده نشد"))
+                    }
+                    "opera" -> {
+                        // Direct first; Opera refuses an Iranian
+                        // exit (801), so on direct failure fetch
+                        // + dial Opera through a Psiphon bootstrap.
+                        // Mozilla only ever sees the Opera exit.
+                        var directErr = ""
+                        val direct = try {
+                            val servers =
+                                com.kurd.vpn.core.FreeProxy
+                                    .operaServers(0, networkKey())
+                            val winner =
+                                com.kurd.vpn.core.FreeProxy
+                                    .pickWorking(servers, "Opera",
+                                        0, networkKey())
+                            if (com.kurd.vpn.core.FreeProxy
+                                    .startSocksBridge(winner,
+                                        entryPort))
+                                Result.success(Unit)
+                            else Result.failure(
+                                IllegalStateException(
+                                    "پل خروجی اپرا باز نشد"))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            directErr = t.message ?: ""
+                            Result.failure(IllegalStateException(
+                                directErr))
+                        }
+                        if (direct.isSuccess) direct else {
+                            LogStore.net("فایرفاکس: اپرا مستقیم " +
+                                "نشد؛ از داخل سایفون گرفته " +
+                                "می‌شود (موزیلا فقط خروجی اپرا " +
+                                "را می‌بیند)…")
+                            val boot = Aether.start(this,
+                                Catalog.method("psiphon_wg"), "US",
+                                bootstrapPort, deadlineMs = slice,
+                                cancelled = cancelled,
+                                scanOverride = null)
+                            if (boot.isFailure) boot else try {
+                                val servers =
+                                    com.kurd.vpn.core.FreeProxy
+                                        .operaServers(bootstrapPort,
+                                            networkKey())
+                                val winner =
+                                    com.kurd.vpn.core.FreeProxy
+                                        .pickWorking(servers,
+                                            "Opera", bootstrapPort,
+                                            networkKey())
+                                if (com.kurd.vpn.core.FreeProxy
+                                        .startSocksBridge(winner,
+                                            entryPort, bootstrapPort))
+                                    Result.success(Unit)
+                                else Result.failure(
+                                    IllegalStateException(
+                                        "پل خروجی اپرا باز نشد"))
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (t: Throwable) {
+                                Result.failure(
+                                    IllegalStateException(
+                                        t.message
+                                            ?: "اپرا آماده نشد"))
+                            }
+                        }
+                    }
+                    "freesocks" -> {
+                        val cfg = com.kurd.vpn.core.FreeSocks
+                            .config()
+                        val parsed = if (cfg.isBlank()) null
+                            else Xray.parseAny(cfg)
+                        when {
+                            cfg.isBlank() -> {
+                                LogStore.net("فایرفاکس: کانفیگ " +
+                                    "FreeSocks نیست؛ این حامل " +
+                                    "رد شد (حسابش را در صفحهٔ " +
+                                    "FreeSocks بساز تا خروجی " +
+                                    "تمیز آمریکا هم امتحان شود)")
+                                Result.failure(
+                                    IllegalStateException(
+                                        "کانفیگ FreeSocks نیست"))
+                            }
+                            parsed == null -> Result.failure(
+                                IllegalStateException(
+                                    "کانفیگ FreeSocks خوانده نشد"))
+                            else -> Xray.start(this, parsed,
+                                entryPort, cancelled, "",
+                                deadlineMs = slice)
+                        }
+                    }
                     "psiphon_wg" -> Aether.start(this,
                         Catalog.method("psiphon_wg"), "US",
                         entryPort, deadlineMs = slice,
@@ -3198,8 +3320,43 @@ class KurdVpnService : VpnService() {
                             .filter { it.isNotEmpty() },
                         cancelled = cancelled,
                         deadlineMs = slice)
-                    "geph" -> com.kurd.vpn.core.GephEngine.start(
-                        this, entryPort, "", cancelled, slice)
+                    "geph" -> {
+                        // No Geph account yet: make the one free
+                        // account automatically (official PoW
+                        // flow, stored encrypted, shown in Geph
+                        // page). Manual connect only — test-all
+                        // must not spend minutes registering.
+                        var regErr: Result<Unit>? = null
+                        if (com.kurd.vpn.core.SecretStore
+                                .get("config_geph").isBlank()) {
+                            if (opts.testMode) {
+                                LogStore.net("فایرفاکس: حساب گف " +
+                                    "نیست و در تست خودکار " +
+                                    "ساخته نمی‌شود؛ رد شد")
+                                regErr = Result.failure(
+                                    IllegalStateException(
+                                        "حساب گف نیست"))
+                            } else {
+                                LogStore.net("فایرفاکس: حساب گف " +
+                                    "نیست؛ حساب رایگان گف " +
+                                    "خودکار ساخته می‌شود " +
+                                    "(ممکن است چند دقیقه " +
+                                    "طول بکشد)…")
+                                val reg = com.kurd.vpn.core
+                                    .GephEngine
+                                    .registerFreeAccount(this) { pct ->
+                                        if (pct % 25 == 0)
+                                            LogStore.net(
+                                                "فایرفاکس: ساخت " +
+                                                    "حساب گف $pct٪")
+                                    }
+                                if (reg.isFailure) regErr = reg
+                            }
+                        }
+                        regErr ?: com.kurd.vpn.core.GephEngine
+                            .start(this, entryPort, "",
+                                cancelled, slice)
+                    }
                     else -> com.kurd.vpn.core.LanternEngine.start(
                         this, entryPort, cancelled, slice)
                 }
@@ -3208,7 +3365,9 @@ class KurdVpnService : VpnService() {
                     LogStore.error("NET",
                         "فایرفاکس: تونل ورود $label نشد؛ $lastError")
                     stopCarrier()
-                    if (!waitPortsFree(listOf(entryPort), 2_500L)) break
+                    if (!waitPortsFree(
+                            listOf(entryPort, bootstrapPort),
+                            2_500L)) break
                     continue
                 }
                 val info = NetTools.exitInfoFull(entryPort,
@@ -3219,7 +3378,9 @@ class KurdVpnService : VpnService() {
                     LogStore.error("NET", "فایرفاکس: خروجی $label " +
                         "ایران است؛ موزیلا قبول نمی‌کند، حامل بعدی…")
                     stopCarrier()
-                    if (!waitPortsFree(listOf(entryPort), 2_500L)) break
+                    if (!waitPortsFree(
+                            listOf(entryPort, bootstrapPort),
+                            2_500L)) break
                     continue
                 }
                 LogStore.net("فایرفاکس: خروجی $label: " +
@@ -3227,10 +3388,9 @@ class KurdVpnService : VpnService() {
             }
             VpnState.setActiveEngine(EngineId.FIREFOX.name)
             try {
-                // v6.13.58 (akma): NO Mozilla check/captcha page
-                // is ever shown. A flagged exit returns BLOCKED
-                // and the loop below moves to the next clean
-                // carrier automatically; nothing to type.
+                // NO Mozilla check/captcha page is ever shown.
+                // A flagged exit returns BLOCKED and the loop
+                // moves to the next clean carrier; no typing.
                 val chained = com.kurd.vpn.core.FirefoxEngine.start(
                     this, port, useEntryPort, cancelled, dnsOverride,
                     deadlineMs)
@@ -3272,15 +3432,20 @@ class KurdVpnService : VpnService() {
             SingBox.stop(); stopCarrier()
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
-            if (!waitPortsFree(listOf(entryPort, port), 2_500L)) break
+            if (!waitPortsFree(
+                    listOf(entryPort, bootstrapPort, port),
+                    2_500L)) break
         }
         return Result.failure(IllegalStateException(
             if (captchaExits > 0)
                 "فایرفاکس وصل نشد؛ موزیلا روی $captchaExits خروجی " +
-                    "کپچا خواست و همهٔ خروجی‌های تمیز امتحان شدند. " +
-                    "کمی بعد دوباره بزن تا خروجی عوض شود."
-            else "فایرفاکس وصل نشد؛ سایفون، تور، گف و لنترن " +
-                "امتحان شدند. ${lastError.take(160)}"))
+                    "کپچا خواست و همهٔ خروجی‌های تمیز (وی‌پی‌ان، " +
+                    "اپرا، FreeSocks، گف، سایفون، تور، لنترن) " +
+                    "امتحان شدند. کپچا نشان داده نمی‌شود؛ کمی " +
+                    "بعد دوباره بزن تا خروجی عوض شود."
+            else "فایرفاکس وصل نشد؛ وی‌پی‌ان، اپرا، FreeSocks، " +
+                "گف، سایفون، تور و لنترن امتحان شدند. " +
+                lastError.take(160)))
     }
 
     private suspend fun startWayout(

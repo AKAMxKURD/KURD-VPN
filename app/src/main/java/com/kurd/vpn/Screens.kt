@@ -48,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -312,6 +313,71 @@ fun SmallChip(text: String, enabled: Boolean = true, onClick: () -> Unit) {
             color = Color.White.copy(alpha = if (enabled) 0.96f else 0.42f),
         )
     }
+}
+
+/** One choice inside the «افزودن کانفیگ» menu. */
+data class AddConfigChoice(
+    val label: String,
+    val enabled: Boolean = true,
+    val action: () -> Unit,
+)
+
+/**
+ * Akam's order (config-add panel): ONE full-width «افزودن کانفیگ»
+ * button in every config-adding panel; tapping it opens the ways
+ * that protocol really supports (paste from clipboard / choose
+ * file / QR from gallery / build config / …) as stacked
+ * full-width choices. This replaces the old rows of 2–3 buttons:
+ * in a Row the last button (e.g. «ساخت کانفیگ» next to file + QR
+ * in the Outline panel) was squeezed to a few dp, its text wrapped
+ * letter by letter and it became the long thin vertical empty
+ * button in his screenshot. Stacked full-width choices with
+ * maxLines = 1 can never squeeze like that. The panel's own
+ * save/register button stays visible under this button, so the
+ * name + config fields and their auto-clear after registering
+ * work exactly as before.
+ */
+@Composable
+fun AddConfigButton(
+    label: String = tr("افزودن کانفیگ", "Add config",
+        "زیادکردنی کانفیگ"),
+    choices: List<AddConfigChoice>,
+) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true },
+        modifier = Modifier.fillMaxWidth().height(52.dp)) {
+        Text("＋  $label", fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = {
+            Text(label, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                choices.forEach { choice ->
+                    OutlinedButton(
+                        enabled = choice.enabled,
+                        onClick = { open = false; choice.action() },
+                        modifier = Modifier.fillMaxWidth()
+                            .height(50.dp)) {
+                        Text(choice.label, fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = { open = false }) {
+                Text(tr("بستن", "Close", "داخستن"))
+            }
+        },
+    )
 }
 
 /**
@@ -2143,6 +2209,52 @@ fun SavedConfigBody(def: MethodDef) {
     // v6.11.18 (akma): auto WARP config for AmneziaWG.
     var autoBusy by remember(def.id) { mutableStateOf(false) }
     var autoMsg by remember(def.id) { mutableStateOf("") }
+    // AmneziaWG automatic WARP config: one choice inside the
+    // «افزودن کانفیگ» menu now, same create/save/select path.
+    fun createAutoWarp() {
+        if (autoBusy) return
+        autoBusy = true
+        autoMsg = tr("در حال ساخت کانفیگ خودکار WARP…",
+            "Creating automatic WARP config…",
+            "دروستکردنی کانفیگی خۆکاری WARP…")
+        scope.launch {
+            try {
+                val (nm, cfg) = WarpAwg.createConfig()
+                val cur = try {
+                    val arr = org.json.JSONArray(
+                        Prefs.str(
+                            "saved_configs_${def.id}",
+                            "[]"))
+                    (0 until arr.length()).mapNotNull { i ->
+                        val o = arr.optJSONObject(i)
+                            ?: return@mapNotNull null
+                        val n = o.optString("name")
+                        val c = o.optString("text")
+                        if (n.isNotBlank() &&
+                            c.isNotBlank()) n to c
+                        else null
+                    }
+                } catch (_: Throwable) { saved }
+                persist(cur.filter { it.first != nm } +
+                    (nm to cfg))
+                Prefs.setStr("config_${def.id}", cfg)
+                Prefs.setStr(
+                    "config_${def.id}_selected_name", nm)
+                name = ""; text = ""
+                markCleared(true); tick++
+                autoMsg = tr(
+                    "کانفیگ خودکار ساخته و انتخاب شد ✅ حالا برگرد صفحهٔ اصلی و وصل شو",
+                    "Automatic config created & selected ✅ Go Home and connect",
+                    "کانفیگی خۆکار دروست و هەڵبژێردرا ✅ بگەڕێوە سەرەکی و پەیوەست ببە")
+            } catch (t: Throwable) {
+                autoMsg = tr("نشد: ", "Failed: ",
+                    "نەبوو: ") +
+                    (t.message ?: t.javaClass.simpleName)
+            } finally {
+                autoBusy = false
+            }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2211,8 +2323,51 @@ fun SavedConfigBody(def: MethodDef) {
                         "ئەم فایلە هێڵی ناوی بەکارهێنەری هەیە؛ تەنها ئەگەر هەیە پڕی بکە."),
                         fontSize = 13.sp)
                 }
+                // One «افزودن کانفیگ» button; every way in is a
+                // choice inside it (no squeezed button rows).
+                AddConfigButton(choices = buildList {
+                    add(AddConfigChoice(tr(
+                        "چسباندن از کلیپ‌بورد",
+                        "Paste from clipboard",
+                        "لکاندن لە کلیپبۆرد")) {
+                        val cm = ctx.getSystemService(
+                            Context.CLIPBOARD_SERVICE)
+                            as ClipboardManager
+                        markCleared(false)
+                        text = cm.primaryClip?.getItemAt(0)?.text
+                            ?.toString() ?: ""
+                    })
+                    add(AddConfigChoice(tr(
+                        "انتخاب فایل", "Choose file",
+                        "هەڵبژاردنی فایل")) {
+                        fileLauncher.launch(arrayOf("*/*"))
+                    })
+                    add(AddConfigChoice(tr(
+                        "اسکن QR از گالری",
+                        "Scan QR from gallery",
+                        "سکانى QR لە گالێری")) {
+                        qrLauncher.launch(arrayOf("image/*"))
+                    })
+                    add(AddConfigChoice(tr(
+                        "ساخت کانفیگ", "Build config",
+                        "دروستکردنی کانفیگ")) {
+                        showBuilder = true
+                    })
+                    if (def.id == "amneziawg") add(AddConfigChoice(
+                        if (autoBusy) tr("در حال ساخت…",
+                            "Creating…", "دروستکردن…")
+                        else tr("ساخت کانفیگ خودکار",
+                            "Create automatic config",
+                            "دروستکردنی کانفیگی خۆکار"),
+                        enabled = !autoBusy) { createAutoWarp() })
+                })
+                if (def.id == "amneziawg" &&
+                    autoMsg.isNotBlank()) {
+                    Text(autoMsg, fontSize = 13.sp)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
+                    Button(modifier = Modifier.weight(1f),
+                        onClick = {
                         val nm = name.trim()
                         var cfg = text.trim()
                         if (def.id == "openvpn" &&
@@ -2250,15 +2405,8 @@ fun SavedConfigBody(def: MethodDef) {
                         Text(tr("ثبت کانفیگ", "Register config",
                             "تۆمارکردنی کانفیگ"))
                     }
-                    OutlinedButton(onClick = {
-                        fileLauncher.launch(arrayOf("*/*"))
-                    }) {
-                        Text(tr("انتخاب فایل", "Choose file",
-                            "هەڵبژاردنی فایل"))
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !testState.running,
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             val cfg = text.trim().ifBlank {
                                 Prefs.str("config_${def.id}", "")
@@ -2283,80 +2431,6 @@ fun SavedConfigBody(def: MethodDef) {
                                 "تاقیکردنەوە…")
                         else tr("تست کانفیگ", "Test config",
                             "تاقیکردنەوەی کانفیگ"))
-                    }
-                    OutlinedButton(onClick = {
-                        val cm = ctx.getSystemService(
-                            Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        markCleared(false)
-                        text = cm.primaryClip?.getItemAt(0)?.text
-                            ?.toString() ?: ""
-                    }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        qrLauncher.launch(arrayOf("image/*"))
-                    }) {
-                        Text(tr("اسکن QR از گالری",
-                            "Scan QR from gallery",
-                            "سکانى QR لە گالێری"))
-                    }
-                    OutlinedButton(onClick = { showBuilder = true }) {
-                        Text(tr("ساخت کانفیگ", "Build config",
-                            "دروستکردنی کانفیگ"))
-                    }
-                }
-                if (def.id == "amneziawg") {
-                    Button(enabled = !autoBusy, onClick = {
-                        autoBusy = true
-                        autoMsg = tr("در حال ساخت کانفیگ خودکار WARP…",
-                            "Creating automatic WARP config…",
-                            "دروستکردنی کانفیگی خۆکاری WARP…")
-                        scope.launch {
-                            try {
-                                val (nm, cfg) = WarpAwg.createConfig()
-                                val cur = try {
-                                    val arr = org.json.JSONArray(
-                                        Prefs.str(
-                                            "saved_configs_${def.id}",
-                                            "[]"))
-                                    (0 until arr.length()).mapNotNull { i ->
-                                        val o = arr.optJSONObject(i)
-                                            ?: return@mapNotNull null
-                                        val n = o.optString("name")
-                                        val c = o.optString("text")
-                                        if (n.isNotBlank() &&
-                                            c.isNotBlank()) n to c
-                                        else null
-                                    }
-                                } catch (_: Throwable) { saved }
-                                persist(cur.filter { it.first != nm } +
-                                    (nm to cfg))
-                                Prefs.setStr("config_${def.id}", cfg)
-                                Prefs.setStr(
-                                    "config_${def.id}_selected_name", nm)
-                                name = ""; text = ""
-                                markCleared(true); tick++
-                                autoMsg = tr(
-                                    "کانفیگ خودکار ساخته و انتخاب شد ✅ حالا برگرد صفحهٔ اصلی و وصل شو",
-                                    "Automatic config created & selected ✅ Go Home and connect",
-                                    "کانفیگی خۆکار دروست و هەڵبژێردرا ✅ بگەڕێوە سەرەکی و پەیوەست ببە")
-                            } catch (t: Throwable) {
-                                autoMsg = tr("نشد: ", "Failed: ",
-                                    "نەبوو: ") +
-                                    (t.message ?: t.javaClass.simpleName)
-                            } finally {
-                                autoBusy = false
-                            }
-                        }
-                    }) {
-                        Text(if (autoBusy) tr("در حال ساخت…",
-                            "Creating…", "دروستکردن…")
-                        else tr("ساخت کانفیگ خودکار",
-                            "Create automatic config",
-                            "دروستکردنی کانفیگی خۆکار"))
-                    }
-                    if (autoMsg.isNotBlank()) {
-                        Text(autoMsg, fontSize = 13.sp)
                     }
                 }
                 if (testState.progress.isNotBlank()) {
@@ -2564,8 +2638,41 @@ fun ConfigBox(def: MethodDef) {
                     },
                 )
             }
+            // One «افزودن کانفیگ» button (paste / file / QR /
+            // build as choices inside it). Geph is an account
+            // key, not a config: it keeps save-key + paste only.
+            if (!isGeph) AddConfigButton(choices = buildList {
+                add(AddConfigChoice(tr(
+                    "چسباندن از کلیپ‌بورد",
+                    "Paste from clipboard",
+                    "لکاندن لە کلیپبۆرد")) {
+                    val cm = ctx.getSystemService(
+                        Context.CLIPBOARD_SERVICE)
+                        as ClipboardManager
+                    markCleared(false)
+                    text = cm.primaryClip?.getItemAt(0)?.text
+                        ?.toString() ?: ""
+                })
+                add(AddConfigChoice(tr(
+                    "انتخاب فایل", "Choose file",
+                    "هەڵبژاردنی فایل")) {
+                    fileLauncher.launch(arrayOf("*/*"))
+                })
+                add(AddConfigChoice(tr(
+                    "اسکن QR از گالری",
+                    "Scan QR from gallery",
+                    "سکانى QR لە گالێری")) {
+                    qrLauncher.launch(arrayOf("image/*"))
+                })
+                if (def.id in BuilderMethodIds) add(AddConfigChoice(
+                    tr("ساخت کانفیگ", "Build config",
+                        "دروستکردنی کانفیگ")) {
+                    showBuilder = true
+                })
+            })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                Button(modifier = Modifier.weight(1f),
+                    onClick = {
                     val value = text.trim()
                     if (isGeph) {
                         // Account key, not a config: validate format,
@@ -2599,32 +2706,14 @@ fun ConfigBox(def: MethodDef) {
                     }
                 }) { Text(if (isGeph) tr("ذخیرهٔ کلید", "Save key",
                     "پاشەکەوتی کلیل") else tr("ذخیره", "Save", "پاشەکەوت")) }
-                OutlinedButton(onClick = {
+                if (isGeph) OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
                         as ClipboardManager
                     markCleared(false)
-                    text = (cm.primaryClip?.getItemAt(0)?.text?.toString() ?: "").let { if (isGeph) it.trim() else it }
+                    text = (cm.primaryClip?.getItemAt(0)?.text?.toString() ?: "").trim()
                 }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
-            }
-            if (!isGeph) Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    fileLauncher.launch(arrayOf("*/*"))
-                }) {
-                    Text(tr("انتخاب فایل", "Choose file",
-                        "هەڵبژاردنی فایل"))
-                }
-                OutlinedButton(onClick = {
-                    qrLauncher.launch(arrayOf("image/*"))
-                }) {
-                    Text(tr("اسکن QR از گالری",
-                        "Scan QR from gallery", "سکانى QR لە گالێری"))
-                }
-                if (def.id in BuilderMethodIds) OutlinedButton(
-                    onClick = { showBuilder = true }) {
-                    Text(tr("ساخت کانفیگ", "Build config",
-                        "دروستکردنی کانفیگ"))
-                }
             }
             if (!isGeph && parsed != null) Ltr {
                 Text("✅ ${parsed.protocol} · ${parsed.address}:${parsed.port}",
@@ -2906,21 +2995,36 @@ fun TelegramBody() {
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    qrLauncher.launch(arrayOf("image/*"))
-                }) {
-                    Text(tr("اسکن QR از گالری",
-                        "Scan QR from gallery", "سکانى QR لە گالێری"))
-                }
-                OutlinedButton(onClick = {
-                    fileLauncher.launch(arrayOf("*/*"))
-                }) {
-                    Text(tr("انتخاب فایل", "Choose file",
-                        "هەڵبژاردنی فایل"))
-                }
-            }
-            Button(onClick = {
+            // One «افزودن پروکسی» button; paste / QR / file are
+            // choices inside it, ثبت پروکسی below saves it.
+            AddConfigButton(
+                label = tr("افزودن پروکسی", "Add proxy",
+                    "زیادکردنی پرۆکسی"),
+                choices = listOf(
+                    AddConfigChoice(tr(
+                        "چسباندن از کلیپ‌بورد",
+                        "Paste from clipboard",
+                        "لکاندن لە کلیپبۆرد")) {
+                        val cm = ctx.getSystemService(
+                            Context.CLIPBOARD_SERVICE)
+                            as ClipboardManager
+                        link = cm.primaryClip?.getItemAt(0)?.text
+                            ?.toString()?.trim() ?: ""
+                    },
+                    AddConfigChoice(tr(
+                        "اسکن QR از گالری",
+                        "Scan QR from gallery",
+                        "سکانى QR لە گالێری")) {
+                        qrLauncher.launch(arrayOf("image/*"))
+                    },
+                    AddConfigChoice(tr(
+                        "انتخاب فایل", "Choose file",
+                        "هەڵبژاردنی فایل")) {
+                        fileLauncher.launch(arrayOf("*/*"))
+                    },
+                ))
+            Button(modifier = Modifier.fillMaxWidth()
+                .height(50.dp), onClick = {
                 val l = link.trim()
                 if (l.contains("proxy")) {
                     Prefs.setStr("tg_proxies",
@@ -2929,7 +3033,8 @@ fun TelegramBody() {
                 } else toast(ctx, tr("لینک پروکسی درست نیست",
                     "That proxy link is not valid",
                     "بەستەری پرۆکسییەکە دروست نییە"))
-            }) { Text(tr("افزودن", "Add", "زیادکردن")) }
+            }) { Text(tr("ثبت پروکسی", "Register proxy",
+                "تۆمارکردنی پرۆکسی")) }
         }
     }
     proxies.forEach { p ->
@@ -3689,8 +3794,10 @@ fun FreeSocksBody(goHome: () -> Unit = {}) {
                     else PasswordVisualTransformation(),
                     placeholder = { Text("0000 0000 0000 …") })
             }
+            // Weighted + one line each: three buttons in this
+            // row must never squeeze into a thin vertical button.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                Button(modifier = Modifier.weight(2f), onClick = {
                     if (FreeSocks.saveAccount(account)) {
                         tick++
                         msg = tr("شمارهٔ حساب ذخیره شد ✅",
@@ -3701,15 +3808,21 @@ fun FreeSocksBody(goHome: () -> Unit = {}) {
                         "Account number is not valid; paste digits only",
                         "ژمارەی هەژمار دروست نییە")
                 }) { Text(tr("ذخیرهٔ شمارهٔ حساب",
-                    "Save account number", "پاشەکەوتی ژمارەی هەژمار")) }
-                OutlinedButton(onClick = { showAccount = !showAccount }) {
+                    "Save account number", "پاشەکەوتی ژمارەی هەژمار"),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                OutlinedButton(modifier = Modifier.weight(1f),
+                    onClick = { showAccount = !showAccount }) {
                     Text(if (showAccount) tr("پنهان کن", "Hide", "بیشارەوە")
-                    else tr("نمایش", "Show", "پیشاندان"))
+                    else tr("نمایش", "Show", "پیشاندان"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
                 }
-                if (account.isNotBlank()) OutlinedButton(onClick = {
+                if (account.isNotBlank()) OutlinedButton(
+                    modifier = Modifier.weight(1f), onClick = {
                     copyText(ctx, account)
                     toast(ctx, tr("کپی شد", "Copied", "کۆپی کرا"))
-                }) { Text(tr("کپی", "Copy", "کۆپی")) }
+                }) { Text(tr("کپی", "Copy", "کۆپی"),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             Text(tr("کلید یا لینک اشتراک FreeSocks",
                 "FreeSocks key or subscription link",
@@ -7522,7 +7635,38 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
 @Composable
 fun ReviveBody() {
     val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
+    // Same ways in as the other config panels: file + QR fill
+    // the box, ثبت below saves it.
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val body = withContext(Dispatchers.IO) {
+                try {
+                    ctx.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()?.readText() ?: ""
+                } catch (_: Throwable) { "" }
+            }
+            if (body.isBlank()) toast(ctx, tr(
+                "فایل خوانده نشد", "File could not be read",
+                "فایلەکە نەخوێنرایەوە"))
+            else text = body.trim()
+        }
+    }
+    val qrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                QrScan.decode(ctx, uri)
+            }
+            if (decoded.isNullOrBlank()) toast(ctx, tr(
+                "توی این عکس QR پیدا نشد",
+                "No QR code found in that image",
+                "لەم وێنەیەدا QR نەدۆزرایەوە"))
+            else text = decoded.trim()
+        }
+    }
     var tick by remember { mutableStateOf(0) }
     val has = remember(tick) {
         Prefs.str("config_revive", "").isNotBlank()
@@ -7550,25 +7694,39 @@ fun ReviveBody() {
                     textStyle = LtrTextStyle,
                     placeholder = { Text("vless://…") })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = text.isNotBlank(),
-                    modifier = Modifier.weight(1f), onClick = {
-                        Prefs.setStr("config_revive", text.trim())
-                        text = ""; tick++
-                        toast(ctx, tr("ثبت شد ✅ حالا از صفحهٔ اصلی وصل شو",
-                            "Saved ✅ Connect from Home",
-                            "پاشەکەوت کرا ✅"))
-                    }) { Text(tr("ثبت", "Save", "پاشەکەوت")) }
-                OutlinedButton(modifier = Modifier.weight(1f),
-                    onClick = {
-                        text = try {
-                            val cm = ctx.getSystemService(
-                                android.content.ClipboardManager::class.java)
-                            cm?.primaryClip?.getItemAt(0)?.text
-                                ?.toString() ?: ""
-                        } catch (_: Throwable) { "" }
-                    }) { Text(tr("چسباندن", "Paste", "لکاندن")) }
-            }
+            AddConfigButton(choices = listOf(
+                AddConfigChoice(tr(
+                    "چسباندن از کلیپ‌بورد",
+                    "Paste from clipboard",
+                    "لکاندن لە کلیپبۆرد")) {
+                    text = try {
+                        val cm = ctx.getSystemService(
+                            android.content.ClipboardManager::class.java)
+                        cm?.primaryClip?.getItemAt(0)?.text
+                            ?.toString() ?: ""
+                    } catch (_: Throwable) { "" }
+                },
+                AddConfigChoice(tr(
+                    "انتخاب فایل", "Choose file",
+                    "هەڵبژاردنی فایل")) {
+                    fileLauncher.launch(arrayOf("*/*"))
+                },
+                AddConfigChoice(tr(
+                    "اسکن QR از گالری",
+                    "Scan QR from gallery",
+                    "سکانى QR لە گالێری")) {
+                    qrLauncher.launch(arrayOf("image/*"))
+                },
+            ))
+            Button(enabled = text.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                onClick = {
+                    Prefs.setStr("config_revive", text.trim())
+                    text = ""; tick++
+                    toast(ctx, tr("ثبت شد ✅ حالا از صفحهٔ اصلی وصل شو",
+                        "Saved ✅ Connect from Home",
+                        "پاشەکەوت کرا ✅"))
+                }) { Text(tr("ثبت", "Save", "پاشەکەوت")) }
         }
     }
 }

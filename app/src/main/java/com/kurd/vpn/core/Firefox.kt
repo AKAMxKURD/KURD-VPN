@@ -51,20 +51,22 @@ import java.security.MessageDigest
  *
  * CAPTCHA (akma 2026-12-31): Mozilla's check page showed
  * "verifying", then a captcha, and the app did not exit that
- * page. Other apps do not captcha because their exits are not
- * flagged shared/datacenter addresses; ours are, so the fix is
- * ROTATION, never showing/typing a captcha. A captcha answer
- * is therefore returned as BLOCKED (not CAPTCHA): the service
- * opens the in-app check WebView only for kind==CAPTCHA, so
- * BLOCKED makes it stop this carrier and try the next clean
- * exit at once (Psiphon US/DE/GB/CA/NL, Tor, Geph, Lantern).
- * Before any credential POST, [mozillaPreflight] probes the
- * exit with real browser headers + a persistent cookie jar and
- * rejects an already-flagged exit without burning a sign-in
- * attempt (repeated sign-ins are what escalate Mozilla's risk
- * score). Coordinator: in KurdVpnService.startFirefox, drop
- * the FirefoxCheck branch and count BLOCKED-with-captcha-text
- * in captchaExits; then kind can go back to CAPTCHA safely.
+ * page. His log that day: Psiphon US/DE/GB/CA/NL, Tor and
+ * Lantern DE ALL got login captcha even though the clean
+ * check answered HTTP 200 — a clean check page does NOT mean
+ * a clean login; Mozilla flags shared datacenter exits at
+ * credential time. So: (1) the service now tries the cleanest
+ * exits first (VeePN/Opera bridge, FreeSocks, Geph), (2) a
+ * captcha answer returns BLOCKED so the service rotates to
+ * the next carrier and NO check/captcha page is ever shown,
+ * (3) credential POSTs are budgeted (max 6 per 20 min across
+ * carriers) because rapid repeated sign-ins are exactly what
+ * escalates Mozilla's risk score, and (4) [mozillaPreflight]
+ * still rejects an already-flagged exit before any POST.
+ * The core's data dir (saved account/session) and the cookie
+ * jar persist across connects; once signed in, sign-in is
+ * skipped entirely. FxA request headers are the unmodified
+ * core's own — this file cannot and does not forge them.
  */
 enum class FirefoxFailKind {
     CAPTCHA, EMAIL_LINK, WRONG_PASSWORD, NO_ACCOUNT,
@@ -491,6 +493,34 @@ object FirefoxEngine : Engine {
             } == true
     }
 
+    /**
+     * Credential-POST budget: at most 6 sign-in POSTs per
+     * 20 minutes across ALL carriers/connects. Akma's log had
+     * a POST per carrier in quick succession, each captcha —
+     * that pattern itself raises Mozilla's risk score for the
+     * account. Returns minutes to wait, or 0 when allowed.
+     * Timestamps only; no credential material is stored.
+     */
+    private fun signInBudgetWaitMin(): Int {
+        val now = System.currentTimeMillis()
+        val recent = Prefs.str("firefox_signin_at", "")
+            .split(",").mapNotNull { it.trim().toLongOrNull() }
+            .filter { now - it < 20 * 60_000L }
+        if (recent.size < 6) return 0
+        val waitMs = 20 * 60_000L - (now - recent.min())
+        return ((waitMs + 59_999L) / 60_000L).toInt()
+            .coerceAtLeast(1)
+    }
+
+    private fun recordSignInAttempt() {
+        val now = System.currentTimeMillis()
+        val recent = Prefs.str("firefox_signin_at", "")
+            .split(",").mapNotNull { it.trim().toLongOrNull() }
+            .filter { now - it < 20 * 60_000L } + now
+        Prefs.setStr("firefox_signin_at",
+            recent.joinToString(","))
+    }
+
     /** A captcha-flagged exit: forget it as the remembered
      *  carrier so the next connect does not start there again. */
     private fun forgetFlaggedCarrier() {
@@ -562,9 +592,11 @@ object FirefoxEngine : Engine {
                         "xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n")
                     .append("Accept-Language: en-US,en;q=0.9\r\n")
                     .append("Upgrade-Insecure-Requests: 1\r\n")
+                    .append("DNT: 1\r\n")
                     .append("Sec-Fetch-Dest: document\r\n")
                     .append("Sec-Fetch-Mode: navigate\r\n")
                     .append("Sec-Fetch-Site: none\r\n")
+                    .append("Sec-Fetch-User: ?1\r\n")
                 if (jar.isNotBlank())
                     req.append("Cookie: $jar\r\n")
                 req.append("Connection: close\r\n\r\n")
@@ -590,7 +622,10 @@ object FirefoxEngine : Engine {
                         flagged -> "این خروجی پرچم‌دار است " +
                             "(HTTP $status)؛ بدون ورود رد می‌شود"
                         status in 200..399 ->
-                            "خروجی تمیز است (HTTP $status)؛ ورود…"
+                            "صفحهٔ موزیلا باز شد (HTTP $status)؛ " +
+                                "این به‌تنهایی تمیز بودن ورود " +
+                                "را ثابت نمی‌کند، ورود امتحان " +
+                                "می‌شود…"
                         else -> "جواب قطعی نیامد (HTTP $status)؛ " +
                             "ورود امتحان می‌شود"
                     })
@@ -739,14 +774,38 @@ object FirefoxEngine : Engine {
                     "موزیلایت را وارد و ذخیره کن، بعد وصل شو. " +
                     "حساب موزیلا لازم است؛ بدون حساب وصل نمی‌شود.")
         }
+        // Attempt budget BEFORE anything: too many recent
+        // credential POSTs = Mozilla risk score climbing.
+        // Stop honestly instead of burning more attempts on
+        // every remaining carrier.
+        val waitMin = signInBudgetWaitMin()
+        if (waitMin > 0) {
+            LogStore.error("NET", "Firefox: 1) در 20 دقیقهٔ " +
+                "گذشته چند بار ورود امتحان شده؛ برای اینکه " +
+                "موزیلا حساب را پرچم‌دار نکند، ورود تازه " +
+                "فعلاً انجام نمی‌شود. 2) حدود $waitMin دقیقهٔ " +
+                "دیگر دوباره وصل شو.")
+            return captchaFailure(
+                "ورود به حساب موزیلا فعلاً انجام نمی‌شود؛ " +
+                    "موزیلا روی خروجی‌های قبلی کپچا خواست و " +
+                    "تلاش‌های پشت سر هم حساب را بدتر می‌کند. " +
+                    "حدود $waitMin دقیقه صبر کن، بعد دوباره بزن.")
+        }
         // Preflight BEFORE the credential POST: a flagged exit
         // is rejected here and the service rotates carriers;
         // no sign-in attempt is burned and no captcha is shown.
+        // NOTE (akma log): preflight HTTP 200 does not prove
+        // the login will be captcha-free; it only rejects
+        // exits already flagged at page level.
         if (mozillaPreflight(entryPort)) {
             return captchaFailure(
                 "ورود به حساب موزیلا انجام نشد؛ این خروجی از قبل " +
                     "پرچم‌دار بود و رد شد.")
         }
+        // Human-ish pause between page load and credential
+        // POST; an instant POST after connect looks automated.
+        delay(3_000L + (System.currentTimeMillis() % 3_000L))
+        recordSignInAttempt()
         val (code, text) = try {
             api("POST", "/api/signin", JSONObject()
                 .put("email", email).put("password", password),
@@ -780,7 +839,7 @@ object FirefoxEngine : Engine {
         var answeredCode = false
         val deadline = System.currentTimeMillis() + 90_000L
         while (System.currentTimeMillis() < deadline) {
-            delay(1_500)
+            delay(2_500)
             val (c, t) = try {
                 api("GET", "/api/signin/$id", null, 15_000)
             } catch (_: Throwable) { continue }
