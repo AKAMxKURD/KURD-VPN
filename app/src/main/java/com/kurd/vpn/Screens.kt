@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -3870,6 +3872,32 @@ fun FirefoxBody() {
                 OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text(tr("کد تأیید (فقط اگر خواست)", "Verification code (only if asked)", "کۆدی پشتڕاستکردنەوە")) })
+            }
+            val capImg = prefStr("firefox_captcha_img", "")
+            if (capImg.isNotBlank()) {
+                var capAns by remember(capImg) { mutableStateOf("") }
+                Text(tr("کپچا: حروف عکس را بنویس", "Captcha: type the letters", "کپچا"),
+                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                val bmp = remember(capImg) {
+                    try {
+                        val b64 = capImg.substringAfter("base64,", capImg)
+                        val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    } catch (_: Throwable) { null }
+                }
+                if (bmp != null) Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "captcha",
+                    modifier = Modifier.fillMaxWidth().height(90.dp))
+                Ltr { OutlinedTextField(capAns, { capAns = it },
+                    Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(tr("حروف کپچا", "Captcha letters", "پیتەکان")) }) }
+                Button(onClick = {
+                    Prefs.setStr("firefox_captcha_answer", capAns.trim()
+                        .map { c -> when(c){'۰'->'0';'۱'->'1';'۲'->'2';'۳'->'3';'۴'->'4';'۵'->'5';'۶'->'6';'۷'->'7';'۸'->'8';'۹'->'9';else->c} }
+                        .joinToString(""))
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("فرستادن کپچا", "Send captcha", "ناردن")) }
             }
             Button(
                 onClick = {

@@ -239,7 +239,7 @@ object Xray {
             sockopt.put("dialMode", p["dialMode"])
         if (sockopt.length() > 0) ss.put("sockopt", sockopt)
         // finalMask from link (merge): JSON object param.
-        val fm = p["finalMask"] ?: p["finalmask"]
+        val fm = p["fm"] ?: p["finalMask"] ?: p["finalmask"]
         // F&F auto (Patt idea, own code): Irancell-style firewall
         // profile = tlshello fragment finalMask + restricted
         // cipher suites, only when user enabled it and the link

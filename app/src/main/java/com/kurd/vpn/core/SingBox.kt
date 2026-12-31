@@ -90,8 +90,8 @@ object SingBox {
     /** Method of an ss:// link via the shared Xray parser, or null. */
     private fun ssMethodOf(link: String): String? = try {
         Xray.parseLink(link)?.outbound
-            ?.optJSONObject("settings")?.optJSONArray("servers")
-            ?.optJSONObject(0)?.optString("method")
+            ?.optJSONObject("settings")?.optString("method")
+            ?.takeIf { it.isNotBlank() }
     } catch (_: Throwable) { null }
 
     // Flexible Base64 / percent decoding, shared with Xray.
@@ -222,7 +222,6 @@ object SingBox {
                 t.startsWith("ss://") -> {
                     val x = Xray.parseLink(t) ?: return null
                     val server = x.outbound.getJSONObject("settings")
-                        .getJSONArray("servers").getJSONObject(0)
                     val ob = base("shadowsocks", x.address, x.port)
                         .put("method", server.getString("method"))
                         .put("password", server.getString("password"))

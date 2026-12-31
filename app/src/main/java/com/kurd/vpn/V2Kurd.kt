@@ -1420,6 +1420,10 @@ const val FREE_FEED_RADIKAL =
     "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt"
 const val FREE_FEED_RADIKAL_MIRROR =
     "https://cdn.jsdelivr.net/gh/0xRadikal/Free-v2ray-Configs@main/top100.txt"
+const val FREE_FEED_DERAFSH =
+    "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_servers.txt"
+const val FREE_FEED_DERAFSH_MIRROR =
+    "https://raw.githubusercontent.com/Mehinator/Derafsh/main/derafsh_servers.txt"
 const val FREE_FEED_FALLBACK =
     "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt"
 const val TG_FEED =
@@ -1484,7 +1488,9 @@ fun FreeConfigsScreen(back: () -> Unit) {
                 FREE_FEED_RADIKAL_MIRROR))
             val main = fetchFeed(listOf(FREE_FEED, FREE_FEED_MIRROR,
                 FREE_FEED_FALLBACK))
-            val body = listOfNotNull(radikal, main)
+            val derafsh = fetchFeed(listOf(FREE_FEED_DERAFSH,
+                FREE_FEED_DERAFSH_MIRROR))
+            val body = listOfNotNull(derafsh, radikal, main)
                 .joinToString("\n").ifBlank { null }
             if (body == null) {
                 toast(appCtx, tr("آپدیت نشد؛ اینترنت را بررسی کن",

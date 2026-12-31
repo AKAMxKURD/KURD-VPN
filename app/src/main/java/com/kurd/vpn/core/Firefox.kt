@@ -971,7 +971,7 @@ object FirefoxEngine : Engine {
         }
         LogStore.net("Firefox: ورود به حساب موزیلا شروع شد…")
         var answeredCode = false
-        val deadline = System.currentTimeMillis() + 90_000L
+        val deadline = System.currentTimeMillis() + 900_000L
         while (System.currentTimeMillis() < deadline) {
             delay(2_500)
             val (c, t) = try {
@@ -1080,21 +1080,32 @@ object FirefoxEngine : Engine {
                     SecretStore.put("firefox_code", "")
                 }
                 "need_captcha" -> {
-                    // Spider method: open Mozilla check in-app
-                    // through same exit, he passes it, retry once.
-                    if (!captchaRetried) {
-                        val url = view.optString("check_url", "")
-                            .ifBlank { view.optString("url", "") }
-                        LogStore.net("Firefox: موزیلا کپچا خواست؛ " +
-                            "صفحهٔ بررسی داخل برنامه باز می‌شود، " +
-                            "ردش کن تا ورود ادامه پیدا کند…")
-                        if (FirefoxCheck.run(entryPort, url)) {
-                            return signIn(entryPort, true)
+                    // Core gives captcha image in this same flow;
+                    // answer must go back to same id or it loops.
+                    val img = view.optString("captcha", "")
+                    if (img.isNotBlank()) {
+                        Prefs.setStr("firefox_captcha_img", img)
+                        Prefs.setStr("firefox_captcha_answer", "")
+                        LogStore.net("Firefox: کپچا آمد؛ در صفحهٔ " +
+                            "فایرفاکس حروف عکس را بنویس و بفرست")
+                        val capDeadline = System.currentTimeMillis() + 600_000L
+                        while (System.currentTimeMillis() < capDeadline) {
+                            delay(1_000)
+                            val ans = Prefs.str("firefox_captcha_answer", "").trim()
+                            if (ans.isNotBlank()) {
+                                Prefs.setStr("firefox_captcha_answer", "")
+                                Prefs.setStr("firefox_captcha_img", "")
+                                try { api("POST", "/api/signin/$id",
+                                    JSONObject().put("value", ans),
+                                    timeoutMs = 30_000) } catch (_: Throwable) {}
+                                break
+                            }
                         }
+                        Prefs.setStr("firefox_captcha_img", "")
+                    } else if (!captchaRetried) {
+                        if (FirefoxCheck.run(entryPort, ""))
+                            return signIn(entryPort, true)
                     }
-                    return captchaFailure(
-                        "ورود به حساب موزیلا انجام نشد؛ موزیلا " +
-                            "روی این خروجی کپچا خواست.", c)
                 }
                 "need_email_link" -> {
                     logApiFailure("لینک ایمیل موزیلا", c, t)
