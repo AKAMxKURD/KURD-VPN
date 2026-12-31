@@ -149,6 +149,9 @@ class KurdVpnService : VpnService() {
     /** v6.13.41 exact engines alive at proven connect; watchCore
      *  checks THESE (all), never "any engine somewhere". */
     @Volatile private var sessionEngineIds: Set<EngineId> = emptySet()
+    /** URnetwork session live: TUN fd is owned by the SDK IoLoop
+     *  (tun == null here), watch/stats must not use hev/SOCKS. */
+    @Volatile private var urActive = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
@@ -303,7 +306,7 @@ class KurdVpnService : VpnService() {
                 "psiphon", "psiphon_wg", "psiphon_masque", "ai",
                 "smart", "quick", "scout", "flux", "mae", "free", "v2kurd",
                 "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
-                "firefox", "vpngate",
+                "firefox", "vpngate", "urnetwork",
                 "wg", "masque", "wiw", "gool", "mim", "openvpn",
                 "amneziawg", "wireguard_own"))
             if (depth == TestDepth.FAST) 60_000L else 90_000L
@@ -410,6 +413,10 @@ class KurdVpnService : VpnService() {
             } catch (_: Throwable) {}
             if (gen == generation.get()) {
                 try { stopHev() } catch (_: Throwable) {}
+                // UR disconnect is immediate too, not queued.
+                urActive = false
+                try { com.kurd.vpn.core.UrEngine.stop() }
+                catch (_: Throwable) {}
             }
             if (gen == generation.get() && tun === oldTun) {
                 try { closeTun() } catch (_: Throwable) {}
@@ -741,6 +748,9 @@ class KurdVpnService : VpnService() {
             def.id == "warp_country" ->
                 Prefs.str("warp_country_cc", "DE").trim().uppercase()
                     .takeIf { it.matches(Regex("^[A-Z]{2}$")) } ?: "DE"
+            def.id == "urnetwork" ->
+                Prefs.str("urnetwork_country", "").trim().uppercase()
+                    .takeIf { it.matches(Regex("^[A-Z]{2}$")) } ?: ""
             def.id == "veepn" ->
                 Methods.veepnRegionCountry(
                     Prefs.str("veepn_region", ""))
@@ -770,7 +780,7 @@ class KurdVpnService : VpnService() {
         val expectedCountries: Set<String> = when (def.id) {
             "opera" -> Methods.operaRegionCountries(
                 Prefs.str("opera_region", ""))
-            "veepn", "firefox", "vpngate", "warp_country" ->
+            "veepn", "firefox", "vpngate", "warp_country", "urnetwork" ->
                 if (countryEff.isNotBlank()) setOf(countryEff)
                 else emptySet()
             else -> emptySet()
@@ -972,6 +982,13 @@ class KurdVpnService : VpnService() {
         // refresh failure is logged inside ensureForeground and must
         // never kill a working connection attempt.
         ensureForeground("در حال اتصال · ${def.fa}")
+        // URnetwork owns the packet path (SDK DeviceLocal + IoLoop
+        // on the TUN fd): no SOCKS, no hev, no local port. Separate
+        // branch so the proven hev path is untouched.
+        if (def.id == "urnetwork") {
+            doStartUr(gen, def, countryEff, opts, depth, proxyOnly)
+            return
+        }
         var portsNeeded = neededPorts(def, opts, port)
         if (!waitPortsFree(portsNeeded,
                 if (testMode) minOf(2_500L, opts.remainingMs() / 4)
@@ -1332,6 +1349,150 @@ class KurdVpnService : VpnService() {
             }
         }
         failLocked(gen, lastError)
+    }
+
+    /**
+     * URnetwork connect: prove the provider window first (no TUN
+     * blackhole on failure), then establish the TUN with the SDK's
+     * own tunnel address/DNS/MTU and hand the detached fd to the
+     * SDK IoLoop. Exit country = connect location's country with a
+     * satisfied window; own-app traffic bypasses the TUN, so no
+     * direct IP check from this process is used as proof.
+     */
+    private suspend fun doStartUr(
+        gen: Int, def: MethodDef, countryEff: String, opts: Opts,
+        depth: TestDepth?, proxyOnly: Boolean,
+    ) {
+        if (proxyOnly) {
+            failLocked(gen, "URnetwork حالت پروکسی ندارد؛ " +
+                "حالت پروکسی را خاموش کن و با تونل کامل وصل شو.")
+            return
+        }
+        if (!com.kurd.vpn.core.UrEngine.hasAccount()) {
+            failLocked(gen, "اول در تنظیمات URnetwork دکمهٔ " +
+                "«ساخت حساب فوری» را بزن (ایمیل و کارت نمی‌خواهد)، " +
+                "بعد وصل شو.")
+            return
+        }
+        if (Prefs.bool("split_enabled", false) &&
+            Prefs.str("split_mode", "exclude") == "only" &&
+            Prefs.strSet("split_bypass").isEmpty()) {
+            failLocked(gen, "اسپلیت تونل روی «فقط برنامه‌های " +
+                "انتخابی» است ولی هیچ برنامه‌ای انتخاب نشده؛ " +
+                "اول برنامه انتخاب کن یا حالت را عوض کن.")
+            return
+        }
+        val timeoutMs = if (opts.testMode)
+            (opts.remainingMs() - 3_000L).coerceIn(10_000L, 90_000L)
+        else 120_000L
+        VpnState.setHealthStage("موتور")
+        if (depth == null) VpnState.setConnectStage("در حال وصل شدن")
+        val info = try {
+            com.kurd.vpn.core.UrEngine.startAndProve(
+                this, countryEff, timeoutMs,
+                cancelled = { gen != generation.get() })
+        } catch (e: CancellationException) {
+            com.kurd.vpn.core.UrEngine.stop()
+            throw e
+        } catch (t: Throwable) {
+            if (gen == generation.get())
+                failLocked(gen, t.message
+                    ?: "URnetwork وصل نشد؛ لاگ را ببین.")
+            else com.kurd.vpn.core.UrEngine.stop()
+            return
+        }
+        if (gen != generation.get()) {
+            com.kurd.vpn.core.UrEngine.stop()
+            return
+        }
+        VpnState.setHealthStage("تونل")
+        LogStore.vpn("مرحله 3: ساخت تونل URnetwork…")
+        val fd = establishUrTun(info)
+        if (fd == null) {
+            failLocked(gen, "ساخت تونل URnetwork ناموفق بود " +
+                "(اجازهٔ VPN داده نشد؟)")
+            return
+        }
+        try {
+            // Ownership of the fd moves to the SDK pump here.
+            com.kurd.vpn.core.UrEngine.attachTun(fd)
+        } catch (t: Throwable) {
+            try { fd.close() } catch (_: Throwable) {}
+            failLocked(gen, "پمپ تونل URnetwork شروع نشد: " +
+                (t.message ?: t.javaClass.simpleName))
+            return
+        }
+        urActive = true
+        LogStore.vpn("تونل URnetwork روشن شد؛ کلید VPN باید " +
+            "بالای گوشی بیاید · اشتراک‌گذاری خاموش و قفل")
+        val detail = "URnetwork · کشور " +
+            info.country.ifBlank { "نامشخص" } +
+            " · ${info.providers} ارائه‌دهنده · اشتراک‌گذاری خاموش"
+        // Ping stays unknown (-1): no SOCKS to probe honestly.
+        val proof = Proof(-1L,
+            if (info.country.length == 2)
+                NetTools.ExitInfo("", info.country, "") else null,
+            hevUdpTcp = false, dnsMs = -1L)
+        connectedLocked(gen, def, 0, detail,
+            "متصل · ${def.fa}", proof, proxy = false, depth = depth)
+    }
+
+    /** TUN for URnetwork: SDK tunnel address/DNS/MTU, split rules
+     *  honoured, own app always out (SDK transport must not loop). */
+    private fun establishUrTun(
+        info: com.kurd.vpn.core.UrEngine.TunnelInfo,
+    ): ParcelFileDescriptor? {
+        val builder = Builder()
+            .setSession("KURD VPN")
+            .setMtu(info.mtu.coerceIn(1100, 1500))
+            .setBlocking(false)
+        try { builder.addAddress(info.ipv4, 32) }
+        catch (e: Exception) {
+            LogStore.error("VPN",
+                "نشانی تونل URnetwork درست نبود: ${e.message}")
+            return null
+        }
+        builder.addRoute("0.0.0.0", 0)
+        for (dns in info.dns4) {
+            try { builder.addDnsServer(dns) } catch (_: Exception) {}
+        }
+        if (info.ipv6.isNotBlank()) {
+            try {
+                builder.addAddress(info.ipv6,
+                    info.ipv6Prefix.coerceIn(64, 128))
+                builder.addRoute("::", 0)
+                for (dns in info.dns6) {
+                    try { builder.addDnsServer(dns) }
+                    catch (_: Exception) {}
+                }
+            } catch (e: Exception) {
+                LogStore.error("VPN",
+                    "مسیر IPv6 تونل URnetwork ساخته نشد: ${e.message}")
+            }
+        }
+        val splitOn = Prefs.bool("split_enabled", false)
+        val splitMode = Prefs.str("split_mode", "exclude")
+        if (splitOn && splitMode == "only" &&
+            Prefs.strSet("split_bypass").isNotEmpty()) {
+            for (pkg in Prefs.strSet("split_bypass")) {
+                try { builder.addAllowedApplication(pkg) }
+                catch (_: PackageManager.NameNotFoundException) {}
+            }
+        } else {
+            if (splitOn) {
+                for (pkg in Prefs.strSet("split_bypass")) {
+                    try { builder.addDisallowedApplication(pkg) }
+                    catch (_: PackageManager.NameNotFoundException) {}
+                }
+            }
+            try { builder.addDisallowedApplication(packageName) }
+            catch (_: Exception) {}
+        }
+        return try { builder.establish() }
+        catch (e: Exception) {
+            LogStore.error("VPN", "ساخت تونل خطا داد: ${e.message}")
+            null
+        }
     }
 
     private fun detailFor(
@@ -1914,12 +2075,16 @@ class KurdVpnService : VpnService() {
             else "$notif · ↓ 0 B/s ↑ 0 B/s")
         LogStore.vpn(if (proxy)
             "نتیجه: پروکسی محلی فعال شد (بدون کلید VPN؛ برنامه‌ها از آن رد نمی‌شوند)"
-        else "نتیجه: وصل شد ✅ پینگ ${proof.ping} ms")
+        else if (proof.ping >= 0) "نتیجه: وصل شد ✅ پینگ ${proof.ping} ms"
+        else "نتیجه: وصل شد ✅ (پینگ این روش نامشخص است)")
         // v6.13.0: Settings log gets only connected/not.
         LogStore.summary(def.fa, !proxy)
         reconnectAttempts = 0
         startStats(gen)
-        startPingLoop(port, gen)
+        // URnetwork has no SOCKS port to probe; its window status
+        // is watched in watchCore instead. Probing port 0 would
+        // falsely kill a working tunnel after two ticks.
+        if (!urActive) startPingLoop(port, gen)
         watchCore(gen)
     }
 
@@ -4312,13 +4477,15 @@ class KurdVpnService : VpnService() {
                 // Exact session engines, ALL of them: a leftover
                 // unrelated engine must not mask a dead session
                 // core, and one dead chain leg is a dead session.
-                val coreAlive = if (sessionEngineIds.isEmpty())
+                val coreAlive = if (urActive)
+                    com.kurd.vpn.core.UrEngine.isAlive()
+                else if (sessionEngineIds.isEmpty())
                     Engines.anyRunning()
                 else Engines.all
                     .filter { it.id in sessionEngineIds }
                     .all { try { it.isRunning() }
                         catch (_: Throwable) { false } }
-                val hevAlive = tun == null || try {
+                val hevAlive = urActive || tun == null || try {
                     synchronized(hevLock) {
                         // Only while hevRunning: after a stop the flag
                         // is false and native hev is never touched.
@@ -4378,8 +4545,11 @@ class KurdVpnService : VpnService() {
             return
         }
         if (Prefs.killSwitch) {
-            LogStore.error("VPN",
-                "Kill switch روشن است ولی تونلی نیست (حالت پروکسی)؛ چیزی برای مسدودکردن نیست.")
+            LogStore.error("VPN", if (urActive)
+                "Kill switch: تونل URnetwork دست SDK است و مثل hev " +
+                    "مسدود نگه داشته نمی‌شود؛ وصل دوبارهٔ خودکار " +
+                    "تلاش می‌کند."
+            else "Kill switch روشن است ولی تونلی نیست (حالت پروکسی)؛ چیزی برای مسدودکردن نیست.")
         }
         failLocked(gen, message)
         scheduleReconnect("اتصال قطع شد")
@@ -5021,6 +5191,9 @@ class KurdVpnService : VpnService() {
         stopLoopsJoined(joinTimeoutMs)
         stopHev()
         Engines.stopAll()
+        // URnetwork: closing the IoLoop closes its TUN fd in Go.
+        urActive = false
+        try { com.kurd.vpn.core.UrEngine.stop() } catch (_: Throwable) {}
         closeTun()
     }
 
@@ -5160,6 +5333,8 @@ class KurdVpnService : VpnService() {
             // Flag-guarded single stop; loops that outlive the cancel
             // see hevRunning=false and never touch native hev.
             stopHev()
+            urActive = false
+            try { com.kurd.vpn.core.UrEngine.stop() } catch (_: Throwable) {}
             Engines.stopAll(); closeTun(); scope.cancel()
         } catch (_: Throwable) {}
         super.onDestroy()

@@ -976,6 +976,14 @@ fun AccountQuotaLine(def: MethodDef) {
             "انقضای کلید: حدود 90 روز از ساخت حساب"
         "geph" -> "حجم مانده: نامشخص (گف به برنامه نمی‌گوید) · " +
             "انقضا: نامشخص"
+        "urnetwork" -> {
+            val rem = Prefs.long("urnetwork_usage_remaining", -1L)
+            if (rem >= 0) "حجم ماندهٔ امروز URnetwork: " +
+                "${"%.2f".format(java.util.Locale.US, rem / 1e9)} GB · " +
+                "سهمیهٔ رایگان هر روز تازه می‌شود"
+            else "حجم URnetwork: سهمیهٔ رایگان روزانه؛ " +
+                "برای دیدن مانده، در پنلش «بررسی حجم» را بزن"
+        }
         "outline", "amneziawg", "openvpn", "wireguard_own" ->
             "حجم مانده و انقضا: نامشخص (صاحب سرور به برنامه نمی‌گوید؛ " +
                 "اگر اشتراک داری در v2kurd نشان داده می‌شود)"
@@ -1133,7 +1141,7 @@ fun ProtocolSettingsBody(
         Text(L("country_note"), fontSize = 12.5.sp,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
     }
-    if (def.id in listOf("geph", "firefox", "freesocks")) AccountQuotaLine(def)
+    if (def.id in listOf("geph", "firefox", "freesocks", "urnetwork")) AccountQuotaLine(def)
     when {
         def.id == "lantern" -> LanternBody(openSub)
         // v6.7.1: Geph has NO configs section; the account-key field
@@ -1147,6 +1155,7 @@ fun ProtocolSettingsBody(
         def.id == "wayout" -> WayoutBody()
         def.id in listOf("opera", "veepn") -> FreeProxyBody(def)
         def.id == "firefox" -> FirefoxBody()
+        def.id == "urnetwork" -> UrNetworkBody()
         def.id == "warp_country" -> WarpCountryBody()
         def.id == "revive" -> ReviveBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
@@ -3643,6 +3652,239 @@ fun FirefoxBody() {
             if (SecretStore.get("firefox_email").isNotBlank())
                 Text(tr("✅ ایمیل ذخیره شده است", "✅ Email saved", "✅ ئیمەیڵ پاشەکەوت کراوە"), fontSize = 13.sp)
         }
+    }
+}
+
+/**
+ * URnetwork own panel: instant account (seedphrase shown once,
+ * never stored), country choice from the live provider feed,
+ * daily usage, and sharing OFF locked (no switch exists).
+ */
+@Composable
+fun UrNetworkBody() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var hasAccount by remember {
+        mutableStateOf(com.kurd.vpn.core.UrEngine.hasAccount()) }
+    var terms by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var seedphrase by remember { mutableStateOf("") }
+    var seedConfirmed by remember { mutableStateOf(false) }
+    var countries by remember {
+        mutableStateOf(com.kurd.vpn.core.UrEngine.cachedCountries()) }
+    val chosen = prefStr("urnetwork_country", "")
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("حساب فوری URnetwork", "URnetwork instant account",
+                    "هەژماری دەستبەجێی URnetwork"),
+                    fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text(tr(
+                    "1. ایمیل، شماره و کارت نمی‌خواهد؛ با یک دکمه حساب واقعی ساخته می‌شود.\n" +
+                    "2. عبارت بازیابی فقط یک بار نشان داده می‌شود؛ کپی و جای امن نگهش دار، داخل برنامه ذخیره نمی‌شود.\n" +
+                    "3. سهمیهٔ رایگان روزانه دارد و هر روز تازه می‌شود.",
+                    "1. No email, phone or card; one tap creates a real account.\n" +
+                    "2. The recovery phrase is shown once; copy and keep it safe. It is not stored in the app.\n" +
+                    "3. Free daily allowance, refreshed every day.",
+                    "ئیمەیڵ و کارت ناوێت؛ دەستەواژەی گەڕاندنەوە تەنها جارێک دەردەکەوێت."),
+                    fontSize = 13.sp, lineHeight = 20.sp)
+                if (hasAccount && seedphrase.isBlank()) {
+                    Text(tr("✅ حساب ساخته شده است",
+                        "✅ Account created", "✅ هەژمار دروست کراوە"),
+                        fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                } else if (seedphrase.isBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = terms, onCheckedChange = { terms = it })
+                        Text(tr("قوانین URnetwork را قبول دارم",
+                            "I agree to the URnetwork terms",
+                            "یاساکانی URnetwork قبوڵ دەکەم"),
+                            fontSize = 13.5.sp,
+                            modifier = Modifier.padding(start = 8.dp))
+                    }
+                    Button(
+                        onClick = {
+                            busy = "account"; status = ""
+                            scope.launch {
+                                val r = com.kurd.vpn.core.UrEngine
+                                    .createAccount(terms)
+                                busy = ""
+                                r.onSuccess { seed ->
+                                    seedphrase = seed
+                                    hasAccount = true
+                                }.onFailure {
+                                    status = it.message ?: "نشد"
+                                }
+                            }
+                        },
+                        enabled = terms && busy.isBlank(),
+                    ) {
+                        Text(if (busy == "account")
+                            tr("در حال ساخت حساب…", "Creating account…",
+                                "هەژمار دروست دەکرێت…")
+                        else tr("ساخت حساب فوری", "Create instant account",
+                            "دروستکردنی هەژماری دەستبەجێ"))
+                    }
+                }
+                if (seedphrase.isNotBlank()) {
+                    Text(tr(
+                        "⚠️ عبارت بازیابی — فقط همین یک بار نشان داده می‌شود:",
+                        "⚠️ Recovery phrase — shown only this once:",
+                        "⚠️ دەستەواژەی گەڕاندنەوە — تەنها ئەم جارە:"),
+                        fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFF5252))
+                    Ltr {
+                        Text(seedphrase, fontSize = 15.sp, lineHeight = 23.sp,
+                            fontFamily = FontFamily.Monospace)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            val cm = ctx.getSystemService(
+                                Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText(
+                                "URnetwork", seedphrase))
+                            toast(ctx, tr("عبارت بازیابی کپی شد",
+                                "Recovery phrase copied", "کۆپی کرا"))
+                        }) { Text(tr("کپی عبارت", "Copy phrase", "کۆپیکردن")) }
+                        OutlinedButton(onClick = {
+                            seedConfirmed = true
+                            seedphrase = ""
+                            status = tr(
+                                "✅ حساب آماده است؛ کشور را انتخاب کن و از صفحهٔ اصلی وصل شو.",
+                                "✅ Account ready; pick a country and connect from Home.",
+                                "✅ هەژمار ئامادەیە.")
+                        }) {
+                            Text(tr("نگهش داشتم، ببند", "Saved it, close",
+                                "پاشەکەوتم کرد، دایبخە"))
+                        }
+                    }
+                }
+                if (status.isNotBlank())
+                    Text(status, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+        }
+        // Sharing OFF, locked: shown so the user sees it, no switch.
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tr("🔒 اشتراک‌گذاری اینترنت: خاموش و قفل",
+                    "🔒 Sharing your internet: OFF and locked",
+                    "🔒 هاوبەشکردنی ئینتەرنێت: کوژاوە و قفڵە"),
+                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text(tr(
+                    "گوشی تو هیچ‌وقت خروجی ترافیک دیگران نمی‌شود و دکمه‌ای برای روشن‌کردنش در این برنامه نیست.",
+                    "Your phone never exits other people's traffic, and there is no switch to turn it on in this app.",
+                    "مۆبایلەکەت هەرگیز دەرچووی ترافیکی کەسانی تر نابێت."),
+                    fontSize = 12.5.sp, lineHeight = 19.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.75f))
+            }
+        }
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("کشور خروجی", "Exit country", "وڵاتی دەرچوو"),
+                    fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text(tr(
+                    "کشورها از لیست زندهٔ خود URnetwork می‌آیند و عدد کنارشان ارائه‌دهندهٔ آنلاین همان لحظه است. اگر کشوری ارائه‌دهنده نداشت، وصل نمی‌شود و صادقانه گفته می‌شود.",
+                    "Countries come from URnetwork's live feed; the number is online providers right now.",
+                    "وڵاتەکان لە لیستی زیندووی URnetwork دێن."),
+                    fontSize = 12.5.sp, lineHeight = 19.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.75f))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { Prefs.setStr("urnetwork_country", "") },
+                        enabled = chosen.isNotBlank(),
+                    ) { Text(tr("خودکار (بهترین موجود)",
+                        "Auto (best available)", "خۆکار")) }
+                    OutlinedButton(
+                        onClick = {
+                            busy = "countries"; status = ""
+                            scope.launch {
+                                val r = com.kurd.vpn.core.UrEngine
+                                    .fetchCountries(ctx)
+                                busy = ""
+                                r.onSuccess { countries = it }
+                                    .onFailure {
+                                        status = it.message ?: "نشد" }
+                            }
+                        },
+                        enabled = hasAccount && busy.isBlank(),
+                    ) {
+                        Text(if (busy == "countries")
+                            tr("در حال گرفتن…", "Loading…", "دەهێنرێت…")
+                        else tr("گرفتن لیست کشورها", "Get country list",
+                            "لیستی وڵاتەکان"))
+                    }
+                }
+                if (chosen.isNotBlank())
+                    Text("${flagEmoji(chosen)}  " +
+                        tr("انتخاب‌شده: ${countryFaName(chosen)} ($chosen)",
+                            "Selected: $chosen", "هەڵبژێردراو: $chosen"),
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                countries.take(40).forEach { c ->
+                    val sel = chosen == c.code
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (sel)
+                                MaterialTheme.colorScheme.primary
+                                    .copy(alpha = 0.22f)
+                            else Color.Transparent)
+                            .clickable {
+                                Prefs.setStr("urnetwork_country", c.code)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${flagEmoji(c.code)}  ${countryFaName(c.code)}",
+                            Modifier.weight(1f), fontSize = 14.sp,
+                            fontWeight = if (sel) FontWeight.Bold
+                                else FontWeight.Normal)
+                        Text("${c.code} · ${c.providers}",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.65f))
+                    }
+                }
+                if (countries.isEmpty())
+                    Text(tr(
+                        "هنوز لیستی گرفته نشده؛ اول حساب بساز، بعد «گرفتن لیست کشورها» را بزن. بدون انتخاب هم روی «خودکار» وصل می‌شود.",
+                        "No list yet; create the account, then get the country list. Auto works without choosing.",
+                        "هێشتا لیست نەهێنراوە."),
+                        fontSize = 12.5.sp, lineHeight = 19.sp)
+            }
+        }
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("حجم امروز", "Today's data", "قەبارەی ئەمڕۆ"),
+                    fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                val rem = Prefs.long("urnetwork_usage_remaining", -1L)
+                val start = Prefs.long("urnetwork_usage_start", -1L)
+                Text(if (rem >= 0 && start > 0)
+                    tr("مانده: ${"%.2f".format(java.util.Locale.US, rem / 1e9)} GB از ${"%.2f".format(java.util.Locale.US, start / 1e9)} GB سهمیهٔ امروز",
+                        "Remaining: ${"%.2f".format(java.util.Locale.US, rem / 1e9)} GB of ${"%.2f".format(java.util.Locale.US, start / 1e9)} GB today",
+                        "ماوە: ${"%.2f".format(java.util.Locale.US, rem / 1e9)} GB")
+                else tr("هنوز بررسی نشده است.",
+                    "Not checked yet.", "هێشتا نەپشکنراوە."),
+                    fontSize = 13.5.sp)
+                OutlinedButton(
+                    onClick = {
+                        busy = "usage"; status = ""
+                        scope.launch {
+                            val r = com.kurd.vpn.core.UrEngine.fetchUsage()
+                            busy = ""
+                            r.onFailure { status = it.message ?: "نشد" }
+                        }
+                    },
+                    enabled = hasAccount && busy.isBlank(),
+                ) {
+                    Text(if (busy == "usage")
+                        tr("در حال بررسی…", "Checking…", "دەپشکنرێت…")
+                    else tr("بررسی حجم", "Check data", "پشکنینی قەبارە"))
+                }
+            }
+        }
+        if (seedConfirmed) Unit
     }
 }
 
@@ -6811,7 +7053,7 @@ fun protocolMatches(
             "ready" -> Methods.readiness(d.id) == Readiness.READY
             "config" -> d.hasConfig ||
                 Methods.readiness(d.id) == Readiness.CONFIG
-            "account" -> d.id in listOf("geph", "freesocks")
+            "account" -> d.id in listOf("geph", "freesocks", "urnetwork")
             "country" -> d.countries
             "ipsame" -> Methods.readiness(d.id) == Readiness.IP_SAME
             else -> true

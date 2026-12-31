@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 61364
-        versionName = "6.13.64"
+        versionCode = 61365
+        versionName = "6.13.65"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -67,6 +67,9 @@ android {
         getByName("main") {
             res.srcDir(layout.buildDirectory.dir("generated/res/icon").get().asFile)
             jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs").get().asFile)
+            // URnetwork SDK native lib (fetchUrSdk below); separate
+            // dir because fetchCores wipes generated/jniLibs.
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/urJni").get().asFile)
             assets.srcDir(layout.buildDirectory.dir("generated/assets").get().asFile)
         }
     }
@@ -116,6 +119,101 @@ val generateLauncherIcon by tasks.registering {
     }
 }
 tasks.named("preBuild") { dependsOn(generateLauncherIcon) }
+
+// URnetwork official SDK (MPL-2.0): pinned AAR from
+// github.com/urnetwork/build releases, SHA-256 verified like the
+// other cores. Only classes.jar + the arm64-v8a native lib are
+// packaged (the AAR also carries other ABIs; arm64-only build).
+// ~37 MB AAR; the packaged .so is the size cost of this protocol.
+val fetchUrSdk by tasks.registering {
+    val urDir = layout.buildDirectory.dir("generated/ur").get().asFile
+    val urJniDir = layout.buildDirectory.dir("generated/urJni").get().asFile
+    outputs.dir(urDir)
+    outputs.dir(urJniDir)
+    outputs.upToDateWhen { false }
+    doLast {
+        val version = "2026.12.28-1136907510"
+        val asset = "URnetworkSdk-$version.aar"
+        val tmp = File(urDir, asset)
+        urDir.mkdirs(); urJniDir.mkdirs()
+        var lastError: Exception? = null
+        var downloaded = false
+        repeat(3) { attempt ->
+            if (!downloaded) try {
+                val conn = URL(
+                    "https://github.com/urnetwork/build/releases/" +
+                        "download/v$version/$asset")
+                    .openConnection() as HttpURLConnection
+                conn.setRequestProperty("User-Agent", "KURD-VPN-build")
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 30000; conn.readTimeout = 300000
+                val code = conn.responseCode
+                if (code !in 200..299)
+                    throw IllegalStateException("HTTP $code for $asset")
+                conn.inputStream.use { input ->
+                    tmp.outputStream().use { input.copyTo(it) } }
+                println("fetchUrSdk: downloaded $asset (${tmp.length()} bytes)")
+                downloaded = true
+            } catch (e: Exception) {
+                lastError = e
+                println("fetchUrSdk: attempt ${attempt + 1} failed: ${e.message}")
+                Thread.sleep(3000)
+            }
+        }
+        if (!downloaded) throw IllegalStateException(
+            "fetchUrSdk: download failed after 3 attempts", lastError)
+        val digest = MessageDigest.getInstance("SHA-256")
+        tmp.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        val expected =
+            "ff2f6496c304b8ccc5e5ef6053b58b6f2f77c4a007a54de8f70dc5b418c6d803"
+        if (actual != expected) throw IllegalStateException(
+            "fetchUrSdk: $asset SHA-256 mismatch: $actual != $expected")
+        println("fetchUrSdk: $asset SHA-256 OK")
+        project.copy {
+            from(project.zipTree(tmp))
+            into(urDir)
+            include("classes.jar")
+            includeEmptyDirs = false
+        }
+        project.copy {
+            from(project.zipTree(tmp))
+            into(urJniDir)
+            include("jni/arm64-v8a/*.so")
+            eachFile {
+                setRelativePath(RelativePath(
+                    true, "arm64-v8a", name))
+            }
+            includeEmptyDirs = false
+        }
+        val classes = File(urDir, "classes.jar")
+        if (!classes.isFile || classes.length() < 100_000)
+            throw IllegalStateException(
+                "fetchUrSdk: classes.jar missing/small (${classes.length()})")
+        val sos = File(urJniDir, "arm64-v8a")
+            .listFiles { f -> f.name.endsWith(".so") }?.toList()
+            ?: emptyList()
+        val soBytes = sos.sumOf { it.length() }
+        if (sos.isEmpty() || soBytes < 5_000_000)
+            throw IllegalStateException(
+                "fetchUrSdk: arm64 native lib missing/small " +
+                    "(${sos.map { it.name }} $soBytes bytes)")
+        println("fetchUrSdk: classes.jar ${classes.length()} bytes, " +
+            "native ${sos.map { "${it.name} ${it.length()}" }}")
+        tmp.delete()
+    }
+}
+tasks.named("preBuild") { dependsOn(fetchUrSdk) }
+tasks.matching { it.name.startsWith("merge") && it.name.contains("JniLib") }
+    .configureEach { dependsOn(fetchUrSdk) }
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
@@ -129,6 +227,10 @@ dependencies {
     // v6.8.7: real QR decoding from gallery images (ZXing core, Apache-2.0).
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.webkit:webkit:1.12.1")
+    // URnetwork SDK classes (fetchUrSdk downloads + verifies the
+    // pinned official AAR; native lib via generated/urJni).
+    implementation(files(layout.buildDirectory
+        .file("generated/ur/classes.jar")).builtBy(fetchUrSdk))
 }
 
 // ---------------------------------------------------------------------------

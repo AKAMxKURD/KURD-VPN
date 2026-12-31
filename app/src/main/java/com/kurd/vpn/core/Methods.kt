@@ -266,6 +266,15 @@ object Methods {
             "vpngate", engine = "singbox",
             guideFa = "فقط روشنش کن؛ لیست رسمی سرورها گرفته می‌شود و بهترین سرور امتحان می‌شود. اگر کشور خاصی می‌خواهی در تنظیماتش انتخاب کن؛ فقط کشورهایی که سرور دارند قبول می‌شوند.",
             group = "vpngate", hasConfig = false, hasSettings = true, countries = true),
+        // URnetwork (akma): official SDK (MPL-2.0), instant account
+        // with no email/card, exit = member devices in the chosen
+        // country. Sharing/provide is OFF and locked in our build:
+        // this phone never exits other people's traffic.
+        MethodDef("urnetwork", "URnetwork", "URnetwork", "UR", 0xFF3BCE72, Kind.XRAY,
+            "شبکهٔ همتا‌به‌همتای URnetwork با SDK رسمی: حساب فوری بدون ایمیل و کارت داخل تنظیمات همین کارت ساخته می‌شود، خروجی دستگاه اعضای شبکه در کشور انتخابی توست (آی‌پی مسکونی) و سهمیهٔ رایگان روزانه دارد. اشتراک‌گذاری اینترنت تو خاموش و قفل است؛ گوشی تو خروجی دیگران نمی‌شود.",
+            "urnetwork", engine = "urnetwork",
+            guideFa = "1) تنظیمات همین کارت را باز کن و تیک قوانین را بزن. 2) «ساخت حساب فوری» را بزن؛ عبارت بازیابی فقط یک بار نشان داده می‌شود، کپی و جای امن نگهش دار. 3) کشور را انتخاب کن یا روی خودکار بگذار. 4) برگرد صفحهٔ اصلی و وصل شو. اگر کشوری ارائه‌دهندهٔ آنلاین نداشت، کشور نزدیک یا خودکار را بزن.",
+            group = "urnetwork", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("openvpn", "OpenVPN", "OpenVPN", "OV", 0xFF3BCEC1, Kind.XRAY,
             "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ موتور واقعی OpenVPN داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
@@ -389,7 +398,7 @@ object Methods {
         "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
         // v6.13.41: Firefox (saved Mozilla account) and VPN Gate
         // (free volunteer list) are testable like Opera/VeePN.
-        "firefox", "vpngate", "warp_country",
+        "firefox", "vpngate", "warp_country", "urnetwork",
     )
     fun isTestable(id: String): Boolean = id in testableIds
 
@@ -442,7 +451,9 @@ object Methods {
         // v6.13.6: Opera/VeePN guest sign-in, free, no account.
         "opera", "veepn",
         // v6.13.41: VPN Gate free volunteer list, no account.
-        "vpngate", "warp_country" -> Readiness.READY
+        "vpngate", "warp_country",
+        // URnetwork: instant account created in its own panel.
+        "urnetwork" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).
         "v2kurd", "revive", "outline", "studio", "private", "singbox", "hysteria2", "tuic",
