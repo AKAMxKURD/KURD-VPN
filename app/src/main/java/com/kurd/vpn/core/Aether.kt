@@ -172,7 +172,17 @@ object Aether {
             LogStore.net("دروازهٔ سالم برای اتصال سریع بعدی ذخیره شد ($kind/$net): $ep")
         }
         saveCachedGateway(kind, net, ep)
+        // v6.13.62 endpoint history (last 8, newest first) for the
+        // Aether panel + one-tap fast reconnect from history.
+        val hk = "gw_history_${kind}_$net"
+        val old = Prefs.str(hk, "").split(",").filter { it.isNotBlank() }
+        Prefs.setStr(hk, (listOf(ep) + old.filter { it != ep })
+            .take(8).joinToString(","))
     }
+
+    fun gatewayHistory(kind: String, net: String): List<String> =
+        Prefs.str("gw_history_${kind}_$net", "").split(",")
+            .filter { it.isNotBlank() }
 
     /** Log helper presence so a missing helper is visible, not guessed. */
     fun logHelpers(ctx: Context) {
@@ -968,6 +978,7 @@ object Aether {
         val saved = listOf(
             "reg_fragment", "reg_fragment_size", "reg_fragment_delay",
             "reg_api_sni", "reg_api_host", "fragment_hello",
+            "reg_fingerprint",
         ).associateWith { Prefs.str(it, "") }
         val savedBool = Prefs.bool("fragment_hello", false)
         val strategies: List<Pair<String, () -> Unit>> = listOf(
@@ -983,6 +994,14 @@ object Aether {
                 Prefs.setStr("reg_fragment_delay", "5-15")
                 Prefs.setStr("reg_api_sni", "www.cloudflare.com")
                 Prefs.setStr("reg_api_host", "api.cloudflareclient.com")
+            },
+            // v6.13.62: rotate TLS fingerprint when registration
+            // is fingerprinted/blocked (NajiOne trick, own code).
+            "چرخش اثر انگشت TLS" to {
+                val cur = Prefs.str("reg_fingerprint", "chrome")
+                Prefs.setStr("reg_fingerprint",
+                    if (cur == "chrome120") "firefox" else "chrome120")
+                Prefs.setBool("fragment_hello", true)
             },
         )
         var last: Result<String>? = null

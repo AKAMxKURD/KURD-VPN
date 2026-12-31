@@ -1388,6 +1388,20 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                 }
                 if (sniText.isNotBlank())
                     Text(sniText, fontSize = 12.5.sp)
+                // v6.13.62 endpoint history + fast reconnect note.
+                val gwHist = listOf("masque", "wg").flatMap { k ->
+                    listOf("wifi", "cell", "other").flatMap { n ->
+                        com.kurd.vpn.core.Aether.gatewayHistory(k, n)
+                            .map { "$k · $it" }
+                    }
+                }.distinct().take(8)
+                if (gwHist.isNotEmpty()) {
+                    Text(tr("تاریخچهٔ اندپوینت سالم (اتصال بعدی اول همین‌ها را امتحان می‌کند)",
+                        "Healthy endpoint history",
+                        "مێژووی ئێندپۆینت"), fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    gwHist.forEach { Text(it, fontSize = 12.5.sp) }
+                }
             }
         }
     }
@@ -1400,6 +1414,70 @@ fun scanOptions(): List<Pair<String, String>> = listOf(
     "verified" to tr("مطمئن", "Verified", "دڵنیا"),
     "ironclad" to tr("آهنین", "Ironclad", "ئاسنین"),
 )
+
+
+/** v6.13.62 Scout sites + quality lab: real YouTube/Gemini/ChatGPT
+ * probe through the connected tunnel + 0..100 ranking of engines
+ * from measured ping and saved site results. */
+@Composable
+fun ScoutSitesPanel() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var lines by remember { mutableStateOf<List<String>>(emptyList()) }
+    val active = Prefs.selectedMethod
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr("اسکات سایت‌ها: یوتیوب، Gemini، ChatGPT",
+            "Site scout: YouTube, Gemini, ChatGPT",
+            "گەڕانی سایتەکان"), fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold)
+        Text(tr("اول با یک پروتکل وصل شو، بعد این دکمه را بزن؛ هر سه سایت از داخل همان تونل واقعی تست می‌شوند و نتیجه برای همان پروتکل ذخیره می‌شود.",
+            "Connect first, then probe all three sites through the tunnel.",
+            "سەرەتا پەیوەست ببە، دواتر تاقی بکەرەوە."), fontSize = 12.5.sp)
+        Button(onClick = {
+            if (busy) return@Button
+            busy = true
+            scope.launch {
+                val res = kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.IO) {
+                    com.kurd.vpn.core.SiteScout.probeAll()
+                }
+                if (active.isNotBlank())
+                    com.kurd.vpn.core.SiteScout.save(active, res)
+                lines = res.map {
+                    (if (it.ok) "✅ " else "❌ ") + it.name + " · " +
+                        it.ms + " ms · " + it.noteFa
+                }
+                busy = false
+            }
+        }, enabled = !busy) {
+            Text(if (busy) tr("در حال تست…", "Probing…", "تاقیکردنەوە…")
+                else tr("تست هر سه سایت", "Probe all three sites",
+                    "تاقیکردنەوەی هەر سێ سایت"))
+        }
+        lines.forEach { Text(it, fontSize = 13.sp) }
+        Text(tr("آزمایشگاه کیفیت (نمره 0 تا 100، از پینگ واقعی و تست سایت‌ها)",
+            "Quality lab (0-100)", "تاقیگەی کوالێتی"),
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        val ranked = Methods.all.filter { Methods.isTestable(it.id) }
+            .map { m ->
+                val ping = savedPingMs(m.id) ?: -1L
+                m to com.kurd.vpn.core.SiteScout.qualityScore(m.id, ping)
+            }.filter { it.second >= 0 }
+            .sortedByDescending { it.second }.take(8)
+        if (ranked.isEmpty()) Text(
+            tr("هنوز نمره‌ای نیست؛ اول «تست» پروتکل‌ها را بزن تا پینگ واقعی گرفته شود.",
+                "No scores yet; run protocol test first.",
+                "هێشتا نمرە نییە."), fontSize = 12.5.sp)
+        ranked.forEachIndexed { i, (m, score) ->
+            val sites = com.kurd.vpn.core.SiteScout.saved(m.id)
+            Text("${i + 1}. ${m.fa} · $score/100" +
+                if (sites.isEmpty()) ""
+                else " · سایت باز: " + sites.count { it.ok } + "/3",
+                fontSize = 13.sp)
+        }
+    }
+}
 
 /** AUTO selectors (quick/scout/mae): real knobs only — pool
  *  subscriptions + exit country (quick), test depth (scout),
@@ -1434,6 +1512,32 @@ fun AutoBody(def: MethodDef) {
                     limit,
                 ) { Prefs.setStr("scout_limit", it) }
             }
+            if (def.id == "flux") {
+                val country = prefStr("flux_country", "")
+                Text(tr("کشور خروجی FLUX", "FLUX exit country", "وڵاتی FLUX"),
+                    fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("" to L("auto"), "DE" to "آلمان", "NL" to "هلند",
+                        "FR" to "فرانسه", "GB" to "بریتانیا",
+                        "US" to "آمریکا", "TR" to "ترکیه", "JP" to "ژاپن"),
+                    country,
+                ) { Prefs.setStr("flux_country", it) }
+                val ipv = prefStr("flux_ipver", "both")
+                Text(tr("نسخهٔ IP", "IP version", "وەشانی IP"), fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("both" to "هر دو", "4" to "IPv4", "6" to "IPv6"),
+                    ipv,
+                ) { Prefs.setStr("flux_ipver", it) }
+                Text(tr("⚠️ کانفیگ‌ها از فهرست‌های عمومی رایگان می‌آیند و صاحب سرور ناشناس است؛ برای بانک، رمز مهم و کار حساس استفاده نکن. کشور با خروجی واقعی اثبات می‌شود، اسم کانفیگ ملاک نیست.",
+                    "Configs are public and owners unknown; not for sensitive use.",
+                    "کۆنفیگەکان گشتین و خاوەنەکەیان نەناسراوە."),
+                    fontSize = 13.sp, color = KurdColors.RedBright)
+                val standby = prefStr("flux_standby", "")
+                if (standby.isNotBlank()) Text(
+                    tr("مسیرهای آماده: ", "Standby paths: ", "ڕێگا ئامادەکان: ") + standby,
+                    fontSize = 12.5.sp)
+            }
+            if (def.id == "scout") ScoutSitesPanel()
             if (def.id == "mae") {
                 val learned = listOf("wifi", "cell", "other")
                     .mapNotNull { k ->
@@ -1458,7 +1562,7 @@ fun AutoBody(def: MethodDef) {
             }
         }
     }
-    if (def.id in listOf("quick", "scout")) PoolBox(def)
+    if (def.id in listOf("quick", "scout", "flux")) PoolBox(def)
 }
 
 /** Big full-width selectable card (same shape as protocol cards);

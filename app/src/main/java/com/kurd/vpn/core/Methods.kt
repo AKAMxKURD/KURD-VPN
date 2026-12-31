@@ -80,6 +80,10 @@ object Methods {
             "همهٔ راه‌ها را روی اینترنت خودت واقعی تست و رتبه‌بندی می‌کند، بعد به بهترین وصل می‌شود.", "scout",
             guideFa = "برای پیدا کردن بهترین روش روی یک وای‌فای یا سیم‌کارت تازه؛ همهٔ راه‌ها را واقعی تست و رتبه‌بندی می‌کند.",
             group = "scout", hasConfig = false, hasSettings = true, countries = false),
+        MethodDef("flux", "FLUX انتخاب هوشمند", "FLUX", "F", 0xFF7C3BCE, Kind.AUTO,
+            "کشور و نسخهٔ IP را انتخاب می‌کنی؛ برنامه از کانفیگ‌های عمومی رایگان چندتا را با ترافیک واقعی مسابقه می‌دهد، بهترینِ اثبات‌شده را وصل می‌کند و دو مسیر آماده نگه می‌دارد. صاحب سرور ناشناس است؛ برای بانک و کار حساس استفاده نکن.", "flux",
+            guideFa = "1) در تنظیمات FLUX کشور و IPv4 یا IPv6 را انتخاب کن. 2) برگرد خانه و وصل شو. 3) کشور فقط وقتی قبول می‌شود که خروجی واقعی همان کشور اثبات شود. سرور عمومی و صاحبش ناشناس است؛ برای کار حساس استفاده نکن.",
+            group = "flux", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("mae", "موتور هوشمند", "MAE", "✦", 0xFF91CE3B, Kind.AUTO,
             "یاد می‌گیرد روی این شبکه کدام روش جواب داد و دفعهٔ بعد همان را اول امتحان می‌کند.", "mae",
             guideFa = "بعد از چند بار استفاده خودش یاد می‌گیرد روی این شبکه کدام روش جواب داد و سریع‌تر وصل می‌شود؛ کاری لازم نیست بکنی.",
@@ -379,7 +383,7 @@ object Methods {
      *  methods, tools, DNS changer and Telegram proxy have no
      *  ping/test button and are excluded from test-all. */
     val testableIds: Set<String> = setOf(
-        "quick", "scout", "mae", "smart", "masque", "wg", "wiw",
+        "quick", "scout", "flux", "mae", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque",
         "tor", "tor_wg", "tor_masque", "tor_snowflake",
         "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
@@ -427,7 +431,7 @@ object Methods {
     fun readiness(id: String): Readiness = when (id) {
         // Aether family + pool/auto + presets + clean-IP scan:
         // self-connecting with bundled cores, nothing to paste.
-        "quick", "scout", "mae", "free", "smart", "masque", "wg", "wiw",
+        "quick", "scout", "flux", "mae", "free", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
         "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
         "tor_snowflake",

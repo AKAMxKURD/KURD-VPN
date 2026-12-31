@@ -301,7 +301,7 @@ class KurdVpnService : VpnService() {
         if (methodId in listOf("lantern", "geph", "tor_snowflake",
                 "game", "tor", "tor_wg", "tor_masque", "wayout",
                 "psiphon", "psiphon_wg", "psiphon_masque", "ai",
-                "smart", "quick", "scout", "mae", "free", "v2kurd",
+                "smart", "quick", "scout", "flux", "mae", "free", "v2kurd",
                 "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
                 "firefox", "vpngate",
                 "wg", "masque", "wiw", "gool", "mim", "openvpn",
@@ -4090,7 +4090,7 @@ class KurdVpnService : VpnService() {
                 (opts.remainingMs() - 6_000L).coerceAtLeast(0L)
                 else Long.MAX_VALUE)
             val lastBest = Prefs.str("config_pool_best", "")
-            val alive = tested.sortedBy { e ->
+            var alive = tested.sortedBy { e ->
                 // v6.12.0: with a chosen country, configs hinting
                 // that country go first (fastest proven wins);
                 // the hint never replaces exit proof below.
@@ -4099,6 +4099,26 @@ class KurdVpnService : VpnService() {
                     100_000L else 0L
                 e.pingMs - hintBonus -
                     if (e.parsed.link == lastBest) 150 else 0
+            }
+            if (methodId == "flux") {
+                // v6.13.62 FLUX: race proven configs, keep 2 standby
+                // paths named for the panel; IP version filter is on
+                // the server address the config really dials.
+                val ipv = Prefs.str("flux_ipver", "both")
+                val filtered = alive.filter { e ->
+                    val a = e.parsed.address
+                    when (ipv) {
+                        "6" -> a.contains(":")
+                        "4" -> a.matches(Regex("^(\\d{1,3}\\.){3}\\d{1,3}$"))
+                        else -> true
+                    }
+                }
+                LogStore.net("FLUX: ${filtered.size} کانفیگ سالم با نسخهٔ IP انتخابی مسابقه دادند")
+                if (filtered.isNotEmpty()) alive = filtered
+                Prefs.setStr("flux_standby", filtered.drop(1).take(2)
+                    .joinToString(" · ") {
+                        Xray.safeName(it.parsed.name) + " " + it.pingMs + "ms"
+                    }.ifBlank { "مسیر آماده‌ای پیدا نشد" })
             }
             if (methodId == "scout") {
                 alive.take(5).forEachIndexed { i, e ->
