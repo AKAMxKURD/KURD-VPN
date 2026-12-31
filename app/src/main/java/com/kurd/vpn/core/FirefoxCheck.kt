@@ -30,7 +30,7 @@ object FirefoxCheck {
     /** Ask UI to run the check; true when the page finished and
      *  the user/app confirmed. False on timeout/cancel/no UI. */
     suspend fun run(
-        entryPort: Int, url: String, timeoutMs: Long = 90_000,
+        entryPort: Int, url: String, timeoutMs: Long = 300_000,
     ): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         pending = deferred

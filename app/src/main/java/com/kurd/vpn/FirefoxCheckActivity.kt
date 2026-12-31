@@ -62,7 +62,7 @@ class FirefoxCheckActivity : Activity() {
         }
         root.addView(TextView(this).apply {
             text = "بررسی موزیلا\n" +
-                "1. کپچا را رد کن (مثل اسپایدر).\n" +
+                "1. کپچا را رد کن.\n" +
                 "2. تمام شد دکمهٔ «تمام شد» را بزن تا ورود ادامه پیدا کند."
             setTextColor(0xFFFFFFFF.toInt())
             textSize = 16f
@@ -84,8 +84,8 @@ class FirefoxCheckActivity : Activity() {
                 blockNetworkImage = false
                 mediaPlaybackRequiresUserGesture = true
                 cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
-                setSupportMultipleWindows(false)
-                javaScriptCanOpenWindowsAutomatically = false
+                setSupportMultipleWindows(true)
+                javaScriptCanOpenWindowsAutomatically = true
             }
             try {
                 wv.setRendererPriorityPolicy(
@@ -96,59 +96,43 @@ class FirefoxCheckActivity : Activity() {
                 CookieManager.getInstance()
                     .setAcceptThirdPartyCookies(wv, true)
             } catch (_: Throwable) {}
-            wv.webChromeClient = WebChromeClient()
+            wv.isFocusable = true
+            wv.isFocusableInTouchMode = true
+            try { wv.importantForAutofill =
+                View.IMPORTANT_FOR_AUTOFILL_NO } catch (_: Throwable) {}
+            wv.webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?, isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message?,
+                ): Boolean {
+                    // Captcha popup loads in same WebView.
+                    val transport = resultMsg?.obj as?
+                        WebView.WebViewTransport ?: return false
+                    transport.webView = wv
+                    resultMsg.sendToTarget()
+                    return true
+                }
+            }
             wv.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(
                     view: WebView?, u: String?,
                 ) {
-                    val title = view?.title ?: ""
-                    if (!title.contains("Client Challenge", true)) {
-                        Handler(Looper.getMainLooper())
-                            .postDelayed({ finishWith(true) }, 4_000)
-                    } else {
-                        // Challenge page: probe for a real
-                        // captcha; if present close at once —
-                        // the user must never be left staring
-                        // at a captcha to type (akma order).
-                        val probe = object : Runnable {
-                            override fun run() {
-                                if (done) return
-                                try {
-                                    view?.evaluateJavascript(
-                                        "(function(){var t=" +
-                                            "(document.body?" +
-                                            "document.body.innerText" +
-                                            ":'').toLowerCase();" +
-                                            "var h=document" +
-                                            ".documentElement" +
-                                            ".innerHTML.toLowerCase();" +
-                                            "return (t.indexOf(" +
-                                            "'captcha')>=0||" +
-                                            "h.indexOf('px-captcha')" +
-                                            ">=0||h.indexOf(" +
-                                            "'hcaptcha')>=0||" +
-                                            "h.indexOf('recaptcha')" +
-                                            ">=0)?'captcha':'ok';})()"
-                                    ) { r ->
-                                        if (r != null &&
-                                            r.contains("captcha"))
-                                            Handler(Looper.getMainLooper())
-                                                .postDelayed(this, 5_000)
-                                        else if (!done)
-                                            Handler(
-                                                Looper
-                                                    .getMainLooper())
-                                                .postDelayed(
-                                                    this, 3_000)
-                                    }
-                                } catch (_: Throwable) {
-                                    finishWith(false)
-                                }
-                            }
-                        }
-                        Handler(Looper.getMainLooper())
-                            .postDelayed(probe, 3_000)
-                    }
+                    // Never auto-close: user may be typing
+                    // email / solving captcha. Only the
+                    // «تمام شد» / «رد کن» buttons finish.
+                    try { CookieManager.getInstance().flush() }
+                    catch (_: Throwable) {}
+                }
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): Boolean {
+                    val u = request?.url?.toString() ?: return true
+                    // Keep http(s) inside this WebView; block
+                    // external-app schemes that jump out.
+                    return !(u.startsWith("https://") ||
+                        u.startsWith("http://"))
                 }
                 override fun onRenderProcessGone(
                     view: WebView?,
@@ -162,10 +146,8 @@ class FirefoxCheckActivity : Activity() {
                     request: WebResourceRequest?,
                     error: WebResourceError?,
                 ) {
-                    if (request?.isForMainFrame == true) {
-                        Handler(Looper.getMainLooper())
-                            .postDelayed({ finishWith(false) }, 1_500)
-                    }
+                    // Keep page open on error; user can
+                    // retry / press رد کن. Never jump out.
                 }
             }
             var loaded = false
@@ -206,9 +188,19 @@ class FirefoxCheckActivity : Activity() {
         setContentView(root)
         // Hard cap: never hang forever (was 85s; his log stuck).
         Handler(Looper.getMainLooper())
-            .postDelayed({ finishWith(false) }, 180_000)
+            .postDelayed({ finishWith(false) }, 300_000)
     }
 
+    override fun onBackPressed() {
+        val wv = webView
+        if (wv != null && wv.canGoBack()) wv.goBack()
+        else finishWith(false)
+    }
+    override fun onPause() {
+        try { CookieManager.getInstance().flush() }
+        catch (_: Throwable) {}
+        super.onPause()
+    }
     override fun onDestroy() {
         try {
             if (androidx.webkit.WebViewFeature.isFeatureSupported(

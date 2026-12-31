@@ -30,7 +30,8 @@
         <activity android:name=".FirefoxCheckActivity"
             android:exported="false"
             android:process=":mozilla"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|smallestScreenSize|density"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.KurdVpn" />
         <service
             android:name=".vpn.KurdVpnService"

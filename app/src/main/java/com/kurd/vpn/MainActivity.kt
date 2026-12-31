@@ -590,8 +590,7 @@ fun FirefoxCheckDialog() {
         }
     }
     AlertDialog(
-        onDismissRequest = {
-            com.kurd.vpn.core.FirefoxCheck.complete(false) },
+        onDismissRequest = { /* captcha page stays */ },
         title = { Text(tr("بررسی موزیلا", "Mozilla check",
             "پشکنینی مۆزیلا")) },
         text = { Text(tr(
