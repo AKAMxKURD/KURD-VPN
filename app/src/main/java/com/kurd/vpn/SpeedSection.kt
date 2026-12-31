@@ -923,21 +923,29 @@ private fun ShortcutGlassTile(
 // ===========================================================================
 
 @Composable
-fun ProtocolHistoryScreen(accent: Color, back: () -> Unit, openDetail: (String) -> Unit = {}) {
+fun ProtocolHistoryScreen(accent: Color, back: () -> Unit, openDetail: (String) -> Unit = {}, openLog: (String) -> Unit = openDetail) {
     var filter by remember { mutableStateOf("all") }
     val methods = remember { connectableMethods() }
     val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
 
     data class HistRow(val def: MethodDef, val status: String, val pingMs: Long, val downBps: Long, val at: Long)
 
-    val allRows = remember(methods) {
+    // Live: recompute while test-all runs (and every 2s) so
+    // connected/failed appears as each protocol finishes.
+    val testState by UiTaskController.testState.collectAsState()
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(testState.running) {
+        while (true) { kotlinx.coroutines.delay(2000); tick++ }
+    }
+    val allRows = remember(methods, tick, testState.done, testState.results) {
         methods.map { m ->
             val entry = TestHistory.latest(m.id)
             val savedRaw = Prefs.str("test_result_${m.id}", "")
             val pingSaved = savedPingMs(m.id) ?: -1L
             val isOk = entry?.result?.let { it.startsWith("✅") || it.contains("عالی") || it.contains("خوب") || it.contains("متوسط") } == true || savedRaw.startsWith("✅")
             val isFail = !isOk && ((entry != null && (entry.result.startsWith("❌") || entry.result.contains("وصل نشد") || entry.result.contains("خطا"))) || savedRaw.startsWith("❌"))
-            val status = when { isOk -> "ok"; isFail -> "fail"; else -> "none" }
+            val testingNow = testState.running && testState.testingId == m.id
+            val status = when { testingNow -> "testing"; isOk -> "ok"; isFail -> "fail"; else -> "none" }
             val ping = when { entry != null && entry.pingMs > 0L -> entry.pingMs; pingSaved > 0L -> pingSaved; else -> -1L }
             HistRow(m, status, ping, entry?.downBps ?: 0L, entry?.at ?: 0L)
         }.sortedWith(compareByDescending<HistRow> { it.at }.thenBy { it.status == "none" })
@@ -1067,11 +1075,11 @@ fun ProtocolHistoryScreen(accent: Color, back: () -> Unit, openDetail: (String) 
                 }
             }
             items(shown, key = { it.def.id }) { row ->
-                val statusColor = when (row.status) { "ok" -> KurdColors.Green; "fail" -> KurdColors.RedBright; else -> KurdColors.TextDim }
-                val statusLabel = when (row.status) { "ok" -> tr("متصل", "Connected", "پەیوەست"); "fail" -> tr("ناموفق", "Failed", "شکستخواردوو"); else -> tr("تست نشده", "Untested", "نەپشکنراوە") }
+                val statusColor = when (row.status) { "ok" -> KurdColors.Green; "fail" -> KurdColors.RedBright; "testing" -> KurdColors.Amber; else -> KurdColors.TextDim }
+                val statusLabel = when (row.status) { "ok" -> tr("متصل", "Connected", "پەیوەست"); "fail" -> tr("ناموفق", "Failed", "شکستخواردوو"); "testing" -> tr("در حال تست…", "Testing…", "تاقی دەکرێتەوە…"); else -> tr("تست نشده", "Untested", "نەپشکنراوە") }
                 // EXACT Screenshot 4 single-row horizontal layout!
                 GlassCard(
-                    Modifier.fillMaxWidth().clickable { openDetail(row.def.id) },
+                    Modifier.fillMaxWidth().clickable { openLog(row.def.id) },
                     horizontalPaddingDp = 11.dp,
                     verticalPaddingDp = 11.dp,
                 ) {
@@ -1095,9 +1103,11 @@ fun ProtocolHistoryScreen(accent: Color, back: () -> Unit, openDetail: (String) 
                         // Col 2: Name + tiny English subtitle
                         Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(methodName(row.def), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(row.def.en.uppercase(Locale.US), fontSize = 8.5.sp, color = KurdColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                            val reason = Prefs.str("test_result_${row.def.id}", "")
+                            Text(if (reason.isNotBlank() && !reason.startsWith("…")) reason.take(70)
+                                else row.def.en.uppercase(Locale.US),
+                                fontSize = 9.5.sp, color = KurdColors.TextDim,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
 
                         // Col 3: Last ping
@@ -1112,7 +1122,7 @@ fun ProtocolHistoryScreen(accent: Color, back: () -> Unit, openDetail: (String) 
                         // Col 4: Download speed
                         HistoryColStat(
                             label = tr("سرعت دانلود", "Download", "داگرتن"),
-                            value = if (row.downBps > 0L) mbps(row.downBps) else "0.0",
+                            value = if (row.downBps > 0L) mbps(row.downBps) else "—",
                             unit = "Mbps",
                             icon = { KurdIconDownload(KurdColors.TextDim, 12.dp) },
                             modifier = Modifier.weight(0.8f),

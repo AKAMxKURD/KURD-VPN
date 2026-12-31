@@ -29,7 +29,7 @@ object LogStore {
     private const val MAX_APP = 300
     /** Oldest protocol buffers are dropped beyond this many methods,
      *  so memory stays bounded however many protocols were tried. */
-    private const val MAX_METHOD_BUFFERS = 16
+    private const val MAX_METHOD_BUFFERS = 64
 
     // Insertion-ordered: key = method id, "" = app lines.
     private val buffers = LinkedHashMap<String, ArrayDeque<LogLine>>()

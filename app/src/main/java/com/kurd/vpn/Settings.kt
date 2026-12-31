@@ -650,6 +650,33 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
             }
         }
 
+        // 7b. Protocol logs card (akma: logs split in two)
+        item(key = "protocol_logs") {
+            GlassCard(Modifier.fillMaxWidth().clickable { openSub("logs") }, horizontalPaddingDp = 16.dp, verticalPaddingDp = 13.dp) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    KurdRedIconBox(46.dp, accent) {
+                        KurdIconLogDoc(if (isLightColor(accent)) Color(0xFF141414) else Color.White, 23.dp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("لاگ پروتکل‌ها", "Protocol logs", "لۆگی پرۆتۆکۆڵەکان"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(
+                            tr("لاگ هر پروتکل جدا؛ روی هر کدام بزن لاگ خودش را می‌بینی",
+                                "Each protocol separate; tap one for its log",
+                                "لۆگی هەر پرۆتۆکۆڵێک جیایە"),
+                            fontSize = 11.5.sp,
+                            color = KurdColors.TextDim,
+                        )
+                    }
+                    if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 14.dp)
+                    else KurdIconChevronRight(KurdColors.TextDim, 14.dp)
+                }
+            }
+        }
+
         // 8. Preserved General settings accordion
         item(key = "general") {
             SectionCard(tr("تنظیمات عمومی", "General", "گشتی"), "", open == "general", { toggle("general") }) {
@@ -1016,6 +1043,52 @@ fun QrShareButton(configText: () -> String?) {
             },
             confirmButton = { Button(onClick = { shown = null }) { Text(tr("بستن", "Close", "داخستن")) } },
         )
+    }
+}
+
+/** Settings -> protocol logs: every protocol its own row,
+ *  tap opens only that protocol's log (akma). Live counts. */
+@Composable
+fun ProtocolLogsScreen(back: () -> Unit, openLog: (String) -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    LaunchedEffect(Unit) { LogStore.flush() }
+    val lines by LogStore.flow.collectAsState()
+    val methods = remember { connectableMethods() }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        KurdPageHeader(
+            title = tr("لاگ پروتکل‌ها", "Protocol logs", "لۆگی پرۆتۆکۆڵەکان"),
+            subtitle = tr("روی هر پروتکل بزن، لاگ خودش را می‌بینی",
+                "Tap a protocol for its own log", "لۆگی خۆی دەبینیت"),
+            accent = accent, onBack = back, showBack = true,
+        )
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(methods, key = { it.id }) { m ->
+                val count = lines.count { it.method == m.id }
+                val result = Prefs.str("test_result_${m.id}", "")
+                GlassCard(Modifier.fillMaxWidth().clickable { openLog(m.id) },
+                    horizontalPaddingDp = 13.dp, verticalPaddingDp = 11.dp) {
+                    Row(Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MethodGlyph(m, 42)
+                        Column(Modifier.weight(1f)) {
+                            Text(methodName(m), fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold, color = Color.White,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                (if (result.isNotBlank() && !result.startsWith("…"))
+                                    result.take(60) + " · " else "") +
+                                    "$count " + tr("خط لاگ", "log lines", "دێڕ"),
+                                fontSize = 11.5.sp, color = KurdColors.TextDim,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 14.dp)
+                        else KurdIconChevronRight(KurdColors.TextDim, 14.dp)
+                    }
+                }
+            }
+            item(key = "foot") { Spacer(Modifier.height(10.dp)) }
+        }
     }
 }
 

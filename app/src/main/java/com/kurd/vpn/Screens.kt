@@ -392,7 +392,7 @@ fun PingBadge(pingMs: Long?, testing: Boolean = false) {
         pingMs in 1..400 -> "$pingMs ms" to KurdColors.Green
         pingMs in 401..900 -> "$pingMs ms" to KurdColors.Amber
         pingMs > 900 -> "$pingMs ms" to KurdColors.RedBright
-        else -> "0 ms" to KurdColors.RedBright
+        else -> "—" to KurdColors.RedBright
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -6212,7 +6212,12 @@ suspend fun runOneTest(
     depth: String = "fast",
     cancelled: () -> Boolean,
 ): String {
+    LogStore.currentMethod = def.id
     fun save(r: String, ping: Long = 0L): String {
+        // Reason always lands in THIS protocol's own log.
+        LogStore.currentMethod = def.id
+        LogStore.add("TEST", "نتیجه تست ${methodName(def)}: $r",
+            if (r.startsWith("✅")) "info" else "error")
         Prefs.setStr("test_result_${def.id}", r)
         Prefs.setLong("test_ping_${def.id}", ping)
         // v6.13.0: every tested protocol is recorded in the
@@ -6236,8 +6241,25 @@ suspend fun runOneTest(
         Prefs.str("tor_webtunnel_bridge", "").isBlank())
         return save("⏭ " + tr("خط پل WebTunnel ندارد",
             "No WebTunnel bridge line", "هێڵی پردی WebTunnel نییە"))
-    if (def.id in ConfigMethodIds && !hasStoredConfig(def))
-        return save("⏭ " + tr("کانفیگ ندارد", "No config", "کانفیگی نییە"))
+    // Honest skip reasons (never silently untested).
+    if (def.id == "dns_changer")
+        return save("⏭ " + tr("فقط DNS عوض می‌کند، تونل و پینگ ندارد",
+            "DNS only, no tunnel/ping", "تەنیا DNS دەگۆڕێت"))
+    if (def.id == "telegram")
+        return save("⏭ " + tr("فقط پروکسی تلگرام است، تونل کامل نیست",
+            "Telegram proxy only", "تەنیا پرۆکسی تێلێگرامە"))
+    if (def.id == "revive")
+        return save("⏭ " + tr("ابزار زنده‌کردن کانفیگ است، خودش وصل نمی‌شود",
+            "Revive tool, does not connect itself", "ئامرازە"))
+    if (def.id == "firefox" &&
+        com.kurd.vpn.core.SecretStore.get("firefox_email").isBlank())
+        return save("⏭ " + tr("حساب موزیلا وارد نشده؛ در تنظیمات فایرفاکس ایمیل را بزن",
+            "No Mozilla account saved", "هەژماری مۆزیلا نییە"))
+    if (def.id in ConfigMethodIds && def.id != "amneziawg" &&
+        def.id != "geph" && def.id != "outline" && !hasStoredConfig(def))
+        return save("⏭ " + tr("کانفیگ ندارد؛ اول کانفیگش را وارد کن",
+            "No config saved", "کانفیگی نییە"))
+    LogStore.add("TEST", "شروع تست ${methodName(def)}…")
     ConnectionController.stop()
     // Wait for the previous cleanup to really finish (core tree-kill
     // can take >3s); starting into a half-closed tunnel/core churns
@@ -6277,14 +6299,20 @@ suspend fun runOneTest(
                 // now, through its own tunnel. VpnState.ping is a global
                 // live value (proof/loop of whatever ran last) and
                 // trusting it put other numbers on this card.
-                val ping = withTimeoutOrNull(3_500L) {
-                    NetTools.pingThroughSocks(Prefs.localPort)
-                } ?: -1L
+                var ping = -1L
+                for (attempt in 1..3) {
+                    ping = withTimeoutOrNull(4_000L) {
+                        NetTools.pingThroughSocks(Prefs.localPort)
+                    } ?: -1L
+                    if (ping > 0) break
+                    if (attempt < 3) delay(600)
+                }
                 // -1 = connected, ping unknown (dash, not red 0).
                 resultPing = if (ping > 0) ping else -1L
                 val ip = VpnState.exitIp.value
                 result = "✅ " + tr("وصل شد", "Connected", "پەیوەست بوو") +
-                    (if (ping > 0) " · پینگ ${ping}ms" else "") +
+                    (if (ping > 0) " · پینگ ${ping}ms"
+                     else " · پینگ گرفته نشد (—)") +
                     (if (ip.isNotBlank())
                         " · ${flagEmoji(VpnState.exitCountry.value)} $ip"
                     else "")
@@ -6620,9 +6648,13 @@ object UiTaskController {
             val ordered = TestOrder.mapNotNull { id ->
                 methods.firstOrNull { it.id == id }
             }
+            // v6.13.73 (akma): test-all covers EVERY protocol card
+            // (except auto selectors quick/scout/mae, which only
+            // re-test others). Config/account ones without their
+            // config/account get an honest skip reason in result,
+            // history and their own log — never silently untested.
             val queue: List<MethodDef> = ordered + methods.filter {
-                it !in ordered && Methods.isTestable(it.id) &&
-                    it.id !in TestSelectors
+                it !in ordered && it.id !in TestSelectors
             }
             // Clear every stale result/ping up front (queue + selectors)
             // so no card keeps showing an old number during/after a run.

@@ -1312,6 +1312,7 @@ fun MainScaffold(accent: Color) {
                     accent = accent,
                     back = { subPage = "" },
                     openDetail = { subPage = ""; detailId = it },
+                    openLog = { subPage = "log:$it" },
                 )
                 subPage == "signal" -> SignalFinderScreen(
                     accent = accent,
@@ -1323,9 +1324,13 @@ fun MainScaffold(accent: Color) {
                     goHome = { subPage = ""; tab = "home" },
                     openDetail = { subPage = ""; detailId = it },
                 )
+                subPage == "logs" -> ProtocolLogsScreen(
+                    back = { subPage = "" },
+                    openLog = { subPage = "log:$it" },
+                )
                 subPage == "log" -> LogScreen(back = { subPage = "" })
                 subPage.startsWith("log:") -> LogScreen(
-                    back = { subPage = "" },
+                    back = { subPage = "logs" },
                     methodId = subPage.removePrefix("log:"),
                 )
                 subPage == "split" -> SplitScreen { subPage = "" }
