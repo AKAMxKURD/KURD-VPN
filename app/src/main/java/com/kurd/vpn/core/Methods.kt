@@ -168,7 +168,7 @@ object Methods {
         MethodDef("outline", "Outline اوتلاین", "Outline", "◍", 0xFFCEA93B, Kind.XRAY,
             "اوتلاین (Outline) با کلید ss:// وصل می‌شود (همان شادوساکس، موتور Xray). کلید رایگان تست‌شده داخل تنظیمات همین کارت است: «گرفتن Outline رایگان» را بزن، سالم‌ترین کلید خودش انتخاب می‌شود؛ یا کلید خودت را بچسبان. صاحب کلید رایگان ناشناس است؛ برای کار حساس استفاده نکن.", "outline",
             guideFa = "1) تنظیمات همین کارت «Outline اوتلاین» را باز کن. 2) «گرفتن Outline رایگان» را بزن تا کلیدهای رایگان با ترافیک واقعی تست و سریع‌ترین انتخاب شود؛ یا کلید ss:// خودت را بچسبان. 3) برگرد صفحهٔ اصلی و وصل شو. کلید را مثل رمز نگه دار و به کسی نده.",
-            group = "outline", hasConfig = true, hasSettings = true, countries = true),
+            group = "outline", hasConfig = false, hasSettings = true, countries = true),
         // v6.3.0: every config-needing protocol lives inside v2kurd
         // (see V2KurdHiddenIds); their defs stay for engine routing and
         // migration of already-saved config_<id> values, but they have

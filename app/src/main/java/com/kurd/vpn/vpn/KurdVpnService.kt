@@ -4319,7 +4319,17 @@ class KurdVpnService : VpnService() {
             LogStore.net("گرفتن کانفیگ‌های رایگان…")
             // Test fetch is time-boxed inside the cap; a slow subscription
             // must not eat the whole protocol budget (or hang the test).
-            Pool.fetch(timeoutMs = (when (opts.depth) {
+            Pool.fetch(onlyUrls = when (methodId) {
+                // Distinct sources (akma): Jumping = Radikal only,
+                // Mami = Patterniha only; never same config both.
+                "jump" -> listOf(
+                    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt",
+                    "https://cdn.jsdelivr.net/gh/0xRadikal/Free-v2ray-Configs@main/top100.txt")
+                "mami" -> listOf(
+                    "https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt",
+                    "https://cdn.jsdelivr.net/gh/patterniha/Free-Configs@main/configs.txt")
+                else -> emptyList()
+            }, timeoutMs = (when (opts.depth) {
                 TestDepth.FAST -> 4_000L
                 TestDepth.DEEP -> 8_000L
                 null -> 20_000L

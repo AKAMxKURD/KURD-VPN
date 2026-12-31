@@ -998,13 +998,14 @@ object Pool {
     }
 
     suspend fun fetch(timeoutMs: Int = 20_000, proxyPort: Int = 0,
-                      extraUrls: List<String> = emptyList()): Result<Int> = withContext(Dispatchers.IO) {
+                      extraUrls: List<String> = emptyList(),
+                      onlyUrls: List<String> = emptyList()): Result<Int> = withContext(Dispatchers.IO) {
         val links = LinkedHashSet<String>()
         var ok = 0
         // timeoutMs is the whole fetch budget (test cap): four URLs at
         // timeoutMs each used to blow a 15s protocol cap on its own.
         val fetchDeadline = System.currentTimeMillis() + timeoutMs
-        for (url in (extraUrls + subscriptionUrls()).distinct()) {
+        for (url in (if (onlyUrls.isNotEmpty()) onlyUrls else extraUrls + subscriptionUrls()).distinct()) {
             if (links.size >= 80) break // enough exits; save time
             val remainMs = (fetchDeadline - System.currentTimeMillis()).toInt()
             if (remainMs <= 0) break
