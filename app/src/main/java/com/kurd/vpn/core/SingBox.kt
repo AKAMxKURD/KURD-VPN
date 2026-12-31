@@ -897,7 +897,7 @@ object SingBox {
         val udpNative = parsed.protocol.lowercase() in listOf(
             "hysteria2", "hy2", "hysteria", "tuic", "wireguard",
             "openvpn", "amneziawg")
-        if (internalMethod in listOf("opera", "veepn") ||
+        if (internalMethod in listOf("opera", "veepn", "outline") ||
             (!udpNative && (scope.isBlank() || V2Settings.bool(scope, "quic_reject", true)) &&
                 (scope.isNotBlank() ||
                     internalMethod in listOf("revive", "v2kurd",
@@ -943,7 +943,12 @@ object SingBox {
         val vpnDns = if (scope.isBlank()) ""
             else V2Settings.str(scope, "vpn_dns", "").trim()
                 .takeIf { Xray.validDns(it) == it } ?: ""
+        val outlineMode = internalMethod == "outline"
         val remoteServer = when {
+            outlineMode -> JSONObject().put("type", "https")
+                .put("tag", "dns").put("server", "1.1.1.1")
+                .put("server_port", 443).put("path", "/dns-query")
+                .put("detour", "proxy")
             dnsOverride.isNotBlank() ->
                 dnsServer("dns", dns, viaProxy = true)
             remoteDnsRaw.isNotBlank() ->
@@ -976,7 +981,8 @@ object SingBox {
         val dnsServers = JSONArray().put(remoteServer).put(directServer)
         val dnsRules = JSONArray()
         // dns_hosts: hosts-type DNS server + exact-domain rule.
-        val hostMap = if (dnsOverride.isNotBlank()) emptyMap()
+        val hostMap = if (outlineMode ||
+            dnsOverride.isNotBlank()) emptyMap()
             else V2Settings.dnsHostMap(scope)
         if (hostMap.isNotEmpty()) {
             val predefined = JSONObject()
@@ -991,7 +997,8 @@ object SingBox {
         }
         // fakedns: fakeip server for A/AAAA; other types keep the
         // remote server as final. Default off.
-        if (scope.isNotBlank() && dnsOverride.isBlank() &&
+        if (!outlineMode && scope.isNotBlank() &&
+            dnsOverride.isBlank() &&
             V2Settings.bool(scope, "fakedns", false)) {
             dnsServers.put(JSONObject().put("type", "fakeip")
                 .put("tag", "dns-fake")
@@ -1004,7 +1011,7 @@ object SingBox {
         val dnsObj = JSONObject().put("servers", dnsServers)
             .put("final", "dns")
             .put("strategy",
-                if (scope.isNotBlank() &&
+                if (!outlineMode && scope.isNotBlank() &&
                     V2Settings.bool(scope, "prefer_ipv6", false))
                     "prefer_ipv6" else "prefer_ipv4")
         if (dnsRules.length() > 0) dnsObj.put("rules", dnsRules)

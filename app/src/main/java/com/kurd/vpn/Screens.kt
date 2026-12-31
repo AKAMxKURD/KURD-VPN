@@ -1001,6 +1001,18 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id == "outline" -> Column(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val outlineSel = prefStr(
+                "config_outline_selected_name", "")
+            if (outlineSel.isNotBlank()) GlassPanel(
+                Modifier.fillMaxWidth()) {
+                Text(tr("انتخاب‌شده: $outlineSel",
+                    "Selected: $outlineSel",
+                    "هەڵبژێردراو: $outlineSel"),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
             FreeKeysPanel("outline") { imported ->
                 val best = imported.firstOrNull()
                 if (best != null) {
@@ -2520,6 +2532,9 @@ fun ConfigBox(def: MethodDef) {
         showBuilder = false
         markCleared(false); text = cfg
         Prefs.setStr(key, cfg)
+        if (def.id == "outline")
+            com.kurd.vpn.core.FreeExtras
+                .addManualOutlineKey(cfg)
         toast(ctx, tr("کانفیگ ساخته و ذخیره شد ✅",
             "Config built & saved ✅", "کانفیگ دروست و پاشەکەوت کرا ✅"))
     }
@@ -2689,6 +2704,9 @@ fun ConfigBox(def: MethodDef) {
                         }
                     } else {
                         Prefs.setStr(key, value)
+                        if (def.id == "outline")
+                            com.kurd.vpn.core.FreeExtras
+                                .addManualOutlineKey(value)
                         text = ""; markCleared(true)
                         toast(ctx, when {
                             parsed != null ->

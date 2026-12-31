@@ -1201,6 +1201,15 @@ object NetTools {
      * endpoints are tried once each. -1 only when NONE answer.
      * An explicit [url] still probes exactly that URL (warm-up + median).
      */
+    /** ONE generate_204 probe through the SOCKS, no warm-up
+     *  samples, no retry (fast Outline key test profile). */
+    suspend fun probeOnce(
+        port: Int, timeoutMs: Int = 4_000,
+    ): Long = withContext(Dispatchers.IO) {
+        pingOne(port, "https://www.gstatic.com/generate_204",
+            timeoutMs.coerceIn(500, 10_000))
+    }
+
     suspend fun pingThroughSocks(
         port: Int, url: String = "https://www.gstatic.com/generate_204",
         timeoutMs: Int = 10_000,

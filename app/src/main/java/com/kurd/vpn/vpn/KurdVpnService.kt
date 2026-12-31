@@ -543,6 +543,13 @@ class KurdVpnService : VpnService() {
         // VeePN/Firefox/VPN Gate single country). Empty = the
         // single-country expectedCountry() rules decide.
         val expectedCountries: Set<String> = emptySet(),
+        // v6.13.61 Outline rotation: key for THIS attempt.
+        var configOverride: String = "",
+        var configName: String = "",
+        var outlineFastProof: Boolean = false,
+        // v6.13.61 Firefox allocated entry/bootstrap ports.
+        var firefoxEntryPort: Int = 0,
+        var firefoxBootstrapPort: Int = 0,
     ) {
         val testMode: Boolean get() = depth != null
         fun remainingMs(): Long =
@@ -817,6 +824,9 @@ class KurdVpnService : VpnService() {
      *  general dns_server. Sanction/changer get ONLY the chosen server. */
     private fun dnsServersFor(def: MethodDef): List<String> = when {
         def.kind == Kind.AI -> listOf("1.1.1.1")
+        // Outline: TUN DNS is exactly 1.1.1.1 (no IPv6 DNS,
+        // see allowIpv6Dns), answered by DoH in the core.
+        def.id == "outline" -> listOf("1.1.1.1")
         def.id == "dns_changer" -> {
             val primary = Prefs.dnsChangerPrimary.trim()
             val secondary = Prefs.dnsChangerSecondary.trim()
@@ -987,10 +997,51 @@ class KurdVpnService : VpnService() {
         // exited on its own before the app deadline (e.g. core
         // psiphon internal timeout); a full 360s app timeout is
         // final, so snowflake/tor do not run another identical 6min.
-        val maxAttempts = if (depth == TestDepth.FAST) 1 else 2
+        // v6.13.61 Outline rotation: up to 8 saved proven
+        // keys, selected first; +1 slot to return to the
+        // best slow-but-working key if the rest are worse.
+        val outlineKeys = if (def.id == "outline")
+            com.kurd.vpn.core.FreeExtras.outlineSavedKeys()
+                .take(8) else emptyList()
+        var outlineBest: com.kurd.vpn.core.FreeExtras
+            .OutlineKey? = null
+        var outlineBestBps = -1L
+        var outlineFallback = false
+        val maxAttempts = when {
+            outlineKeys.isNotEmpty() &&
+                depth != TestDepth.FAST ->
+                outlineKeys.size +
+                    if (outlineKeys.size > 1 && !testMode) 1 else 0
+            depth == TestDepth.FAST -> 1
+            else -> 2
+        }
         opts.maxAttempts = maxAttempts
         for (attempt in 1..maxAttempts) {
             opts.attempt = attempt
+            if (outlineKeys.isNotEmpty()) {
+                if (attempt > outlineKeys.size) {
+                    val best = outlineBest ?: break
+                    outlineFallback = true
+                    opts.configOverride = best.text
+                    opts.configName = best.name
+                    opts.outlineFastProof = false
+                    LogStore.net("Outline: برگشت به بهترین کلید " +
+                        "سالم «${best.name}»")
+                } else {
+                    val key = outlineKeys[attempt - 1]
+                    opts.configOverride = key.text
+                    opts.configName = key.name
+                    opts.outlineFastProof =
+                        outlineKeys.size > 1 && !testMode
+                    LogStore.net("Outline: $attempt. کلید " +
+                        "«${key.name}»" +
+                        (if (key.country.isNotBlank())
+                            " (${key.country})" else "") +
+                        (if (key.delayMs > 0)
+                            " · پینگ ذخیره ${key.delayMs} ms"
+                            else "") + " امتحان می‌شود…")
+                }
+            }
             if (testMode && opts.remainingMs() < 2_500L) {
                 lastError = "در سقف زمانی تست (${testCapMs(def.id, depth!!) / 1000} ثانیه) وصل نشد."
                 break
@@ -1004,6 +1055,16 @@ class KurdVpnService : VpnService() {
             if (gen != generation.get()) { cleanupLocked(); return }
             if (core.isFailure) {
                 lastError = core.exceptionOrNull()?.message ?: "هسته خطا داد"
+                if (outlineKeys.isNotEmpty() &&
+                    attempt < maxAttempts &&
+                    (attempt < outlineKeys.size ||
+                        outlineBest != null)) {
+                    LogStore.error("VPN", "Outline: $attempt. " +
+                        "«${opts.configName}» نشد؛ کلید بعدی…")
+                    cleanupLocked(joinTimeoutMs = 2_000L)
+                    if (!waitPortsFree(portsNeeded, 5_000L)) break
+                    continue
+                }
                 if (attempt == 1 && canRecover(def, opts) &&
                     !isFinalLongTimeout(def, opts, lastError)) {
                     applyOnlyModeFallback(def, opts)
@@ -1038,6 +1099,17 @@ class KurdVpnService : VpnService() {
                         "OpenVPN بنویس؛ اگر ندارد، فایل کانفیگ را دوباره " +
                         "از منبعش بگیر، شاید منقضی شده باشد."
                 else "ترافیک، خروجی یا DNS از اتصال اثبات نشد؛ «متصل» اعلام نمی‌شود. لاگ را ببین."
+                if (outlineKeys.isNotEmpty() &&
+                    attempt < maxAttempts &&
+                    (attempt < outlineKeys.size ||
+                        outlineBest != null)) {
+                    LogStore.error("VPN", "Outline: $attempt. " +
+                        "«${opts.configName}» ترافیک/DNS نداد؛ " +
+                        "کلید بعدی…")
+                    cleanupLocked(joinTimeoutMs = 2_000L)
+                    if (!waitPortsFree(portsNeeded, 5_000L)) break
+                    continue
+                }
                 if (attempt == 1 && canRecover(def, opts) &&
                     !isFinalLongTimeout(def, opts, lastError)) {
                     applyOnlyModeFallback(def, opts)
@@ -1090,6 +1162,50 @@ class KurdVpnService : VpnService() {
                         "همان سرور می‌ماند")
                 }
             }
+            // Outline slow-key rotation: proven but ping
+            // >=350ms -> measure real bps; under 0.9 Mbps
+            // with spares left, keep it as best fallback
+            // and try the next key. Unknown bps = keep.
+            if (def.id == "outline" && !testMode &&
+                !outlineFallback && proof.ping >= 350 &&
+                attempt <= outlineKeys.size &&
+                (attempt < outlineKeys.size ||
+                    outlineBest != null)) {
+                val bps = com.kurd.vpn.core.FreeExtras
+                    .measureBps(port)
+                if (bps > 0) {
+                    LogStore.net("Outline: سرعت واقعی " +
+                        String.format(java.util.Locale.US,
+                            "%.2f", bps / 1_000_000.0) + " Mbps")
+                    if (bps < 900_000 &&
+                        (attempt < outlineKeys.size ||
+                            bps < outlineBestBps)) {
+                        if (bps > outlineBestBps) {
+                            outlineBestBps = bps
+                            outlineBest =
+                                outlineKeys[attempt - 1]
+                        }
+                        LogStore.error("NET", "Outline: کلید " +
+                            "کند است؛ کلید بعدی امتحان می‌شود " +
+                            "(بهترین سالم نگه داشته شد)")
+                        cleanupLocked(joinTimeoutMs = 2_000L)
+                        if (!waitPortsFree(portsNeeded, 5_000L))
+                            break
+                        continue
+                    }
+                } else {
+                    LogStore.net("Outline: سنجش سرعت جواب " +
+                        "نداد؛ همان کلید می‌ماند")
+                }
+            }
+            if (def.id == "outline" &&
+                opts.configOverride.isNotBlank()) {
+                com.kurd.vpn.core.FreeExtras.updateOutlineWinner(
+                    opts.configOverride, opts.configName,
+                    proof.ping, proof.exit?.loc ?: "")
+                LogStore.net("Outline: کلید «${opts.configName}» " +
+                    "وصل شد و انتخاب ذخیره شد")
+            }
             val detail = detailFor(def, dnsServers, proof, privateDnsWarn)
             if (proxyOnly) {
                 LogStore.vpn("حالت پروکسی: تونل دستگاه ساخته نمی‌شود و کلید VPN نمی‌آید")
@@ -1122,7 +1238,8 @@ class KurdVpnService : VpnService() {
                 return
             }
             val game = def.kind == Kind.GAME
-            val allowIpv6Dns = !isDnsOnlyMethod(def) && def.kind != Kind.AI
+            val allowIpv6Dns = !isDnsOnlyMethod(def) &&
+                def.kind != Kind.AI && def.id != "outline"
             val fd = establishTun(game, dnsServers, allowIpv6Dns,
                 ipv6Tun = def.kind != Kind.AI)
             if (gen != generation.get()) { fd?.close(); cleanupLocked(); return }
@@ -1363,6 +1480,7 @@ class KurdVpnService : VpnService() {
         // DEEP gets more attempts than FAST so a slow-but-working manual
         // protocol (Psiphon/Tor) is not falsely marked "does not connect".
         val attempts = when {
+            opts.outlineFastProof -> 2
             opts.depth == TestDepth.FAST -> 4
             opts.depth == TestDepth.DEEP -> if (slow) 5 else 4
             opts.isTor -> 6
@@ -1370,10 +1488,11 @@ class KurdVpnService : VpnService() {
             else -> 4
         }
         val configLike = def.kind == Kind.XRAY || def.kind == Kind.POOL
-        val timeoutMs = when (opts.depth) {
-            TestDepth.FAST -> 2_500
-            TestDepth.DEEP -> 4_000
-            null -> if (configLike) 8_000 else 10_000
+        val timeoutMs = when {
+            opts.outlineFastProof -> 4_000
+            opts.depth == TestDepth.FAST -> 2_500
+            opts.depth == TestDepth.DEEP -> 4_000
+            else -> if (configLike) 8_000 else 10_000
         }
         // Direct/DNS methods: proof must not force Cloudflare trace or
         // gstatic (both can be filtered while the direct path works);
@@ -1569,7 +1688,8 @@ class KurdVpnService : VpnService() {
         // Proving the TUN DNS server for every method rejected working
         // tunnels whenever that resolver did not answer in-chain.
         VpnState.setHealthStage("DNS")
-        val dnsServer = if (directLike || def.kind == Kind.AI)
+        val dnsServer = if (directLike || def.kind == Kind.AI ||
+            def.id == "outline")
             dnsServers.first() else "1.1.1.1"
         val domain = if (directLike || def.kind == Kind.AI)
             proofDomainFor(def) else "example.com"
@@ -2410,9 +2530,14 @@ class KurdVpnService : VpnService() {
                 // runs ONLY its own saved config. A studio config
                 // silently serving another protocol hid exactly
                 // which config was connected.
-                val text = if (def.id == "freesocks")
-                    com.kurd.vpn.core.FreeSocks.config()
-                    else Prefs.str("config_${def.id}", "")
+                val text = when {
+                    def.id == "outline" &&
+                        opts.configOverride.isNotBlank() ->
+                        opts.configOverride
+                    def.id == "freesocks" ->
+                        com.kurd.vpn.core.FreeSocks.config()
+                    else -> Prefs.str("config_${def.id}", "")
+                }
                 if (text.isBlank()) {
                     Result.failure(IllegalStateException(
                         when {
@@ -2435,14 +2560,19 @@ class KurdVpnService : VpnService() {
                     if (parsed == null) Result.failure(IllegalStateException(
                         "کانفیگ خوانده نشد. لینک tuic/hysteria2/anytls/vless/vmess/trojan/ss یا فایل وایرگارد را درست وارد کن."))
                     else SingBox.start(this, parsed, port, cancelled,
-                        dnsOverride = dnsOverride, deadlineMs = coreDeadline)
+                        dnsOverride = dnsOverride,
+                        deadlineMs = coreDeadline,
+                        internalMethod = if (def.id == "outline")
+                            "outline" else "")
                 } else {
                     VpnState.setActiveEngine(EngineId.XRAY.name)
                     val parsed = Xray.parseAny(text)
                     if (parsed == null) Result.failure(IllegalStateException(
                         "کانفیگ خوانده نشد. لینک vless/vmess/trojan/ss یا فایل وایرگارد را درست وارد کن."))
                     else Xray.start(this, parsed, port, cancelled,
-                        dnsOverride = dnsOverride, deadlineMs = coreDeadline)
+                        dnsOverride = dnsOverride,
+                        deadlineMs = coreDeadline,
+                        outlineMode = def.id == "outline")
                 }
             }
             Kind.POOL, Kind.AUTO -> startFromPool(
@@ -2990,7 +3120,7 @@ class KurdVpnService : VpnService() {
         if (listOf("wrongpassword", "emaillink",
                 "needcode", "terminal").any { it in name }) return true
         val msg = (error.message ?: "").lowercase()
-        return listOf("need_email_link",
+        return listOf("need_email_link", "rate_limit",
             "email_link", "wrong_password",
             "ایمیل یا رمز موزیلا درست نیست", "کد تأیید می‌خواهد",
             "ایمیل و رمز", "داخل این نسخه نیست")
@@ -3131,17 +3261,97 @@ class KurdVpnService : VpnService() {
         // (and its captcha risk) is skipped entirely.
         // VPN Gate cannot carry here: it runs on the same
         // single sing-box as the Firefox exit.
-        val entryPort = port + 10
-        val bootstrapPort = port + 12
+        val (entryPort, bootstrapPort) = firefoxPorts(port, opts)
         var lastError = ""
         var captchaExits = 0
+        val ff = com.kurd.vpn.core.FirefoxEngine
+        val signedIn = ff.hasSavedAccount(this)
+        // Budget BEFORE any carrier is built: when spent,
+        // stop honestly instead of building carrier after
+        // carrier only to be refused at sign-in.
+        if (!signedIn) {
+            if (!ff.hasCredentials()) {
+                return Result.failure(IllegalStateException(
+                    "اول در تنظیمات فایرفاکس ایمیل و رمز حساب " +
+                        "رایگان موزیلایت را وارد و ذخیره کن، بعد " +
+                        "وصل شو. حساب موزیلا لازم است؛ بدون " +
+                        "حساب وصل نمی‌شود."))
+            }
+            val waitMin = ff.budgetWaitMin()
+            if (waitMin > 0) {
+                LogStore.error("NET", "فایرفاکس: بودجهٔ ورود " +
+                    "تمام شده؛ هیچ حاملی ساخته نمی‌شود. حدود " +
+                    "$waitMin دقیقه صبر کن.")
+                return Result.failure(
+                    com.kurd.vpn.core.FirefoxException(
+                        com.kurd.vpn.core.FirefoxFailKind
+                            .RATE_LIMIT,
+                        ff.cooldownMessage(waitMin)))
+            }
+        }
+        // Flagged VeePN/Opera exit IPs (24h): pick a
+        // different server next time, skip a flagged exit
+        // before any sign-in POST.
+        val nowMs = System.currentTimeMillis()
+        val flaggedIps = Prefs.str("firefox_flagged_exit_ips", "")
+            .split(",").mapNotNull {
+                val ip = it.substringBefore("|").trim()
+                val at = it.substringAfter("|", "")
+                    .toLongOrNull() ?: 0L
+                if (ip.isNotBlank() &&
+                    nowMs - at < 24 * 3600_000L) ip else null
+            }.toSet()
+        fun rememberFlagged(ip: String) {
+            if (ip.isBlank()) return
+            val kept = Prefs.str("firefox_flagged_exit_ips", "")
+                .split(",").filter {
+                    val at = it.substringAfter("|", "")
+                        .toLongOrNull() ?: 0L
+                    nowMs - at < 24 * 3600_000L &&
+                        it.substringBefore("|") != ip
+                }
+            Prefs.setStr("firefox_flagged_exit_ips",
+                (kept + "$ip|$nowMs").takeLast(12)
+                    .joinToString(","))
+        }
         val remembered = Prefs.str("firefox_carrier_ok", "")
         val cleanOrder = listOf("veepn", "opera", "freesocks",
             "geph", "psiphon_wg", "psiphon_de", "psiphon_gb",
             "psiphon_ca", "psiphon_nl", "tor", "lantern",
             "direct")
-        val carriers = (listOf(remembered) + cleanOrder)
-            .filter { it in cleanOrder }.distinct()
+        // Not signed in: at most 3 clean carriers (VeePN,
+        // Opera, then FreeSocks if configured else Geph).
+        // Psiphon/Tor/Lantern shared exits only burn the
+        // sign-in budget. Signed in: full list is fine
+        // (no credential POST at all).
+        val carriers = if (signedIn) {
+            (listOf(remembered) + cleanOrder)
+                .filter { it in cleanOrder }.distinct()
+        } else {
+            val fsCfg = com.kurd.vpn.core.FreeSocks.config()
+            val fsOk = fsCfg.isNotBlank() &&
+                Xray.parseAny(fsCfg) != null
+            val gephSecret = com.kurd.vpn.core.SecretStore
+                .get("config_geph").trim()
+            val gephOk = gephSecret.matches(
+                Regex("^[A-Za-z0-9+/=_-]{20,}$")) ||
+                !opts.testMode
+            val third = when {
+                fsOk -> "freesocks"
+                gephOk -> "geph"
+                else -> ""
+            }
+            if (!fsOk) LogStore.net("فایرفاکس: کانفیگ " +
+                "FreeSocks نیست؛ این حامل در لیست نیست")
+            val base = listOf("veepn", "opera", third)
+                .filter { it.isNotBlank() }
+            (listOf(remembered) + base)
+                .filter { it in base }.distinct().take(3)
+        }
+        LogStore.net("فایرفاکس: " +
+            if (signedIn) "حساب ذخیره هست؛ ورود دوباره لازم نیست"
+            else "حساب ذخیره نیست؛ حداکثر ${carriers.size} " +
+                "خروجی تمیز امتحان می‌شود")
         for (carrier in carriers) {
             com.kurd.vpn.core.FirefoxEngine.stop()
             SingBox.stop()
@@ -3189,6 +3399,7 @@ class KurdVpnService : VpnService() {
                 }
             }
             var useEntryPort = entryPort
+            var carrierExitIp = ""
             if (carrier == "direct") {
                 useEntryPort = 0
                 LogStore.net("فایرفاکس: ورود مستقیم (آخرین راه)…")
@@ -3200,7 +3411,7 @@ class KurdVpnService : VpnService() {
                             .veepnServers(0, networkKey())
                         val winner = com.kurd.vpn.core.FreeProxy
                             .pickWorking(servers, "VeePN", 0,
-                                networkKey())
+                                networkKey(), flaggedIps)
                         if (com.kurd.vpn.core.FreeProxy
                                 .startSocksBridge(winner, entryPort))
                             Result.success(Unit)
@@ -3224,7 +3435,8 @@ class KurdVpnService : VpnService() {
                             val winner =
                                 com.kurd.vpn.core.FreeProxy
                                     .pickWorking(servers, "Opera",
-                                        0, networkKey())
+                                        0, networkKey(),
+                                        flaggedIps)
                             if (com.kurd.vpn.core.FreeProxy
                                     .startSocksBridge(winner,
                                         entryPort))
@@ -3258,7 +3470,8 @@ class KurdVpnService : VpnService() {
                                     com.kurd.vpn.core.FreeProxy
                                         .pickWorking(servers,
                                             "Opera", bootstrapPort,
-                                            networkKey())
+                                            networkKey(),
+                                            flaggedIps)
                                 if (com.kurd.vpn.core.FreeProxy
                                         .startSocksBridge(winner,
                                             entryPort, bootstrapPort))
@@ -3366,20 +3579,39 @@ class KurdVpnService : VpnService() {
                         "فایرفاکس: تونل ورود $label نشد؛ $lastError")
                     stopCarrier()
                     if (!waitPortsFree(
-                            listOf(entryPort, bootstrapPort),
+                            listOf(entryPort, entryPort + 1,
+                                bootstrapPort, bootstrapPort + 1,
+                                10810, 10820),
                             2_500L)) break
                     continue
                 }
                 val info = NetTools.exitInfoFull(entryPort,
                     timeoutMs = 12_000)
+                carrierExitIp = info?.ip.orEmpty()
                 val cc = info?.loc?.uppercase().orEmpty()
+                if (!signedIn && carrierExitIp.isNotBlank() &&
+                    carrierExitIp in flaggedIps) {
+                    lastError = "خروجی $label قبلاً پرچم‌دار بود"
+                    LogStore.error("NET", "فایرفاکس: خروجی " +
+                        "$label قبلاً کپچا گرفته بود؛ بدون ورود " +
+                        "رد شد تا سرور دیگری انتخاب شود…")
+                    stopCarrier()
+                    if (!waitPortsFree(
+                            listOf(entryPort, entryPort + 1,
+                                bootstrapPort, bootstrapPort + 1,
+                                10810, 10820),
+                            2_500L)) break
+                    continue
+                }
                 if (cc == "IR") {
                     lastError = "خروجی $label ایران بود"
                     LogStore.error("NET", "فایرفاکس: خروجی $label " +
                         "ایران است؛ موزیلا قبول نمی‌کند، حامل بعدی…")
                     stopCarrier()
                     if (!waitPortsFree(
-                            listOf(entryPort, bootstrapPort),
+                            listOf(entryPort, entryPort + 1,
+                                bootstrapPort, bootstrapPort + 1,
+                                10810, 10820),
                             2_500L)) break
                     continue
                 }
@@ -3410,17 +3642,41 @@ class KurdVpnService : VpnService() {
                         (ffEx.message ?: "").contains("کپچا"))
                 if (isCaptcha) {
                     captchaExits++
+                    if (carrier in listOf("veepn", "opera"))
+                        rememberFlagged(carrierExitIp)
                     LogStore.error("NET", "فایرفاکس: خروجی $label " +
-                        "کپچا خواست؛ خودکار حامل بعدی، بدون کپچا…")
+                        "کپچا خواست ($captchaExits)؛ بدون کپچا" +
+                        if (captchaExits >= 2 && !signedIn)
+                            "، توقف برای پرچم‌دارتر نشدن حساب…"
+                        else "، خودکار حامل بعدی…")
                 } else {
                     LogStore.error("NET",
                         "فایرفاکس: از داخل $label هم نشد؛ $lastError")
                 }
-                if (firefoxTerminal(chained.exceptionOrNull())) {
+                if (ffEx?.fastBreak == true ||
+                    firefoxTerminal(chained.exceptionOrNull())) {
                     com.kurd.vpn.core.FirefoxEngine.stop()
                     SingBox.stop()
                     stopCarrier()
                     return chained
+                }
+                // Stop after 2 captcha exits (not signed in):
+                // more POSTs only raise Mozilla's risk score.
+                if (!signedIn && captchaExits >= 2) {
+                    com.kurd.vpn.core.FirefoxEngine.stop()
+                    SingBox.stop()
+                    stopCarrier()
+                    val waitMin = ff.budgetWaitMin()
+                    return Result.failure(IllegalStateException(
+                        "فایرفاکس وصل نشد؛ موزیلا روی 2 خروجی " +
+                            "تمیز کپچا خواست و برای بدتر نشدن " +
+                            "حساب متوقف شدیم. کپچا نشان داده " +
+                            "نمی‌شود؛ " +
+                            if (waitMin > 0)
+                                "حدود $waitMin دقیقه صبر کن، " +
+                                    "بعد دوباره بزن."
+                            else "کمی بعد دوباره بزن تا " +
+                                "خروجی عوض شود."))
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 stopCarrier(); throw e
@@ -3433,19 +3689,24 @@ class KurdVpnService : VpnService() {
             if (cancelled()) return Result.failure(
                 IllegalStateException("اتصال لغو شد"))
             if (!waitPortsFree(
-                    listOf(entryPort, bootstrapPort, port),
+                    listOf(entryPort, entryPort + 1,
+                        bootstrapPort, bootstrapPort + 1,
+                        port, 10810, 10820),
                     2_500L)) break
+            if (captchaExits > 0 && !signedIn) delay(3_000L)
         }
+        val waitMin = if (signedIn) 0 else ff.budgetWaitMin()
         return Result.failure(IllegalStateException(
             if (captchaExits > 0)
-                "فایرفاکس وصل نشد؛ موزیلا روی $captchaExits خروجی " +
-                    "کپچا خواست و همهٔ خروجی‌های تمیز (وی‌پی‌ان، " +
-                    "اپرا، FreeSocks، گف، سایفون، تور، لنترن) " +
-                    "امتحان شدند. کپچا نشان داده نمی‌شود؛ کمی " +
-                    "بعد دوباره بزن تا خروجی عوض شود."
-            else "فایرفاکس وصل نشد؛ وی‌پی‌ان، اپرا، FreeSocks، " +
-                "گف، سایفون، تور و لنترن امتحان شدند. " +
-                lastError.take(160)))
+                "فایرفاکس وصل نشد؛ موزیلا روی $captchaExits " +
+                    "خروجی تمیز کپچا خواست. کپچا نشان داده " +
+                    "نمی‌شود؛ " +
+                    if (waitMin > 0)
+                        "حدود $waitMin دقیقه صبر کن، بعد " +
+                            "دوباره بزن."
+                    else "کمی بعد دوباره بزن تا خروجی عوض شود."
+            else "فایرفاکس وصل نشد؛ خروجی‌های تمیز امتحان " +
+                "شدند. " + lastError.take(160)))
     }
 
     private suspend fun startWayout(
@@ -4518,6 +4779,48 @@ class KurdVpnService : VpnService() {
      * Checking +1..+3 for every method failed connects on ports the
      * method never touches.
      */
+    /**
+     * Firefox entry/bootstrap allocation (v6.13.61): blocks
+     * of two (carrier SOCKS + its chain hop) searched upward
+     * from port+14, distinct from {port, 10810, 10820} and
+     * from each other, and actually free right now. Stored
+     * in [opts] so neededPorts/startFirefox agree.
+     */
+    private fun firefoxPorts(port: Int, opts: Opts): Pair<Int, Int> {
+        if (opts.firefoxEntryPort > 0 &&
+            opts.firefoxBootstrapPort > 0)
+            return opts.firefoxEntryPort to
+                opts.firefoxBootstrapPort
+        val reserved = setOf(port, 10810, 10820)
+        fun free(p: Int): Boolean = try {
+            ServerSocket().use {
+                it.bind(InetSocketAddress("127.0.0.1", p)) }
+            true
+        } catch (_: Exception) { false }
+        fun blockOk(p: Int, taken: Set<Int>): Boolean =
+            p in 1024..65534 && p !in reserved &&
+                p + 1 !in reserved && p !in taken &&
+                p + 1 !in taken && free(p) && free(p + 1)
+        var entry = -1
+        var bootstrap = -1
+        var cand = port + 14
+        while (cand <= 65534 && (entry < 0 || bootstrap < 0)) {
+            if (entry < 0) {
+                if (blockOk(cand, emptySet())) entry = cand
+            } else if (blockOk(cand, setOf(entry, entry + 1))) {
+                bootstrap = cand
+            }
+            cand++
+        }
+        if (entry < 0) entry = port + 14
+        if (bootstrap < 0) bootstrap = entry + 2
+        opts.firefoxEntryPort = entry
+        opts.firefoxBootstrapPort = bootstrap
+        LogStore.net("فایرفاکس: پورت ورود $entry و بوت‌استرپ " +
+            "$bootstrap (جدا از داشبورد 10820 و SOCKS 10810)")
+        return entry to bootstrap
+    }
+
     private fun neededPorts(def: MethodDef, opts: Opts, port: Int): List<Int> {
         if (Engines.genericFor(def) != null || def.id == "clean_ip") {
             return listOf(port)
@@ -4526,10 +4829,15 @@ class KurdVpnService : VpnService() {
         // Opera/VeePN chained entry SOCKS on port+10.
         if (def.id in listOf("opera", "veepn", "warp_country"))
             return listOf(port, port + 10)
-        // Firefox: entry port+10 plus the core's fixed dashboard
-        // 10820 and SOCKS 10810.
-        if (def.id == "firefox")
-            return listOf(port, port + 10, 10810, 10820).distinct()
+        // Firefox: allocated entry/bootstrap pairs (see
+        // firefoxPorts) plus fixed dashboard 10820 / SOCKS
+        // 10810. Old entry=port+10/bootstrap=port+12 hit
+        // 10820 exactly at the default port 10808.
+        if (def.id == "firefox") {
+            val (entry, bootstrap) = firefoxPorts(port, opts)
+            return listOf(port, entry, entry + 1, bootstrap,
+                bootstrap + 1, 10810, 10820).distinct()
+        }
         // Classic tor + WARP carrier upstream SOCKS on port+7.
         // Tor alone needs it too: the recovery attempt rides the
         // carrier, so +7 must be free before attempt 1 starts.

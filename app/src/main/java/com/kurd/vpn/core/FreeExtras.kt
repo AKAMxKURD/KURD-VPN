@@ -78,15 +78,15 @@ object FreeExtras {
      *  our own real-delay test decides what is offered).
      *  Pages fetched in parallel with a short timeout so the
      *  Outline panel does not serialise 4 x 20s on a bad line. */
-    suspend fun fetchOutlineKeys(limit: Int = 60): List<FreeKey> =
+    suspend fun fetchOutlineKeys(limit: Int = 24): List<FreeKey> =
         withContext(Dispatchers.IO) {
             val bodies = withTimeoutOrNull(12_000L) {
                 coroutineScope {
-                    (1..4).map { page ->
+                    (1..2).map { page ->
                         async(Dispatchers.IO) {
                             httpGet(
                                 "https://shadowmere.xyz/api/proxies/" +
-                                    "?format=json&page_size=50" +
+                                    "?format=json&page_size=25" +
                                     "&page=$page", 8_000)
                         }
                     }.awaitAll()
@@ -123,6 +123,155 @@ object FreeExtras {
                 "2) حالا با ترافیک واقعی تست می‌شوند…")
             out
         }
+
+    // ---- Outline persisted proven keys (v6.13.61) ----
+    // saved_configs_outline: [{name,text,delay,country,
+    // lastChecked,source,fetchedAt}]. Free fetch replaces
+    // free-source entries only; the user's own (manual)
+    // keys survive every fetch. ss links are never logged
+    // or shown in list rows (name/country/delay only).
+    data class OutlineKey(
+        val name: String, val text: String, val delayMs: Long,
+        val country: String, val lastChecked: String,
+        val source: String, val fetchedAt: Long,
+    )
+
+    private fun readOutlineStore(): MutableList<OutlineKey> {
+        val out = mutableListOf<OutlineKey>()
+        try {
+            val arr = org.json.JSONArray(
+                Prefs.str("saved_configs_outline", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val text = o.optString("text").trim()
+                if (!text.startsWith("ss://")) continue
+                if (out.any { it.text == text }) continue
+                out += OutlineKey(
+                    name = o.optString("name")
+                        .ifBlank { "Outline" },
+                    text = text,
+                    delayMs = o.optLong("delay", -1L),
+                    country = o.optString("country")
+                        .trim().uppercase(),
+                    lastChecked = o.optString("lastChecked"),
+                    source = o.optString("source")
+                        .ifBlank { "free" },
+                    fetchedAt = o.optLong("fetchedAt", 0L))
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun writeOutlineStore(keys: List<OutlineKey>) {
+        val arr = org.json.JSONArray()
+        keys.forEach { k ->
+            arr.put(org.json.JSONObject()
+                .put("name", k.name).put("text", k.text)
+                .put("delay", k.delayMs)
+                .put("country", k.country)
+                .put("lastChecked", k.lastChecked)
+                .put("source", k.source)
+                .put("fetchedAt", k.fetchedAt))
+        }
+        Prefs.setStr("saved_configs_outline", arr.toString())
+    }
+
+    /** Saved Outline keys, selected first, then proven
+     *  fastest. A legacy/manual config_outline that is not
+     *  in the store joins as a manual key (and persists). */
+    fun outlineSavedKeys(): List<OutlineKey> {
+        val store = readOutlineStore()
+        val selected = Prefs.str("config_outline", "").trim()
+        if (selected.startsWith("ss://") &&
+            store.none { it.text == selected }) {
+            store.add(0, OutlineKey(
+                name = Prefs.str(
+                    "config_outline_selected_name", "")
+                    .ifBlank { "کلید من" },
+                text = selected, delayMs = -1L, country = "",
+                lastChecked = "", source = "manual",
+                fetchedAt = System.currentTimeMillis()))
+            writeOutlineStore(store)
+        }
+        return store.sortedWith(
+            compareByDescending<OutlineKey> { it.text == selected }
+                .thenBy { if (it.delayMs > 0) 0 else 1 }
+                .thenBy { if (it.delayMs > 0) it.delayMs
+                    else Long.MAX_VALUE })
+    }
+
+    /** Persist proven free keys; manual keys survive. */
+    fun saveOutlineKeys(proven: List<FreeKey>) {
+        val manual = readOutlineStore()
+            .filter { it.source == "manual" }
+        val now = System.currentTimeMillis()
+        val free = proven.filter {
+            it.link.startsWith("ss://") &&
+                manual.none { m -> m.text == it.link }
+        }.map {
+            OutlineKey(
+                name = "Outline " + it.label
+                    .ifBlank { it.country }.ifBlank { "رایگان" },
+                text = it.link, delayMs = it.delayMs,
+                country = it.country,
+                lastChecked = it.lastChecked,
+                source = "free", fetchedAt = now)
+        }
+        writeOutlineStore((manual + free).take(32))
+        LogStore.net("Outline: ${free.size} کلید سالم ذخیره شد" +
+            if (manual.isNotEmpty())
+                " (کلید خودت هم ماند)" else "")
+    }
+
+    /** The user's own ss key joins the saved list. */
+    fun addManualOutlineKey(text: String, name: String = "") {
+        val key = text.trim()
+        if (!key.startsWith("ss://")) return
+        val store = readOutlineStore()
+        val nm = name.trim().ifBlank { "کلید من" }
+        val idx = store.indexOfFirst { it.text == key }
+        val entry = OutlineKey(nm, key,
+            if (idx >= 0) store[idx].delayMs else -1L,
+            if (idx >= 0) store[idx].country else "",
+            if (idx >= 0) store[idx].lastChecked else "",
+            "manual", System.currentTimeMillis())
+        if (idx >= 0) store[idx] = entry else store.add(0, entry)
+        writeOutlineStore(store.take(32))
+        Prefs.setStr("config_outline", key)
+        Prefs.setStr("config_outline_selected_name", nm)
+    }
+
+    fun selectOutlineKey(key: OutlineKey) {
+        Prefs.setStr("config_outline", key.text)
+        Prefs.setStr("config_outline_selected_name", key.name)
+        Prefs.setSelectedMethod("outline")
+    }
+
+    /** Winner of a connect rotation: persist selection +
+     *  real delay/country measured on this line. */
+    fun updateOutlineWinner(
+        text: String, name: String, delayMs: Long,
+        country: String,
+    ) {
+        val store = readOutlineStore()
+        val idx = store.indexOfFirst { it.text == text }
+        val now = System.currentTimeMillis()
+        val stamp = java.text.SimpleDateFormat(
+            "yyyy-MM-dd HH:mm", java.util.Locale.US)
+            .format(java.util.Date(now))
+        if (idx >= 0) {
+            val old = store[idx]
+            store[idx] = old.copy(
+                delayMs = if (delayMs > 0) delayMs
+                    else old.delayMs,
+                country = country.trim().uppercase()
+                    .ifBlank { old.country },
+                lastChecked = stamp)
+            writeOutlineStore(store)
+        }
+        Prefs.setStr("config_outline", text)
+        Prefs.setStr("config_outline_selected_name", name)
+    }
 
     // ---------------- 5) free Amnezia-family servers ----------------
 
@@ -254,8 +403,10 @@ object FreeExtras {
         onProgress: (Int, Int) -> Unit = { _, _ -> },
     ): List<FreeKey> {
         if (keys.isEmpty()) return emptyList()
+        val fast = keys.all { it.link.startsWith("ss://") }
         val delays = RealDelay.testAll(
-            ctx, keys.map { it.link }, onProgress, scope = "v2kurd")
+            ctx, keys.map { it.link }, onProgress,
+            scope = "v2kurd", fast = fast)
         keys.forEach { it.delayMs = delays[it.link] ?: 0L }
         return keys.filter { it.delayMs > 0 }
             .sortedBy { it.delayMs }

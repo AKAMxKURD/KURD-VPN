@@ -373,29 +373,47 @@ object WarpAwg {
         val (_, base) = createConfig()
         val origEndpoint = Regex("(?im)^\\s*Endpoint\\s*=\\s*(\\S+)")
             .find(base)?.groupValues?.get(1).orEmpty()
-        val endpoints = (listOf(origEndpoint) + listOf(
-            "engage.cloudflareclient.com:2408",
-            "engage.cloudflareclient.com:500",
-            "engage.cloudflareclient.com:1701",
-            "engage.cloudflareclient.com:4500",
-        )).filter { it.isNotBlank() }.distinct()
-        val junk = listOf(
-            Triple(4, 40, 70), Triple(8, 55, 140),
-            Triple(6, 30, 90), Triple(10, 40, 120),
-            Triple(5, 50, 100))
-        val out = endpoints.mapIndexed { i, ep ->
-            val (jc, jmin, jmax) = junk[i % junk.size]
+        // v6.13.61: variants truly differ (endpoint IP:port,
+        // junk, MTU descending <=1280, DNS, keepalive).
+        // Variant 1 is the proven base config UNCHANGED
+        // (API endpoint, 4/40/70, 1280, 1.1.1.1+1.0.0.1, 25);
+        // S1-S4=0 / H1-H4=1-4 stay in every variant.
+        data class Variant(
+            val endpoint: String, val jc: Int, val jmin: Int,
+            val jmax: Int, val mtu: Int, val dns: String,
+            val keepalive: Int)
+        val variants = listOf(
+            Variant(origEndpoint, 4, 40, 70, 1280,
+                "1.1.1.1, 1.0.0.1", 25),
+            Variant("162.159.193.1:500", 8, 55, 140, 1264,
+                "1.0.0.1, 1.1.1.1", 20),
+            Variant("188.114.96.1:1701", 6, 30, 90, 1248,
+                "1.1.1.1", 30),
+            Variant("188.114.97.1:4500", 10, 40, 120, 1232,
+                "1.0.0.1", 15),
+            Variant("162.159.192.1:4443", 5, 50, 100, 1216,
+                "1.1.1.1, 9.9.9.9", 35),
+        )
+        fun setLine(conf: String, key: String, value: String): String =
+            if (Regex("(?im)^\\s*$key\\s*=").containsMatchIn(conf))
+                conf.replace(Regex("(?im)^\\s*$key\\s*=.*$"),
+                    "$key = $value")
+            else conf + "\n$key = $value"
+        val out = variants.mapIndexed { i, v ->
             var conf = base
-                .replace(Regex("(?im)^\\s*Endpoint\\s*=.*$"),
-                    "Endpoint = $ep")
-                .replace(Regex("(?im)^\\s*Jc\\s*=.*$"), "Jc = $jc")
-                .replace(Regex("(?im)^\\s*Jmin\\s*=.*$"),
-                    "Jmin = $jmin")
-                .replace(Regex("(?im)^\\s*Jmax\\s*=.*$"),
-                    "Jmax = $jmax")
-            val port = ep.substringAfterLast(":", "")
+            if (i > 0) {
+                conf = setLine(conf, "Endpoint", v.endpoint)
+                conf = setLine(conf, "Jc", v.jc.toString())
+                conf = setLine(conf, "Jmin", v.jmin.toString())
+                conf = setLine(conf, "Jmax", v.jmax.toString())
+                conf = setLine(conf, "MTU", v.mtu.toString())
+                conf = setLine(conf, "DNS", v.dns)
+                conf = setLine(conf, "PersistentKeepalive",
+                    v.keepalive.toString())
+            }
             val name = "رایگان WARP-AWG ${i + 1}" +
-                if (port.isNotBlank()) " (پورت $port)" else ""
+                if (v.endpoint.isNotBlank())
+                    " (${v.endpoint})" else ""
             name to conf
         }
         LogStore.net("AmneziaWG رایگان: ${out.size} کانفیگ " +
@@ -403,4 +421,5 @@ object WarpAwg {
             "ترافیک واقعی تست می‌شوند.")
         return out
     }
+
 }

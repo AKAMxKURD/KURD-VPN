@@ -59,7 +59,7 @@ import java.security.MessageDigest
  * exits first (VeePN/Opera bridge, FreeSocks, Geph), (2) a
  * captcha answer returns BLOCKED so the service rotates to
  * the next carrier and NO check/captcha page is ever shown,
- * (3) credential POSTs are budgeted (max 6 per 20 min across
+ * (3) credential POSTs are budgeted (max 3 per 30 min across
  * carriers) because rapid repeated sign-ins are exactly what
  * escalates Mozilla's risk score, and (4) [mozillaPreflight]
  * still rejects an already-flagged exit before any POST.
@@ -69,7 +69,7 @@ import java.security.MessageDigest
  * core's own — this file cannot and does not forge them.
  */
 enum class FirefoxFailKind {
-    CAPTCHA, EMAIL_LINK, WRONG_PASSWORD, NO_ACCOUNT,
+    CAPTCHA, RATE_LIMIT, EMAIL_LINK, WRONG_PASSWORD, NO_ACCOUNT,
     NEED_CODE, CODE_REJECTED, MISSING_ACCOUNT, NOT_INSTALLED,
     BLOCKED, CORE_DOWN, ACCOUNTS_EMPTY, POWER, SOCKS_NOT_READY,
     TIMEOUT, CANCELLED, UNKNOWN,
@@ -92,6 +92,9 @@ class FirefoxException(
         // exit and retries sign-in there. The user never sees or
         // types a captcha (akma order 2026-12-30).
         val FAST_BREAK_KINDS = setOf(
+            // RATE_LIMIT: budget spent; another carrier would
+            // only burn more POSTs and raise Mozilla's risk.
+            FirefoxFailKind.RATE_LIMIT,
             FirefoxFailKind.EMAIL_LINK,
             FirefoxFailKind.WRONG_PASSWORD,
             FirefoxFailKind.NO_ACCOUNT,
@@ -113,6 +116,38 @@ object FirefoxEngine : Engine {
     fun isFastBreak(result: Result<Unit>): Boolean =
         (result.exceptionOrNull() as? FirefoxException)?.fastBreak
             ?: false
+
+    /** Saved Mozilla account in the core (sign-in skipped):
+     *  account dir on disk or a recorded successful sign-in.
+     *  The service uses this BEFORE building any carrier to
+     *  cap carrier count / enforce the POST budget. */
+    fun hasSavedAccount(ctx: Context): Boolean {
+        val email = SecretStore.get("firefox_email").trim()
+        val hash = Prefs.str("firefox_email_hash", "")
+        // Account changed since last sign-in: NOT signed in
+        // (a fresh credential POST will happen).
+        if (email.isNotBlank() && hash.isNotBlank() &&
+            hash != emailHash(email)) return false
+        return File(ctx.filesDir, "firefox/accounts")
+            .listFiles()?.any { it.isDirectory } == true ||
+            hash.isNotBlank()
+    }
+
+    fun hasCredentials(): Boolean =
+        SecretStore.get("firefox_email").isNotBlank() &&
+            SecretStore.get("firefox_password").isNotBlank()
+
+    /** Minutes until the credential-POST budget allows a new
+     *  sign-in (0 = allowed now). Checked by the service
+     *  BEFORE any carrier is built. */
+    fun budgetWaitMin(): Int = signInBudgetWaitMin()
+
+    /** Honest cooldown message (no captcha ever shown). */
+    fun cooldownMessage(waitMin: Int): String =
+        "ورود به حساب موزیلا فعلاً انجام نمی‌شود؛ در نیم ساعت " +
+            "گذشته چند بار ورود امتحان شده و تلاش پشت سر هم " +
+            "حساب را پرچم‌دارتر می‌کند. حدود $waitMin دقیقه " +
+            "صبر کن، بعد دوباره بزن. کپچا نشان داده نمی‌شود."
 
     fun binary(ctx: Context): File =
         File(ctx.applicationInfo.nativeLibraryDir, "libfox.so")
@@ -494,8 +529,8 @@ object FirefoxEngine : Engine {
     }
 
     /**
-     * Credential-POST budget: at most 6 sign-in POSTs per
-     * 20 minutes across ALL carriers/connects. Akma's log had
+     * Credential-POST budget: at most 3 sign-in POSTs per
+     * 30 minutes across ALL carriers/connects. Akma's log had
      * a POST per carrier in quick succession, each captcha —
      * that pattern itself raises Mozilla's risk score for the
      * account. Returns minutes to wait, or 0 when allowed.
@@ -505,9 +540,9 @@ object FirefoxEngine : Engine {
         val now = System.currentTimeMillis()
         val recent = Prefs.str("firefox_signin_at", "")
             .split(",").mapNotNull { it.trim().toLongOrNull() }
-            .filter { now - it < 20 * 60_000L }
-        if (recent.size < 6) return 0
-        val waitMs = 20 * 60_000L - (now - recent.min())
+            .filter { now - it < 30 * 60_000L }
+        if (recent.size < 3) return 0
+        val waitMs = 30 * 60_000L - (now - recent.min())
         return ((waitMs + 59_999L) / 60_000L).toInt()
             .coerceAtLeast(1)
     }
@@ -516,7 +551,7 @@ object FirefoxEngine : Engine {
         val now = System.currentTimeMillis()
         val recent = Prefs.str("firefox_signin_at", "")
             .split(",").mapNotNull { it.trim().toLongOrNull() }
-            .filter { now - it < 20 * 60_000L } + now
+            .filter { now - it < 30 * 60_000L } + now
         Prefs.setStr("firefox_signin_at",
             recent.joinToString(","))
     }
@@ -527,6 +562,10 @@ object FirefoxEngine : Engine {
         Prefs.setStr("firefox_carrier_ok", "")
         Prefs.setLong("firefox_captcha_at",
             System.currentTimeMillis())
+        // Captcha-flagged exit: its Mozilla cookies are
+        // poisoned for the next exit too; start clean.
+        try { SecretStore.put("firefox_web_cookies", "") }
+        catch (_: Throwable) {}
     }
 
     /** Captcha failure as BLOCKED (see class doc): the service
@@ -614,9 +653,19 @@ object FirefoxEngine : Engine {
                     "px-captcha", "captcha-delivery",
                     "geo.captcha", "challenge-platform",
                     "just a moment", "attention required",
-                    "bot detection", "unusual traffic")
-                val flagged = (status == 403 || status == 429) &&
-                    markers.any { it in low }
+                    "bot detection", "unusual traffic",
+                    "client challenge", "_fs_ch",
+                    "please enable javascript")
+                // Fastly 406 / client challenge = flagged exit
+                // BEFORE any credential POST is burned.
+                val strong = listOf("px-captcha",
+                    "captcha-delivery", "client challenge")
+                    .any { it in low }
+                val flagged = status == 406 || strong ||
+                    (status in listOf(403, 429, 503) &&
+                        markers.any { it in low }) ||
+                    (status in listOf(403, 429, 503) &&
+                        "fastly" in low)
                 LogStore.net("Firefox: 1) بررسی خروجی موزیلا: " +
                     when {
                         flagged -> "این خروجی پرچم‌دار است " +
@@ -780,16 +829,15 @@ object FirefoxEngine : Engine {
         // every remaining carrier.
         val waitMin = signInBudgetWaitMin()
         if (waitMin > 0) {
-            LogStore.error("NET", "Firefox: 1) در 20 دقیقهٔ " +
-                "گذشته چند بار ورود امتحان شده؛ برای اینکه " +
-                "موزیلا حساب را پرچم‌دار نکند، ورود تازه " +
-                "فعلاً انجام نمی‌شود. 2) حدود $waitMin دقیقهٔ " +
-                "دیگر دوباره وصل شو.")
-            return captchaFailure(
-                "ورود به حساب موزیلا فعلاً انجام نمی‌شود؛ " +
-                    "موزیلا روی خروجی‌های قبلی کپچا خواست و " +
-                    "تلاش‌های پشت سر هم حساب را بدتر می‌کند. " +
-                    "حدود $waitMin دقیقه صبر کن، بعد دوباره بزن.")
+            // Distinct RATE_LIMIT fast-break: NOT a captcha,
+            // another carrier cannot heal it and must not be
+            // built (the old captchaFailure loop burned one
+            // carrier after another for nothing).
+            LogStore.error("NET", "Firefox: 1) بودجهٔ ورود تمام " +
+                "شده (3 بار در 30 دقیقه). 2) حدود $waitMin " +
+                "دقیقه صبر کن، بعد دوباره بزن.")
+            return fail(FirefoxFailKind.RATE_LIMIT,
+                cooldownMessage(waitMin))
         }
         // Preflight BEFORE the credential POST: a flagged exit
         // is rejected here and the service rotates carriers;
@@ -802,8 +850,18 @@ object FirefoxEngine : Engine {
                 "ورود به حساب موزیلا انجام نشد؛ این خروجی از قبل " +
                     "پرچم‌دار بود و رد شد.")
         }
-        // Human-ish pause between page load and credential
-        // POST; an instant POST after connect looks automated.
+        // Human-ish pause + spacing: at least ~45s between
+        // credential POSTs across carriers, so sign-ins never
+        // fire back-to-back (Mozilla risk signal).
+        val lastPost = Prefs.str("firefox_signin_at", "")
+            .split(",").mapNotNull { it.trim().toLongOrNull() }
+            .maxOrNull() ?: 0L
+        val sinceLast = System.currentTimeMillis() - lastPost
+        if (lastPost > 0L && sinceLast < 45_000L) {
+            LogStore.net("Firefox: فاصلهٔ امن بین ورودها؛ " +
+                "${(45_000L - sinceLast) / 1000} ثانیه صبر…")
+            delay(45_000L - sinceLast)
+        }
         delay(3_000L + (System.currentTimeMillis() % 3_000L))
         recordSignInAttempt()
         val (code, text) = try {

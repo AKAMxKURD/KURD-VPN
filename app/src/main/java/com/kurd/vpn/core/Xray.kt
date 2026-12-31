@@ -450,7 +450,7 @@ object Xray {
 
     private fun buildConfig(
         outbound: JSONObject, port: Int, dnsOverride: String = "",
-        entryPort: Int = 0,
+        entryPort: Int = 0, outlineMode: Boolean = false,
     ): JSONObject {
         val scope = V2Settings.activeScope
         val sniffing = if (scope.isBlank()) Prefs.bool("sniffing", true)
@@ -469,9 +469,21 @@ object Xray {
             else -> generalDns()
         }
         val rules = JSONArray()
-            .put(JSONObject().put("type", "field")
-                .put("inboundTag", JSONArray().put("dns-in"))
-                .put("outboundTag", "proxy"))
+        if (outlineMode) {
+            // Outline ONLY: app DNS (UDP/53) goes to the DNS
+            // outbound FIRST (answered by DoH below, never
+            // plain/poisoned), QUIC UDP/443 is blocked so
+            // apps fall back to TCP through the ss tunnel.
+            rules.put(JSONObject().put("type", "field")
+                .put("network", "udp").put("port", "53")
+                .put("outboundTag", "dns-out"))
+            rules.put(JSONObject().put("type", "field")
+                .put("network", "udp").put("port", "443")
+                .put("outboundTag", "block"))
+        }
+        rules.put(JSONObject().put("type", "field")
+            .put("inboundTag", JSONArray().put("dns-in"))
+            .put("outboundTag", "proxy"))
         // v6.13.44 (akma): Gemini/YouTube no-hang — reject QUIC
         // (UDP/443) fast in config scopes so apps fall back to
         // TCP immediately instead of hanging. Toggle in v2kurd
@@ -522,7 +534,7 @@ object Xray {
             LogStore.error("NET",
                 "اشتراک LAN با رمز: آدرس خصوصی LAN پیدا نشد؛ " +
                     "پروکسی فقط روی خود گوشی (127.0.0.1) ماند.")
-        val fakeDns = scope.isNotBlank() && !dnsOnly &&
+        val fakeDns = !outlineMode && scope.isNotBlank() && !dnsOnly &&
             V2Settings.bool(scope, "fakedns", false)
         fun socksInbound(tag: String, listen: String,
                          auth: Pair<String, String>?): JSONObject {
@@ -549,23 +561,33 @@ object Xray {
         val remoteDns = if (scope.isBlank()) ""
             else V2Settings.str(scope, "remote_dns", "")
         val dnsServers = JSONArray()
-        if (!dnsOnly && remoteDns.isNotBlank()) {
+        if (outlineMode) {
+            // DoH by IP through the tunnel; UseIPv4 below.
+            dnsServers.put("https://1.1.1.1/dns-query")
+            dnsServers.put("https://8.8.8.8/dns-query")
+        }
+        if (!outlineMode && !dnsOnly && remoteDns.isNotBlank()) {
             dnsServers.put(JSONObject().put("address", remoteDns)
                 .put("domains", JSONArray().put("geosite:geolocation-!cn")))
         }
-        dnsServers.put(JSONObject().put("address", dns).put("port", 53))
-        if (!dnsOnly && dns != "1.1.1.1") dnsServers.put("1.1.1.1")
+        if (!outlineMode) {
+            dnsServers.put(JSONObject().put("address", dns)
+                .put("port", 53))
+            if (!dnsOnly && dns != "1.1.1.1")
+                dnsServers.put("1.1.1.1")
+        }
         // v6.11.16: direct DNS + host mappings + FakeDNS really wired
         // (were dead switches). All default off/empty = proven path.
         val directDns = if (scope.isBlank() || dnsOnly) ""
             else V2Settings.str(scope, "direct_dns", "").trim()
-        if (directDns.isNotBlank() && directDns != "localhost") {
+        if (!outlineMode && directDns.isNotBlank() &&
+            directDns != "localhost") {
             dnsServers.put(JSONObject().put("address", directDns)
                 .put("domains", JSONArray().put("domain:ir")
                     .put("geosite:category-ir")))
         }
         val dnsHosts = JSONObject()
-        if (!dnsOnly) V2Settings.dnsHostMap(scope)
+        if (!outlineMode && !dnsOnly) V2Settings.dnsHostMap(scope)
             .forEach { (d, a) -> dnsHosts.put(d, a) }
         return JSONObject()
             .put("log", JSONObject().put("loglevel", logLevel))
@@ -618,7 +640,7 @@ object Xray {
                             .put("poolSize", 10000)))
                 }
                 .put("queryStrategy",
-                    if (scope.isNotBlank() &&
+                    if (!outlineMode && scope.isNotBlank() &&
                         V2Settings.bool(scope, "prefer_ipv6", false))
                         "UseIPv6" else "UseIPv4"))
     }
@@ -649,17 +671,21 @@ object Xray {
         ctx: Context, parsed: Xray.Parsed, port: Int,
         cancelled: () -> Boolean = { false },
         dnsOverride: String = "", deadlineMs: Long = 30_000,
+        outlineMode: Boolean = false,
     ): Result<Unit> {
         // v6.13.44 faster connect: race the host's IPs, dial the
         // fastest (SNI untouched). Failure keeps the domain.
+        // Outline skips the IP swap: ss servers are dialed by
+        // their real host exactly as the key says.
         val ob = JSONObject(parsed.outbound.toString())
-        try {
+        if (!outlineMode) try {
             val ip = FastConnect.fastestIp(parsed.address, parsed.port)
             if (ip != null) FastConnect.swapAddress(
                 ob, parsed.address, ip)
         } catch (_: Throwable) {}
         return startWithOutbound(ctx, ob, port, parsed.name,
-            dnsOverride, cancelled, deadlineMs)
+            dnsOverride, cancelled, deadlineMs,
+            outlineMode = outlineMode)
     }
 
     /** KURD BRIDGE exit: [parsed] chained behind the entry SOCKS on
@@ -699,6 +725,7 @@ object Xray {
         ctx: Context, outbound: JSONObject, port: Int, name: String,
         dnsOverride: String = "", cancelled: () -> Boolean = { false },
         deadlineMs: Long = 30_000, entryPort: Int = 0,
+        outlineMode: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
         if (!isInstalled(ctx)) {
@@ -711,7 +738,8 @@ object Xray {
         val dir = File(ctx.filesDir, "xray").apply { mkdirs() }
         val cfg = File(dir, "config.json")
         ensureGeoAssets(ctx, dir)
-        cfg.writeText(buildConfig(outbound, port, dnsOverride, entryPort).toString())
+        cfg.writeText(buildConfig(outbound, port, dnsOverride,
+            entryPort, outlineMode).toString())
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
         LogStore.net("شروع هستهٔ Xray: $name روی پورت $port")

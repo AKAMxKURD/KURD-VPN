@@ -2447,8 +2447,12 @@ object FreeKeysTask {
                         "هیچیان کاری نەکرد."))
                     return@tryLaunch
                 }
-                // Deliver + save the tested config even if the
-                // user is no longer on this screen.
+                // Persist ALL proven keys (manual keys
+                // survive), then deliver even if the user
+                // is no longer on this screen.
+                if (kind == "outline")
+                    com.kurd.vpn.core.FreeExtras
+                        .saveOutlineKeys(proven)
                 val n = onImport(proven.map {
                     arrayOf<Any>(it.link, kind, it.delayMs,
                         (if (kind == "outline") "Outline " else "Amnezia ") +
@@ -2488,6 +2492,7 @@ fun FreeKeysPanel(
     val taskState by FreeKeysTask.state.collectAsState()
     val busy = taskState.runningKind
     val status = taskState.status[kind] ?: ""
+    var outlineTick by remember { mutableStateOf(0) }
     fun run(kind: String) {
         FreeKeysTask.start(ctx, kind, onImport)
     }
@@ -2530,6 +2535,63 @@ fun FreeKeysPanel(
                         "Amnezia خۆڕایی"), fontSize = 13.sp)
             }
             if (status.isNotBlank()) Text(status, fontSize = 13.sp)
+            if (kind == "outline") {
+                // Saved proven keys: name/country/delay only,
+                // never the ss link. Tap = select.
+                val keys = remember(status, busy, outlineTick) {
+                    com.kurd.vpn.core.FreeExtras.outlineSavedKeys()
+                }
+                val selectedText = Prefs.str("config_outline", "")
+                if (keys.isNotEmpty()) {
+                    Text(tr("کلیدهای سالم ذخیره‌شده",
+                        "Saved working keys",
+                        "کلیلە ساغە پاشەکەوتکراوەکان"),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp)
+                    keys.forEach { key ->
+                        val sel = key.text == selectedText
+                        GlassPanel(Modifier.fillMaxWidth(),
+                            selected = sel, onClick = {
+                                com.kurd.vpn.core.FreeExtras
+                                    .selectOutlineKey(key)
+                                outlineTick++
+                            }) {
+                            Row(verticalAlignment =
+                                Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(key.name,
+                                        fontWeight =
+                                            FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1)
+                                    Text(buildString {
+                                        if (key.country
+                                                .isNotBlank())
+                                            append(key.country)
+                                        if (key.delayMs > 0) {
+                                            if (isNotEmpty())
+                                                append(" · ")
+                                            append(
+                                                "${key.delayMs} ms")
+                                        }
+                                        if (key.source ==
+                                                "manual") {
+                                            if (isNotEmpty())
+                                                append(" · ")
+                                            append(tr("کلید من",
+                                                "my key",
+                                                "کلیلی من"))
+                                        }
+                                    }.ifBlank { "—" },
+                                        fontSize = 12.sp)
+                                }
+                                if (sel) Text("✅",
+                                    fontSize = 15.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

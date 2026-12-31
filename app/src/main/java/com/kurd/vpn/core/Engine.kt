@@ -4,6 +4,8 @@ import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -631,8 +633,14 @@ object AwgEngine : Engine {
         // content padding grow every transport packet, so a config
         // MTU of 1420 makes data packets exceed the path MTU and
         // they are silently dropped while the small handshake
-        // succeeds. Clamp AWG MTU to 1280 always (Amnezia value).
-        conf = if (Regex("(?im)^\\s*MTU\\s*=").containsMatchIn(conf)) {
+        // succeeds. Clamp AWG MTU to AT MOST 1280 (Amnezia
+        // value); a smaller config MTU (free variants descend
+        // to 1216) is real and must survive, never forced up.
+        val mtuIn = Regex("(?im)^\\s*MTU\\s*=\\s*(\\d+)")
+            .find(conf)?.groupValues?.get(1)?.toIntOrNull()
+        conf = if (mtuIn != null && mtuIn in 576..1280) {
+            conf
+        } else if (mtuIn != null) {
             conf.replace(Regex("(?im)^\\s*MTU\\s*=\\s*\\d+\\s*$"),
                 "MTU = 1280")
         } else {
@@ -777,7 +785,10 @@ object AwgEngine : Engine {
             "ContentPaddingAddition", "RandomTrailers",
             "PersistentKeepalive", "AllowedIPs", "Address", "DNS")
             .filter { Regex("(?im)^\\s*$it\\s*=").containsMatchIn(userConf) }
-        LogStore.net("AmneziaWG: MTU=1280 · پارامترهای کانفیگ: " +
+        val effMtu = Regex("(?im)^\\s*MTU\\s*=\\s*(\\d+)")
+            .find(buildConfig(userConf, port))?.groupValues
+            ?.get(1)?.toIntOrNull() ?: 1280
+        LogStore.net("AmneziaWG: MTU=$effMtu · پارامترهای کانفیگ: " +
             params.joinToString("،"))
         try {
             val pb = ProcessBuilder(binary(ctx).absolutePath, "-c",
@@ -844,6 +855,28 @@ object AwgEngine : Engine {
 object GephEngine : Engine {
     override val id = EngineId.GEPH
     @Volatile private var process: Process? = null
+    // v6.13.61: ONE shared lock for register/query/start.
+    // Two geph processes on one cache db = "database is
+    // locked"; they must never overlap. The lock is held
+    // only while a helper runs / the main core starts up,
+    // never for the whole connected session. The account
+    // cache (cache/db-<acctTag>) is NEVER deleted here.
+    private val gephMutex = Mutex()
+    @Volatile private var lastLogLocked: Boolean = false
+
+    /** Kill [p] (tree) and really wait for its death. */
+    private suspend fun killAndWait(p: Process?): Boolean {
+        if (p == null) return true
+        var dead = try { CoreProcesses.killTree(p) }
+            catch (_: Throwable) { !p.isAlive }
+        var waited = 0L
+        while (!dead && p.isAlive && waited < 3_000L) {
+            delay(150); waited += 150
+            dead = try { CoreProcesses.killTree(p) }
+                catch (_: Throwable) { !p.isAlive }
+        }
+        return dead || !p.isAlive
+    }
     fun binary(ctx: Context): File =
         File(ctx.applicationInfo.nativeLibraryDir, id.libName)
     override fun isInstalled(ctx: Context): Boolean =
@@ -913,6 +946,13 @@ task_limit: null
     suspend fun registerFreeAccount(
         ctx: Context,
         onProgress: (Int) -> Unit = {},
+    ): Result<Unit> = gephMutex.withLock {
+        registerFreeAccountLocked(ctx, onProgress)
+    }
+
+    private suspend fun registerFreeAccountLocked(
+        ctx: Context,
+        onProgress: (Int) -> Unit = {},
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) return@withContext Result.failure(
             IllegalStateException("هستهٔ گف داخل برنامه نیست."))
@@ -920,7 +960,7 @@ task_limit: null
             return@withContext Result.success(Unit)
         val dir = File(ctx.filesDir, "geph").apply { mkdirs() }
         File(dir, "cache").mkdirs()
-        val cacheFile = File(dir, "cache/query-db")
+        val cacheFile = File(dir, "cache/register-db")
         val sockFile = File(dir, "query.sock").apply { delete() }
         val cfg = File(dir, "geph-register.yaml")
         cfg.writeText(buildConfig("", 0, cacheFile.absolutePath, "",
@@ -1010,7 +1050,7 @@ task_limit: null
             Result.failure(IllegalStateException(
                 t.message ?: "ساخت حساب گف نشد."))
         } finally {
-            try { proc?.let { CoreProcesses.killTree(it) } } catch (_: Exception) {}
+            try { killAndWait(proc) } catch (_: Exception) {}
             try { sockFile.delete() } catch (_: Exception) {}
         }
     }
@@ -1029,6 +1069,12 @@ task_limit: null
      * Phone proof: US is NOT free (broker: no exits match), LT is.
      */
     suspend fun queryFreeCountries(
+        ctx: Context,
+    ): Result<List<String>> = gephMutex.withLock {
+        queryFreeCountriesLocked(ctx)
+    }
+
+    private suspend fun queryFreeCountriesLocked(
         ctx: Context,
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         if (!isInstalled(ctx)) return@withContext Result.failure(
@@ -1123,12 +1169,33 @@ task_limit: null
             Result.failure(IllegalStateException(
                 t.message ?: "لیست خروجی‌های گف گرفته نشد."))
         } finally {
-            try { proc?.let { CoreProcesses.killTree(it) } } catch (_: Exception) {}
+            try { killAndWait(proc) } catch (_: Exception) {}
             try { sockFile.delete() } catch (_: Exception) {}
         }
     }
 
     suspend fun start(
+        ctx: Context, port: Int, country: String,
+        cancelled: () -> Boolean = { false },
+        deadlineMs: Long = 30_000,
+    ): Result<Unit> = gephMutex.withLock {
+        lastLogLocked = false
+        val first = startOnce(ctx, port, country, cancelled,
+            deadlineMs)
+        // Database-locked death with NO live geph left: one
+        // clean retry (old process really dead first). A
+        // live process is never double-started.
+        if (first.isFailure && lastLogLocked &&
+            process?.isAlive != true && !cancelled()) {
+            LogStore.error("NET", "گف: دیتابیس قفل بود و هستهٔ " +
+                "زنده‌ای نمانده؛ یک بار تمیز دوباره شروع می‌شود…")
+            delay(800)
+            lastLogLocked = false
+            startOnce(ctx, port, country, cancelled, deadlineMs)
+        } else first
+    }
+
+    private suspend fun startOnce(
         ctx: Context, port: Int, country: String,
         cancelled: () -> Boolean = { false },
         deadlineMs: Long = 30_000,
@@ -1150,7 +1217,20 @@ task_limit: null
                 "اول دکمهٔ «ساخت حساب رایگان گف» را در صفحهٔ گف بزن " +
                     "یا کلید حساب خودت را بچسبان، بعد اتصال را بزن."))
         }
-        stop()
+        // Old geph must be REALLY dead before the new one
+        // opens the same cache db (locked-database root
+        // cause). killTree result is checked, death awaited,
+        // orphans swept; db-<acctTag> is never deleted.
+        val oldProc = process
+        if (oldProc != null && !killAndWait(oldProc)) {
+            return@withContext Result.failure(IllegalStateException(
+                "هستهٔ قبلی گف هنوز نمرده است؛ برای قفل نشدن " +
+                    "دیتابیس، اتصال تازه شروع نمی‌شود. برنامه را " +
+                    "کامل ببند و دوباره باز کن."))
+        }
+        if (process === oldProc) process = null
+        try { CoreProcesses.killOrphans() } catch (_: Throwable) {}
+        delay(300)
         val dir = File(ctx.filesDir, "geph").apply { mkdirs() }
         File(dir, "cache").mkdirs()
         val acctTag = java.security.MessageDigest.getInstance("SHA-256").digest(secret.toByteArray()).joinToString(""){"%02x".format(it)}.take(32)
@@ -1173,6 +1253,11 @@ task_limit: null
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { line ->
+                        if (line.contains("database is locked", true) ||
+                            line.contains("database locked", true) ||
+                            line.contains("locked", true) &&
+                            line.contains("db", true))
+                            lastLogLocked = true
                         val lvl = if (line.contains("error", true) ||
                             line.contains("fail", true)) "error" else "info"
                         LogStore.add("NET", "Geph: ${line.take(300)}", lvl)

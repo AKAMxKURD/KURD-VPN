@@ -896,10 +896,20 @@ object FreeProxy {
     suspend fun pickWorking(
         servers: List<FreeProxyServer>, label: String,
         socksPort: Int = 0, networkKey: String = "",
+        excludeHosts: Set<String> = emptySet(),
     ): FreeProxyServer = withContext(Dispatchers.IO) {
         noteNetworkKey(networkKey)
         val cacheKey = proxyCacheKey(label, networkKey, socksPort)
-        val ordered = orderByCachedRanks(servers, cacheKey)
+        // Firefox flagged-exit cache: never re-pick a server
+        // whose host/exit Mozilla already captcha-flagged
+        // (unless that would leave nothing at all).
+        val pool = if (excludeHosts.isEmpty()) servers else
+            servers.filter { it.host !in excludeHosts }
+                .ifEmpty { servers }
+        if (pool.size < servers.size) LogStore.net(
+            "$label: ${servers.size - pool.size} سرور پرچم‌دار " +
+                "موزیلا کنار گذاشته شد؛ سرور دیگری انتخاب می‌شود")
+        val ordered = orderByCachedRanks(pool, cacheKey)
         var tried = 0
         for (batch in ordered.chunked(8)) {
             val results = batch.map { s ->

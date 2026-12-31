@@ -57,14 +57,16 @@ object RealDelay {
         ctx: Context, texts: List<String>,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         scope: String = "v2kurd",
+        fast: Boolean = false,
     ): Map<String, Long> = batchMutex.withLock {
-        testAllLocked(ctx, texts, onProgress, scope)
+        testAllLocked(ctx, texts, onProgress, scope, fast)
     }
 
     private suspend fun testAllLocked(
         ctx: Context, texts: List<String>,
         onProgress: (done: Int, total: Int) -> Unit,
         scope: String,
+        fast: Boolean = false,
     ): Map<String, Long> = withContext(Dispatchers.IO) {
         val out = mutableMapOf<String, Long>()
         val unique = texts.distinct()
@@ -84,15 +86,28 @@ object RealDelay {
         }
         var done = unique.size - xrayItems.size - singItems.size
         onProgress(done, unique.size)
-        for (chunk in xrayItems.chunked(CHUNK)) {
-            val res = isolate(chunk) { xrayBatch(ctx, it) }
-            out.putAll(res); done += chunk.size
-            onProgress(done, unique.size)
+        // Fast profile (Outline ss keys): chunk 24, probe
+        // semaphore 5, single 4s probe, no retry, progress
+        // per finished probe instead of per chunk.
+        val chunkSize = if (fast) 24 else CHUNK
+        val probed = java.util.concurrent.atomic.AtomicInteger(done)
+        val onProbe: () -> Unit = {
+            onProgress(minOf(probed.incrementAndGet(),
+                unique.size), unique.size)
         }
-        for (chunk in singItems.chunked(CHUNK)) {
-            val res = isolate(chunk) { singBatch(ctx, it) }
+        for (chunk in xrayItems.chunked(chunkSize)) {
+            val res = isolate(chunk) {
+                xrayBatch(ctx, it, fast, onProbe) }
             out.putAll(res); done += chunk.size
-            onProgress(done, unique.size)
+            onProgress(maxOf(done, probed.get()
+                .coerceAtMost(unique.size)), unique.size)
+        }
+        for (chunk in singItems.chunked(chunkSize)) {
+            val res = isolate(chunk) {
+                singBatch(ctx, it, fast, onProbe) }
+            out.putAll(res); done += chunk.size
+            onProgress(maxOf(done, probed.get()
+                .coerceAtMost(unique.size)), unique.size)
         }
         out
     }
@@ -132,14 +147,30 @@ object RealDelay {
             catch (_: Throwable) { 0L }
         }
 
-    private suspend fun probeAll(ports: List<Int>): List<Long> =
+    private suspend fun probeAll(
+        ports: List<Int>, fast: Boolean = false,
+        onProbe: () -> Unit = {},
+    ): List<Long> =
         coroutineScope {
-            val sem = Semaphore(3) // max 3 heavy probes at once (weak phone/network)
+            // Fast: 5 at once, ONE 4s generate_204 probe.
+            // Normal: 3 heavy probes, one retry (proven).
+            val sem = Semaphore(if (fast) 5 else 3)
             ports.map { port ->
                 async(Dispatchers.IO) {
                     sem.withPermit {
-                        var ms = httpThroughSocks(port, 6_000)
-                        if (ms <= 0) ms = httpThroughSocks(port, 6_000)
+                        val ms = if (fast) {
+                            try {
+                                val m = NetTools.probeOnce(port, 4_000)
+                                if (m >= 0) m else 0L
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) { 0L }
+                        } else {
+                            var m = httpThroughSocks(port, 6_000)
+                            if (m <= 0) m = httpThroughSocks(port, 6_000)
+                            m
+                        }
+                        onProbe()
                         ms
                     }
                 }
@@ -164,6 +195,7 @@ object RealDelay {
      *  core returns real per-config results, zeros included. */
     private suspend fun xrayBatch(
         ctx: Context, items: List<Pair<String, Xray.Parsed>>,
+        fast: Boolean = false, onProbe: () -> Unit = {},
     ): Map<String, Long>? {
         val out = items.associate { it.first to 0L }.toMutableMap()
         if (!Xray.isInstalled(ctx) || items.isEmpty()) return out
@@ -212,7 +244,8 @@ object RealDelay {
             CoreProcesses.protect(proc)
             if (!waitSocks(BASE_PORT, 6_000, proc)) return null
             delay(250)
-            val results = probeAll(items.indices.map { BASE_PORT + it })
+            val results = probeAll(
+                items.indices.map { BASE_PORT + it }, fast, onProbe)
             items.forEachIndexed { i, (text, _) -> out[text] = results[i] }
         } catch (e: CancellationException) {
             // Not a ping failure: the caller was cancelled.
@@ -231,6 +264,7 @@ object RealDelay {
     /** Null = core failed to start (caller bisects). */
     private suspend fun singBatch(
         ctx: Context, items: List<Pair<String, SingBox.Parsed>>,
+        fast: Boolean = false, onProbe: () -> Unit = {},
     ): Map<String, Long>? {
         val out = items.associate { it.first to 0L }.toMutableMap()
         if (!SingBox.isInstalled(ctx) || items.isEmpty()) return out
@@ -313,7 +347,9 @@ object RealDelay {
             if (!waitSocks(BASE_PORT + 100, 6_000, proc))
                 return null
             delay(250)
-            val results = probeAll(items.indices.map { BASE_PORT + 100 + it })
+            val results = probeAll(
+                items.indices.map { BASE_PORT + 100 + it },
+                fast, onProbe)
             items.forEachIndexed { i, (text, _) -> out[text] = results[i] }
         } catch (e: CancellationException) {
             throw e
