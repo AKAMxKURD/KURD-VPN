@@ -254,9 +254,11 @@ object Aether {
         else defaultOn
         if (!on) return emptyList()
         val args = mutableListOf("--fragment")
-        val size = Prefs.str("${prefix}fragment_size", "").trim()
+        val size = if (Prefs.bool("masque_v2", false)) "5-10"
+            else Prefs.str("${prefix}fragment_size", "").trim()
             .ifBlank { "8-16" }
-        val delayV = Prefs.str("${prefix}fragment_delay", "").trim()
+        val delayV = if (Prefs.bool("masque_v2", false)) "5-15"
+            else Prefs.str("${prefix}fragment_delay", "").trim()
             .ifBlank { if (defaultOn) "2-10" else "" }
         if (size.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-size", size)
         if (delayV.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-delay", delayV)

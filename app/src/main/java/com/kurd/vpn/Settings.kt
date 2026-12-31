@@ -297,6 +297,61 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
             }
         }
 
+        item(key = "cache") {
+            val cacheAuto = prefBool("cache_auto_clean", true)
+            var cacheMsg by remember { mutableStateOf("") }
+            fun cacheSize(): Long = try {
+                ctx.cacheDir.walkTopDown()
+                    .filter { it.isFile }.sumOf { it.length() }
+            } catch (_: Throwable) { 0L }
+            var cacheBytes by remember { mutableStateOf(cacheSize()) }
+            LaunchedEffect(cacheAuto) {
+                if (cacheAuto && cacheSize() > 200_000_000L) {
+                    try { ctx.cacheDir.deleteRecursively() }
+                    catch (_: Throwable) {}
+                    cacheBytes = cacheSize()
+                    cacheMsg = tr("کش خودکار پاک شد",
+                        "Cache auto-cleaned", "کاش خۆکار پاک کرایەوە")
+                }
+            }
+            GlassCard(Modifier.fillMaxWidth(),
+                horizontalPaddingDp = 16.dp,
+                verticalPaddingDp = 14.dp) {
+                Column(verticalArrangement =
+                    Arrangement.spacedBy(10.dp)) {
+                    Text(tr("مدیریت کش", "Cache management",
+                        "بەڕێوەبردنی کاش"),
+                        fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                        color = Color.White)
+                    Text(tr("حجم کش: ", "Cache size: ", "قەبارەی کاش: ") +
+                        String.format(Locale.US, "%.1f MB",
+                            cacheBytes / 1048576.0),
+                        fontSize = 13.sp, color = KurdColors.TextDim)
+                    Row(verticalAlignment =
+                        Alignment.CenterVertically) {
+                        Text(tr("پاک‌سازی خودکار وقتی از 200 مگ گذشت",
+                            "Auto-clean over 200 MB",
+                            "پاککردنەوەی خۆکار"),
+                            Modifier.weight(1f), fontSize = 14.sp)
+                        KurdSwitch(checked = cacheAuto,
+                            onCheckedChange = {
+                                Prefs.setBool("cache_auto_clean", it) },
+                            accent = accent)
+                    }
+                    OutlinedButton(onClick = {
+                        try { ctx.cacheDir.deleteRecursively() }
+                        catch (_: Throwable) {}
+                        cacheBytes = cacheSize()
+                        cacheMsg = tr("کش پاک شد", "Cache cleaned",
+                            "کاش پاک کرایەوە")
+                    }) { Text(tr("پاک کردن کش الان",
+                        "Clean cache now", "ئێستا کاش پاک بکە")) }
+                    if (cacheMsg.isNotBlank())
+                        Text(cacheMsg, fontSize = 13.sp)
+                }
+            }
+        }
+
         // 1. Theme & appearance (exact match to reference: palette icon + 4 glowing rounded squares + "+ سفارشی" pill)
         item(key = "theme") {
             GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 16.dp, verticalPaddingDp = 14.dp) {

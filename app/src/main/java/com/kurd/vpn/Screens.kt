@@ -1396,6 +1396,26 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                 TorCountryCards()
             }
             if (masqueCarrier) {
+                val masqueV2 = prefBool("masque_v2", false)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("ترفندهای MASQUE v2",
+                            "MASQUE v2 tricks", "فێڵەکانی MASQUE v2"),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold)
+                        Text(tr("H2 اجباری + تکه‌های کوچک‌تر ClientHello + گیت‌وی موفق قبلی اول؛ برای اینترنت‌های سخت‌گیر.",
+                            "Forced H2 + smaller ClientHello fragments + last good gateway first.",
+                            "H2 و پارچەی بچووکتر."),
+                            fontSize = 12.sp)
+                    }
+                    Switch(masqueV2, {
+                        Prefs.setBool("masque_v2", it)
+                        if (it) {
+                            Prefs.setBool("masque_h2", true)
+                            Prefs.setBool("fragment_hello", true)
+                        }
+                    })
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(tr("ماسک روی HTTP/2", "MASQUE over HTTP/2",
@@ -7559,6 +7579,49 @@ fun ProtocolsScreen(
                 }
             }
 
+            // For-you: last connected + best ping from history
+            run {
+                val lastId = Prefs.lastMethod
+                val best = methods.mapNotNull { m ->
+                    savedPingMs(m.id)?.let { m to it }
+                }.minByOrNull { it.second }
+                if (lastId.isNotBlank() || best != null) {
+                    Spacer(Modifier.height(10.dp))
+                    GlassPanel(Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement =
+                            Arrangement.spacedBy(6.dp)) {
+                            Text(tr("برای تو", "For you", "بۆ تۆ"),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold)
+                            if (lastId.isNotBlank()) Text(
+                                tr("آخرین اتصال: ", "Last connected: ",
+                                    "دوایین پەیوەندی: ") +
+                                    methodName(Methods.byId(lastId)),
+                                fontSize = 13.sp)
+                            if (best != null) Text(
+                                tr("بهترین از سابقه: ", "Best from history: ",
+                                    "باشترین لە مێژوو: ") +
+                                    methodName(best.first) +
+                                    " · ${best.second} ms",
+                                fontSize = 13.sp)
+                            Row(horizontalArrangement =
+                                Arrangement.spacedBy(8.dp)) {
+                                if (lastId.isNotBlank())
+                                    OutlinedButton(onClick = {
+                                        selectAndGoHome(
+                                            Methods.byId(lastId)) }) {
+                                        Text(tr("همان قبلی",
+                                            "Same as last", "هەمان پێشوو")) }
+                                if (best != null)
+                                    OutlinedButton(onClick = {
+                                        selectAndGoHome(best.first) }) {
+                                        Text(tr("بهترین سابقه",
+                                            "Best history", "باشترین")) }
+                            }
+                        }
+                    }
+                }
+            }
             if (showFilters) {
                 Spacer(Modifier.height(8.dp))
                 FlowRowChips {
