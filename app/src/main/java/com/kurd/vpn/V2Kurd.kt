@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -404,6 +406,187 @@ fun ConnectPill(status: String, sub: String, connected: Boolean,
     }
 }
 
+
+/** v6.13.58 (akma): inside v2kurd / free-configs, two clear tabs.
+ *  خانه = status + selected config + share section + capsule.
+ *  کانفیگ‌ها = the list with full room. Default tab is the list so
+ *  configs are visible at once. */
+@Composable
+fun V2TabRow(tab: String, onTab: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = tab == "home",
+            onClick = { onTab("home") },
+            modifier = Modifier.weight(1f),
+            label = { Text(tr("خانه", "Home", "ماڵ")) })
+        FilterChip(selected = tab == "configs",
+            onClick = { onTab("configs") },
+            modifier = Modifier.weight(1f),
+            label = { Text(tr("کانفیگ‌ها", "Configs", "کانفیگەکان")) })
+    }
+}
+
+/** Bottom capsule, same in both tabs: tap = re-ping selected
+ *  config, play button = connect/disconnect. */
+@Composable
+fun V2Capsule(connected: Boolean, connecting: Boolean,
+              selected: V2Entry?, capsulePing: String,
+              capsuleBusy: Boolean, accent: Color,
+              onPing: () -> Unit, onToggle: () -> Unit) {
+    ConnectPill(
+        status = when {
+            connected -> tr("متصل است", "Connected", "پەیوەستە")
+            connecting -> tr("در حال اتصال…", "Connecting…",
+                "پەیوەست دەبێت…")
+            selected != null -> V2Store.info(selected).first
+            else -> tr("کانفیگی انتخاب نشده", "No config selected",
+                "کانفیگ هەڵنەبژێردراوە")
+        },
+        sub = when {
+            capsuleBusy -> tr("در حال پینگ…", "Pinging…",
+                "پینگ دەکرێت…")
+            capsulePing.isNotBlank() -> capsulePing
+            connected || connecting ->
+                tr("ضربه روی کپسول = پینگ · دکمهٔ پخش = قطع",
+                    "Tap capsule = ping · play = disconnect",
+                    "دەست لێدان = پینگ")
+            selected != null -> tr(
+                "ضربه روی کپسول = پینگ · دکمهٔ پخش = اتصال",
+                "Tap capsule = ping · play = connect",
+                "دەست لێدان = پینگ")
+            else -> tr("از تب «کانفیگ‌ها» یکی را انتخاب کن",
+                "Pick one in the Configs tab", "یەکێک هەڵبژێرە")
+        },
+        connected = connected, busy = connecting,
+        accent = accent,
+        onPing = onPing,
+    ) { onToggle() }
+}
+
+/** خانه tab inside v2kurd / free-configs, like the main Home:
+ *  status, selected config, traffic path when connected, the
+ *  share-config section (QR lives ONLY here), connect capsule. */
+@Composable
+fun V2HomeTab(connected: Boolean, connecting: Boolean,
+              selected: V2Entry?, accent: Color,
+              capsulePing: String, capsuleBusy: Boolean,
+              onPing: () -> Unit, onToggle: () -> Unit,
+              modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val exitIp by VpnState.exitIp.collectAsState()
+    val exitCountry by VpnState.exitCountry.collectAsState()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        GlassPanel(Modifier.fillMaxWidth(), selected = connected,
+            selectedRed = true) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(when {
+                    connected -> tr("متصل است", "Connected", "پەیوەستە")
+                    connecting -> tr("در حال اتصال…", "Connecting…",
+                        "پەیوەست دەبێت…")
+                    else -> tr("قطع است", "Disconnected", "پچڕاوە")
+                }, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                    color = if (connected) Color(0xFF2ECC71)
+                        else Color.White)
+                if (selected == null) {
+                    Text(tr("1. هنوز کانفیگی انتخاب نشده.\n" +
+                        "2. از تب «کانفیگ‌ها» یکی را لمس کن.\n" +
+                        "3. برگرد اینجا و دکمهٔ پخش کپسول را بزن.",
+                        "1. No config selected.\n2. Pick one in Configs.\n" +
+                            "3. Come back and tap play.",
+                        "1. کانفیگ هەڵنەبژێردراوە."),
+                        fontSize = 13.sp, lineHeight = 20.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.75f))
+                } else {
+                    val (name, proto, addr) = V2Store.info(selected)
+                    Text("1. " + tr("کانفیگ انتخاب‌شده: ", "Selected: ",
+                        "هەڵبژێردراو: ") + name,
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Ltr {
+                        Text("2. $proto · $addr", fontSize = 12.5.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                                .copy(alpha = 0.65f))
+                    }
+                    Text("3. " + tr("پینگ کانفیگ: ", "Config ping: ",
+                        "پینگ: ") + when {
+                            selected.pingMs > 0 -> "${selected.pingMs} ms"
+                            selected.pingMs == 0L ->
+                                tr("جواب نداد", "failed", "وەڵامی نەدایەوە")
+                            else -> tr("تست نشده؛ روی کپسول ضربه بزن",
+                                "untested; tap the capsule",
+                                "تاقی نەکراوەتەوە")
+                        }, fontSize = 13.sp)
+                    if (connected && exitCountry.isNotBlank()) {
+                        Text("4. " + tr("خروجی: ", "Exit: ", "دەرچوون: ") +
+                            countryFaName(exitCountry) +
+                            if (exitIp.isNotBlank()) " · $exitIp" else "",
+                            fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+        if (connected) {
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(tr("مسیر ترافیک", "Traffic path",
+                        "ڕێڕەوی ترافیک"), fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold)
+                    Text(tr("گوشی ← VPN ← اینترنت",
+                        "Phone ← VPN ← Internet",
+                        "مۆبایل ← VPN ← ئینتەرنێت"),
+                        fontSize = 13.sp, color = Color(0xFF2ECC71),
+                        fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        if (selected != null) {
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("اشتراک‌گذاری کانفیگ", "Share config",
+                        "هاوبەشکردنی کانفیگ"), fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold)
+                    Text(tr("1. این کانفیگ خصوصی است؛ فقط به فرد مطمئن بده.",
+                        "1. Private config; share only with someone trusted.",
+                        "1. ئەم کانفیگە تایبەتە."),
+                        fontSize = 12.sp, color = Color(0xFFFFB74D))
+                    QrShareButton { selected.text }
+                    Row(horizontalArrangement =
+                        Arrangement.spacedBy(8.dp)) {
+                        SmallChip(tr("کپی کانفیگ", "Copy config",
+                            "کۆپی کانفیگ")) {
+                            copyText(ctx, "config", selected.text) }
+                        SmallChip(tr("اشتراک‌گذاری متنی", "Share as text",
+                            "هاوبەشکردن")) {
+                            shareText(ctx, selected.text) }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        V2Capsule(connected, connecting, selected, capsulePing,
+            capsuleBusy, accent, onPing, onToggle)
+        Spacer(Modifier.height(14.dp))
+    }
+}
+
+/** Protocol log as a dialog, opened from the small لاگ button
+ *  beside the help chip (akma: not a big panel under the list). */
+@Composable
+fun V2LogDialog(method: String, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Color(0xFF1A1012),
+        title = { Text(tr("لاگ پروتکل", "Protocol log", "لۆگی پرۆتۆکۆڵ")) },
+        text = { V2LogPanel(method = method, startOpen = true) },
+        confirmButton = {
+            Button(onClick = onClose) {
+                Text(tr("بستن", "Close", "داخستن")) }
+        },
+    )
+}
+
 /** Hidden-protocol source for an edited config text: when the type
  *  (scheme) changes in edit, source follows the new type. */
 fun sourceForEditedText(text: String, oldSource: String): String {
@@ -438,6 +621,8 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     var capsulePing by remember { mutableStateOf("") }
     var capsuleBusy by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf("configs") }
+    var showLog by remember { mutableStateOf(false) }
     var editEntry by remember { mutableStateOf<V2Entry?>(null) }
     var deleteEntry by remember { mutableStateOf<V2Entry?>(null) }
     val selectedId = prefStr("v2kurd_selected_id", "")
@@ -714,6 +899,41 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
     }
     val selected = entries.firstOrNull { it.id == selectedId }
 
+    // Capsule: tap = re-ping selected, play = connect/disconnect.
+    fun capsuleTap() {
+        val sel = selected
+        if (sel == null) toast(ctx, tr(
+            "اول یک کانفیگ انتخاب کن",
+            "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
+        else if (!capsuleBusy) {
+            capsuleBusy = true; capsulePing = ""
+            scope.launch {
+                val ms = RealDelay.testOne(ctx, sel.text)
+                capsuleBusy = false
+                capsulePing = if (ms > 0)
+                    tr("پینگ واقعی: $ms ms",
+                        "Real ping: $ms ms", "پینگ: $ms ms")
+                else tr("پینگ جواب نداد",
+                    "Ping failed", "پینگ وەڵامی نەدایەوە")
+                persist(entries.map {
+                    if (it.id == sel.id)
+                        it.copy(pingMs = ms) else it })
+            }
+        }
+    }
+    fun capsuleToggle() {
+        when {
+            connected || connecting -> ConnectionController.stop()
+            selected != null -> {
+                select(selected)
+                ConnectionController.start("v2kurd", Prefs.country)
+            }
+            else -> toast(ctx, tr("اول یک کانفیگ انتخاب کن",
+                "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
+        }
+    }
+    if (showLog) V2LogDialog("v2kurd") { showLog = false }
+
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -730,9 +950,20 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                     color = MaterialTheme.colorScheme.onBackground
                         .copy(alpha = 0.65f))
             }
+            SmallChip(tr("لاگ", "Log", "لۆگ")) { showLog = true }
+            Spacer(Modifier.width(6.dp))
             SectionHelpChip("v2kurd")
         }
         Spacer(Modifier.height(10.dp))
+        V2TabRow(tab) { tab = it }
+        Spacer(Modifier.height(10.dp))
+        if (tab == "home") {
+            V2HomeTab(connected, connecting, selected,
+                Color(0xFF7C4DFF), capsulePing, capsuleBusy,
+                onPing = { capsuleTap() },
+                onToggle = { capsuleToggle() },
+                modifier = Modifier.weight(1f))
+        } else {
         // Top panel — exact left-to-right order akma asked for:
         // تنظیمات، افزودن، آپدیت اشتراک، مرتب، پینگ، حذف بی‌پینگ‌ها
         GlassPanel(Modifier.fillMaxWidth()) {
@@ -812,18 +1043,20 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        // QR share of selected config only, compact row
-        if (selected != null) {
-            Row(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End) {
-                QrShareButton { selected.text }
-            }
-            Spacer(Modifier.height(6.dp))
-        }
         LazyColumn(
             Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (shown.isEmpty()) item(key = "empty") {
+                GlassPanel(Modifier.fillMaxWidth()) {
+                    Text(tr("1. کانفیگی اینجا نیست.\n" +
+                        "2. با «افزودن» کانفیگ یا لینک اشتراک بده، " +
+                        "یا «آپدیت اشتراک» را بزن.",
+                        "1. No configs here.\n2. Tap Add or Update subs.",
+                        "1. کانفیگ نییە."),
+                        fontSize = 13.5.sp, lineHeight = 20.sp)
+                }
+            }
             items(shown, key = { it.id }) { e ->
                 val (name, proto, addr) = remember(e.id, e.text, e.name) {
                     V2Store.info(e)
@@ -844,16 +1077,19 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                                         color = MaterialTheme.colorScheme
                                             .onSurface.copy(alpha = 0.65f))
                                 }
-                                if (e.source.isNotBlank()) Text(
-                                    Methods.byId(e.source).fa,
-                                    fontSize = 11.5.sp, color = Color(0xFFFFB74D))
-                                if (e.sub.isNotBlank()) Text(
-                                    tr("اشتراک ", "Subscription ",
-                                        "بەشداری ") + (subList.firstOrNull {
-                                        it.url == e.sub }?.name ?: ""),
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                        .copy(alpha = 0.5f))
+                                val tagLine = listOfNotNull(
+                                    e.source.takeIf { it.isNotBlank() }
+                                        ?.let { Methods.byId(it).fa },
+                                    e.sub.takeIf { it.isNotBlank() }?.let {
+                                        tr("اشتراک ", "Subscription ",
+                                            "بەشداری ") + (subList
+                                            .firstOrNull { s2 ->
+                                                s2.url == it }?.name ?: "")
+                                    }).joinToString(" · ")
+                                if (tagLine.isNotBlank()) Text(tagLine,
+                                    fontSize = 11.5.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = Color(0xFFFFB74D))
                             }
                             PingBadge(
                                 if (e.pingMs < 0) null else e.pingMs,
@@ -869,15 +1105,6 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                                         it.copy(saved = !it.saved) else it
                                 })
                             }
-                            IconBtn("⚡", "test") {
-                                scope.launch {
-                                    val ms = RealDelay.testOne(ctx, e.text)
-                                    persist(entries.map {
-                                        if (it.id == e.id)
-                                            it.copy(pingMs = ms) else it
-                                    })
-                                }
-                            }
                             var menuOpen by remember(e.id) {
                                 mutableStateOf(false) }
                             Box {
@@ -886,20 +1113,10 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
                                     onDismissRequest = {
                                         menuOpen = false }) {
                                     DropdownMenuItem(text = {
-                                        Text(tr("اشتراک‌گذاری", "Share",
-                                            "هاوبەشکردن")) },
-                                        onClick = { menuOpen = false
-                                            shareText(ctx, e.text) })
-                                    DropdownMenuItem(text = {
                                         Text(tr("ویرایش", "Edit",
                                             "دەستکاری")) },
                                         onClick = { menuOpen = false
                                             editEntry = e })
-                                    DropdownMenuItem(text = {
-                                        Text(tr("کپی", "Copy", "کۆپی")) },
-                                        onClick = { menuOpen = false
-                                            copyText(ctx, "config",
-                                                e.text) })
                                     DropdownMenuItem(text = {
                                         Text(tr("حذف", "Delete",
                                             "سڕینەوە")) },
@@ -917,76 +1134,13 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
             }
             item(key = "foot") { Spacer(Modifier.height(8.dp)) }
         }
-        if (connected) {
-            Spacer(Modifier.height(8.dp))
-            Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
-                "Traffic path: phone ← VPN ← internet",
-                "ڕێڕەوی ترافیک: مۆبایل ← VPN ← ئینتەرنێت"),
-                fontSize = 12.sp, color = Color(0xFF2ECC71),
-                fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.height(8.dp))
-        V2LogPanel()
         Spacer(Modifier.height(10.dp))
-        ConnectPill(
-            status = when {
-                connected -> tr("متصل است", "Connected", "پەیوەستە")
-                connecting -> tr("در حال اتصال…", "Connecting…",
-                    "پەیوەست دەبێت…")
-                selected != null -> V2Store.info(selected).first
-                else -> tr("سروری انتخاب نشده", "No server selected",
-                    "ڕاژە هەڵنەبژێردراوە")
-            },
-            sub = when {
-                capsuleBusy -> tr("در حال پینگ…", "Pinging…",
-                    "پینگ دەکرێت…")
-                capsulePing.isNotBlank() -> capsulePing
-                connected || connecting ->
-                    tr("ضربه روی کپسول = پینگ · دکمهٔ پخش = قطع",
-                        "Tap capsule = ping · play = disconnect",
-                        "دەست لێدان = پینگ")
-                selected != null -> tr(
-                    "ضربه روی کپسول = پینگ · دکمهٔ پخش = اتصال",
-                    "Tap capsule = ping · play = connect",
-                    "دەست لێدان = پینگ")
-                else -> tr("یکی از فهرست را لمس کنید",
-                    "Tap one from the list", "یەکێک لە لیستەکە هەڵبژێرە")
-            },
-            connected = connected, busy = connecting,
-            accent = Color(0xFF7C4DFF),
-            onPing = {
-                val sel = selected
-                if (sel == null) toast(ctx, tr(
-                    "اول یک کانفیگ انتخاب کن",
-                    "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
-                else if (!capsuleBusy) {
-                    capsuleBusy = true; capsulePing = ""
-                    scope.launch {
-                        val ms = RealDelay.testOne(ctx, sel.text)
-                        capsuleBusy = false
-                        capsulePing = if (ms > 0)
-                            tr("پینگ واقعی: $ms ms",
-                                "Real ping: $ms ms", "پینگ: $ms ms")
-                        else tr("پینگ جواب نداد",
-                            "Ping failed", "پینگ وەڵامی نەدایەوە")
-                        persist(entries.map {
-                            if (it.id == sel.id)
-                                it.copy(pingMs = ms) else it })
-                    }
-                }
-            },
-        ) {
-            when {
-                connected || connecting -> ConnectionController.stop()
-                selected != null -> {
-                    select(selected)
-                    ConnectionController.start("v2kurd", Prefs.country)
-                }
-                else -> toast(ctx, tr("اول یک کانفیگ انتخاب کن",
-                    "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
-            }
-        }
+        V2Capsule(connected, connecting, selected, capsulePing,
+            capsuleBusy, Color(0xFF7C4DFF),
+            onPing = { capsuleTap() },
+            onToggle = { capsuleToggle() })
         Spacer(Modifier.height(14.dp))
+        } // else configs tab
     }
 }
 
@@ -1376,6 +1530,8 @@ fun FreeConfigsScreen(back: () -> Unit) {
     var filterSub by remember { mutableStateOf("") }
     var capsulePing by remember { mutableStateOf("") }
     var capsuleBusy by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf("configs") }
+    var showLog by remember { mutableStateOf(false) }
 
     val subList = remember(entries.size, busy) {
         V2Settings.subs("v2kurd") }
@@ -1411,6 +1567,42 @@ fun FreeConfigsScreen(back: () -> Unit) {
             back = { page = "menu" }); return }
     }
 
+    // Capsule: tap = re-ping selected (was missing here), play =
+    // connect/disconnect.
+    fun capsuleTap() {
+        val sel = selected
+        if (sel == null) toast(ctx, tr(
+            "اول یک کانفیگ انتخاب کن",
+            "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
+        else if (!capsuleBusy) {
+            capsuleBusy = true; capsulePing = ""
+            scope.launch {
+                val ms = RealDelay.testOne(ctx, sel.text, scope = "free")
+                capsuleBusy = false
+                capsulePing = if (ms > 0)
+                    tr("پینگ واقعی: $ms ms",
+                        "Real ping: $ms ms", "پینگ: $ms ms")
+                else tr("پینگ جواب نداد",
+                    "Ping failed", "پینگ وەڵامی نەدایەوە")
+                persist(entries.map {
+                    if (it.id == sel.id)
+                        it.copy(pingMs = ms) else it })
+            }
+        }
+    }
+    fun capsuleToggle() {
+        when {
+            connected || connecting -> ConnectionController.stop()
+            selected != null -> {
+                select(selected)
+                ConnectionController.start("free", Prefs.country)
+            }
+            else -> toast(ctx, tr("اول یک کانفیگ انتخاب کن",
+                "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
+        }
+    }
+    if (showLog) V2LogDialog("free") { showLog = false }
+
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -1440,9 +1632,20 @@ fun FreeConfigsScreen(back: () -> Unit) {
                     color = MaterialTheme.colorScheme.onBackground
                         .copy(alpha = 0.65f))
             }
+            SmallChip(tr("لاگ", "Log", "لۆگ")) { showLog = true }
+            Spacer(Modifier.width(6.dp))
             SectionHelpChip("free")
         }
         Spacer(Modifier.height(10.dp))
+        V2TabRow(tab) { tab = it }
+        Spacer(Modifier.height(10.dp))
+        if (tab == "home") {
+            V2HomeTab(connected, connecting, selected,
+                Color(0xFF00ACC1), capsulePing, capsuleBusy,
+                onPing = { capsuleTap() },
+                onToggle = { capsuleToggle() },
+                modifier = Modifier.weight(1f))
+        } else {
         GlassPanel(Modifier.fillMaxWidth()) {
             CompositionLocalProvider(
                 LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -1558,20 +1761,6 @@ fun FreeConfigsScreen(back: () -> Unit) {
                                         it.copy(saved = !it.saved) else it
                                 })
                             }
-                            SmallChip(tr("تست", "Test", "تاقیکردنەوە")) {
-                                scope.launch {
-                                    val ms = RealDelay.testOne(ctx, e.text, scope = "free")
-                                    persist(entries.map {
-                                        if (it.id == e.id)
-                                            it.copy(pingMs = ms) else it
-                                    })
-                                }
-                            }
-                            SmallChip(tr("کپی", "Copy", "کۆپی")) {
-                                copyText(ctx, "config", e.text)
-                            }
-                            SmallChip(tr("اشتراک‌گذاری", "Share",
-                                "هاوبەشکردن")) { shareText(ctx, e.text) }
                             if (e.saved) SmallChip(tr("حذف", "Delete",
                                 "سڕینەوە")) {
                                 persist(entries.filter { it.id != e.id })
@@ -1583,44 +1772,12 @@ fun FreeConfigsScreen(back: () -> Unit) {
             item(key = "foot") { Spacer(Modifier.height(8.dp)) }
         }
         Spacer(Modifier.height(10.dp))
-        ConnectPill(
-            status = when {
-                connected -> tr("متصل است", "Connected", "پەیوەستە")
-                connecting -> tr("در حال اتصال…", "Connecting…",
-                    "پەیوەست دەبێت…")
-                selected != null -> V2Store.info(selected).first
-                else -> tr("کانفیگی انتخاب نشده", "No config selected",
-                    "کانفیگ هەڵنەبژێردراوە")
-            },
-            sub = when {
-                capsuleBusy -> tr("در حال پینگ…", "Pinging…",
-                    "پینگ دەکرێت…")
-                capsulePing.isNotBlank() -> capsulePing
-                connected || connecting ->
-                    tr("ضربه روی کپسول = پینگ · دکمهٔ پخش = قطع",
-                        "Tap capsule = ping · play = disconnect",
-                        "دەست لێدان = پینگ")
-                selected != null -> tr(
-                    "ضربه روی کپسول = پینگ · دکمهٔ پخش = اتصال",
-                    "Tap capsule = ping · play = connect",
-                    "دەست لێدان = پینگ")
-                else -> tr("یکی را لمس کن، بعد این دکمه را بزن",
-                    "Tap one, then this button", "یەکێک هەڵبژێرە")
-            },
-            connected = connected, busy = connecting,
-            accent = Color(0xFF00ACC1),
-        ) {
-            when {
-                connected || connecting -> ConnectionController.stop()
-                selected != null -> {
-                    select(selected)
-                    ConnectionController.start("free", Prefs.country)
-                }
-                else -> toast(ctx, tr("اول یک کانفیگ انتخاب کن",
-                    "Pick a config first", "سەرەتا کانفیگێک هەڵبژێرە"))
-            }
-        }
+        V2Capsule(connected, connecting, selected, capsulePing,
+            capsuleBusy, Color(0xFF00ACC1),
+            onPing = { capsuleTap() },
+            onToggle = { capsuleToggle() })
         Spacer(Modifier.height(14.dp))
+        } // else configs tab
     }
 }
 
@@ -2062,16 +2219,16 @@ fun TelegramProxyScreen(back: () -> Unit) {
 /** v6.13.56: v2kurd protocol log (akma: v2kurd had no log).
  *  Numbered, secret-redacted by LogStore, auto-clears on app exit. */
 @Composable
-fun V2LogPanel() {
+fun V2LogPanel(method: String = "v2kurd", startOpen: Boolean = false) {
     val ctx = LocalContext.current
-    var open by remember { mutableStateOf(false) }
+    var open by remember(method, startOpen) { mutableStateOf(startOpen) }
     val lines by com.kurd.vpn.core.LogStore.flow.collectAsState()
-    val mine = lines.filter { it.method == "v2kurd" }.takeLast(40)
+    val mine = lines.filter { it.method == method }.takeLast(40)
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("لاگ پروتکل v2kurd", "v2kurd protocol log",
-                    "لۆگی v2kurd"), Modifier.weight(1f),
+                Text(tr("لاگ پروتکل", "Protocol log",
+                    "لۆگی پرۆتۆکۆڵ"), Modifier.weight(1f),
                     fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 TextButton(onClick = { open = !open }) {
                     Text(if (open) tr("بستن", "Close", "داخستن")
@@ -2080,7 +2237,7 @@ fun V2LogPanel() {
                 }
                 if (open) TextButton(onClick = {
                     copyText(ctx, "log",
-                        com.kurd.vpn.core.LogStore.dump(method = "v2kurd"))
+                        com.kurd.vpn.core.LogStore.dump(method = method))
                 }) { Text(tr("کپی", "Copy", "کۆپی"), fontSize = 13.sp) }
             }
             if (open) {
@@ -2090,12 +2247,17 @@ fun V2LogPanel() {
                     "No log yet; connect or ping first.",
                     "هێشتا لۆگ نییە."), fontSize = 12.5.sp,
                     lineHeight = 19.sp)
-                else mine.forEachIndexed { i, line ->
-                    Text("${i + 1}. ${line.time} ${line.text}",
-                        fontSize = 11.5.sp, lineHeight = 17.sp,
-                        color = if (line.level == "error")
-                            Color(0xFFFF8A80)
-                        else Color.White.copy(alpha = 0.88f))
+                else Column(
+                    Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    mine.forEachIndexed { i, line ->
+                        Text("${i + 1}. ${line.time} ${line.text}",
+                            fontSize = 11.5.sp, lineHeight = 17.sp,
+                            color = if (line.level == "error")
+                                Color(0xFFFF8A80)
+                            else Color.White.copy(alpha = 0.88f))
+                    }
                 }
             }
         }

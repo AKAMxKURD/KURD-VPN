@@ -41,13 +41,30 @@ import java.security.MessageDigest
  * Failure contract for the service carrier loop (which lives in
  * KurdVpnService, not here): every failure from [start] is a
  * [FirefoxException] with a typed [FirefoxFailKind]. When
- * [FirefoxException.fastBreak] is true (CAPTCHA / EMAIL_LINK /
+ * [FirefoxException.fastBreak] is true (EMAIL_LINK /
  * WRONG_PASSWORD / NO_ACCOUNT / NEED_CODE / MISSING_ACCOUNT /
  * NOT_INSTALLED) another carrier cannot heal it — stop the loop
  * and show the message. Use [isFastBreak]. This file also calls
  * [stop] itself on every failure (power fail included), so the
  * next carrier always starts from a clean core; the service
  * should still call [stop] between carriers defensively.
+ *
+ * CAPTCHA (akma 2026-12-31): Mozilla's check page showed
+ * "verifying", then a captcha, and the app did not exit that
+ * page. Other apps do not captcha because their exits are not
+ * flagged shared/datacenter addresses; ours are, so the fix is
+ * ROTATION, never showing/typing a captcha. A captcha answer
+ * is therefore returned as BLOCKED (not CAPTCHA): the service
+ * opens the in-app check WebView only for kind==CAPTCHA, so
+ * BLOCKED makes it stop this carrier and try the next clean
+ * exit at once (Psiphon US/DE/GB/CA/NL, Tor, Geph, Lantern).
+ * Before any credential POST, [mozillaPreflight] probes the
+ * exit with real browser headers + a persistent cookie jar and
+ * rejects an already-flagged exit without burning a sign-in
+ * attempt (repeated sign-ins are what escalate Mozilla's risk
+ * score). Coordinator: in KurdVpnService.startFirefox, drop
+ * the FirefoxCheck branch and count BLOCKED-with-captcha-text
+ * in captchaExits; then kind can go back to CAPTCHA safely.
  */
 enum class FirefoxFailKind {
     CAPTCHA, EMAIL_LINK, WRONG_PASSWORD, NO_ACCOUNT,
@@ -474,6 +491,206 @@ object FirefoxEngine : Engine {
             } == true
     }
 
+    /** A captcha-flagged exit: forget it as the remembered
+     *  carrier so the next connect does not start there again. */
+    private fun forgetFlaggedCarrier() {
+        Prefs.setStr("firefox_carrier_ok", "")
+        Prefs.setLong("firefox_captcha_at",
+            System.currentTimeMillis())
+    }
+
+    /** Captcha failure as BLOCKED (see class doc): the service
+     *  rotates to the next carrier and no check page is shown.
+     *  Message avoids the service's terminal-message tokens. */
+    private fun captchaFailure(
+        message: String, httpCode: Int = 0,
+    ): Result<Unit> {
+        forgetFlaggedCarrier()
+        return fail(FirefoxFailKind.BLOCKED,
+            "$message خروجی تمیز بعدی خودکار امتحان می‌شود؛ " +
+                "کپچا نشان داده نمی‌شود. اگر همهٔ خروجی‌ها " +
+                "پرچم‌دار باشند کمی بعد دوباره بزن تا خروجی " +
+                "عوض شود.", httpCode)
+    }
+
+    /**
+     * Probe this carrier exit against Mozilla BEFORE sign-in,
+     * with real Firefox browser headers and a persistent cookie
+     * jar (encrypted SecretStore, values never logged), through
+     * the entry SOCKS. Returns true only on an explicit bot
+     * challenge (403/429 + challenge markers) — that exit is
+     * flagged and must be rotated without a credential POST.
+     * Any network/unknown answer returns false: the core
+     * sign-in remains the judge, preflight never blocks a
+     * carrier on a guess. Direct (entryPort 0) is not probed:
+     * local DNS is filtered and direct is the last carrier.
+     */
+    private fun mozillaPreflight(entryPort: Int): Boolean {
+        if (entryPort <= 0) return false
+        return try {
+            Socket().use { sock ->
+                sock.connect(
+                    InetSocketAddress("127.0.0.1", entryPort), 3_000)
+                sock.soTimeout = 8_000
+                if (!socks5Dial(sock, "accounts.firefox.com", 443)) {
+                    LogStore.net("Firefox: 1) بررسی خروجی جواب " +
+                        "نداد؛ ورود مستقیم امتحان می‌شود")
+                    return false
+                }
+                val factory = javax.net.ssl.SSLSocketFactory
+                    .getDefault()
+                    as javax.net.ssl.SSLSocketFactory
+                val tls = factory.createSocket(
+                    sock, "accounts.firefox.com", 443, true)
+                    as javax.net.ssl.SSLSocket
+                tls.soTimeout = 8_000
+                tls.sslParameters = tls.sslParameters.apply {
+                    serverNames = listOf(
+                        javax.net.ssl.SNIHostName(
+                            "accounts.firefox.com"))
+                    endpointIdentificationAlgorithm = "HTTPS"
+                }
+                tls.startHandshake()
+                val jar = SecretStore.get("firefox_web_cookies")
+                val req = StringBuilder()
+                    .append("GET / HTTP/1.1\r\n")
+                    .append("Host: accounts.firefox.com\r\n")
+                    .append("User-Agent: Mozilla/5.0 (Android 14; " +
+                        "Mobile; rv:128.0) Gecko/128.0 " +
+                        "Firefox/128.0\r\n")
+                    .append("Accept: text/html,application/" +
+                        "xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n")
+                    .append("Accept-Language: en-US,en;q=0.9\r\n")
+                    .append("Upgrade-Insecure-Requests: 1\r\n")
+                    .append("Sec-Fetch-Dest: document\r\n")
+                    .append("Sec-Fetch-Mode: navigate\r\n")
+                    .append("Sec-Fetch-Site: none\r\n")
+                if (jar.isNotBlank())
+                    req.append("Cookie: $jar\r\n")
+                req.append("Connection: close\r\n\r\n")
+                tls.outputStream.write(
+                    req.toString().toByteArray(Charsets.US_ASCII))
+                tls.outputStream.flush()
+                val raw = readBounded(tls.inputStream, 96_000)
+                val text = raw.toString(Charsets.UTF_8)
+                saveCookies(text)
+                val status = text.lineSequence().firstOrNull()
+                    ?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: 0
+                val low = text.lowercase()
+                val markers = listOf(
+                    "are you a robot", "verify you are human",
+                    "px-captcha", "captcha-delivery",
+                    "geo.captcha", "challenge-platform",
+                    "just a moment", "attention required",
+                    "bot detection", "unusual traffic")
+                val flagged = (status == 403 || status == 429) &&
+                    markers.any { it in low }
+                LogStore.net("Firefox: 1) بررسی خروجی موزیلا: " +
+                    when {
+                        flagged -> "این خروجی پرچم‌دار است " +
+                            "(HTTP $status)؛ بدون ورود رد می‌شود"
+                        status in 200..399 ->
+                            "خروجی تمیز است (HTTP $status)؛ ورود…"
+                        else -> "جواب قطعی نیامد (HTTP $status)؛ " +
+                            "ورود امتحان می‌شود"
+                    })
+                flagged
+            }
+        } catch (t: Throwable) {
+            LogStore.net("Firefox: 1) بررسی خروجی نشد " +
+                "(${t.javaClass.simpleName})؛ ورود امتحان می‌شود")
+            false
+        }
+    }
+
+    /** SOCKS5 dial on an already-connected local socket. */
+    private fun socks5Dial(
+        sock: Socket, host: String, port: Int,
+    ): Boolean {
+        val out = sock.getOutputStream()
+        val inp = sock.getInputStream()
+        out.write(byteArrayOf(5, 1, 0)); out.flush()
+        val greet = ByteArray(2)
+        if (!readExact(inp, greet) || greet[0].toInt() != 5 ||
+            greet[1].toInt() != 0) return false
+        val hostBytes = host.toByteArray(Charsets.US_ASCII)
+        val req = mutableListOf<Byte>(5, 1, 0, 3,
+            hostBytes.size.toByte())
+        hostBytes.forEach { req += it }
+        req += (port shr 8).toByte(); req += port.toByte()
+        out.write(req.toByteArray()); out.flush()
+        val head = ByteArray(4)
+        if (!readExact(inp, head) || head[1].toInt() != 0)
+            return false
+        val skip = when (head[3].toInt()) {
+            1 -> 4 + 2
+            3 -> (inp.read() and 0xFF) + 2
+            4 -> 16 + 2
+            else -> return false
+        }
+        return readExact(inp, ByteArray(skip))
+    }
+
+    private fun readExact(
+        inp: java.io.InputStream, buf: ByteArray,
+    ): Boolean {
+        var off = 0
+        while (off < buf.size) {
+            val n = inp.read(buf, off, buf.size - off)
+            if (n < 0) return false
+            off += n
+        }
+        return true
+    }
+
+    private fun readBounded(
+        inp: java.io.InputStream, cap: Int,
+    ): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        try {
+            while (out.size() < cap) {
+                val n = inp.read(buf, 0,
+                    minOf(buf.size, cap - out.size()))
+                if (n < 0) break
+                out.write(buf, 0, n)
+            }
+        } catch (_: Throwable) {}
+        return out.toByteArray()
+    }
+
+    /** Persist Set-Cookie name=value pairs (encrypted, capped,
+     *  never logged) so Mozilla sees a returning browser, not a
+     *  fresh bot, on the next carrier/connect. */
+    private fun saveCookies(responseHead: String) {
+        try {
+            val jar = linkedMapOf<String, String>()
+            SecretStore.get("firefox_web_cookies")
+                .split(";").map { it.trim() }
+                .filter { "=" in it }.forEach {
+                    jar[it.substringBefore("=")] =
+                        it.substringAfter("=")
+                }
+            var changed = false
+            for (line in responseHead.lineSequence()) {
+                if (!line.startsWith("set-cookie:", true)) continue
+                val pair = line.substringAfter(":")
+                    .substringBefore(";").trim()
+                if ("=" in pair) {
+                    jar[pair.substringBefore("=")] =
+                        pair.substringAfter("=")
+                    changed = true
+                }
+            }
+            if (changed) {
+                val value = jar.entries.toList().takeLast(20)
+                    .joinToString("; ") { "${it.key}=${it.value}" }
+                    .take(4_000)
+                SecretStore.put("firefox_web_cookies", value)
+            }
+        } catch (_: Throwable) {}
+    }
+
     /**
      * Sign in with the stored Mozilla account. The core API is
      * ASYNC (signin_flow.go): POST /api/signin {email,password}
@@ -492,7 +709,7 @@ object FirefoxEngine : Engine {
      * forced — the ready-account shortcut never serves the old
      * account under a new email.
      */
-    private suspend fun signIn(): Result<Unit> {
+    private suspend fun signIn(entryPort: Int): Result<Unit> {
         val email = SecretStore.get("firefox_email").trim()
         val password = SecretStore.get("firefox_password")
         val savedHash = Prefs.str("firefox_email_hash", "")
@@ -522,6 +739,14 @@ object FirefoxEngine : Engine {
                     "موزیلایت را وارد و ذخیره کن، بعد وصل شو. " +
                     "حساب موزیلا لازم است؛ بدون حساب وصل نمی‌شود.")
         }
+        // Preflight BEFORE the credential POST: a flagged exit
+        // is rejected here and the service rotates carriers;
+        // no sign-in attempt is burned and no captcha is shown.
+        if (mozillaPreflight(entryPort)) {
+            return captchaFailure(
+                "ورود به حساب موزیلا انجام نشد؛ این خروجی از قبل " +
+                    "پرچم‌دار بود و رد شد.")
+        }
         val (code, text) = try {
             api("POST", "/api/signin", JSONObject()
                 .put("email", email).put("password", password),
@@ -533,9 +758,13 @@ object FirefoxEngine : Engine {
         val id = jsonOf(text).optString("id", "")
         if (code !in 200..299 || id.isBlank()) {
             logApiFailure("شروع ورود", code, text)
+            if (text.contains("captcha", true)) {
+                logApiFailure("شروع ورود", code, text)
+                return captchaFailure(
+                    "ورود به حساب موزیلا انجام نشد؛ موزیلا روی " +
+                        "این خروجی کپچا خواست.", code)
+            }
             val kind = when {
-                text.contains("captcha", true) ->
-                    FirefoxFailKind.CAPTCHA
                 text.contains("email_link", true) ->
                     FirefoxFailKind.EMAIL_LINK
                 text.contains("wrong_password", true) ->
@@ -549,7 +778,7 @@ object FirefoxEngine : Engine {
         }
         LogStore.net("Firefox: ورود به حساب موزیلا شروع شد…")
         var answeredCode = false
-        val deadline = System.currentTimeMillis() + 180_000L
+        val deadline = System.currentTimeMillis() + 90_000L
         while (System.currentTimeMillis() < deadline) {
             delay(1_500)
             val (c, t) = try {
@@ -581,7 +810,7 @@ object FirefoxEngine : Engine {
                                     "رمز ندارد؛ اول در سایت موزیلا " +
                                     "حساب بساز."
                         "need_captcha", "captcha" ->
-                            FirefoxFailKind.CAPTCHA to
+                            FirefoxFailKind.BLOCKED to
                                 "این خروجی کپچا خواست؛ خروجی " +
                                     "تمیز بعدی امتحان می‌شود."
                         "need_email_link", "email_link" ->
@@ -601,6 +830,8 @@ object FirefoxEngine : Engine {
                             view.optString("error", "")
                                 .ifBlank { "دوباره بزن." }
                     }
+                    if (kind == FirefoxFailKind.BLOCKED)
+                        forgetFlaggedCarrier()
                     return fail(kind,
                         "ورود به حساب موزیلا نشد. $hint", c)
                 }
@@ -640,24 +871,18 @@ object FirefoxEngine : Engine {
                     SecretStore.put("firefox_code", "")
                 }
                 "need_captcha" -> {
-                    // Never log captcha data and never ask the
-                    // user to type it: Mozilla's own browser-check
-                    // page runs in-app through this same exit
-                    // (FirefoxCheck), then sign-in retries here.
-                    val checkUrl = listOf(
-                        "check_url", "captcha_url", "url",
-                        "browser_check_url", "challenge_url",
-                    ).firstNotNullOfOrNull { k ->
-                        view.optString(k, "").takeIf {
-                            it.startsWith("https://")
-                        }
-                    } ?: "https://accounts.firefox.com/"
-                    LogStore.error("NET", "Firefox: موزیلا روی این " +
-                        "خروجی بررسی مرورگر خواست؛ صفحهٔ بررسی " +
-                        "داخل برنامه باز می‌شود…")
-                    return fail(FirefoxFailKind.CAPTCHA,
-                        "موزیلا بررسی مرورگر خواست؛ صفحهٔ بررسی " +
-                            "داخل برنامه خودش رد می‌شود.", c, checkUrl)
+                    // Never show/type a captcha and never open
+                    // Mozilla's check page (akma 2026-12-31: it
+                    // stuck on "verifying" with a captcha and
+                    // the app did not exit). This exit is
+                    // flagged; BLOCKED makes the service rotate
+                    // to the next clean carrier immediately.
+                    LogStore.error("NET", "Firefox: 2) موزیلا روی " +
+                        "این خروجی کپچا خواست؛ صفحهٔ کپچا نشان " +
+                        "داده نمی‌شود، خروجی تمیز بعدی…")
+                    return captchaFailure(
+                        "ورود به حساب موزیلا انجام نشد؛ موزیلا " +
+                            "روی این خروجی کپچا خواست.", c)
                 }
                 "need_email_link" -> {
                     logApiFailure("لینک ایمیل موزیلا", c, t)
@@ -730,7 +955,7 @@ object FirefoxEngine : Engine {
         }
         setUpstream(entryPort)
         // Stage 2: sign-in (or a ready, unchanged account).
-        val signed = signIn()
+        val signed = signIn(entryPort)
         if (signed.isFailure) {
             stop()
             return@withContext signed

@@ -150,12 +150,25 @@ object QuotaReminder {
                 "quota_silent", "یادآوری حجم (بی‌صدا)",
                 android.app.NotificationManager.IMPORTANCE_LOW).apply {
                 setSound(null, null); enableVibration(false) })
+            // Tapping opens the app (it did nothing before).
+            // Unique code 7102 + unique data URI.
+            val open = android.app.PendingIntent.getActivity(ctx, 7102,
+                android.content.Intent(ctx,
+                    com.kurd.vpn.MainActivity::class.java)
+                    .setData(android.net.Uri.parse("kurdvpn://open/quota"))
+                    .addFlags(
+                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                            android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                    android.app.PendingIntent.FLAG_IMMUTABLE)
             nm.notify(7100 + (name.hashCode() and 0xFF),
                 android.app.Notification.Builder(ctx, "quota_silent")
                     .setSound(null).setOnlyAlertOnce(true)
                     .setContentTitle("حجم/زمان اشتراک کم شده")
                     .setContentText(info.fa())
                     .setSmallIcon(android.R.drawable.stat_sys_warning)
+                    .setContentIntent(open)
                     .setAutoCancel(true).build())
         } catch (_: Throwable) {}
     }
@@ -573,6 +586,19 @@ class BatteryGuardReceiver : android.content.BroadcastReceiver() {
             if (st == ConnState.CONNECTED ||
                 st == ConnState.CONNECTING ||
                 st == ConnState.PROXY) return
+            // Background work must continue when leaving the app:
+            // between test protocols the state is IDLE/ERROR, so
+            // this guard used to kill the test's (or speed test's)
+            // engines 2 minutes after backgrounding. A running
+            // test / speed test / update download wins; leftover
+            // engines are reaped on a later pass instead.
+            try {
+                if (com.kurd.vpn.UiTaskController.testState.value.running ||
+                    com.kurd.vpn.UiTaskController.speedState.value.running)
+                    return
+                val upd = UpdateManager.state.value
+                if (upd.downloading >= 0 && !upd.paused) return
+            } catch (_: Throwable) {}
             BatteryGuard.killLeftoverEngines()
             LogStore.net("نگهبان باتری: موتورهای اضافه بعد از " +
                 "بستن برنامه خاموش شدند")
@@ -584,10 +610,14 @@ class BatteryGuardReceiver : android.content.BroadcastReceiver() {
             try {
                 val am = ctx.getSystemService(
                     android.app.AlarmManager::class.java) ?: return
+                // Unique code 7401 + unique action/data URI.
                 val pi = android.app.PendingIntent.getBroadcast(
                     ctx, 7401,
                     android.content.Intent(ctx,
-                        BatteryGuardReceiver::class.java),
+                        BatteryGuardReceiver::class.java)
+                        .setAction("com.kurd.vpn.BATTERY_GUARD")
+                        .setData(android.net.Uri.parse(
+                            "kurdvpn://action/com.kurd.vpn.BATTERY_GUARD")),
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or
                         android.app.PendingIntent.FLAG_IMMUTABLE)
                 am.setAndAllowWhileIdle(

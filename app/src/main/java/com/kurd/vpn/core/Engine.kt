@@ -650,7 +650,80 @@ object AwgEngine : Engine {
         return conf + "\n\n[Socks5]\nBindAddress = 127.0.0.1:$port\n"
     }
 
+    /** v6.13.58 (akma log: handshake initiation repeated, no
+     *  answer, forever on one dead endpoint): with no override,
+     *  rotate the user's OWN saved AWG configs. SOCKS-ready is
+     *  NOT proof (wireproxy listens before any handshake), so
+     *  each config must pass a real traffic probe through its
+     *  SOCKS; dead endpoint -> next config, numbered log.
+     *  Winner is persisted as the selected config. An explicit
+     *  override (chained paths) keeps the old single-try path. */
     suspend fun start(
+        ctx: Context, port: Int,
+        cancelled: () -> Boolean = { false },
+        deadlineMs: Long = 30_000,
+        configOverride: String = "",
+    ): Result<Unit> {
+        if (configOverride.isNotBlank())
+            return startOne(ctx, port, cancelled, deadlineMs,
+                configOverride)
+        val saved = FreeExtras.awgSavedConfigs()
+        if (saved.size <= 1) {
+            val r = startOne(ctx, port, cancelled, deadlineMs, "")
+            if (r.isFailure) return r
+            val ms = NetTools.pingThroughSocks(port,
+                timeoutMs = 12_000)
+            if (ms >= 0) {
+                LogStore.net("AmneziaWG: ترافیک واقعی رد شد " +
+                    "(${ms}ms)؛ هندشیک سرور جواب داده است.")
+                return r
+            }
+            stop()
+            return Result.failure(IllegalStateException(
+                "1. سرور AmneziaWG به هندشیک جواب نداد (ترافیک رد نشد). " +
+                    "2. کانفیگ دیگری ذخیره کن یا کانفیگ تازه بگیر؛ " +
+                    "سرور رایگان عمومی AmneziaWG وجود ندارد."))
+        }
+        var lastErr = ""
+        for ((i, pair) in saved.withIndex()) {
+            if (cancelled()) {
+                stop()
+                return Result.failure(
+                    IllegalStateException("اتصال لغو شد"))
+            }
+            val (name, conf) = pair
+            val ep = FreeExtras.awgEndpointOf(conf)
+            LogStore.net("AmneziaWG: ${i + 1}. سرور «$name»" +
+                (if (ep.isNotBlank()) " ($ep)" else "") +
+                " امتحان می‌شود…")
+            val r = startOne(ctx, port, cancelled,
+                minOf(deadlineMs, 25_000L), conf)
+            if (r.isSuccess) {
+                val ms = NetTools.pingThroughSocks(port,
+                    timeoutMs = 12_000)
+                if (ms >= 0) {
+                    Prefs.setStr("config_amneziawg", conf)
+                    Prefs.setStr(
+                        "config_amneziawg_selected_name", name)
+                    LogStore.net("AmneziaWG: ${i + 1}. «$name» " +
+                        "وصل شد و ترافیک واقعی رد شد (${ms}ms).")
+                    return r
+                }
+                lastErr = "هندشیک «$name» جواب نداد"
+            } else {
+                lastErr = r.exceptionOrNull()?.message ?: ""
+            }
+            LogStore.error("NET", "AmneziaWG: ${i + 1}. «$name» " +
+                "نشد؛ سرور بعدی…")
+            stop()
+        }
+        return Result.failure(IllegalStateException(
+            "1. هیچ‌کدام از ${saved.size} کانفیگ AmneziaWG ذخیره‌شده " +
+                "به هندشیک جواب ندادند. 2. کانفیگ تازه بگیر و " +
+                "دوباره بزن. $lastErr"))
+    }
+
+    private suspend fun startOne(
         ctx: Context, port: Int,
         cancelled: () -> Boolean = { false },
         deadlineMs: Long = 30_000,

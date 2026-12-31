@@ -124,9 +124,14 @@ class KurdWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_title, "KURD VPN")
             views.setTextViewText(R.id.widget_status, status)
             views.setTextColor(R.id.widget_status, color)
+            // Unique code 7101 + unique data URI: no other
+            // PendingIntent in the app can collapse into this one.
             val toggle = PendingIntent.getBroadcast(
-                ctx, 0,
-                Intent(ctx, KurdWidgetToggle::class.java).setAction(ACTION_TOGGLE),
+                ctx, 7101,
+                Intent(ctx, KurdWidgetToggle::class.java)
+                    .setAction(ACTION_TOGGLE)
+                    .setData(android.net.Uri.parse(
+                        "kurdvpn://action/$ACTION_TOGGLE")),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_root, toggle)
@@ -158,17 +163,49 @@ class KurdWidget : AppWidgetProvider() {
             if (VpnState.state.value in listOf(ConnState.CONNECTED,
                     ConnState.PROXY, ConnState.CONNECTING)) {
                 widgetAttempt = ""
-                stopVpn(ctx)
+                stopFromWidget(ctx)
             } else if (!Prefs.proxyOnly && VpnService.prepare(ctx) != null) {
                 // VPN consent must happen inside the app (proxy mode needs none).
                 ctx.startActivity(
                     Intent(ctx, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP))
             } else {
                 startMethod(ctx, tapMethod(), fromWidget = true)
             }
             refresh(ctx)
             requestTileRefresh(ctx)
+        }
+
+        /**
+         * Disconnect from widget/tile. Plain startService (the old
+         * stopVpn) is silently dropped while the app is in the
+         * background, so the tap did nothing — «قطع نمیشه». A
+         * foreground-service start is delivered (the service goes
+         * foreground first in onStartCommand, then stops), and
+         * during a protocol test it sends TEST_STOP so the test
+         * loop is cancelled too, not left waiting forever.
+         */
+        fun stopFromWidget(ctx: Context) {
+            val action = if (UiTaskController.testState.value.running)
+                KurdVpnService.ACTION_TEST_STOP
+            else KurdVpnService.ACTION_STOP
+            val intent = Intent(ctx, KurdVpnService::class.java)
+                .setAction(action)
+            try {
+                ContextCompat.startForegroundService(ctx, intent)
+            } catch (_: Throwable) {
+                try { ctx.startService(intent) } catch (_: Throwable) {
+                    try {
+                        ctx.startActivity(
+                            Intent(ctx, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    } catch (_: Throwable) {}
+                }
+            }
         }
 
         fun startMethod(ctx: Context, methodId: String, fromWidget: Boolean = false) {
@@ -187,7 +224,9 @@ class KurdWidget : AppWidgetProvider() {
                 // Background FGS limits: open the app instead of crashing.
                 try {
                     ctx.startActivity(Intent(ctx, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP))
                 } catch (_: Throwable) {}
             }
         }

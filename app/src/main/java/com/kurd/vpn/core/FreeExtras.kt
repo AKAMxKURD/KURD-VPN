@@ -1,13 +1,17 @@
 package com.kurd.vpn.core
 
 import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.net.InetSocketAddress
@@ -22,9 +26,12 @@ import javax.net.ssl.SSLSocket
  * v6.13.44 (akma chose MLM-inspired items 1,2,3,4,5,11; method
  * learned, own code, no MLM code/names/lists):
  *  - free Outline keys: public tested-key API fetch + real test
- *  - free Amnezia-family servers: public Hysteria2 lists + real test
- *    (public wireguard:// links carry no peer key/address, so they
- *    are honestly skipped, never faked)
+ *  - free AmneziaWG: there is NO public free AWG server list (a
+ *    real .conf needs a private key + a named peer; public
+ *    wireguard:// links carry neither). Hysteria2 is a different
+ *    protocol and is never stuffed into config_amneziawg again
+ *    (akma 2026-12-31: 80 Hysteria2 fetched during AWG connect,
+ *    handshake then repeated with no answer).
  *  - WARP chosen country: free proxy chained AFTER WARP, country
  *    proven by a real trace request through the whole chain
  *  - Psiphon throughput measure for slow-server switching
@@ -67,25 +74,36 @@ object FreeExtras {
 
     /** Tested free ss:// keys from the public Shadowmere API
      *  (is_active + country + last_checked come from the source;
-     *  our own real-delay test decides what is offered). */
+     *  our own real-delay test decides what is offered).
+     *  Pages fetched in parallel with a short timeout so the
+     *  Outline panel does not serialise 4 x 20s on a bad line. */
     suspend fun fetchOutlineKeys(limit: Int = 60): List<FreeKey> =
         withContext(Dispatchers.IO) {
+            val bodies = withTimeoutOrNull(12_000L) {
+                coroutineScope {
+                    (1..4).map { page ->
+                        async(Dispatchers.IO) {
+                            httpGet(
+                                "https://shadowmere.xyz/api/proxies/" +
+                                    "?format=json&page_size=50" +
+                                    "&page=$page", 8_000)
+                        }
+                    }.awaitAll()
+                }
+            } ?: emptyList()
             val out = mutableListOf<FreeKey>()
-            var page = 1
-            while (out.size < limit && page <= 4) {
-                val body = httpGet(
-                    "https://shadowmere.xyz/api/proxies/" +
-                        "?format=json&page_size=50&page=$page")
-                    ?: break
+            val seen = mutableSetOf<String>()
+            for (body in bodies) {
+                if (body == null) continue
                 val results = try {
                     JSONObject(body).optJSONArray("results")
-                } catch (_: Throwable) { null } ?: break
-                if (results.length() == 0) break
+                } catch (_: Throwable) { null } ?: continue
                 for (i in 0 until results.length()) {
                     val o = results.optJSONObject(i) ?: continue
                     if (!o.optBoolean("is_active", false)) continue
                     val link = o.optString("url", "").trim()
-                    if (!link.startsWith("ss://")) continue
+                    if (!link.startsWith("ss://") ||
+                        !seen.add(link)) continue
                     val cc = o.optString("location_country_code", "")
                         .trim().uppercase()
                     val loc = o.optString("location", "").trim()
@@ -97,50 +115,99 @@ object FreeExtras {
                     )
                     if (out.size >= limit) break
                 }
-                page++
+                if (out.size >= limit) break
             }
-            LogStore.net("اوتلاین رایگان: ${out.size} کلید تست‌شده " +
-                "از منبع عمومی گرفته شد")
+            LogStore.net("Outline اوتلاین رایگان: 1) ${out.size} " +
+                "کلید تست‌شده از منبع عمومی گرفته شد. " +
+                "2) حالا با ترافیک واقعی تست می‌شوند…")
             out
         }
 
     // ---------------- 5) free Amnezia-family servers ----------------
 
-    /** Public Hysteria2 free servers (Amnezia family). Country is
-     *  only a label hint from the link name; the real country is
-     *  proven after connect from the exit, never promised here. */
-    suspend fun fetchAmneziaFree(limit: Int = 80): List<FreeKey> =
-        withContext(Dispatchers.IO) {
-            val urls = listOf(
-                "https://raw.githubusercontent.com/wiki/gfpcom/" +
-                    "free-proxy-list/lists/hy2.txt",
-                "https://cdn.jsdelivr.net/gh/wiki/gfpcom/" +
-                    "free-proxy-list@main/lists/hy2.txt",
-            )
-            val links = LinkedHashSet<String>()
-            for (url in urls) {
-                val body = httpGet(url) ?: continue
-                body.lineSequence().map { it.trim() }
-                    .filter {
-                        it.startsWith("hysteria2://") ||
-                            it.startsWith("hy2://")
-                    }
-                    .take(400).forEach { links.add(it) }
-                if (links.size >= 200) break
+    /**
+     * No free AmneziaWG servers exist to fetch. A real AWG .conf
+     * carries a private key and one named peer endpoint; no
+     * public list hands those out, and the old code fetched
+     * Hysteria2 links instead and the UI saved the best one into
+     * config_amneziawg — a different protocol in the AWG slot,
+     * so connect either failed at once or handshook forever
+     * against a dead/wrong endpoint (akma 2026-12-31).
+     * Throwing (the panel shows the message) is the honest
+     * behaviour: nothing is fetched, nothing overwrites the
+     * user's own AWG config, and Hysteria2 stays where it
+     * belongs (its own card / v2kurd free configs).
+     */
+    suspend fun fetchAmneziaFree(limit: Int = 80): List<FreeKey> {
+        LogStore.error("NET", "AmneziaWG رایگان: 1) سرور رایگان " +
+            "عمومی AmneziaWG وجود ندارد؛ کانفیگش کلید خصوصی و " +
+            "سرور مشخص می‌خواهد. 2) Hysteria2 این پروتکل نیست و " +
+            "دیگر گرفته نمی‌شود. 3) کانفیگ .conf خودت را ثبت کن.")
+        throw IllegalStateException(
+            "سرور رایگان AmneziaWG وجود ندارد؛ کانفیگ .conf " +
+                "خودت را در همین صفحه ثبت کن. (Hysteria2 " +
+                "رایگان، AmneziaWG نیست.)")
+    }
+
+    /** True only for a real AWG/WireGuard .conf: [Interface] with
+     *  a private key and [Peer] with a public key + endpoint.
+     *  A hysteria2:// (or any link) is false. Keys are only
+     *  checked for presence, never logged or returned. */
+    fun isAwgConf(text: String): Boolean {
+        val t = text.trim()
+        if (!t.contains("[Interface]", true) ||
+            !t.contains("[Peer]", true)) return false
+        fun has(key: String) =
+            Regex("(?im)^\\s*$key\\s*=\\s*\\S+").containsMatchIn(t)
+        return has("PrivateKey") && has("PublicKey") &&
+            has("Endpoint") && has("Address")
+    }
+
+    /** Endpoint host:port of an AWG .conf ("" when absent or
+     *  malformed). Host/port only — never any key material. */
+    fun awgEndpointOf(text: String): String {
+        val raw = Regex("(?im)^\\s*Endpoint\\s*=\\s*(\\S+)")
+            .find(text)?.groupValues?.get(1).orEmpty()
+        val host = raw.substringBeforeLast(":", "")
+            .trim('[', ']')
+        val port = raw.substringAfterLast(":", "")
+            .toIntOrNull() ?: return ""
+        return if (host.isNotBlank() && port in 1..65535)
+            "$host:$port" else ""
+    }
+
+    /**
+     * The user's own saved AWG configs (selected first), for a
+     * connect loop that tries each with a handshake timeout and
+     * moves to the next instead of repeating one dead endpoint
+     * forever. Coordinator: AwgEngine.start (Engine.kt) /
+     * KurdVpnService "amneziawg" branch must iterate this list
+     * with configOverride, ~25s each, numbered log per server,
+     * and persist the winner as config_amneziawg. Only real
+     * .conf entries are returned (a stray hysteria2:// saved by
+     * the old free panel is dropped here, never dialled as AWG).
+     */
+    fun awgSavedConfigs(): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        val selected = Prefs.str("config_amneziawg", "")
+        val selectedName =
+            Prefs.str("config_amneziawg_selected_name", "")
+        if (isAwgConf(selected))
+            out += selectedName.ifBlank { "انتخاب‌شده" } to selected
+        try {
+            val arr = org.json.JSONArray(
+                Prefs.str("saved_configs_amneziawg", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name")
+                val conf = o.optString("text")
+                if (name.isNotBlank() && isAwgConf(conf) &&
+                    out.none { it.second == conf })
+                    out += name to conf
             }
-            // Spread the sample so one dead source cluster does not
-            // fill the whole test batch.
-            val sample = links.shuffled().take(limit)
-            LogStore.net("Amnezia رایگان: ${sample.size} سرور " +
-                "Hysteria2 از فهرست عمومی گرفته شد")
-            sample.map { link ->
-                val name = try {
-                    java.net.URLDecoder.decode(
-                        link.substringAfter("#", ""), "UTF-8")
-                } catch (_: Throwable) { "" }
-                FreeKey(link, "", name.take(40), "")
-            }
-        }
+        } catch (_: Throwable) {}
+        return out
+    }
 
     /** Real-delay test a batch of config links through the real
      *  cores (RealDelay); returns only keys that carried traffic,
@@ -233,85 +300,136 @@ object FreeExtras {
         var ms: Long = -1,
     )
 
-    /** Free proxies for one country, many public sources.
-     *  v6.13.47: one source + 36 tested found nothing for US on
-     *  Akam's phone. Now: cached proven first, then ProxyScrape
-     *  (country-filtered), Proxifly, monosans, TheSpeedX, hookzof
-     *  (unfiltered; real loc is proven through WARP anyway). */
+    /**
+     * Free proxies for one country (akma 2026-12-31: DE, 220
+     * proxies, 192 tested in ~62s, none proved DE). Root causes
+     * fixed here: sources were fetched SEQUENTIALLY (12 URLs x
+     * up to 15s) and the worldwide lists filled the 220 cap with
+     * mostly non-DE proxies that then burned the test budget.
+     * Now: all sources fetched in PARALLEL with short timeouts,
+     * assembly is country-first by source priority (cached
+     * proven, then country-filtered, then a capped worldwide
+     * tail), and the real loc is still proven through WARP for
+     * every candidate — country is never taken from a list.
+     */
     suspend fun fetchCountryProxies(
         country: String, limit: Int = 220,
     ): List<ChainProxy> = withContext(Dispatchers.IO) {
         val cc = country.trim().uppercase()
-        val out = mutableListOf<ChainProxy>()
-        val seen = mutableSetOf<String>()
-        fun add(scheme: String, host: String, port: Int) {
-            val k = "$scheme://$host:$port"
-            if (host.isNotBlank() && port in 1..65535 && seen.add(k))
-                out += ChainProxy(scheme, host, port)
-        }
-        // Cached proven proxies for this country first.
-        Prefs.str("warp_country_cache_$cc", "")
-            .split(",").forEach { item ->
-                val m = Regex("""(socks5|http)://([^:/]+):(\d+)""")
-                    .matchEntire(item.trim()) ?: return@forEach
-                add(m.groupValues[1], m.groupValues[2],
-                    m.groupValues[3].toIntOrNull() ?: return@forEach)
-            }
+        val t0 = System.currentTimeMillis()
+        // priority 0 = cached proven, 1 = country-filtered
+        // source, 2 = worldwide list (capped tail).
+        data class Src(val url: String, val priority: Int)
         val sources = listOf(
-            "https://api.proxyscrape.com/v4/free-proxy-list/get" +
+            Src("https://api.proxyscrape.com/v4/free-proxy-list/get" +
                 "?request=display_proxies&proxy_format=protocolipport" +
                 "&format=text&country=$cc&protocol=socks5" +
-                "&timeout=5000",
-            "https://api.proxyscrape.com/v4/free-proxy-list/get" +
+                "&timeout=5000", 1),
+            Src("https://api.proxyscrape.com/v4/free-proxy-list/get" +
                 "?request=display_proxies&proxy_format=protocolipport" +
                 "&format=text&country=$cc&protocol=http" +
-                "&timeout=5000",
-            "https://www.proxy-list.download/api/v1/get" +
-                "?type=socks5&country=$cc",
-            "https://www.proxy-list.download/api/v1/get" +
-                "?type=http&country=$cc",
-            "https://api.proxyscrape.com/v4/free-proxy-list/get" +
-                "?request=display_proxies&proxy_format=protocolipport" +
-                "&format=text&country=$cc&protocol=socks5,http" +
-                "&timeout=8000",
-            "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt",
-            "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt",
-            "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
-            "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
-            "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
-            "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
-            "https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt",
+                "&timeout=5000", 1),
+            Src("https://api.proxyscrape.com/v2/?request=" +
+                "displayproxies&protocol=socks5&timeout=5000" +
+                "&country=$cc&ssl=all&anonymity=all", 1),
+            Src("https://api.proxyscrape.com/v2/?request=" +
+                "displayproxies&protocol=http&timeout=5000" +
+                "&country=$cc&ssl=all&anonymity=all", 1),
+            Src("https://www.proxy-list.download/api/v1/get" +
+                "?type=socks5&country=$cc", 1),
+            Src("https://www.proxy-list.download/api/v1/get" +
+                "?type=http&country=$cc", 1),
+            Src("https://cdn.jsdelivr.net/gh/proxifly/" +
+                "free-proxy-list@main/proxies/countries/$cc/data.txt", 1),
+            Src("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt", 2),
+            Src("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt", 2),
+            Src("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt", 2),
+            Src("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt", 2),
+            Src("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt", 2),
+            Src("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", 2),
+            Src("https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt", 2),
         )
-        for (url in sources) {
-            if (out.size >= limit) break
-            val body = httpGet(url, 15_000) ?: continue
+        // Parallel fetch, 6s per source, ~10s total budget: one
+        // dead source no longer serialises the whole connect.
+        val bodies = withTimeoutOrNull(10_000L) {
+            coroutineScope {
+                sources.map { src ->
+                    async(Dispatchers.IO) {
+                        src to httpGet(src.url, 6_000)
+                    }
+                }.awaitAll()
+            }
+        } ?: emptyList()
+        val tagged = mutableListOf<Triple<Int, Int, ChainProxy>>()
+        val seen = mutableSetOf<String>()
+        fun add(priority: Int, order: Int, scheme: String,
+                host: String, port: Int) {
+            val k = "$scheme://$host:$port"
+            if (host.isNotBlank() && port in 1..65535 &&
+                host.all { it.isLetterOrDigit() || it in ".-" } &&
+                seen.add(k))
+                tagged += Triple(priority, order,
+                    ChainProxy(scheme, host, port))
+        }
+        Prefs.str("warp_country_cache_$cc", "")
+            .split(",").forEachIndexed { i, item ->
+                val m = Regex("""(socks5|http)://([^:/]+):(\d+)""")
+                    .matchEntire(item.trim()) ?: return@forEachIndexed
+                add(0, i, m.groupValues[1], m.groupValues[2],
+                    m.groupValues[3].toIntOrNull()
+                        ?: return@forEachIndexed)
+            }
+        for ((src, body) in bodies) {
+            if (body == null) continue
+            val order = sources.indexOf(src)
             for (line in body.lineSequence()) {
                 val t = line.trim()
                 val m1 = Regex("""(socks5|http)://([^:/\s]+):(\d+)""")
                     .find(t)
                 if (m1 != null) {
-                    add(m1.groupValues[1], m1.groupValues[2],
+                    add(src.priority, order, m1.groupValues[1],
+                        m1.groupValues[2],
                         m1.groupValues[3].toIntOrNull() ?: continue)
                 } else {
                     val m2 = Regex("""^([0-9.]+):(\d+)$""")
                         .matchEntire(t) ?: continue
-                    val scheme = if ("http" in url) "http" else "socks5"
-                    add(scheme, m2.groupValues[1],
+                    val scheme =
+                        if ("http" in src.url) "http" else "socks5"
+                    add(src.priority, order, scheme,
+                        m2.groupValues[1],
                         m2.groupValues[2].toIntOrNull() ?: continue)
                 }
-                if (out.size >= limit) break
             }
         }
-        LogStore.net("کشور دلخواه وارپ: ${out.size} پروکسی رایگان " +
-            "برای $cc از چند منبع گرفته شد؛ حالا از داخل وارپ " +
-            "تست و کشورشان اثبات می‌شود")
-        // Country-filtered sources were fetched first; keep that
-        // order (worldwide lists last), cached proven first.
-        val cache = Prefs.str("warp_country_cache_$cc", "")
-        out.sortedBy {
-            if (cache.contains(
-                    "${it.scheme}://${it.host}:${it.port}")) 0 else 1
-        }
+        val sorted = tagged.sortedWith(
+            compareBy<Triple<Int, Int, ChainProxy>> { it.first }
+                .thenBy { it.second })
+        // Country-filtered first; worldwide tail capped at 60 so
+        // it cannot crowd out real $cc candidates again.
+        val countryFirst = sorted.filter { it.first < 2 }
+            .map { it.third }
+        val worldwide = sorted.filter { it.first == 2 }
+            .map { it.third }.take(60)
+        val out = (countryFirst + worldwide).take(limit)
+        LogStore.net("کشور دلخواه وارپ: 1) ${out.size} پروکسی " +
+            "برای $cc در ${(System.currentTimeMillis() - t0) / 1000} " +
+            "ثانیه گرفته شد (${countryFirst.size} از منبع " +
+            "کشوری، ${worldwide.size} از فهرست جهانی). " +
+            "2) حالا از داخل وارپ تست و کشورشان اثبات می‌شود…")
+        out
+    }
+
+    /** Drop cached proxies that just failed proof, so a dead
+     *  cache entry is not tried first on every connect. */
+    fun pruneProvenCache(country: String, dead: List<ChainProxy>) {
+        if (dead.isEmpty()) return
+        val cc = country.trim().uppercase()
+        val key = "warp_country_cache_$cc"
+        val deadKeys = dead.map {
+            "${it.scheme}://${it.host}:${it.port}" }.toSet()
+        val kept = Prefs.str(key, "").split(",")
+            .filter { it.isNotBlank() && it.trim() !in deadKeys }
+        Prefs.setStr(key, kept.joinToString(","))
     }
 
     fun cacheProvenProxy(country: String, p: ChainProxy) {
@@ -332,7 +450,9 @@ object FreeExtras {
         val inp = sock.getInputStream()
         out.write(byteArrayOf(5, 1, 0)); out.flush()
         val greet = ByteArray(2)
-        if (inp.read(greet) < 2 || greet[0].toInt() != 5 ||
+        // Exact reads: a 1-byte TCP segment must not fail a
+        // healthy proxy (partial-read false negatives).
+        if (!readExact(inp, greet) || greet[0].toInt() != 5 ||
             greet[1].toInt() != 0) return false
         val hostBytes = host.toByteArray(Charsets.US_ASCII)
         val req = mutableListOf<Byte>(5, 1, 0, 3,
@@ -341,19 +461,25 @@ object FreeExtras {
         req += (port shr 8).toByte(); req += port.toByte()
         out.write(req.toByteArray()); out.flush()
         val head = ByteArray(4)
-        if (inp.read(head) < 4 || head[1].toInt() != 0) return false
+        if (!readExact(inp, head) || head[1].toInt() != 0)
+            return false
         val skip = when (head[3].toInt()) {
             1 -> 4 + 2
             3 -> (inp.read() and 0xFF) + 2
             4 -> 16 + 2
             else -> return false
         }
-        var left = skip
-        val buf = ByteArray(64)
-        while (left > 0) {
-            val n = inp.read(buf, 0, minOf(left, buf.size))
+        return readExact(inp, ByteArray(skip))
+    }
+
+    private fun readExact(
+        inp: java.io.InputStream, buf: ByteArray,
+    ): Boolean {
+        var off = 0
+        while (off < buf.size) {
+            val n = inp.read(buf, off, buf.size - off)
             if (n < 0) return false
-            left -= n
+            off += n
         }
         return true
     }
@@ -362,13 +488,13 @@ object FreeExtras {
      *  free proxy -> TLS trace request; loc must equal [country]. */
     fun proveProxyThroughWarp(
         entryPort: Int, proxy: ChainProxy, country: String,
-        timeoutMs: Int = 9_000,
+        timeoutMs: Int = 4_000,
     ): Boolean {
         val t0 = System.currentTimeMillis()
         return try {
             Socket().use { sock ->
                 sock.connect(
-                    InetSocketAddress("127.0.0.1", entryPort), 4_000)
+                    InetSocketAddress("127.0.0.1", entryPort), 2_000)
                 sock.soTimeout = timeoutMs
                 if (!socks5Connect(sock, proxy.host, proxy.port))
                     return false
@@ -406,8 +532,11 @@ object FreeExtras {
                     "Connection: close\r\n\r\n")
                     .toByteArray(Charsets.US_ASCII))
                 out.flush()
-                val body = tls.inputStream.readBytes()
-                    .toString(Charsets.UTF_8)
+                // Bounded read: stop as soon as loc+ip arrived;
+                // a proxy that holds the socket open after the
+                // trace body must not burn the whole timeout or
+                // turn a proven exit into a false negative.
+                val body = readTraceBody(tls)
                 val loc = Regex("""(?m)^loc=([A-Z]{2})""")
                     .find(body)?.groupValues?.get(1).orEmpty()
                 val ip = Regex("""(?m)^ip=(\S+)""")
@@ -418,6 +547,24 @@ object FreeExtras {
                 loc == country.trim().uppercase() && ip.isNotBlank()
             }
         } catch (_: Throwable) { false }
+    }
+
+    private fun readTraceBody(tls: SSLSocket): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        try {
+            while (out.size() < 16_384) {
+                val n = tls.inputStream.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                val text = out.toString(Charsets.UTF_8.name())
+                if (text.contains("\nloc=") &&
+                    text.contains("\nip=")) break
+            }
+        } catch (_: Throwable) {
+            // Timeout/reset after partial body: parse what came.
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     private fun BufferedInputStream.readLineAscii(): String {
@@ -431,42 +578,96 @@ object FreeExtras {
         return sb.toString()
     }
 
-    /** Test proxies through WARP in parallel (bounded); first
-     *  proven-country proxy wins, dead ones are skipped. */
+    /**
+     * Test proxies through WARP: bounded parallelism (48
+     * sockets), STREAMING completion — the first proxy whose
+     * real exit loc equals [country] wins immediately, instead
+     * of awaiting a whole batch of dead proxies (akma
+     * 2026-12-31: 192 tested, ~62s, none proved DE). Per-proxy
+     * timeout 3.5s, total budget 45s. Order is the caller's
+     * country-first order, so the likeliest candidates start
+     * first. Wrong-country exits are counted and rejected,
+     * never relabelled. Dead cached proxies are pruned.
+     */
     suspend fun pickProvenProxy(
         entryPort: Int, proxies: List<ChainProxy>, country: String,
         cancelled: () -> Boolean,
     ): ChainProxy? {
-        // v6.13.55: batches of 24 in parallel, 5s each, stop at
-        // first proven batch (was: 90 max, 10 parallel, 9s, and
-        // awaitAll waited for every dead proxy). Total cap 55s.
-        val deadline = System.currentTimeMillis() + 55_000L
-        var tested = 0
-        for (batch in proxies.chunked(24)) {
-            if (cancelled() ||
-                System.currentTimeMillis() > deadline) break
-            tested += batch.size
-            val proven = coroutineScope {
-                batch.map { p ->
-                    async(Dispatchers.IO) {
-                        if (cancelled()) null
-                        else if (proveProxyThroughWarp(
-                                entryPort, p, country,
-                                timeoutMs = 5_000)) p else null
+        val cc = country.trim().uppercase()
+        val budgetMs = 45_000L
+        val t0 = System.currentTimeMillis()
+        val tested = java.util.concurrent.atomic.AtomicInteger(0)
+        val wrongCountry =
+            java.util.concurrent.atomic.AtomicInteger(0)
+        val deadCached = java.util.Collections
+            .synchronizedList(mutableListOf<ChainProxy>())
+        val cachedKeys = Prefs.str("warp_country_cache_$cc", "")
+            .split(",").map { it.trim() }.toSet()
+        val winner = CompletableDeferred<ChainProxy?>()
+        val semaphore = Semaphore(48)
+        // Detached scope: a blocking socket probe cannot be
+        // coroutine-cancelled, so returning the winner must not
+        // wait for in-flight dead probes (they die on their own
+        // 3.5s socket timeout and check the winner flag first).
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val jobs = proxies.map { proxy ->
+            scope.async {
+                semaphore.withPermit {
+                    if (winner.isCompleted || cancelled() ||
+                        System.currentTimeMillis() - t0 > budgetMs)
+                        return@withPermit
+                    val ok = proveProxyThroughWarp(
+                        entryPort, proxy, cc, timeoutMs = 3_500)
+                    val n = tested.incrementAndGet()
+                    if (ok) {
+                        winner.complete(proxy)
+                    } else {
+                        if (proxy.exitCountry.isNotBlank() &&
+                            proxy.exitCountry != cc)
+                            wrongCountry.incrementAndGet()
+                        if ("${proxy.scheme}://${proxy.host}:" +
+                            "${proxy.port}" in cachedKeys)
+                            deadCached += proxy
+                        if (n % 48 == 0 && !winner.isCompleted)
+                            LogStore.net("کشور دلخواه وارپ: " +
+                                "2) $n پروکسی تست شد " +
+                                "(${wrongCountry.get()} خروجی " +
+                                "کشور دیگر بود و رد شد)، هنوز " +
+                                "خروجی $cc اثبات نشده؛ ادامه…")
                     }
-                }.awaitAll().filterNotNull().sortedBy { it.ms }
+                }
             }
-            val winner = proven.firstOrNull()
-            if (winner != null) {
-                cacheProvenProxy(country, winner)
-                LogStore.net("کشور دلخواه وارپ: پروکسی سالم پیدا " +
-                    "شد؛ خروجی واقعی ${winner.exitCountry} اثبات " +
-                    "شد (${winner.ms} ms، بعد از تست $tested پروکسی)")
-                return winner
-            }
-            LogStore.net("کشور دلخواه وارپ: $tested پروکسی تست " +
-                "شد، هنوز خروجی $country اثبات نشده؛ ادامه…")
         }
-        return null
+        scope.async {
+            jobs.awaitAll()
+            winner.complete(null)
+        }
+        // Poll in slices so a user cancel returns at once
+        // instead of waiting out the budget.
+        var result: ChainProxy? = null
+        var finished = false
+        while (!finished &&
+            System.currentTimeMillis() - t0 < budgetMs + 5_000L) {
+            if (cancelled()) break
+            val slice = withTimeoutOrNull(500L) { winner.await() }
+            if (slice != null) { result = slice; finished = true }
+            else if (winner.isCompleted) finished = true
+        }
+        jobs.forEach { it.cancel() }
+        pruneProvenCache(cc, deadCached.toList())
+        if (result != null) {
+            cacheProvenProxy(cc, result)
+            LogStore.net("کشور دلخواه وارپ: 3) پروکسی سالم پیدا " +
+                "شد؛ خروجی واقعی ${result.exitCountry} اثبات شد " +
+                "(${result.ms} ms، بعد از تست ${tested.get()} " +
+                "پروکسی در ${(System.currentTimeMillis() - t0) / 1000} ثانیه)")
+        } else if (!cancelled()) {
+            LogStore.error("NET", "کشور دلخواه وارپ: 3) از " +
+                "${tested.get()} پروکسی هیچ‌کدام خروجی $cc را " +
+                "اثبات نکرد (${wrongCountry.get()} خروجی کشور " +
+                "دیگر بود)؛ کشور جعل نمی‌شود. دوباره بزن تا " +
+                "فهرست تازه بیاید یا کشور دیگری انتخاب کن.")
+        }
+        return result
     }
 }

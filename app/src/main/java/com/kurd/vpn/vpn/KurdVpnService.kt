@@ -132,6 +132,13 @@ class KurdVpnService : VpnService() {
     // Manual disconnect always wins and never auto-reconnects.
     @Volatile private var manualStop = false
     @Volatile private var pausedByNotif = false
+    /** Test paused from the notification: the current protocol
+     *  finishes, the next one must not start until «ادامه تست»
+     *  (UiTaskController.testPaused is the loop-side flag). */
+    @Volatile private var testPausedNotif = false
+    /** Pending «رفرش» restart; a stop must cancel it, otherwise the
+     *  refresh reconnects 1.5s after the user tapped «قطع». */
+    @Volatile private var refreshJob: Job? = null
     @Volatile private var lastMethodId: String = ""
     @Volatile private var lastCountry: String = ""
     @Volatile private var reconnectAttempts = 0
@@ -159,22 +166,80 @@ class KurdVpnService : VpnService() {
         try {
             Prefs.init(this)
             when (intent?.action) {
-                ACTION_STOP -> { pausedByNotif = false; requestStop() }
-                ACTION_PAUSE -> { pausedByNotif = true; requestStop()
-                    ensureForeground("مکث کرده · برای ادامه «شروع» را بزن") }
-                ACTION_RESUME -> { pausedByNotif = false
+                ACTION_STOP -> {
+                    pausedByNotif = false
+                    // Plain STOP is also the internal stop between
+                    // test protocols: during a test it must NOT clear
+                    // a test pause or cancel the test loop (that is
+                    // ACTION_TEST_STOP). Outside a test, clear any
+                    // stale test-pause so the next test cannot hang.
+                    if (activeDepth == null) {
+                        testPausedNotif = false
+                        com.kurd.vpn.UiTaskController.pauseTest(false)
+                    }
+                    requestStop()
+                }
+                // Stale notification taps must never break a running
+                // test: pause/resume/refresh are manual-connect
+                // actions only, ignored while a test owns the service.
+                ACTION_PAUSE -> if (activeDepth == null) {
+                    pausedByNotif = true; requestStop()
+                    ensureForeground("مکث کرده · برای ادامه «شروع» را بزن")
+                }
+                ACTION_RESUME -> if (activeDepth == null) {
+                    pausedByNotif = false
                     val m = lastMethodId.ifBlank { Prefs.selectedMethod }
                     val c = lastCountry.ifBlank { Prefs.country }
                     ensureForeground("در حال اتصال…")
-                    requestStart(m, c, null) }
-                ACTION_REFRESH -> { pausedByNotif = false
+                    requestStart(m, c, null)
+                }
+                ACTION_REFRESH -> if (activeDepth == null) {
+                    pausedByNotif = false
                     val m = lastMethodId.ifBlank { Prefs.selectedMethod }
                     val c = lastCountry.ifBlank { Prefs.country }
                     requestStop()
-                    scope.launch { kotlinx.coroutines.delay(1500)
-                        requestStart(m, c, null) } }
-                ACTION_TEST_PAUSE -> com.kurd.vpn.UiTaskController.pauseTest(true)
-                ACTION_TEST_RESUME -> com.kurd.vpn.UiTaskController.pauseTest(false)
+                    // Generation guard + refreshJob cancel in
+                    // requestStop: a «قطع» (or any newer start/stop)
+                    // after «رفرش» wins, no surprise reconnect.
+                    val genAfterStop = generation.get()
+                    refreshJob = scope.launch {
+                        kotlinx.coroutines.delay(1500)
+                        if (genAfterStop == generation.get())
+                            requestStart(m, c, null)
+                    }
+                }
+                ACTION_TEST_PAUSE -> if (activeDepth != null) {
+                    testPausedNotif = true
+                    com.kurd.vpn.UiTaskController.pauseTest(true)
+                    ensureForeground(
+                        "تست مکث کرده · پروتکل فعلی تمام شود، " +
+                            "بعدی شروع نمی‌شود")
+                } else {
+                    // No test running: never leave the pause flag set,
+                    // it would hang the NEXT test at its first loop.
+                    testPausedNotif = false
+                    com.kurd.vpn.UiTaskController.pauseTest(false)
+                }
+                ACTION_TEST_RESUME -> if (activeDepth != null) {
+                    testPausedNotif = false
+                    com.kurd.vpn.UiTaskController.pauseTest(false)
+                    ensureForeground("تست ادامه دارد…")
+                } else {
+                    testPausedNotif = false
+                    com.kurd.vpn.UiTaskController.pauseTest(false)
+                }
+                ACTION_TEST_STOP -> {
+                    // Real test stop from the notification: cancel
+                    // the test loop AND the current protocol at once.
+                    // (Plain ACTION_STOP alone left the loop waiting
+                    // forever on a protocol that would never finish.)
+                    testPausedNotif = false
+                    com.kurd.vpn.UiTaskController.pauseTest(false)
+                    activeDepth = null
+                    try { com.kurd.vpn.UiTaskController.cancelTest() }
+                    catch (_: Throwable) {}
+                    requestStop()
+                }
                 ACTION_START -> {
                     val methodId = intent.getStringExtra(EXTRA_METHOD)
                         ?: Prefs.selectedMethod
@@ -202,6 +267,10 @@ class KurdVpnService : VpnService() {
                     // exactly like "the app crashes out".
                     ensureForeground("در حال اتصال · " +
                         try { defFor(methodId).fa } catch (_: Throwable) { methodId })
+                    if (depth == null && activeDepth == null) {
+                        testPausedNotif = false
+                        com.kurd.vpn.UiTaskController.pauseTest(false)
+                    }
                     requestStart(methodId, country, depth)
                 }
                 else -> {
@@ -257,6 +326,11 @@ class KurdVpnService : VpnService() {
         LogStore.currentMethod = methodId
             }
         } catch (_: Throwable) {}
+        // A newer start supersedes a still-connecting older one:
+        // cancel it explicitly. Overwriting connectJob alone left
+        // the older job uncancellable, so a later «قطع» cancelled
+        // only the queued job while the first kept connecting.
+        connectJob?.cancel()
         connectJob = scope.launch {
             lock.withLock {
                 if (gen != generation.get()) return@withLock
@@ -305,6 +379,12 @@ class KurdVpnService : VpnService() {
     private fun requestStop() {
         manualStop = true
         reconnectJob?.cancel()
+        // Stop wins over a pending refresh restart, always.
+        refreshJob?.cancel(); refreshJob = null
+        // Loops stop now, not only when the locked cleanup gets
+        // the mutex (disconnect while connecting must be instant);
+        // cleanupLocked still joins them before hev/TUN teardown.
+        statsJob?.cancel(); pingJob?.cancel(); watchJob?.cancel()
         unregisterNetworkWatch()
         val gen = generation.incrementAndGet()
         // v6.4.0: disconnect must be immediate, never queued behind
@@ -314,7 +394,7 @@ class KurdVpnService : VpnService() {
         val wasLive = VpnState.state.value in
             listOf(ConnState.CONNECTED, ConnState.PROXY,
                 ConnState.CONNECTING)
-        connectJob?.cancel()
+        connectJob?.cancel(); connectJob = null
         VpnState.set(ConnState.IDLE, "")
         scope.launch(Dispatchers.IO) {
             // v6.11.2 race fix: this async stop used to land AFTER a
@@ -3147,28 +3227,13 @@ class KurdVpnService : VpnService() {
             }
             VpnState.setActiveEngine(EngineId.FIREFOX.name)
             try {
-                var chained = com.kurd.vpn.core.FirefoxEngine.start(
+                // v6.13.58 (akma): NO Mozilla check/captcha page
+                // is ever shown. A flagged exit returns BLOCKED
+                // and the loop below moves to the next clean
+                // carrier automatically; nothing to type.
+                val chained = com.kurd.vpn.core.FirefoxEngine.start(
                     this, port, useEntryPort, cancelled, dnsOverride,
                     deadlineMs)
-                // v6.13.44 item 1: Mozilla browser-check page
-                // in-app through THIS carrier exit, then sign-in
-                // retries on the same exit. User types nothing.
-                val captchaEx = chained.exceptionOrNull() as?
-                    com.kurd.vpn.core.FirefoxException
-                if (captchaEx?.kind ==
-                    com.kurd.vpn.core.FirefoxFailKind.CAPTCHA &&
-                    useEntryPort > 0 && !opts.testMode &&
-                    !cancelled()) {
-                    com.kurd.vpn.core.FirefoxEngine.stop()
-                    SingBox.stop()
-                    val checked = com.kurd.vpn.core.FirefoxCheck
-                        .run(useEntryPort, captchaEx.checkUrl)
-                    if (checked && !cancelled()) {
-                        chained = com.kurd.vpn.core.FirefoxEngine
-                            .start(this, port, useEntryPort,
-                                cancelled, dnsOverride, deadlineMs)
-                    }
-                }
                 if (chained.isSuccess) {
                     Prefs.setStr("firefox_carrier_ok", carrier)
                     LogStore.net("فایرفاکس: زنجیره کامل شد " +
@@ -3176,9 +3241,13 @@ class KurdVpnService : VpnService() {
                     return chained
                 }
                 lastError = chained.exceptionOrNull()?.message ?: ""
-                val isCaptcha = (chained.exceptionOrNull() as?
-                    com.kurd.vpn.core.FirefoxException)?.kind ==
-                    com.kurd.vpn.core.FirefoxFailKind.CAPTCHA
+                val ffEx = chained.exceptionOrNull() as?
+                    com.kurd.vpn.core.FirefoxException
+                val isCaptcha = ffEx?.kind ==
+                    com.kurd.vpn.core.FirefoxFailKind.CAPTCHA ||
+                    (ffEx?.kind ==
+                        com.kurd.vpn.core.FirefoxFailKind.BLOCKED &&
+                        (ffEx.message ?: "").contains("کپچا"))
                 if (isCaptcha) {
                     captchaExits++
                     LogStore.error("NET", "فایرفاکس: خروجی $label " +
@@ -3850,18 +3919,31 @@ class KurdVpnService : VpnService() {
             nm.createNotificationChannel(NotificationChannel(
                 "reconnect", "وصل دوباره",
                 NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(this, 1108,
+                Intent(this, MainActivity::class.java)
+                    .setData(android.net.Uri.parse(
+                        "kurdvpn://open/reconnect"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE)
             nm.notify(7005, Notification.Builder(this, "reconnect")
                 .setContentTitle("KURD VPN")
                 .setContentText("$reason؛ خودش دوباره وصل می‌شود…")
                 .setSmallIcon(R.drawable.ic_stat_k)
+                .setContentIntent(open)
                 .setOnlyAlertOnce(true).setAutoCancel(true).build())
         } catch (_: Throwable) { }
         LogStore.vpn("$reason؛ وصل دوبارهٔ خودکار " +
             "(تلاش $attempt از 3)…")
         reconnectJob?.cancel()
+        val genAtSchedule = generation.get()
         reconnectJob = scope.launch {
             delay(5_000L * attempt)
+            // Manual stop / newer start during the wait wins.
             if (!manualStop && activeDepth == null &&
+                genAtSchedule == generation.get() &&
                 VpnState.state.value != ConnState.CONNECTED &&
                 VpnState.state.value != ConnState.CONNECTING) {
                 requestStart(lastMethodId, lastCountry, null)
@@ -3902,9 +3984,13 @@ class KurdVpnService : VpnService() {
                         prev != t && !manualStop &&
                         activeDepth == null &&
                         VpnState.state.value == ConnState.CONNECTED) {
+                        val genAtChange = generation.get()
                         scope.launch {
                             delay(3_000)
+                            // A stop (or a newer manual connect) in
+                            // the 3s window wins: generation moved.
                             if (!manualStop &&
+                                genAtChange == generation.get() &&
                                 VpnState.state.value ==
                                 ConnState.CONNECTED) {
                                 LogStore.vpn(
@@ -4491,10 +4577,17 @@ class KurdVpnService : VpnService() {
           try {
             delay(20_000)
             lock.withLock {
+                // Never idle-stop while the test is paused from the
+                // notification: that removed the «ادامه تست» button
+                // after 20s and left the test loop paused forever.
                 if (gen == generation.get() && activeDepth != null &&
+                    !testPausedNotif &&
+                    !com.kurd.vpn.UiTaskController.testPaused &&
                     VpnState.state.value in
                     listOf(ConnState.IDLE, ConnState.ERROR)) {
                     activeDepth = null
+                    testPausedNotif = false
+                    com.kurd.vpn.UiTaskController.pauseTest(false)
                     try { stopForeground(STOP_FOREGROUND_REMOVE) }
                     catch (_: Throwable) {}
                     stopSelf(lastStartId)
@@ -4602,33 +4695,52 @@ class KurdVpnService : VpnService() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "KURD VPN", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java),
+        // Unique request code AND unique data URI per action, so no
+        // two notification buttons can ever collapse into one
+        // PendingIntent (identity ignores extras). Codes 1100-1107
+        // are this service's; see Updater 7003/7007/7010/7011,
+        // Widget 7101, BatchExtras 7102/7401.
+        val open = PendingIntent.getActivity(this, 1100,
+            Intent(this, MainActivity::class.java)
+                .setData(android.net.Uri.parse("kurdvpn://open/vpn"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun svc(code: Int, act: String) = PendingIntent.getService(this, code,
-            Intent(this, KurdVpnService::class.java).setAction(act),
+            Intent(this, KurdVpnService::class.java).setAction(act)
+                .setData(android.net.Uri.parse("kurdvpn://action/$act")),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b = Notification.Builder(this, CHANNEL)
             .setContentTitle("KURD VPN").setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_k)
             .setContentIntent(open).setOngoing(true)
         if (activeDepth != null) {
-            b.addAction(android.R.drawable.ic_media_pause, "توقف",
-                svc(11, ACTION_TEST_PAUSE))
-            b.addAction(android.R.drawable.ic_media_play, "ادامه",
-                svc(12, ACTION_TEST_RESUME))
+            // One state, one honest button set: paused shows
+            // «ادامه تست», running shows «مکث تست», and «قطع تست»
+            // is always there so the test can really be stopped
+            // from the notification (it could not before).
+            if (testPausedNotif) {
+                b.addAction(android.R.drawable.ic_media_play, "ادامه تست",
+                    svc(1106, ACTION_TEST_RESUME))
+            } else {
+                b.addAction(android.R.drawable.ic_media_pause, "مکث تست",
+                    svc(1105, ACTION_TEST_PAUSE))
+            }
+            b.addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                "قطع تست", svc(1107, ACTION_TEST_STOP))
         } else if (pausedByNotif) {
             b.addAction(android.R.drawable.ic_media_play, "شروع",
-                svc(13, ACTION_RESUME))
+                svc(1103, ACTION_RESUME))
             b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "قطع",
-                svc(1, ACTION_STOP))
+                svc(1101, ACTION_STOP))
         } else {
             b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "قطع",
-                svc(1, ACTION_STOP))
+                svc(1101, ACTION_STOP))
             b.addAction(android.R.drawable.ic_menu_rotate, "رفرش",
-                svc(14, ACTION_REFRESH))
+                svc(1104, ACTION_REFRESH))
             b.addAction(android.R.drawable.ic_media_pause, "مکث",
-                svc(15, ACTION_PAUSE))
+                svc(1102, ACTION_PAUSE))
         }
         return b.build()
     }
@@ -4641,6 +4753,7 @@ class KurdVpnService : VpnService() {
         const val ACTION_REFRESH = "com.kurd.vpn.REFRESH"
         const val ACTION_TEST_PAUSE = "com.kurd.vpn.TEST_PAUSE"
         const val ACTION_TEST_RESUME = "com.kurd.vpn.TEST_RESUME"
+        const val ACTION_TEST_STOP = "com.kurd.vpn.TEST_STOP"
         const val EXTRA_METHOD = "method"
         const val EXTRA_COUNTRY = "country"
         const val EXTRA_TEST_MODE = "test_mode"

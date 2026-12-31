@@ -150,6 +150,13 @@ object Methods {
             "کانفیگ‌های رایگان عمومی را می‌گیرد، واقعی تست می‌کند و سریع‌ترین سالم را وصل می‌کند. صاحب سرور ناشناس است؛ برای کار حساس استفاده نکن.", "free",
             guideFa = "برای کار عادی خوب است؛ صاحب سرور ناشناس است، برای بانک و حساب حساس استفاده نکن. اسم کشور داخل کانفیگ همیشه راست نیست.",
             group = "free", hasConfig = false, hasSettings = true, countries = true),
+        // v6.13.58 (akma: "where is Outline?"): own prominent card
+        // right after Free Configs, NOT hidden in v2kurd, named in
+        // both scripts so it is findable in the Protocols list.
+        MethodDef("outline", "Outline اوتلاین", "Outline", "◍", 0xFFCEA93B, Kind.XRAY,
+            "اوتلاین (Outline) با کلید ss:// وصل می‌شود (همان شادوساکس، موتور Xray). کلید رایگان تست‌شده داخل تنظیمات همین کارت است: «گرفتن Outline رایگان» را بزن، سالم‌ترین کلید خودش انتخاب می‌شود؛ یا کلید خودت را بچسبان. صاحب کلید رایگان ناشناس است؛ برای کار حساس استفاده نکن.", "outline",
+            guideFa = "1) تنظیمات همین کارت «Outline اوتلاین» را باز کن. 2) «گرفتن Outline رایگان» را بزن تا کلیدهای رایگان با ترافیک واقعی تست و سریع‌ترین انتخاب شود؛ یا کلید ss:// خودت را بچسبان. 3) برگرد صفحهٔ اصلی و وصل شو. کلید را مثل رمز نگه دار و به کسی نده.",
+            group = "outline", hasConfig = true, hasSettings = true, countries = true),
         // v6.3.0: every config-needing protocol lives inside v2kurd
         // (see V2KurdHiddenIds); their defs stay for engine routing and
         // migration of already-saved config_<id> values, but they have
@@ -163,10 +170,6 @@ object Methods {
             "کانفیگ خودت را بساز یا لینک vless/vmess/trojan/ss را وارد کن؛ با هستهٔ Xray وصل می‌شود.", "studio",
             guideFa = "لینک را کامل بچسبان و وصل شو؛ اگر خطا داد، لینک را از منبع دوباره کپی کن. کشور همان کشور سرور کانفیگ است.",
             group = "studio", hasConfig = true, hasSettings = true, countries = true),
-        MethodDef("outline", "اوتلاین", "Outline", "◍", 0xFFCEA93B, Kind.XRAY,
-            "کلید ss:// اوتلاین را وارد کن؛ همان شادوساکس است و با Xray وصل می‌شود.", "outline",
-            guideFa = "کلید ss:// را بچسبان و وصل شو؛ کلید را مثل رمز نگه دار و به کسی نده.",
-            group = "outline", hasConfig = true, hasSettings = true, countries = true),
         MethodDef("private", "بخش اختصاصی", "Private", "🔒", 0xFF7E3BCE, Kind.XRAY,
             "اشتراک یا کانفیگ اختصاصی خودت را اینجا بگذار؛ فقط مال خودت است و جایی فرستاده نمی‌شود.", "private",
             guideFa = "کانفیگ خریداری یا شخصی‌ات را اینجا بگذار، نه در کانفیگ رایگان؛ فقط روی گوشی خودت می‌ماند.",
@@ -250,7 +253,7 @@ object Methods {
         MethodDef("firefox", "فایرفاکس", "Firefox", "Fx", 0xFFCE6B3B, Kind.XRAY,
             "فیلترشکن رایگان موزیلا (Firefox) با حساب رایگان موزیلا: ماهی 50 گیگ، بدون کارت. اول در تنظیماتش ایمیل و رمز حساب موزیلایت را وارد کن؛ ورود از داخل یک تونل خارجی انجام می‌شود چون موزیلا آی‌پی ایران را قبول نمی‌کند و کشور واقعی بعد از اتصال اثبات می‌شود. استفادهٔ غیررسمی است و ممکن است موزیلا یک روز جلویش را بگیرد.",
             "firefox", engine = "firefox",
-            guideFa = "1) اگر حساب موزیلا نداری با دکمهٔ «ساخت حساب رایگان موزیلا» بساز (ایمیل و رمز، کارت نمی‌خواهد). 2) ایمیل و رمز را در تنظیمات فایرفاکس وارد و ذخیره کن. 3) برگرد صفحهٔ اصلی و وصل شو؛ اگر کد ایمیل یا کد تأیید خواست، کد را در همان تنظیمات وارد کن و دوباره وصل شو. رمزت فقط روی گوشی خودت و رمزنگاری‌شده می‌ماند.",
+            guideFa = "1) اگر حساب موزیلا نداری با دکمهٔ «ساخت حساب رایگان موزیلا» بساز (ایمیل و رمز، کارت نمی‌خواهد). 2) ایمیل و رمز را در تنظیمات فایرفاکس وارد و ذخیره کن. 3) برگرد صفحهٔ اصلی و وصل شو؛ اگر کد ایمیل یا کد تأیید خواست، کد را در همان تنظیمات وارد کن و دوباره وصل شو. کپچا هیچ‌وقت نشان داده نمی‌شود: اگر موزیلا روی یک خروجی کپچا بخواهد، برنامه خودش خروجی تمیز بعدی را امتحان می‌کند. رمزت فقط روی گوشی خودت و رمزنگاری‌شده می‌ماند.",
             group = "firefox", hasConfig = false, hasSettings = true, countries = true),
         // v6.13.40 (akma): VPN Gate free volunteer OpenVPN servers,
         // official list, no account. Country = real server country.
@@ -264,8 +267,8 @@ object Methods {
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
             group = "openvpn", hasConfig = true, hasSettings = false, countries = true),
         MethodDef("amneziawg", "AmneziaWG", "AmneziaWG", "AW", 0xFF6B3BCE, Kind.XRAY,
-            "کانفیگ AmneziaWG خودت با پارامترهای مبهم‌سازی (Jc و Jmin و Jmax و S1 تا S4 و H1 تا H4) را وارد کن؛ موتور واقعی AmneziaWG داخل برنامه است (wireproxy-awg روی amneziawg-go) و با همان وصل می‌شود تا وایرگارد از فیلتر رد شود.", "amneziawg", engine = "awg",
-            guideFa = "کانفیگ را کامل و بدون حذف خط‌های مبهم‌سازی بچسبان؛ اگر آن خط‌ها حذف شوند وایرگارد ساده می‌شود و شاید فیلتر شود. کشور همان کشور سرور کانفیگ است.",
+            "کانفیگ AmneziaWG خودت با پارامترهای مبهم‌سازی (Jc و Jmin و Jmax و S1 تا S4 و H1 تا H4) را وارد کن؛ موتور واقعی AmneziaWG داخل برنامه است (wireproxy-awg روی amneziawg-go) و با همان وصل می‌شود تا وایرگارد از فیلتر رد شود. سرور رایگان عمومی AmneziaWG وجود ندارد (کانفیگش کلید خصوصی و سرور مشخص می‌خواهد)؛ فهرست Hysteria2 رایگان، AmneziaWG نیست و دیگر به‌جای آن گذاشته نمی‌شود.", "amneziawg", engine = "awg",
+            guideFa = "1) کانفیگ .conf خودت را کامل و بدون حذف خط‌های مبهم‌سازی بچسبان و ثبت کن. 2) سرور رایگان آماده برای AmneziaWG نیست؛ دکمهٔ رایگان قبلی Hysteria2 می‌آورد که این پروتکل نیست، برای همین حذف شد. 3) اگر هندشیک جواب نداد سرور کانفیگ مرده یا فیلتر است؛ کانفیگ تازه از سرورت بگیر. کشور همان کشور سرور کانفیگ است.",
             group = "amneziawg", hasConfig = true, hasSettings = false, countries = true),
         // v6.8.7 (akma): own WireGuard config card, like the
         // official WireGuard app. Distinct from the WARP WireGuard
@@ -438,7 +441,7 @@ object Methods {
         "vpngate", "warp_country" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).
-        "v2kurd", "revive", "studio", "private", "singbox", "hysteria2", "tuic",
+        "v2kurd", "revive", "outline", "studio", "private", "singbox", "hysteria2", "tuic",
         "shadowtls", "naiveproxy", "npv", "fronting",
         "brook",
         // v6.5.0 real engines: AmneziaWG (libawg.so) and the sing-box

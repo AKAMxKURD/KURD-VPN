@@ -3436,7 +3436,7 @@ fun useVpnStarter(): (method: String, country: String) -> Unit =
 
 fun stopVpn(ctx: Context) {
     try {
-        ctx.startService(Intent(ctx, KurdVpnService::class.java).setAction(KurdVpnService.ACTION_STOP))
+        ctx.startForegroundService(Intent(ctx, KurdVpnService::class.java).setAction(KurdVpnService.ACTION_STOP))
     } catch (_: Exception) {
     }
 }

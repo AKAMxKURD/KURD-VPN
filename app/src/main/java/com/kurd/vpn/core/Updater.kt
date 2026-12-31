@@ -153,8 +153,12 @@ object Updater {
             "updates_silent", "به‌روزرسانی",
             NotificationManager.IMPORTANCE_LOW).apply {
             setSound(null, null); enableVibration(false) })
-        val open = PendingIntent.getActivity(ctx, 7,
-            Intent(ctx, MainActivity::class.java),
+        val open = PendingIntent.getActivity(ctx, 7007,
+            Intent(ctx, MainActivity::class.java)
+                .setData(android.net.Uri.parse("kurdvpn://open/update"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = android.app.Notification.Builder(ctx, "updates_silent")
             .setContentTitle("نسخهٔ جدید KURD VPN: ${info.versionName}")
@@ -220,6 +224,27 @@ object Updater {
         }
     }
 
+    /** Live download connections, so «توقف» can close the sockets
+     *  at once. Cancelling the coroutine alone did NOT stop the
+     *  download: a blocking read (60s timeout) kept writing the
+     *  part file and its progress callbacks kept overwriting the
+     *  paused notification, so pause looked broken. */
+    private val activeConns =
+        java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<HttpsURLConnection, Boolean>())
+
+    fun cancelActiveDownloads() {
+        val conns = activeConns.toList()
+        activeConns.clear()
+        conns.forEach { try { it.disconnect() } catch (_: Throwable) {} }
+    }
+
+    private fun closeConn(conn: HttpsURLConnection?) {
+        if (conn == null) return
+        activeConns.remove(conn)
+        try { conn.disconnect() } catch (_: Throwable) {}
+    }
+
     private fun openConn(url: String, range: String?): HttpsURLConnection {
         val conn = URL(url).openConnection() as HttpsURLConnection
         conn.instanceFollowRedirects = true
@@ -227,6 +252,7 @@ object Updater {
         conn.setRequestProperty("User-Agent", "KURD-VPN")
         conn.setRequestProperty("Accept-Encoding", "identity")
         if (range != null) conn.setRequestProperty("Range", range)
+        activeConns.add(conn)
         return conn
     }
 
@@ -247,24 +273,18 @@ object Updater {
             currentCoroutineContext().ensureActive()
             val have = if (file.exists()) file.length() else 0L
             if (have >= want) return
+            var conn: HttpsURLConnection? = null
             try {
                 val url = if (attempt == 0) info.apkUrl
                     else freshUrl(info)
-                val conn = openConn(url,
+                conn = openConn(url,
                     "bytes=${start + have}-$end")
                 val code = conn.responseCode
-                if (code == 416 && have >= want) {
-                    conn.disconnect(); return
-                }
-                if (code != 206) {
-                    conn.disconnect()
-                    throw IOException("HTTP $code")
-                }
+                if (code == 416 && have >= want) return
+                if (code != 206) throw IOException("HTTP $code")
                 val cr = conn.getHeaderField("Content-Range") ?: ""
-                if (!cr.startsWith("bytes ${start + have}-")) {
-                    conn.disconnect()
+                if (!cr.startsWith("bytes ${start + have}-"))
                     throw IOException("بازهٔ دانلود نمی‌خواند")
-                }
                 conn.inputStream.use { input ->
                     BufferedOutputStream(
                         FileOutputStream(file, true),
@@ -279,7 +299,6 @@ object Updater {
                         }
                     }
                 }
-                conn.disconnect()
                 if (file.length() >= want) { prog.report(true); return }
                 throw IOException("اتصال وسط دانلود قطع شد")
             } catch (e: CancellationException) { throw e
@@ -287,7 +306,7 @@ object Updater {
                 attempt++
                 if (attempt >= 10) throw t
                 delay(minOf(30_000L, 1000L shl minOf(attempt, 5)))
-            }
+            } finally { closeConn(conn) }
         }
     }
 
@@ -299,16 +318,16 @@ object Updater {
             currentCoroutineContext().ensureActive()
             val have = if (file.exists()) file.length() else 0L
             if (total > 0 && have >= total) return
+            var conn: HttpsURLConnection? = null
             try {
                 val url = if (attempt == 0) info.apkUrl
                     else freshUrl(info)
-                val conn = openConn(url,
+                conn = openConn(url,
                     if (have > 0) "bytes=$have-" else null)
                 val code = conn.responseCode
                 val append = code == 206 && have > 0
-                if (code != 200 && code != 206) {
-                    conn.disconnect(); throw IOException("HTTP $code")
-                }
+                if (code != 200 && code != 206)
+                    throw IOException("HTTP $code")
                 if (!append) prog.done.set(0)
                 conn.inputStream.use { input ->
                     BufferedOutputStream(
@@ -324,7 +343,6 @@ object Updater {
                         }
                     }
                 }
-                conn.disconnect()
                 if (total <= 0 || file.length() >= total) {
                     prog.report(true); return
                 }
@@ -334,7 +352,7 @@ object Updater {
                 attempt++
                 if (attempt >= 10) throw t
                 delay(minOf(30_000L, 1000L shl minOf(attempt, 5)))
-            }
+            } finally { closeConn(conn) }
         }
     }
 
@@ -376,10 +394,11 @@ object Updater {
             var total = -1L; var rangeOk = false
             var probeAttempt = 0
             while (true) {
+                var conn: HttpsURLConnection? = null
                 try {
                     val url = if (probeAttempt == 0) info.apkUrl
                         else freshUrl(info)
-                    val conn = openConn(url, "bytes=0-0")
+                    conn = openConn(url, "bytes=0-0")
                     val code = conn.responseCode
                     if (code == 206) {
                         rangeOk = true
@@ -389,14 +408,14 @@ object Updater {
                     } else if (code == 200) {
                         total = conn.contentLengthLong
                     } else throw IOException("HTTP $code")
-                    conn.disconnect(); break
+                    break
                 } catch (e: CancellationException) { throw e
                 } catch (t: Throwable) {
                     probeAttempt++
                     if (probeAttempt >= 6) throw t
                     delay(minOf(20_000L,
                         1000L shl minOf(probeAttempt, 4)))
-                }
+                } finally { closeConn(conn) }
             }
             val partsDir = File(dir,
                 "parts-${info.versionName}-${expectedSha.take(8)}")
@@ -558,6 +577,7 @@ object UpdateManager {
             Prefs.setStr("upd_sha", info.sha256)
             Prefs.setStr("upd_code", info.versionCode.toString())
             Prefs.setStr("upd_notes", info.notes)
+            Prefs.setBool("upd_paused", false)
         } catch (_: Throwable) {}
         _state.value = _state.value.copy(downloading = 0,
             status = "در حال دانلود نسخهٔ ${info.versionName}…")
@@ -576,16 +596,29 @@ object UpdateManager {
     }
 
     fun pauseDownload(ctx: Context) {
-        try { ctx.startService(Intent(ctx,
-            UpdateDownloadService::class.java)
-            .setAction(UpdateDownloadService.ACTION_PAUSE)) }
-        catch (_: Throwable) {}
-        _state.value = _state.value.copy(paused = true,
-            status = "دانلود متوقف شد؛ «ادامه» از همان‌جا ادامه می‌دهد")
+        // Foreground-service start, not plain startService: from
+        // the background plain startService is silently dropped
+        // (and the old code still claimed «paused» in the UI while
+        // the download kept running). The service's pause branch
+        // calls startForeground, satisfying the FGS obligation.
+        try {
+            ctx.startForegroundService(Intent(ctx,
+                UpdateDownloadService::class.java)
+                .setAction(UpdateDownloadService.ACTION_PAUSE))
+            _state.value = _state.value.copy(paused = true,
+                status = "دانلود متوقف شد؛ «ادامه» از همان‌جا ادامه می‌دهد")
+        } catch (t: Throwable) {
+            _state.value = _state.value.copy(
+                status = "توقف دانلود نشد: ${t.message}")
+        }
     }
     internal fun onPaused() {
         _state.value = _state.value.copy(paused = true,
             status = "دانلود متوقف شد؛ «ادامه» از همان‌جا ادامه می‌دهد")
+    }
+    internal fun onResumed() {
+        _state.value = _state.value.copy(paused = false,
+            status = "در حال دانلود…")
     }
     internal fun onProgress(pct: Int, speedBps: Long) {
         _state.value = _state.value.copy(
@@ -605,41 +638,99 @@ object UpdateManager {
 }
 
 /** Foreground service so the update download survives leaving the
- *  app (akma). Progress + tap-to-install via notification. */
+ *  app (akma). Progress + tap-to-install via notification.
+ *
+ *  Pause really stops: the job is cancelled AND its sockets are
+ *  disconnected (a blocking read otherwise kept downloading and
+ *  its progress overwrote the paused notification). A generation
+ *  guard keeps a stale job from touching the notification, the
+ *  UI state or stopSelf after a pause/resume. Pause is persisted
+ *  (upd_paused) so a system restart of this sticky service does
+ *  not silently resume a download the user stopped. */
 class UpdateDownloadService : Service() {
     private var job: kotlinx.coroutines.Job? = null
     @Volatile private var pausedFlag = false
+    @Volatile private var downloadGen = 0
     companion object {
         const val ACTION_PAUSE = "com.kurd.vpn.UPDATE_PAUSE"
         const val ACTION_RESUME = "com.kurd.vpn.UPDATE_RESUME"
     }
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun ensureChannel() {
+        val nm = getSystemService(NotificationManager::class.java)
+        // v6.13.5 (akma): update notification sound OFF
+        // completely — first, progress, completion, new version.
+        nm.deleteNotificationChannel("updates")
+        nm.createNotificationChannel(NotificationChannel(
+            "updates_silent", "به‌روزرسانی (بی‌صدا)",
+            NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null); enableVibration(false) })
+    }
+
+    private fun goForeground(notif: Notification) {
+        if (Build.VERSION.SDK_INT >= 29) startForeground(
+            7002, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else startForeground(7002, notif)
+    }
+
+    private fun pausedNotification(version: String): Notification {
+        // Unique code 7010 + unique data URI (see KurdVpnService
+        // 1100-1107, pause here is 7011, install 7003).
+        val resume = PendingIntent.getService(this, 7010,
+            Intent(this, UpdateDownloadService::class.java)
+                .setAction(ACTION_RESUME)
+                .setData(android.net.Uri.parse(
+                    "kurdvpn://action/$ACTION_RESUME")),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, "updates_silent")
+            .setSound(null).setOnlyAlertOnce(true)
+            .setContentTitle(
+                "بروزرسانی KURD VPN" +
+                    if (version.isBlank()) "" else " $version")
+            .setContentText("دانلود متوقف شد؛ ادامه از همان‌جا")
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_media_play, "ادامه", resume)
+            .build()
+    }
+
     override fun onStartCommand(
         intent: Intent?, flags: Int, startId: Int,
     ): Int {
+        try { Prefs.init(this) } catch (_: Throwable) {}
+        ensureChannel()
         if (intent?.action == ACTION_PAUSE) {
+            downloadGen++
             pausedFlag = true
-            job?.cancel()
+            try { Prefs.setBool("upd_paused", true) }
+            catch (_: Throwable) {}
+            job?.cancel(); job = null
+            Updater.cancelActiveDownloads()
             UpdateManager.onPaused()
-            val nm0 = getSystemService(NotificationManager::class.java)
-            val resume = PendingIntent.getService(this, 7010,
-                Intent(this, UpdateDownloadService::class.java)
-                    .setAction(ACTION_RESUME),
-                PendingIntent.FLAG_UPDATE_CURRENT or
-                    PendingIntent.FLAG_IMMUTABLE)
-            nm0.notify(7002, Notification.Builder(this, "updates_silent")
-                .setSound(null).setOnlyAlertOnce(true)
-                .setContentTitle("بروزرسانی KURD VPN")
-                .setContentText("دانلود متوقف شد؛ ادامه از همان‌جا")
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setOngoing(true)
-                .addAction(android.R.drawable.ic_media_play, "ادامه", resume)
-                .build())
+            // startForeground (not just notify): pause may arrive
+            // via startForegroundService, and the paused state must
+            // stay foreground so «ادامه» is always deliverable.
+            goForeground(pausedNotification(
+                try { Prefs.str("upd_version", "") }
+                catch (_: Throwable) { "" }))
+            return START_STICKY
+        }
+        // System restart (null intent) of a paused download stays
+        // paused; a restart mid-download resumes from the parts.
+        if (intent == null &&
+            try { Prefs.bool("upd_paused", false) }
+            catch (_: Throwable) { false }) {
+            pausedFlag = true
+            goForeground(pausedNotification(
+                try { Prefs.str("upd_version", "") }
+                catch (_: Throwable) { "" }))
             return START_STICKY
         }
         pausedFlag = false
-        try { Prefs.init(this) } catch (_: Throwable) {}
+        try { Prefs.setBool("upd_paused", false) }
+        catch (_: Throwable) {}
         val info = Updater.Info(
             intent?.getIntExtra("versionCode", 0)?.takeIf { it > 0 }
                 ?: Prefs.str("upd_code", "0").toIntOrNull() ?: 0,
@@ -651,13 +742,6 @@ class UpdateDownloadService : Service() {
             intent?.getStringExtra("sha256")?.ifBlank { null }
                 ?: Prefs.str("upd_sha", ""))
         val nm = getSystemService(NotificationManager::class.java)
-        // v6.13.5 (akma): update notification sound OFF
-        // completely — first, progress, completion, new version.
-        nm.deleteNotificationChannel("updates")
-        nm.createNotificationChannel(NotificationChannel(
-            "updates_silent", "به‌روزرسانی (بی‌صدا)",
-            NotificationManager.IMPORTANCE_LOW).apply {
-            setSound(null, null); enableVibration(false) })
         fun note(text: String, pct: Int, tap: PendingIntent? = null) =
             Notification.Builder(this, "updates_silent")
                 .setSound(null)
@@ -675,19 +759,31 @@ class UpdateDownloadService : Service() {
                             this@UpdateDownloadService, 7011,
                             Intent(this@UpdateDownloadService,
                                 UpdateDownloadService::class.java)
-                                .setAction(ACTION_PAUSE),
+                                .setAction(ACTION_PAUSE)
+                                .setData(android.net.Uri.parse(
+                                    "kurdvpn://action/$ACTION_PAUSE")),
                             PendingIntent.FLAG_UPDATE_CURRENT or
                                 PendingIntent.FLAG_IMMUTABLE))
                 }.build()
-        val fg = note("در حال دانلود…", 0)
-        if (Build.VERSION.SDK_INT >= 29) startForeground(
-            7002, fg, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else startForeground(7002, fg)
-        job?.cancel()
+        goForeground(note("در حال دانلود…", 0))
+        UpdateManager.onResumed()
+        val gen = ++downloadGen
+        val prev = job
+        prev?.cancel()
+        // Close the old job's sockets so its join below is fast
+        // and it cannot keep writing the same part files while
+        // the new download appends to them.
+        Updater.cancelActiveDownloads()
         job = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try { prev?.join() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Throwable) {}
+            if (gen != downloadGen || pausedFlag) return@launch
             var lastPct = -1
             val result = Updater.downloadOnly(
                 this@UpdateDownloadService, info) { pct, bps ->
+                if (gen != downloadGen || pausedFlag)
+                    return@downloadOnly
                 UpdateManager.onProgress(pct, bps)
                 if (pct != lastPct) {
                     lastPct = pct
@@ -698,7 +794,9 @@ class UpdateDownloadService : Service() {
                         note("در حال دانلود… ٪$pct$spd", pct))
                 }
             }
-            if (pausedFlag) return@launch
+            if (gen != downloadGen || pausedFlag) return@launch
+            try { Prefs.setBool("upd_paused", false) }
+            catch (_: Throwable) {}
             result.fold(
                 onSuccess = { file ->
                     UpdateManager.onDone(file)
@@ -716,8 +814,10 @@ class UpdateDownloadService : Service() {
                     UpdateManager.onError(msg)
                     nm.notify(7002, note(msg, -1))
                 })
-            stopForeground(STOP_FOREGROUND_DETACH)
-            stopSelf()
+            if (gen == downloadGen) {
+                stopForeground(STOP_FOREGROUND_DETACH)
+                stopSelf()
+            }
         }
         return START_STICKY
     }
