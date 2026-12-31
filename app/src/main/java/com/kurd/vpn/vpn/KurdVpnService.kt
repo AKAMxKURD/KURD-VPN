@@ -142,6 +142,8 @@ class KurdVpnService : VpnService() {
     @Volatile private var lastMethodId: String = ""
     @Volatile private var lastCountry: String = ""
     @Volatile private var reconnectAttempts = 0
+    @Volatile private var jumpHops = 0
+    @Volatile private var jumpWindowStart = 0L
     private var reconnectJob: Job? = null
     @Volatile private var lastTransport: String = ""
     private var networkCallback:
@@ -1164,8 +1166,24 @@ class KurdVpnService : VpnService() {
             // region. Toggle in Psiphon settings, default on.
             if (opts.isPsiphon && !testMode && attempt == 1 &&
                 Prefs.bool("psiphon_speed_switch", true)) {
-                val bps = com.kurd.vpn.core.FreeExtras
+                val downBps = com.kurd.vpn.core.FreeExtras
                     .measureBps(port)
+                val upBps = com.kurd.vpn.core.FreeExtras
+                    .measureUpBps(port)
+                val bps = when {
+                    downBps > 0 && upBps > 0 ->
+                        (downBps * 3 + upBps) / 4
+                    downBps > 0 -> downBps
+                    else -> upBps
+                }
+                LogStore.net("Outline: دانلود واقعی " +
+                    (if (downBps > 0) String.format(
+                        java.util.Locale.US, "%.2f Mbps",
+                        downBps / 1_000_000.0) else "نامشخص") +
+                    " · آپلود واقعی " +
+                    (if (upBps > 0) String.format(
+                        java.util.Locale.US, "%.2f Mbps",
+                        upBps / 1_000_000.0) else "نامشخص"))
                 if (bps > 0) {
                     val mbps = bps / 1_000_000.0
                     LogStore.net("سایفون: سرعت واقعی " +
@@ -1199,7 +1217,8 @@ class KurdVpnService : VpnService() {
             // with spares left, keep it as best fallback
             // and try the next key. Unknown bps = keep.
             if (def.id == "outline" && !testMode &&
-                !outlineFallback && proof.ping >= 350 &&
+                !outlineFallback &&
+                Prefs.bool("outline_speed_test", true) &&
                 attempt <= outlineKeys.size &&
                 (attempt < outlineKeys.size ||
                     outlineBest != null)) {
@@ -2087,6 +2106,28 @@ class KurdVpnService : VpnService() {
         // v6.13.0: Settings log gets only connected/not.
         LogStore.summary(def.fa, !proxy)
         reconnectAttempts = 0
+        if (!testMode && def.kind == Kind.GAME) {
+            LogStore.vpn("گیم: حالت «" +
+                Prefs.str("game_mode", "auto") + "»" +
+                if (Prefs.bool("game_only_app", false))
+                    " · فقط بازی از تونل" else " · همه از تونل")
+            if (Prefs.bool("game_open_after", false)) {
+                val pkg = Prefs.str("game_app_pkg", "").trim()
+                try {
+                    val launch = packageManager
+                        .getLaunchIntentForPackage(pkg)
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(launch)
+                        LogStore.vpn("گیم: بازی بعد از اتصال باز شد")
+                    } else LogStore.error("VPN",
+                        "گیم: برنامهٔ بازی پیدا نشد تا باز شود")
+                } catch (t: Throwable) {
+                    LogStore.error("VPN",
+                        "گیم: باز کردن بازی نشد: ${t.message}")
+                }
+            }
+        }
         startStats(gen)
         // URnetwork has no SOCKS port to probe; its window status
         // is watched in watchCore instead. Probing port 0 would
@@ -4595,8 +4636,26 @@ class KurdVpnService : VpnService() {
      *  a Wi-Fi/mobile change, with a silent notice. Never after a
      *  manual disconnect, never during tests, max 3 tries. */
     private fun scheduleReconnect(reason: String) {
+        val isJump = lastMethodId == "jump" &&
+            Prefs.bool("jump_hop", true)
         if (manualStop || activeDepth != null ||
-            lastMethodId.isBlank() || reconnectAttempts >= 3) return
+            lastMethodId.isBlank() ||
+            (!isJump && reconnectAttempts >= 3)) return
+        if (isJump) {
+            val now = System.currentTimeMillis()
+            if (now - jumpWindowStart > 600_000L) {
+                jumpWindowStart = now; jumpHops = 0
+            }
+            if (jumpHops >= 10) {
+                LogStore.error("NET",
+                    "جامپینگ: 10 پرش در 10 دقیقه شد؛ برای باتری و حجم متوقف شد. خودت دوباره وصل شو.")
+                return
+            }
+            jumpHops++
+            // Never retry the dead public server from memory.
+            Prefs.setStr("config_pool_best", "")
+            LogStore.net("جامپینگ: سرور خراب شد؛ پرش $jumpHops به سرور بعدی…")
+        }
         reconnectAttempts++
         val attempt = reconnectAttempts
         try {
@@ -4625,7 +4684,7 @@ class KurdVpnService : VpnService() {
         reconnectJob?.cancel()
         val genAtSchedule = generation.get()
         reconnectJob = scope.launch {
-            delay(5_000L * attempt)
+            delay(if (isJump) 1_500L else 5_000L * attempt)
             // Manual stop / newer start during the wait wins.
             if (!manualStop && activeDepth == null &&
                 genAtSchedule == generation.get() &&

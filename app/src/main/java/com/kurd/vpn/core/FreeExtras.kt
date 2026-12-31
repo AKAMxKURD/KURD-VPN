@@ -413,6 +413,50 @@ object FreeExtras {
             .sortedBy { it.delayMs }
     }
 
+    /** Real upload through SOCKS (Outline pre-connect test). */
+    suspend fun measureUpBps(socksPort: Int): Long =
+        withContext(Dispatchers.IO) {
+            try {
+                val payload = ByteArray(32_000) { 65 }
+                val moved = java.util.concurrent.atomic.AtomicLong(0)
+                val t0 = System.currentTimeMillis()
+                val threads = (1..2).map {
+                    Thread {
+                        try {
+                            val proxy = Proxy(Proxy.Type.SOCKS,
+                                InetSocketAddress("127.0.0.1", socksPort))
+                            val conn = URL(
+                                "https://speed.cloudflare.com/__up")
+                                .openConnection(proxy)
+                                as HttpsURLConnection
+                            conn.requestMethod = "POST"
+                            conn.doOutput = true
+                            conn.connectTimeout = 6_000
+                            conn.readTimeout = 9_000
+                            conn.setRequestProperty(
+                                "User-Agent", "KURD-VPN")
+                            conn.outputStream.use { out ->
+                                repeat(2) {
+                                    if (System.currentTimeMillis() - t0
+                                        >= 8_000) return@repeat
+                                    out.write(payload)
+                                    moved.addAndGet(
+                                        payload.size.toLong())
+                                }
+                            }
+                            conn.inputStream.use { it.readBytes() }
+                            conn.disconnect()
+                        } catch (_: Throwable) {}
+                    }.apply { isDaemon = true; start() }
+                }
+                threads.forEach { it.join(10_000) }
+                val ms = (System.currentTimeMillis() - t0)
+                    .coerceAtLeast(1)
+                if (moved.get() < 32_000) -1L
+                else moved.get() * 8 * 1000 / ms
+            } catch (_: Throwable) { -1L }
+        }
+
     // ---------------- 3) Psiphon throughput ----------------
 
     /** Small real download through a local SOCKS; bits/sec, -1 on

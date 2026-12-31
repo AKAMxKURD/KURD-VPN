@@ -1143,6 +1143,25 @@ fun ProtocolSettingsBody(
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
     }
     if (def.id in listOf("geph", "firefox", "freesocks", "urnetwork")) AccountQuotaLine(def)
+    if (def.id == "outline") {
+        val speedTest = prefBool("outline_speed_test", true)
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("تست واقعی دانلود و آپلود قبل از اتصال",
+                        "Real download/upload test before connect",
+                        "تاقیکردنەوەی داگرتن و بارکردن"),
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("هر کلید سالم با دانلود و آپلود واقعی سنجیده می‌شود و بهترین می‌ماند؛ کمی طول می‌کشد و حجم کمی مصرف می‌کند.",
+                        "Each working key is measured with real traffic; best stays.",
+                        "هەر کلیلیک بە ترافیکی ڕاستەقینە دەپێورێت."),
+                        fontSize = 12.5.sp)
+                }
+                Switch(speedTest, {
+                    Prefs.setBool("outline_speed_test", it) })
+            }
+        }
+    }
     when {
         def.id == "lantern" -> LanternBody(openSub)
         // v6.7.1: Geph has NO configs section; the account-key field
@@ -1158,6 +1177,7 @@ fun ProtocolSettingsBody(
         def.id == "firefox" -> FirefoxBody()
         def.id == "urnetwork" -> UrNetworkBody()
         def.id == "warp_country" -> WarpCountryBody()
+        def.id == "jump" -> JumpBody()
         def.id == "revive" -> ReviveBody()
         def.id == "sni_spoof" -> SniSpoofBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
@@ -1552,6 +1572,32 @@ fun ScoutSitesPanel() {
 /** AUTO selectors (quick/scout/mae): real knobs only — pool
  *  subscriptions + exit country (quick), test depth (scout),
  *  learned method + clear (mae). */
+@Composable
+fun JumpBody() {
+    val hop = prefBool("jump_hop", true)
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("پرش خودکار به سرور بعدی",
+                        "Auto-hop to next server", "بازدان بۆ سێرڤەری داهاتوو"),
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("سرور عمومی خراب شد، خودش سرور بعدی را تست و وصل می‌کند. حداکثر 10 پرش در 10 دقیقه.",
+                        "Dead public server hops to the next, max 10 in 10 min.",
+                        "سێرڤەرەکە خراپ بوو خۆی دەبازێت."),
+                        fontSize = 12.5.sp)
+                }
+                Switch(hop, { Prefs.setBool("jump_hop", it) })
+            }
+            Text(tr("⚠️ صاحب سرور عمومی ناشناس است؛ برای بانک و کار حساس استفاده نکن.",
+                "Public server owner unknown; not for sensitive use.",
+                "خاوەنی سێرڤەر نەناسراوە."),
+                fontSize = 13.sp, color = KurdColors.RedBright)
+        }
+    }
+    PoolBox(Methods.byId("jump"))
+}
+
 @Composable
 fun AutoBody(def: MethodDef) {
     val ctx = LocalContext.current
@@ -3352,6 +3398,34 @@ fun GameBody() {
                     "PL" to "لهستان", "CZ" to "چک", "SE" to "سوئد"),
                 country,
             ) { Prefs.setStr("game_country", it) }
+            val gameMode = prefStr("game_mode", "auto")
+            Text(tr("حالت گیم", "Game mode", "شێوازی یاری"),
+                fontSize = 14.sp)
+            ChoiceChips(
+                listOf("auto" to tr("خودکار", "Auto", "خۆکار"),
+                    "pulse" to tr("پالس · پایدارترین", "Pulse · most stable", "پاڵس"),
+                    "nitro" to tr("نیترو · سبک‌ترین", "Nitro · lightest", "نیتڕۆ"),
+                    "shield" to tr("شیلد · اینترنت سخت‌گیر", "Shield · strict network", "شیلد"),
+                    "hyper" to tr("هایپر · حجم کمتر", "Hyper · less data", "هایپەر")),
+                gameMode,
+            ) {
+                Prefs.setStr("game_mode", it)
+                Prefs.setStr("game_method", when (it) {
+                    "pulse" -> "handshake"
+                    "nitro" -> "wg"
+                    "shield" -> "wgmasque"
+                    "hyper" -> "masque"
+                    else -> "handshake"
+                })
+            }
+            val openAfter = prefBool("game_open_after", false)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("باز شدن بازی بعد از اتصال",
+                    "Open game after connect", "کردنەوەی یاری دوای پەیوەندی"),
+                    Modifier.weight(1f), fontSize = 14.sp)
+                Switch(openAfter, {
+                    Prefs.setBool("game_open_after", it) })
+            }
             val gameOnly = prefBool("game_only_app", false)
             val gamePkg = prefStr("game_app_pkg", "com.tencent.ig")
             Row(verticalAlignment = Alignment.CenterVertically) {
