@@ -1413,6 +1413,13 @@ const val FREE_FEED =
     "https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt"
 const val FREE_FEED_MIRROR =
     "https://cdn.jsdelivr.net/gh/patterniha/Free-Configs@main/configs.txt"
+// 0xRadikal verified list (checked 2026-12-31): rebuilt
+// ~15min, 3 real-traffic rounds, Iran-reachable first.
+// Unknown operators still: warning stays in the panel.
+const val FREE_FEED_RADIKAL =
+    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt"
+const val FREE_FEED_RADIKAL_MIRROR =
+    "https://cdn.jsdelivr.net/gh/0xRadikal/Free-v2ray-Configs@main/top100.txt"
 const val FREE_FEED_FALLBACK =
     "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt"
 const val TG_FEED =
@@ -1473,14 +1480,18 @@ fun FreeConfigsScreen(back: () -> Unit) {
     fun update() {
         SectionTasks.tryJob("free", "update",
             "آپدیت کانفیگ رایگان در پس‌زمینه ادامه دارد") {
-            val body = fetchFeed(listOf(FREE_FEED, FREE_FEED_MIRROR,
+            val radikal = fetchFeed(listOf(FREE_FEED_RADIKAL,
+                FREE_FEED_RADIKAL_MIRROR))
+            val main = fetchFeed(listOf(FREE_FEED, FREE_FEED_MIRROR,
                 FREE_FEED_FALLBACK))
+            val body = listOfNotNull(radikal, main)
+                .joinToString("\n").ifBlank { null }
             if (body == null) {
                 toast(appCtx, tr("آپدیت نشد؛ اینترنت را بررسی کن",
                     "Update failed; check connection", "نوێنەکرایەوە"))
                 return@tryJob
             }
-            val fresh = V2Store.extract(body).take(30)
+            val fresh = V2Store.extract(body).distinct().take(30)
             if (fresh.isEmpty()) {
                 toast(appCtx, tr("منبع خالی بود", "Source was empty",
                     "سەرچاوەکە بەتاڵ بوو"))
