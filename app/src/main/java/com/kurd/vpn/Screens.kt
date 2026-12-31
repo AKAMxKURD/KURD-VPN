@@ -1158,6 +1158,7 @@ fun ProtocolSettingsBody(
         def.id == "urnetwork" -> UrNetworkBody()
         def.id == "warp_country" -> WarpCountryBody()
         def.id == "revive" -> ReviveBody()
+        def.id == "sni_spoof" -> SniSpoofBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id in listOf("brook", "hysteria2", "tuic", "shadowtls", "naiveproxy",
@@ -1280,6 +1281,65 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                     Switch(psiSpeed,
                         { Prefs.setBool("psiphon_speed_switch", it) })
                 }
+                // psiphon:// config import/export + CDN scanner
+                var psiCfg by remember { mutableStateOf("") }
+                val psiCtx = LocalContext.current
+                Text(tr("کانفیگ سایفون (psiphon://)",
+                    "Psiphon config (psiphon://)",
+                    "کانفیگی سایفۆن"), fontSize = 14.sp)
+                Ltr {
+                    OutlinedTextField(psiCfg, { psiCfg = it },
+                        Modifier.fillMaxWidth(), singleLine = true,
+                        placeholder = { Text(
+                            "psiphon://country=DE&transport=cdn") })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        val q = psiCfg.substringAfter("?", "")
+                        var ok = false
+                        q.split("&").forEach { kv ->
+                            val k = kv.substringBefore("=")
+                            val v = kv.substringAfter("=", "")
+                            if (k == "country" && v.length == 2) {
+                                Prefs.setStr("country", v.uppercase())
+                                ok = true
+                            }
+                            if (k == "transport" &&
+                                v in listOf("auto", "cdn", "direct")) {
+                                Prefs.setStr("psiphon_transport", v)
+                                ok = true
+                            }
+                        }
+                        toast(psiCtx, if (ok) tr(
+                            "کانفیگ سایفون اعمال شد",
+                            "Psiphon config applied", "جێبەجێ کرا")
+                        else tr("کانفیگ سایفون خوانده نشد",
+                            "Psiphon config not understood",
+                            "نەخوێندرایەوە"))
+                    }) { Text(tr("اعمال کانفیگ", "Apply config",
+                        "جێبەجێکردن")) }
+                    OutlinedButton(onClick = {
+                        val cm = psiCtx.getSystemService(
+                            android.content.Context.CLIPBOARD_SERVICE)
+                            as android.content.ClipboardManager
+                        val link = "psiphon://?country=" +
+                            Prefs.str("country", "").ifBlank { "auto" } +
+                            "&transport=" + transport
+                        cm.setPrimaryClip(android.content.ClipData
+                            .newPlainText("psiphon", link))
+                        toast(psiCtx, tr("کانفیگ سایفون کپی شد",
+                            "Psiphon config copied", "کۆپی کرا"))
+                    }) { Text(tr("کپی کانفیگ من", "Copy my config",
+                        "کۆپی کانفیگەکەم")) }
+                }
+                OutlinedButton(onClick = {
+                    UiTaskController.startCleanIpScan()
+                    toast(psiCtx, tr(
+                        "اسکنر CDN شروع شد؛ نتیجه در کارت «اسکن IP تمیز» است",
+                        "CDN scan started; see Clean IP card",
+                        "سکان دەستی پێکرد"))
+                }) { Text(tr("اسکنر CDN (IP تمیز)",
+                    "CDN scanner (clean IP)", "سکانەری CDN")) }
             }
             if (def.id in listOf("tor", "tor_wg", "tor_masque")) {
                 var torLines by remember(def.id) {
@@ -8467,8 +8527,86 @@ fun OperatorScannerCard() {
                         "سکانەری وایەرگارد"), fontSize = 13.sp)
                 }
             }
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val on = !Prefs.bool("ff_auto", false)
+                    Prefs.setBool("ff_auto", on)
+                    if (on) {
+                        com.kurd.vpn.core.OperatorProfiles.all
+                            .firstOrNull { it.id == "mtn" }?.let {
+                                com.kurd.vpn.core.OperatorProfiles
+                                    .apply(it) }
+                        Prefs.setStr("aether_fingerprint", "firefox")
+                        Prefs.setStr("reg_fingerprint", "firefox")
+                    }
+                    status = if (on) tr(
+                        "✅ F&F خودکار روشن شد: تکه‌تکه‌کردن tlshello + اثر انگشت و رمزهای محدود، برای فایروال ایرانسل. روی کانفیگ‌های TLS اعمال می‌شود.",
+                        "✅ F&F auto on for Irancell-style firewall.",
+                        "✅ F&F چالاک بوو.")
+                    else tr("F&F خودکار خاموش شد.",
+                        "F&F auto off.", "F&F کوژایەوە.")
+                }) {
+                Text(tr("F&F خودکار (فایروال ایرانسل)",
+                    "F&F auto (Irancell firewall)", "F&F خۆکار"))
+            }
             if (status.isNotBlank()) Text(status, fontSize = 13.sp,
                 lineHeight = 20.sp)
+        }
+    }
+}
+
+/** SNI Spoofing own panel: config + decoy SNI, connect from Home. */
+@Composable
+fun SniSpoofBody() {
+    val ctx = LocalContext.current
+    var cfg by remember { mutableStateOf(
+        Prefs.str("config_sni_spoof", "")) }
+    var decoy by remember { mutableStateOf(
+        Prefs.str("sni_spoof_decoy", "www.google.com")) }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("SNI Spoofing — اسم پوششی",
+                "SNI Spoofing — decoy name", "SNI Spoofing"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr(
+                "1. کانفیگ CDN/Worker خودت (vless/vmess/trojan) را بچسبان.\n" +
+                "2. اسم پوششی سالم را انتخاب کن؛ فیلتر همین اسم را می‌بیند، نه اسم واقعی سرور را.\n" +
+                "3. ذخیره کن و از صفحهٔ اصلی وصل شو. روی بعضی خط‌ها جواب نمی‌دهد؛ آن‌وقت اسم یا کانفیگ را عوض کن.",
+                "Paste your CDN config, pick a decoy SNI, save, connect from Home.",
+                "کانفیگەکەت بلکێنە و ناوی پوششی هەڵبژێرە."),
+                fontSize = 13.sp, lineHeight = 20.sp)
+            Ltr {
+                OutlinedTextField(cfg, { cfg = it },
+                    Modifier.fillMaxWidth().height(90.dp),
+                    placeholder = { Text("vless://…") },
+                    label = { Text(tr("کانفیگ CDN", "CDN config",
+                        "کانفیگی CDN")) })
+            }
+            ChoiceChips(
+                listOf("www.google.com" to "Google",
+                    "www.microsoft.com" to "Microsoft",
+                    "www.apple.com" to "Apple",
+                    "cdn.jsdelivr.net" to "jsDelivr"),
+                decoy) { decoy = it }
+            Ltr {
+                OutlinedTextField(decoy, { decoy = it },
+                    Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(tr("اسم پوششی (SNI)",
+                        "Decoy SNI", "ناوی پوششی")) })
+            }
+            Button(
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                onClick = {
+                    Prefs.setStr("config_sni_spoof", cfg.trim())
+                    Prefs.setStr("sni_spoof_decoy", decoy.trim())
+                    toast(ctx, tr(
+                        "ذخیره شد؛ از صفحهٔ اصلی وصل شو",
+                        "Saved; connect from Home", "پاشەکەوت کرا"))
+                }) {
+                Text(tr("ذخیره", "Save", "پاشەکەوت"),
+                    fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

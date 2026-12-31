@@ -2760,7 +2760,24 @@ class KurdVpnService : VpnService() {
                             "outline" else "")
                 } else {
                     VpnState.setActiveEngine(EngineId.XRAY.name)
-                    val parsed = Xray.parseAny(text)
+                    val effText = if (def.id == "sni_spoof") {
+                        val decoy = Prefs.str("sni_spoof_decoy",
+                            "www.google.com").trim()
+                        val base = text.trim()
+                        if (decoy.isNotBlank() &&
+                            !base.contains("sni=", true) &&
+                            base.contains("://")) {
+                            val sep = if (base.contains("?")) "&" else "?"
+                            val hash = base.indexOf('#')
+                            val core = if (hash >= 0)
+                                base.substring(0, hash) else base
+                            val frag = if (hash >= 0)
+                                base.substring(hash) else ""
+                            core + sep + "sni=" + decoy +
+                                "&frag=1&fp=chrome" + frag
+                        } else base
+                    } else text
+                    val parsed = Xray.parseAny(effText)
                     if (parsed == null) Result.failure(IllegalStateException(
                         "کانفیگ خوانده نشد. لینک vless/vmess/trojan/ss یا فایل وایرگارد را درست وارد کن."))
                     else Xray.start(this, parsed, port, cancelled,

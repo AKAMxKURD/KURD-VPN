@@ -240,6 +240,24 @@ object Xray {
         if (sockopt.length() > 0) ss.put("sockopt", sockopt)
         // finalMask from link (merge): JSON object param.
         val fm = p["finalMask"] ?: p["finalmask"]
+        // F&F auto (Patt idea, own code): Irancell-style firewall
+        // profile = tlshello fragment finalMask + restricted
+        // cipher suites, only when user enabled it and the link
+        // carries no finalMask of its own.
+        if (fm.isNullOrBlank() && security == "tls" &&
+            Prefs.bool("ff_auto", false)) {
+            ss.put("finalmask", JSONObject().put("tcp",
+                JSONArray().put(JSONObject()
+                    .put("type", "fragment")
+                    .put("settings", JSONObject()
+                        .put("packets", "tlshello")
+                        .put("length", "1-3")
+                        .put("delay", "0")))))
+            ss.optJSONObject("tlsSettings")?.put("cipherSuites",
+                "TLS_AES_128_GCM_SHA256:" +
+                "TLS_CHACHA20_POLY1305_SHA256:" +
+                "TLS_AES_256_GCM_SHA384")
+        }
         if (!fm.isNullOrBlank()) {
             try { ss.put("finalmask", JSONObject(
                 java.net.URLDecoder.decode(fm, "UTF-8"))) }
