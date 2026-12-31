@@ -7960,13 +7960,6 @@ fun ReviveBody() {
                             "Add to v2kurd", "زیاد بکە"),
                             maxLines = 1) }
                 }
-                Text(tr("یا همین‌جا از صفحهٔ اصلی وصل شو؛ " +
-                    "برنامه خودش نسخهٔ زنده را استفاده می‌کند.",
-                    "Or connect from Home; the revived one is used.",
-                    "یان لە ماڵەوە پەیوەست ببە."),
-                    fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                        .copy(alpha = 0.65f))
             }
         }
     }

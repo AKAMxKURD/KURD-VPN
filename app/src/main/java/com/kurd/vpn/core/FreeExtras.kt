@@ -202,8 +202,9 @@ object FreeExtras {
 
     /** Persist proven free keys; manual keys survive. */
     fun saveOutlineKeys(proven: List<FreeKey>) {
-        val manual = readOutlineStore()
-            .filter { it.source == "manual" }
+        val selected = Prefs.str("config_outline", "").trim()
+        val manual = readOutlineStore().filter {
+            it.source == "manual" || it.text == selected }
         val now = System.currentTimeMillis()
         val free = proven.filter {
             it.link.startsWith("ss://") &&

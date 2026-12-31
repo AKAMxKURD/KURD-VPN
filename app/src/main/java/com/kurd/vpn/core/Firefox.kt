@@ -562,10 +562,8 @@ object FirefoxEngine : Engine {
         Prefs.setStr("firefox_carrier_ok", "")
         Prefs.setLong("firefox_captcha_at",
             System.currentTimeMillis())
-        // Captcha-flagged exit: its Mozilla cookies are
-        // poisoned for the next exit too; start clean.
-        try { SecretStore.put("firefox_web_cookies", "") }
-        catch (_: Throwable) {}
+        // Keep the persistent cookie jar: Mozilla should see
+        // a returning browser, not a fresh bot each carrier.
     }
 
     /** Captcha failure as BLOCKED (see class doc): the service
@@ -658,10 +656,11 @@ object FirefoxEngine : Engine {
                     "please enable javascript")
                 // Fastly 406 / client challenge = flagged exit
                 // BEFORE any credential POST is burned.
-                val strong = listOf("px-captcha",
-                    "captcha-delivery", "client challenge")
-                    .any { it in low }
-                val flagged = status == 406 || strong ||
+                // v6.13.63 (akma log): HTTP 200 page CONTAINS
+                // challenge scripts normally; that is not a
+                // flagged exit. Only a challenge STATUS flags
+                // the exit before login. 200 = try real login.
+                val flagged = status == 406 ||
                     (status in listOf(403, 429, 503) &&
                         markers.any { it in low }) ||
                     (status in listOf(403, 429, 503) &&

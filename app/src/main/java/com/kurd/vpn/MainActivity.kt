@@ -1374,7 +1374,7 @@ fun MainScaffold(accent: Color) {
             subPage in listOf("log", "split") || subPage.startsWith("log:") -> "settings"
             else -> tab
         }
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        if (detailId != "revive") CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Row(
                     Modifier

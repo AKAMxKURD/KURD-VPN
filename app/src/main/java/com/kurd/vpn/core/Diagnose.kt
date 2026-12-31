@@ -79,8 +79,9 @@ object Diagnose {
                 "کد تازه را در تنظیمات فایرفاکس وارد کن و " +
                     "دوباره وصل شو؛ کدهای قبلی یک‌بارمصرف‌اند.",
                 stage = "ورود به حساب موزیلا (کد تأیید)")
-        if (isFirefox && has("dashboard", "داشبورد") &&
-            has("never answered", "آماده نشد", "timeout", "نشد"))
+        if (isFirefox && has("dashboard API never answered",
+                "داشبورد داخلی‌اش جواب نداده", "api timeout") &&
+            !has("dashboard API ready"))
             out += Finding(
                 "هستهٔ فایرفاکس شروع شده ولی داشبورد داخلی‌اش " +
                     "جواب نداده؛ ورود به حساب اصلاً شروع نشده است.",
@@ -297,6 +298,13 @@ object Diagnose {
                     "تنظیمات ماسک «پیدا کردن اسم تمیز» را هم بزن. " +
                     "وصل شدن اول بعد از آپدیت معمولاً طول می‌کشد.",
                 stage = "پیدا کردن سرور ماسک")
+        if (has("Outline") && has("DNS از داخل اتصال جواب نداد"))
+            out += Finding(
+                "کلید Outline ترافیک را رد کرد ولی DNS از داخل " +
+                    "همان کلید جواب نداد؛ آن سرور برای DNS کند/بسته است.",
+                "برنامه خودش کلید بعدی را امتحان می‌کند؛ اگر همه " +
+                    "نشد «گرفتن Outline رایگان» را دوباره بزن.",
+                stage = "DNS کلید Outline")
         // TLS reset / handshake.
         if (has("first record does not look like a TLS handshake",
                 "connection reset", "reset by peer", "handshake failure",
@@ -309,8 +317,8 @@ object Diagnose {
                     "ماسک، تور + ماسک یا KURD BRIDGE.",
                 stage = "دست‌دادن امن (TLS)")
         // Auth / key.
-        if (has("authentication failed", "auth failed", "401", "403",
-                "unauthorized", "invalid key", "کلید", "رمز") &&
+        if (has("authentication failed", "auth failed",
+                "unauthorized", "invalid key") &&
             has("failed", "نشد", "خطا", "error", "قبول") &&
             !isFirefox && !isOpenVpn)
             out += Finding(
@@ -320,8 +328,7 @@ object Diagnose {
                     "تازه بگیر و دوباره وصل شو. کلید را به کسی نده.",
                 stage = "قبول کلید/ورود")
         // Country mismatch.
-        if (has("کشور", "country") &&
-            has("نیست", "mismatch", "قبول نمی‌شود", "نامشخص") &&
+        if (has("کشور خروجی اثبات نشد", "country mismatch") &&
             !isGeph)
             out += Finding(
                 "اتصال برقرار شده ولی کشور خروجی آن کشوری نیست که " +

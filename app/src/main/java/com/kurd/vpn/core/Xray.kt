@@ -562,9 +562,12 @@ object Xray {
             else V2Settings.str(scope, "remote_dns", "")
         val dnsServers = JSONArray()
         if (outlineMode) {
-            // DoH by IP through the tunnel; UseIPv4 below.
-            dnsServers.put("https://1.1.1.1/dns-query")
-            dnsServers.put("https://8.8.8.8/dns-query")
+            // Plain DNS over TCP through the ss tunnel.
+            // DoH timed out on slow free keys (akma log
+            // 2026-12-31); TCP DNS is lighter and still
+            // inside the tunnel, never local/poisoned.
+            dnsServers.put("tcp://1.1.1.1")
+            dnsServers.put("tcp://9.9.9.9")
         }
         if (!outlineMode && !dnsOnly && remoteDns.isNotBlank()) {
             dnsServers.put(JSONObject().put("address", remoteDns)
