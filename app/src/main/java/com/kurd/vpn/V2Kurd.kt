@@ -1430,6 +1430,10 @@ const val TG_FEED =
     "https://raw.githubusercontent.com/0xRadikal/Free-Telegram-Proxy/main/top100.txt"
 const val TG_FEED_MIRROR =
     "https://cdn.jsdelivr.net/gh/0xRadikal/Free-Telegram-Proxy@main/top100.txt"
+const val FREE_FEED_FALLBACK_MIRROR =
+    "https://cdn.jsdelivr.net/gh/Alirewa/V2ray-Configs@main/sub1.txt"
+const val TG_FEED_RAW2 =
+    "https://cdn.jsdelivr.net/gh/0xRadikal/Free-Telegram-Proxy@main/top100.txt"
 
 suspend fun fetchFeed(urls: List<String>): String? {
     for (u in urls) V2Store.fetchText(u)?.let { return it }
@@ -1482,37 +1486,58 @@ fun FreeConfigsScreen(back: () -> Unit) {
         Prefs.setSelectedMethod("free")
     }
     fun update() {
+        // Manual only: update runs ONLY when user taps update.
         SectionTasks.tryJob("free", "update",
             "آپدیت کانفیگ رایگان در پس‌زمینه ادامه دارد") {
-            val radikal = fetchFeed(listOf(FREE_FEED_RADIKAL,
-                FREE_FEED_RADIKAL_MIRROR))
-            val main = fetchFeed(listOf(FREE_FEED, FREE_FEED_MIRROR,
-                FREE_FEED_FALLBACK))
-            val derafsh = fetchFeed(listOf(FREE_FEED_DERAFSH,
-                FREE_FEED_DERAFSH_MIRROR))
-            val body = listOfNotNull(derafsh, radikal, main)
-                .joinToString("\n").ifBlank { null }
+            val bodies = listOf(
+                listOf(FREE_FEED_RADIKAL, FREE_FEED_RADIKAL_MIRROR),
+                listOf(FREE_FEED, FREE_FEED_MIRROR),
+                listOf(FREE_FEED_DERAFSH, FREE_FEED_DERAFSH_MIRROR),
+                listOf(FREE_FEED_FALLBACK, FREE_FEED_FALLBACK_MIRROR),
+            ).mapNotNull { fetchFeed(it) }
+            val body = bodies.joinToString("\n").ifBlank { null }
             if (body == null) {
                 toast(appCtx, tr("آپدیت نشد؛ اینترنت را بررسی کن",
                     "Update failed; check connection", "نوێنەکرایەوە"))
                 return@tryJob
             }
-            val fresh = V2Store.extract(body).distinct().take(30)
-            if (fresh.isEmpty()) {
+            val candidates = V2Store.extract(body).distinct().take(300)
+            if (candidates.isEmpty()) {
                 toast(appCtx, tr("منبع خالی بود", "Source was empty",
                     "سەرچاوەکە بەتاڵ بوو"))
                 return@tryJob
             }
+            toast(appCtx, tr("تست واقعی ${candidates.size} کانفیگ…",
+                "Real-testing ${candidates.size} configs…",
+                "تاقیکردنەوە…"))
+            val delays = com.kurd.vpn.core.RealDelay.testAll(
+                appCtx, candidates, scope = "free")
+            val proven = candidates
+                .map { it to (delays[it] ?: 0L) }
+                .filter { it.second > 0 }
+                .sortedBy { it.second }.take(100)
+            if (proven.isEmpty()) {
+                toast(appCtx, tr(
+                    "هیچ کانفیگی ترافیک واقعی نداد؛ چیزی اضافه نشد",
+                    "None carried real traffic; nothing added",
+                    "هیچیان کاری نەکرد"))
+                return@tryJob
+            }
+            val pingByText = proven.toMap()
             val merged = FeedStore.mergeFresh(
-                SectionTasks.freeFlow().value, fresh)
+                SectionTasks.freeFlow().value, proven.map { it.first })
                 .map { e ->
-                    if (e.name.isBlank())
+                    val named = if (e.name.isBlank())
                         e.copy(name = V2Store.info(e).first) else e
+                    val ms = pingByText[e.text]
+                    if (ms != null) named.copy(pingMs = ms, saved = true)
+                    else named
                 }
             persist(merged)
             Prefs.setLong("free_feed_updated_at", System.currentTimeMillis())
-            toast(appCtx, tr("30 کانفیگ تازه آمد", "30 fresh configs arrived",
-                "30 کانفیگی نوێ هات"))
+            toast(appCtx, tr("${proven.size} کانفیگ سالم ذخیره شد",
+                "${proven.size} working configs saved",
+                "${proven.size} کۆنفیگی ساغ پاشەکەوت کرا"))
         }
     }
     fun pingAll() {
@@ -1581,7 +1606,6 @@ fun FreeConfigsScreen(back: () -> Unit) {
         }
     }
 
-    LaunchedEffect(Unit) { if (entries.isEmpty()) update() }
     var filterSub by remember { mutableStateOf("") }
     val capsuleState by SectionTasks.capsule.collectAsState()
     val capsulePing = capsuleState["free"]?.ping ?: ""
@@ -1681,8 +1705,8 @@ fun FreeConfigsScreen(back: () -> Unit) {
                         fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(feedTimeText("free_feed_updated_at") + " · " +
-                    tr("منبع عمومیِ تست‌شده، هر آپدیت 30 تای تازه",
-                        "Public tested source, 30 fresh per update",
+                    tr("منبع عمومیِ تست‌شده، هر آپدیت 100 تای سالم",
+                        "Public tested source, 100 working per update",
                         "سەرچاوەی گشتی"),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onBackground
@@ -1918,28 +1942,61 @@ fun TelegramProxyScreen(back: () -> Unit) {
         SectionTasks.setTg(list.toList())
     }
     fun update() {
+        // Manual only: update runs ONLY when user taps update.
         SectionTasks.tryJob("tg", "update",
             "آپدیت پروکسی تلگرام در پس‌زمینه ادامه دارد") {
-            val body = fetchFeed(listOf(TG_FEED, TG_FEED_MIRROR))
+            val bodies = listOf(
+                listOf(TG_FEED, TG_FEED_MIRROR),
+            ).mapNotNull { fetchFeed(it) }
+            val body = bodies.joinToString("\n").ifBlank { null }
             if (body == null) {
                 toast(appCtx, tr("آپدیت نشد؛ اینترنت را بررسی کن",
                     "Update failed; check connection", "نوێنەکرایەوە"))
                 return@tryJob
             }
-            val fresh = body.lineSequence().map { it.trim() }
+            val candidates = body.lineSequence().map { it.trim() }
                 .filter { it.isNotEmpty() }
-                .mapNotNull { parseTgProxy(it)?.link }
-                .distinct().take(30).toList()
-            if (fresh.isEmpty()) {
+                .mapNotNull { parseTgProxy(it) }
+                .distinctBy { it.link }.take(300).toList()
+            if (candidates.isEmpty()) {
                 toast(appCtx, tr("منبع خالی بود", "Source was empty",
                     "سەرچاوەکە بەتاڵ بوو"))
                 return@tryJob
             }
-            persist(FeedStore.mergeFresh(
-                SectionTasks.tgFlow { emptyList() }.value, fresh))
+            val proven = mutableListOf<Pair<TgProxy, Long>>()
+            for (chunk in candidates.chunked(20)) {
+                val results = kotlinx.coroutines.coroutineScope {
+                    chunk.map { proxy ->
+                        kotlinx.coroutines.async(
+                            kotlinx.coroutines.Dispatchers.IO) {
+                            proxy to V2Store.tcpPing(proxy.server, proxy.port)
+                        }
+                    }.map { it.await() }
+                }
+                proven += results.filter { it.second > 0 }
+                if (proven.size >= 100) break
+            }
+            val best = proven.sortedBy { it.second }.take(100)
+            if (best.isEmpty()) {
+                toast(appCtx, tr(
+                    "هیچ پروکسی جواب نداد؛ چیزی اضافه نشد",
+                    "No proxy answered; nothing added",
+                    "هیچیان وەڵامی نەدایەوە"))
+                return@tryJob
+            }
+            val pingByLink = best.associate { it.first.link to it.second }
+            val merged = FeedStore.mergeFresh(
+                SectionTasks.tgFlow { emptyList() }.value,
+                best.map { it.first.link })
+                .map { e ->
+                    val ms = pingByLink[e.text]
+                    if (ms != null) e.copy(pingMs = ms, saved = true) else e
+                }
+            persist(merged)
             Prefs.setLong("tg_feed_updated_at", System.currentTimeMillis())
-            toast(appCtx, tr("30 پروکسی تازه آمد", "30 fresh proxies arrived",
-                "30 پرۆکسی نوێ هات"))
+            toast(appCtx, tr("${best.size} پروکسی سالم ذخیره شد",
+                "${best.size} working proxies saved",
+                "${best.size} پرۆکسی ساغ پاشەکەوت کرا"))
         }
     }
     fun openInTelegram(p: TgProxy) {
@@ -1956,9 +2013,6 @@ fun TelegramProxyScreen(back: () -> Unit) {
             "Telegram not found; copy the link", "تێلێگرام نەدۆزرایەوە"))
     }
 
-    LaunchedEffect(Unit) {
-        if (entries.none { !it.saved }) update()
-    }
 
     if (showAdd) AlertDialog(
         onDismissRequest = { showAdd = false },
@@ -2040,8 +2094,8 @@ fun TelegramProxyScreen(back: () -> Unit) {
                         fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(feedTimeText("tg_feed_updated_at") + " · " +
-                    tr("منبع عمومیِ تست‌شده، هر آپدیت 30 تای تازه",
-                        "Public tested source, 30 fresh per update",
+                    tr("منبع عمومیِ تست‌شده، هر آپدیت 100 تای سالم",
+                        "Public tested source, 100 working per update",
                         "سەرچاوەی گشتی"),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onBackground

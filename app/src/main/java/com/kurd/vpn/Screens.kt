@@ -1101,6 +1101,47 @@ fun ConfigSafetyCard(def: MethodDef) {
     }
 }
 
+
+@Composable
+fun ResidentialBody() {
+    val ctx = LocalContext.current
+    var user by remember { mutableStateOf(Prefs.str("residential_user", "")) }
+    var pass by remember { mutableStateOf(SecretStore.get("residential_pass")) }
+    val cc = prefStr("residential_country", "US")
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("آی‌پی‌ت لو می‌ره", fontSize = 17.sp,
+                fontWeight = FontWeight.Bold, color = Color(0xFFFF5252))
+            Button(onClick = {
+                try {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://residentialvpn.io/")))
+                } catch (_: Throwable) {}
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text("residentialvpn.io")
+            }
+            Ltr { OutlinedTextField(user, { user = it },
+                Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("username") }) }
+            Ltr { OutlinedTextField(pass, { pass = it },
+                Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("password") }) }
+            ChoiceChips(
+                listOf("US" to "US", "DE" to "DE", "NL" to "NL",
+                    "GB" to "GB", "FR" to "FR", "TR" to "TR"),
+                cc,
+            ) { Prefs.setStr("residential_country", it) }
+            Button(onClick = {
+                Prefs.setStr("residential_user", user.trim())
+                SecretStore.put("residential_pass", pass)
+                toast(ctx, tr("ثبت شد", "Saved", "پاشەکەوت کرا"))
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("ثبت", "Save", "پاشەکەوت"))
+            }
+        }
+    }
+}
+
 /** Settings side: only this protocol's own relevant settings. */
 @Composable
 fun ProtocolSettingsBody(
@@ -1186,6 +1227,7 @@ fun ProtocolSettingsBody(
         def.id == "sni_spoof" -> SniSpoofBody()
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
+        def.id == "residential" -> ResidentialBody()
         def.id in listOf("brook", "hysteria2", "tuic", "shadowtls", "naiveproxy",
             "studio", "singbox", "private", "outline", "npv",
             "fronting") -> ServerSpecBody(def)
@@ -1288,6 +1330,14 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                         "direct" to tr("مستقیم", "Direct", "ڕاستەوخۆ")),
                     transport,
                 ) { Prefs.setStr("psiphon_transport", it) }
+                if (def.id == "psiphon_beast") {
+                    Text(tr("تلاش هم‌زمان Beast", "Beast parallel attempts",
+                        "هەوڵی هاوکات"), fontSize = 14.sp)
+                    ChoiceChips(
+                        listOf("3" to "3", "4" to "4", "6" to "6"),
+                        prefStr("psiphon_beast_parallel", "3"),
+                    ) { Prefs.setStr("psiphon_beast_parallel", it) }
+                }
                 // v6.13.44 item 3: slow Psiphon server auto-switch
                 val psiSpeed = prefBool("psiphon_speed_switch", true)
                 Row(verticalAlignment = Alignment.CenterVertically) {

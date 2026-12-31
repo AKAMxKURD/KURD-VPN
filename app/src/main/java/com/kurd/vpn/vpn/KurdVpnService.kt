@@ -2427,6 +2427,33 @@ class KurdVpnService : VpnService() {
                     torModeOverride = opts.torMode,
                     torBridgeLines = opts.torBridgeLines)
             }
+            "psiphon_beast" -> {
+                VpnState.setActiveEngine(EngineId.AETHER.name)
+                return Aether.startBeast(this, country, port,
+                    deadlineMs = aetherDeadline, cancelled = cancelled)
+            }
+            "residential" -> {
+                val user = Prefs.str("residential_user", "").trim()
+                val pass = com.kurd.vpn.core.SecretStore
+                    .get("residential_pass")
+                if (user.isBlank() || pass.isBlank())
+                    return Result.failure(IllegalStateException(
+                        "آی‌پی‌ت لو می‌ره"))
+                val cc = Prefs.str("residential_country", "US")
+                    .trim().uppercase()
+                val fullUser = if (user.contains("-country-")) user
+                    else "$user-country-${cc.lowercase()}"
+                val ob = org.json.JSONObject().put("type", "socks")
+                    .put("tag", "proxy").put("server", "p.shifter.io")
+                    .put("server_port", 443).put("version", "5")
+                    .put("username", fullUser).put("password", pass)
+                val parsed = SingBox.Parsed("Residential", "socks",
+                    "p.shifter.io", 443, ob, null, "")
+                VpnState.setActiveEngine(EngineId.SINGBOX.name)
+                return SingBox.start(this, parsed, port, cancelled,
+                    dnsOverride = dnsOverride,
+                    deadlineMs = coreDeadline)
+            }
             "dns_changer" -> {
                 VpnState.setActiveEngine(EngineId.XRAY.name)
                 return Xray.startDirect(this, port, dnsOverride, cancelled,
@@ -5177,6 +5204,9 @@ class KurdVpnService : VpnService() {
         }
         if (def.id == "wayout") return listOf(port, port + 10, port + 11)
         // Opera/VeePN chained entry SOCKS on port+10.
+        if (def.id == "psiphon_beast")
+            return listOf(port, port + 20, port + 40, port + 60,
+                port + 80, port + 100)
         if (def.id in listOf("opera", "veepn", "warp_country"))
             return listOf(port, port + 10)
         // Firefox: allocated entry/bootstrap pairs (see

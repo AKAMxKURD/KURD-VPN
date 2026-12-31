@@ -84,7 +84,11 @@ object RealDelay {
                 else -> SingBox.parseAny(t)?.let { singItems += t to it }
             }
         }
-        var done = unique.size - xrayItems.size - singItems.size
+        val sideItems = singItems.filter {
+            it.second.protocol in listOf("mieru", "sudoku", "trusttunnel") }
+        singItems.removeAll(sideItems)
+        var done = unique.size - xrayItems.size - singItems.size -
+            sideItems.size
         onProgress(done, unique.size)
         // Fast profile (Outline ss keys): chunk 24, probe
         // semaphore 5, single 4s probe, no retry, progress
@@ -101,6 +105,18 @@ object RealDelay {
             out.putAll(res); done += chunk.size
             onProgress(maxOf(done, probed.get()
                 .coerceAtMost(unique.size)), unique.size)
+        }
+        for ((text, parsed) in sideItems) {
+            val port = BASE_PORT + 500
+            val r = try {
+                val started = SingBox.start(ctx, parsed, port,
+                    deadlineMs = 30_000)
+                if (started.isSuccess) httpThroughSocks(port, 8_000)
+                else 0L
+            } catch (e: CancellationException) { throw e }
+            catch (_: Throwable) { 0L }
+            finally { try { SingBox.stop() } catch (_: Throwable) {} }
+            out[text] = r; done++; onProgress(done, unique.size)
         }
         for (chunk in singItems.chunked(chunkSize)) {
             val res = isolate(chunk) {

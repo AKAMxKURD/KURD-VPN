@@ -71,6 +71,7 @@ object Aether {
         "utls-imitate=hellorandomizedalpn"
 
     @Volatile private var process: Process? = null
+    @Volatile private var beastLosers: List<Process> = emptyList()
     @Volatile private var scanProcess: Process? = null
     @Volatile private var registerProcess: Process? = null
     @Volatile private var scanCancelled = false
@@ -856,7 +857,83 @@ object Aether {
         }
     }
 
+
+    /** Beast Mode (own code): CDN + direct + auto Psiphon-only
+     *  attempts race in parallel; first with REAL traffic through
+     *  its SOCKS wins, losers are killed. No fake ready. */
+    suspend fun startBeast(
+        ctx: Context, country: String, port: Int,
+        deadlineMs: Long = 180_000,
+        cancelled: () -> Boolean = { false },
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isInstalled(ctx)) return@withContext Result.failure(
+            IllegalStateException("هستهٔ aether داخل برنامه نیست."))
+        stop(); logHelpers(ctx)
+        val parallel = Prefs.str("psiphon_beast_parallel", "3")
+            .toIntOrNull()?.coerceIn(1, 6) ?: 3
+        val shapes = listOf(
+            "cdn" to 0, "direct" to 20, "auto" to 40,
+            "cdn" to 60, "direct" to 80, "auto" to 100,
+        ).take(parallel)
+        val method = Catalog.method("psiphon_wg")
+        val racers = mutableListOf<Triple<String, Int, Process>>()
+        try {
+            for ((transport, off) in shapes) {
+                val args = buildArgs(ctx, method, country, port + off,
+                    psiphonTransportOverride = transport,
+                    psiphonModeOverride = "only")
+                LogStore.net("Beast: تلاش $transport روی پورت ${port + off}")
+                val proc = spawn(ctx, args)
+                CoreProcesses.protect(proc); pumpLog(proc)
+                racers += Triple(transport, port + off, proc)
+            }
+            val deadline = System.currentTimeMillis() + deadlineMs
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelled()) { racers.forEach {
+                    CoreProcesses.killTree(it.third) }
+                    return@withContext Result.failure(
+                        IllegalStateException("اتصال لغو شد")) }
+                for ((transport, rPort, proc) in racers) {
+                    if (!proc.isAlive) continue
+                    if (!socksReady(rPort, 300)) continue
+                    val ms = try {
+                        NetTools.pingThroughSocks(rPort, timeoutMs = 5_000)
+                    } catch (_: Throwable) { -1L }
+                    if (ms > 0) {
+                        LogStore.net("Beast: راه $transport برنده شد " +
+                            "(ترافیک واقعی ${ms}ms)")
+                        process = proc
+                        beastLosers = racers.map { it.third }
+                            .filter { it !== proc }
+                        beastLosers.forEach { CoreProcesses.killTree(it) }
+                        beastLosers = emptyList()
+                        if (rPort == port) return@withContext
+                            Result.success(Unit)
+                        val bridged = SingBox.bridgeSocks(ctx, rPort, port,
+                            cancelled, 20_000)
+                        if (bridged.isFailure) stop()
+                        return@withContext bridged
+                    }
+                }
+                if (racers.none { it.third.isAlive }) break
+                delay(400)
+            }
+            racers.forEach { CoreProcesses.killTree(it.third) }
+            Result.failure(IllegalStateException(
+                "Beast: هیچ راه سایفون در این زمان ترافیک واقعی نداد."))
+        } catch (e: CancellationException) {
+            racers.forEach { CoreProcesses.killTree(it.third) }; throw e
+        } catch (t: Throwable) {
+            racers.forEach { CoreProcesses.killTree(it.third) }
+            Result.failure(IllegalStateException(
+                "Beast خطای داخلی داد (${t.javaClass.simpleName}: ${t.message})"))
+        }
+    }
+
     fun stop() {
+        beastLosers.forEach { CoreProcesses.killTree(it) }
+        beastLosers = emptyList()
+        try { SingBox.stopBridge() } catch (_: Throwable) {}
         val p = process
         if (p != null) {
             // Descendants (Psiphon/Tor helpers) first; the reference is

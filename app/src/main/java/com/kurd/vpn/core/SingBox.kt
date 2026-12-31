@@ -30,6 +30,10 @@ import java.net.URLDecoder
  */
 object SingBox {
     @Volatile private var process: Process? = null
+    @Volatile private var sidecar: Process? = null
+    @Volatile private var mieruDir: File? = null
+    @Volatile private var mieruBin: File? = null
+    @Volatile private var bridgeActive: Boolean = false
     @Volatile var lastConfigName: String = ""
         private set
     /** Set from core log when OpenVPN server rejects credentials. */
@@ -391,6 +395,16 @@ object SingBox {
                 }
                 t.startsWith("trusttunnel://") || t.startsWith("tt://") ->
                     parseTrustTunnel(t)
+                t.startsWith("mierus://") -> parseMieruSimple(t)
+                t.startsWith("mieru://") -> Parsed(
+                    pctDecode(t.substringAfter("#", "Mieru")).ifBlank { "Mieru" },
+                    "mieru", "", 0,
+                    JSONObject().put("type", "mieru"), null, t)
+                t.startsWith("sudoku://") -> parseSudoku(t)
+                t.startsWith("{") && t.contains("\"server_address\"") &&
+                    (t.contains("\"httpmask\"") || t.contains("\"aead\"")) ->
+                    Parsed("Sudoku", "sudoku", "", 0,
+                        JSONObject().put("type", "sudoku"), null, t)
                 t.startsWith("{") -> parseSingBoxJson(t)
                 t.startsWith("ssh://") -> parseGenericLink(t, "ssh")
                 t.startsWith("openconnect://") ||
@@ -409,6 +423,189 @@ object SingBox {
     }
 
 
+
+
+    private fun parseMieruSimple(t: String): Parsed? {
+        val (name, userInfo, p) = splitLink(t, "mierus://")
+        val host = p["_host"]!!; val port = p["_port"]!!.toInt()
+        val ob = JSONObject().put("type", "mieru")
+            .put("server", host).put("server_port", port)
+            .put("username", pctDecode(userInfo.substringBefore(":")))
+            .put("password", pctDecode(userInfo.substringAfter(":", "")))
+            .put("protocol", (p["protocol"] ?: "TCP").uppercase())
+            .put("mtu", p["mtu"]?.toIntOrNull() ?: 1400)
+            .put("multiplexing", p["multiplexing"] ?: "MULTIPLEXING_HIGH")
+            .put("profile", p["profile"] ?: "default")
+        return Parsed(name.ifBlank { "Mieru" }, "mieru", host, port, ob, null, t)
+    }
+
+    private fun parseSudoku(t: String): Parsed {
+        var host = ""; var port = 0
+        try {
+            val payload = t.removePrefix("sudoku://").substringBefore("#")
+                .substringBefore("?")
+            val json = JSONObject(String(b64Decode(payload), Charsets.UTF_8))
+            val addr = json.optString("server_address",
+                json.optString("server", ""))
+            host = addr.substringBeforeLast(":").trim('[', ']')
+            port = addr.substringAfterLast(":").toIntOrNull() ?: 0
+        } catch (_: Throwable) {}
+        val name = pctDecode(t.substringAfter("#", "Sudoku"))
+            .ifBlank { "Sudoku" }
+        return Parsed(name, "sudoku", host, port,
+            JSONObject().put("type", "sudoku"), null, t)
+    }
+
+    private fun pumpSidecar(p: Process, label: String) {
+        Thread { try { p.inputStream.bufferedReader().forEachLine {
+            LogStore.add("NET", "$label: " + it.take(280),
+                if (it.contains("error", true) || it.contains("fail", true))
+                    "error" else "info")
+        } } catch (_: Exception) {} }.apply { isDaemon = true }.start()
+    }
+
+    private fun runShort(bin: File, dir: File, args: List<String>,
+        label: String): Boolean = try {
+        val p = ProcessBuilder(listOf(bin.absolutePath) + args)
+            .directory(dir).redirectErrorStream(true)
+            .redirectInput(File("/dev/null"))
+            .apply { environment()["HOME"] = dir.absolutePath }
+            .start()
+        pumpSidecar(p, label)
+        p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) &&
+            p.exitValue() == 0
+    } catch (_: Throwable) { false }
+
+    private suspend fun waitSidecar(p: Process?, port: Int,
+        cancelled: () -> Boolean, deadlineMs: Long, label: String): Result<Unit> {
+        val deadline = System.currentTimeMillis() + deadlineMs
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) { stop(); return Result.failure(
+                IllegalStateException("اتصال لغو شد")) }
+            if (p != null && !p.isAlive) return Result.failure(
+                IllegalStateException(
+                    "هستهٔ $label متوقف شد (کد ${p.exitValue()}). لاگ را ببین."))
+            if (Aether.socksReady(port, 600)) {
+                LogStore.net("SOCKS آماده شد روی پورت $port ($label)")
+                return Result.success(Unit)
+            }
+            delay(150)
+        }
+        stop()
+        return Result.failure(IllegalStateException(
+            "$label در ${deadlineMs / 1000} ثانیه آماده نشد."))
+    }
+
+    private suspend fun startMieru(ctx: Context, parsed: Parsed, port: Int,
+        cancelled: () -> Boolean, deadlineMs: Long): Result<Unit> {
+        val bin = File(ctx.applicationInfo.nativeLibraryDir, "libmieru.so")
+        if (!bin.exists() || bin.length() < 100_000)
+            return Result.failure(IllegalStateException(
+                "هستهٔ Mieru داخل برنامه نیست؛ اتصال جعلی ساخته نمی‌شود."))
+        val dir = File(ctx.filesDir, "mieru").apply { mkdirs() }
+        mieruDir = dir; mieruBin = bin
+        runShort(bin, dir, listOf("stop"), "Mieru")
+        val ob = parsed.outbound
+        val ok = if (parsed.link.startsWith("mierus://") && ob != null) {
+            val profile = JSONObject()
+                .put("profileName", ob.optString("profile", "default"))
+                .put("user", JSONObject()
+                    .put("name", ob.optString("username"))
+                    .put("password", ob.optString("password")))
+                .put("servers", JSONArray().put(JSONObject()
+                    .put("ipAddress", ob.optString("server"))
+                    .put("portBindings", JSONArray().put(JSONObject()
+                        .put("port", ob.optInt("server_port"))
+                        .put("protocol", ob.optString("protocol", "TCP"))))))
+                .put("mtu", ob.optInt("mtu", 1400))
+                .put("multiplexing", JSONObject().put("level",
+                    ob.optString("multiplexing", "MULTIPLEXING_HIGH")))
+                .put("handshakeMode", "HANDSHAKE_NO_WAIT")
+            val cfg = File(dir, "client.json")
+            cfg.writeText(JSONObject()
+                .put("profiles", JSONArray().put(profile))
+                .put("activeProfile", ob.optString("profile", "default"))
+                .put("rpcPort", port + 11)
+                .put("socks5Port", port)
+                .put("socks5ListenLAN", false)
+                .put("loggingLevel", "INFO").toString())
+            try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
+            catch (_: Exception) {}
+            runShort(bin, dir, listOf("apply", "config", cfg.absolutePath), "Mieru")
+        } else {
+            // Full mieru:// profile: official client imports it; its
+            // local SOCKS is the profile default 1080, bridged below.
+            runShort(bin, dir, listOf("import", "config", parsed.link), "Mieru")
+        }
+        if (!ok) return Result.failure(IllegalStateException(
+            "کانفیگ Mieru خوانده نشد؛ لینک را بررسی کن."))
+        LogStore.net("شروع هستهٔ Mieru روی پورت $port")
+        if (!runShort(bin, dir, listOf("start"), "Mieru"))
+            return Result.failure(IllegalStateException(
+                "هستهٔ Mieru شروع نشد؛ لاگ را ببین."))
+        val sidePort = if (parsed.link.startsWith("mierus://")) port else 1080
+        val ready = waitSidecar(null, sidePort, cancelled,
+            deadlineMs.coerceAtMost(45_000), "Mieru")
+        if (ready.isFailure || sidePort == port) return ready
+        return startBridge(ctx, sidePort, port, cancelled, deadlineMs)
+    }
+
+    private suspend fun startSudoku(ctx: Context, parsed: Parsed, port: Int,
+        cancelled: () -> Boolean, deadlineMs: Long): Result<Unit> {
+        val bin = File(ctx.applicationInfo.nativeLibraryDir, "libsudoku.so")
+        if (!bin.exists() || bin.length() < 100_000)
+            return Result.failure(IllegalStateException(
+                "هستهٔ Sudoku داخل برنامه نیست؛ اتصال جعلی ساخته نمی‌شود."))
+        val dir = File(ctx.filesDir, "sudoku").apply { mkdirs() }
+        val args: List<String>
+        val sidePort: Int
+        if (parsed.link.trim().startsWith("{")) {
+            val cfgJson = JSONObject(parsed.link)
+            cfgJson.put("mode", "client")
+            cfgJson.put("local_port", port)
+            val cfg = File(dir, "client.json")
+            cfg.writeText(cfgJson.toString())
+            try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
+            catch (_: Exception) {}
+            args = listOf("-config", cfg.absolutePath); sidePort = port
+        } else {
+            args = listOf("-link", parsed.link); sidePort = 1080
+        }
+        LogStore.net("شروع هستهٔ Sudoku روی پورت $sidePort")
+        val p = ProcessBuilder(listOf(bin.absolutePath) + args)
+            .directory(dir).redirectErrorStream(true)
+            .redirectInput(File("/dev/null"))
+            .apply { environment()["HOME"] = dir.absolutePath }
+            .start()
+        sidecar = p; CoreProcesses.protect(p); pumpSidecar(p, "Sudoku")
+        val ready = waitSidecar(p, sidePort, cancelled,
+            deadlineMs.coerceAtMost(45_000), "Sudoku")
+        if (ready.isFailure || sidePort == port) return ready
+        return startBridge(ctx, sidePort, port, cancelled, deadlineMs)
+    }
+
+    /** Local SOCKS bridge sidecarPort -> main port via sing-box. */
+    suspend fun bridgeSocks(ctx: Context, sidePort: Int, port: Int,
+        cancelled: () -> Boolean = { false }, deadlineMs: Long = 20_000): Result<Unit> =
+        startBridge(ctx, sidePort, port, cancelled, deadlineMs)
+
+    private suspend fun startBridge(ctx: Context, sidePort: Int, port: Int,
+        cancelled: () -> Boolean, deadlineMs: Long): Result<Unit> {
+        val ob = JSONObject().put("type", "socks").put("tag", "proxy")
+            .put("server", "127.0.0.1").put("server_port", sidePort)
+            .put("version", "5")
+        val bridge = Parsed("bridge", "socks", "127.0.0.1", sidePort,
+            ob, null, "")
+        val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }
+        val cfg = File(dir, "bridge.json")
+        cfg.writeText(buildConfig(bridge, port, "", "").toString())
+        val p = ProcessBuilder(binary(ctx).absolutePath, "run", "-c",
+            cfg.absolutePath).directory(dir).redirectErrorStream(true)
+            .redirectInput(File("/dev/null")).start()
+        process = p; bridgeActive = true; CoreProcesses.protect(p); pumpSidecar(p, "sing-box")
+        return waitSidecar(p, port, cancelled,
+            deadlineMs.coerceAtMost(20_000), "sing-box")
+    }
 
     /** TrustTunnel real (own parser): tt://user:pass@host:port
      * ?sni=&quic=1 and official tt://?<base64url TLV> deep link.
@@ -483,11 +680,9 @@ object SingBox {
     fun unsupportedConfigReason(text: String): String? {
         val t = text.trim().lowercase()
         val name = when {
-            t.startsWith("mieru://") || t.startsWith("mierus://") -> "Mieru"
             t.startsWith("juicity://") -> "Juicity"
             t.startsWith("shadowquic://") || t.startsWith("sq://") ->
                 "ShadowQUIC"
-            t.startsWith("sudoku://") -> "Sudoku"
             t.startsWith("l2tp://") -> "L2TP"
             else -> return null
         }
@@ -1224,6 +1419,12 @@ object SingBox {
         if (parsed.protocol == "trusttunnel")
             return@withContext startTrustTunnel(ctx, parsed, port,
                 cancelled, deadlineMs)
+        if (parsed.protocol == "mieru")
+            return@withContext startMieru(ctx, parsed, port,
+                cancelled, deadlineMs)
+        if (parsed.protocol == "sudoku")
+            return@withContext startSudoku(ctx, parsed, port,
+                cancelled, deadlineMs)
         // v6.13.44 faster connect for user configs only; proven
         // internal paths (Opera/VeePN/VPN Gate/Firefox/WARP
         // country) keep their exact dial behaviour.
@@ -1343,10 +1544,27 @@ object SingBox {
      *  The reference is kept until the core is really dead. Call off
      *  the UI thread. */
     fun stop() {
+        mieruDir?.let { dir ->
+            try {
+                val pb = ProcessBuilder(
+                    mieruBin?.absolutePath ?: "libmieru.so", "stop")
+                    .directory(dir).redirectErrorStream(true)
+                    .redirectInput(File("/dev/null"))
+                pb.environment()["HOME"] = dir.absolutePath
+                val q = pb.start()
+                q.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (_: Throwable) {}
+            mieruDir = null; mieruBin = null
+        }
+        sidecar?.let { if (CoreProcesses.killTree(it) && sidecar === it) sidecar = null }
         val p = process ?: return
-        if (CoreProcesses.killTree(p) && process === p) process = null
+        if (CoreProcesses.killTree(p) && process === p) {
+            process = null; bridgeActive = false
+        }
     }
 
-    fun isRunning(): Boolean = process?.isAlive == true
+    fun stopBridge() { if (bridgeActive) stop() }
+    fun isRunning(): Boolean = process?.isAlive == true ||
+        sidecar?.isAlive == true
 }
 

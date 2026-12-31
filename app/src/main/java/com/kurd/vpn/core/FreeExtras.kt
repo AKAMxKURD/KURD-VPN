@@ -78,11 +78,11 @@ object FreeExtras {
      *  our own real-delay test decides what is offered).
      *  Pages fetched in parallel with a short timeout so the
      *  Outline panel does not serialise 4 x 20s on a bad line. */
-    suspend fun fetchOutlineKeys(limit: Int = 24): List<FreeKey> =
+    suspend fun fetchOutlineKeys(limit: Int = 100): List<FreeKey> =
         withContext(Dispatchers.IO) {
             val bodies = withTimeoutOrNull(12_000L) {
                 coroutineScope {
-                    (1..2).map { page ->
+                    (1..4).map { page ->
                         async(Dispatchers.IO) {
                             httpGet(
                                 "https://shadowmere.xyz/api/proxies/" +

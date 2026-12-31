@@ -564,6 +564,102 @@ fun SpeedSectionScreen(
             ) { runFullTest() }
         }
 
+
+        item(key = "emergency") {
+            var emRunning by remember { mutableStateOf(false) }
+            var emCancel by remember { mutableStateOf(false) }
+            var emLines by remember { mutableStateOf<List<String>>(emptyList()) }
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("حالت اضطراری اینترنت ملی",
+                        "National-net emergency mode",
+                        "دۆخی فریاکەوتن"),
+                        fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFF5252))
+                    KurdRedButton(
+                        text = if (emRunning) tr("توقف اضطراری",
+                            "Stop emergency", "وەستاندن")
+                        else tr("شروع اضطراری — همهٔ راه‌ها",
+                            "Start emergency — all paths",
+                            "دەستپێکردنی فریاکەوتن"),
+                        enabled = true, heightDp = 50.dp, accent = accent,
+                    ) {
+                        if (emRunning) {
+                            emCancel = true
+                            ConnectionController.stop()
+                        } else {
+                            emRunning = true; emCancel = false
+                            emLines = emptyList()
+                            scope.launch {
+                                val order = listOf(
+                                    "free", "psiphon_beast", "psiphon",
+                                    "masque", "wg", "gool", "lantern",
+                                    "opera", "veepn", "vpngate",
+                                    "outline", "amneziawg",
+                                    "tor_snowflake", "residential",
+                                    "iran_config", "dns_changer")
+                                var won = ""
+                                for ((idx, id) in order.withIndex()) {
+                                    if (emCancel) break
+                                    val def = Methods.byId(id)
+                                    emLines = emLines +
+                                        "${idx + 1}. ${def.fa} …"
+                                    ConnectionController.stop()
+                                    var waitIdle = 0L
+                                    while (VpnState.state.value !=
+                                        ConnState.IDLE && waitIdle < 8_000 &&
+                                        !emCancel) {
+                                        delay(150); waitIdle += 150
+                                    }
+                                    if (emCancel) break
+                                    Prefs.setSelectedMethod(id)
+                                    ConnectionController.start(
+                                        id, Prefs.country)
+                                    val cap = if (id in listOf(
+                                            "psiphon_beast", "psiphon",
+                                            "tor_snowflake", "lantern",
+                                            "vpngate", "free"))
+                                        90_000L else 50_000L
+                                    val deadline =
+                                        System.currentTimeMillis() + cap
+                                    while (System.currentTimeMillis() <
+                                        deadline && !emCancel) {
+                                        delay(250)
+                                        if (VpnState.activeMethod.value == id &&
+                                            VpnState.state.value ==
+                                            ConnState.CONNECTED) {
+                                            won = id; break
+                                        }
+                                        if (VpnState.activeMethod.value == id &&
+                                            VpnState.state.value ==
+                                            ConnState.ERROR) break
+                                    }
+                                    if (won.isNotBlank()) {
+                                        emLines = emLines +
+                                            "✅ ${def.fa} وصل شد؛ همین می‌ماند."
+                                        break
+                                    }
+                                    emLines = emLines +
+                                        "❌ ${def.fa} نشد؛ بعدی…"
+                                }
+                                if (won.isBlank() && !emCancel) {
+                                    ConnectionController.stop()
+                                    emLines = emLines +
+                                        "هیچ راهی وصل نشد."
+                                }
+                                emRunning = false
+                            }
+                        }
+                    }
+                    emLines.takeLast(18).forEach { line ->
+                        Text(line, fontSize = 12.5.sp,
+                            color = Color.White.copy(alpha = 0.9f),
+                            lineHeight = 18.sp)
+                    }
+                }
+            }
+        }
+
         // Connection Info Card (Screenshot 2 exact rows & badges)
         item(key = "conninfo") {
             GlassCard(Modifier.fillMaxWidth(), horizontalPaddingDp = 14.dp, verticalPaddingDp = 13.dp) {

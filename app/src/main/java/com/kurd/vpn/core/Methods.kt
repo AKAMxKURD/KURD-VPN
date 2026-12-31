@@ -133,6 +133,10 @@ object Methods {
             "سایفون داخل ماسک؛ جایی که UDP بسته است هم شانس دارد. کشور خروجی قابل انتخاب است.", "aether", "psiphon_masque",
             guideFa = "وقتی وایرگارد وصل نمی‌شود ولی کشور مشخص می‌خواهی؛ کشور را انتخاب کن و صبر کن.",
             group = "aether", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("psiphon_beast", "سایفون Beast", "Psiphon Beast Mode", "PB", 0xFFFF5722, Kind.AETHER,
+            "چند راه سایفون هم‌زمان امتحان می‌شود؛ اولین راهی که ترافیک واقعی بدهد می‌ماند و بقیه بسته می‌شوند. کشور خروجی قابل انتخاب است.", "aether", "psiphon_wg",
+            guideFa = "وقتی سایفون معمولی دیر وصل می‌شود این را بزن؛ CDN و مستقیم و خودکار هم‌زمان مسابقه می‌دهند.",
+            group = "aether", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("tor", "تور", "Tor", "🧅", 0xFF3BCE84, Kind.AETHER,
             "تور تنها: اول مستقیم وصل می‌شود، اگر نشد خودکار از داخل وایرگارد وارپ می‌رود. کندتر ولی ناشناس‌تر؛ UDP بازی از تور رد نمی‌شود.", "aether", "tor_wg",
             guideFa = "برای ناشناسی بیشتر و کارهای سبک؛ برای دانلود و بازی نیست. کشور خروج را در تنظیماتش انتخاب کن؛ فقط کشورهایی که خروجی واقعی تور دارند و بعد از اتصال با آی‌پی واقعی اثبات می‌شود.",
@@ -169,6 +173,10 @@ object Methods {
             "اوتلاین (Outline) با کلید ss:// وصل می‌شود (همان شادوساکس، موتور Xray). کلید رایگان تست‌شده داخل تنظیمات همین کارت است: «گرفتن Outline رایگان» را بزن، سالم‌ترین کلید خودش انتخاب می‌شود؛ یا کلید خودت را بچسبان. صاحب کلید رایگان ناشناس است؛ برای کار حساس استفاده نکن.", "outline",
             guideFa = "1) تنظیمات همین کارت «Outline اوتلاین» را باز کن. 2) «گرفتن Outline رایگان» را بزن تا کلیدهای رایگان با ترافیک واقعی تست و سریع‌ترین انتخاب شود؛ یا کلید ss:// خودت را بچسبان. 3) برگرد صفحهٔ اصلی و وصل شو. کلید را مثل رمز نگه دار و به کسی نده.",
             group = "outline", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("residential", "Residential اضطراری", "Residential Emergency", "R", 0xFFFF9800, Kind.XRAY,
+            "آی‌پی‌ت لو می‌ره", "residential",
+            guideFa = "آی‌پی‌ت لو می‌ره",
+            group = "residential", hasConfig = false, hasSettings = true, countries = false),
         // v6.3.0: every config-needing protocol lives inside v2kurd
         // (see V2KurdHiddenIds); their defs stay for engine routing and
         // migration of already-saved config_<id> values, but they have
@@ -415,7 +423,7 @@ object Methods {
      *  ping/test button and are excluded from test-all. */
     val testableIds: Set<String> = setOf(
         "quick", "scout", "flux", "jump", "mami", "mae", "smart", "masque", "wg", "wiw",
-        "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque",
+        "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "psiphon_beast",
         "tor", "tor_wg", "tor_masque", "tor_snowflake",
         "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
         // v6.13.41: Firefox (saved Mozilla account) and VPN Gate
@@ -463,7 +471,7 @@ object Methods {
         // Aether family + pool/auto + presets + clean-IP scan:
         // self-connecting with bundled cores, nothing to paste.
         "quick", "scout", "flux", "jump", "mami", "mae", "free", "smart", "masque", "wg", "wiw",
-        "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "tor",
+        "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "psiphon_beast", "tor",
         "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
         "tor_snowflake",
         "aether_manual", "ai", "game", "wayout",
@@ -486,7 +494,7 @@ object Methods {
         "amneziawg", "openvpn", "wireguard_own",
         "telegram" -> Readiness.CONFIG
         // Account-issued WireGuard file required; no in-app login.
-        "freesocks", "firefox" -> Readiness.CONFIG
+        "freesocks", "firefox", "residential" -> Readiness.CONFIG
         // v6.6.0: real geph5 engine in app; own account secret needed.
         "geph" -> Readiness.READY
         // No engine for the named brand/protocol in the app (v6.2.2):

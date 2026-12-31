@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 61385
-        versionName = "6.13.85"
+        versionCode = 61386
+        versionName = "6.13.86"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -659,6 +659,16 @@ val fetchCores by tasks.registering {
                     "trusttunnel", "libtrusttunnel.so",
                     "./cmd/sing-trusttunnel",
                     "https://github.com/xchacha20-poly1305/sing-trusttunnel/archive/refs/tags/v0.3.3.tar.gz",
+                    null, null,
+                ),
+                GoCore(
+                    "mieru", "libmieru.so", "./cmd/mieru",
+                    "https://github.com/enfein/mieru/archive/refs/tags/v3.41.0.tar.gz",
+                    null, null,
+                ),
+                GoCore(
+                    "sudoku", "libsudoku.so", "./cmd/sudoku-tunnel",
+                    "https://github.com/SUDOKU-ASCII/sudoku/archive/refs/tags/v0.5.2-2.tar.gz",
                     null, null,
                 ),
                 GoCore(
