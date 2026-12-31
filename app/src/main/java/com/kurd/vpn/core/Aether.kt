@@ -907,8 +907,8 @@ object Aether {
                             .filter { it !== proc }
                         beastLosers.forEach { CoreProcesses.killTree(it) }
                         beastLosers = emptyList()
-                        if (rPort == port) return@withContext
-                            Result.success(Unit)
+                        if (rPort == port)
+                            return@withContext Result.success(Unit)
                         val bridged = SingBox.bridgeSocks(ctx, rPort, port,
                             cancelled, 20_000)
                         if (bridged.isFailure) stop()
