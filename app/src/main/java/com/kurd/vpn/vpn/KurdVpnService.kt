@@ -2060,6 +2060,13 @@ class KurdVpnService : VpnService() {
                 Prefs.setLong("connect_time_${def.id}", sec)
                 LogStore.vpn("در $sec ثانیه وصل شد")
             }
+            // v6.13.74: a real manual connect fills the card ping
+            // (quick included) with the proven tunnel ping.
+            if (proof.ping > 0) {
+                Prefs.setLong("test_ping_${def.id}", proof.ping)
+                Prefs.setStr("test_result_${def.id}",
+                    "✅ وصل شد · پینگ ${proof.ping}ms")
+            }
             Prefs.setLastMethod(def.id)
             Prefs.setStr("mae_best_${networkKey()}", def.id)
             // v6.13.41 smart-route memory per network key.
@@ -4448,6 +4455,14 @@ class KurdVpnService : VpnService() {
                     timeoutMs = 3_500)
                 if (gen != generation.get()) return@launch
                 VpnState.setPing(ping)
+                if (ping > 0) {
+                    val activeId = VpnState.activeMethod.value
+                    if (activeId.isNotBlank()) {
+                        Prefs.setLong("test_ping_$activeId", ping)
+                        Prefs.setStr("test_result_$activeId",
+                            "✅ وصل شد · پینگ ${ping}ms")
+                    }
+                }
                 if (ping < 0) {
                     failures++
                     LogStore.error("NET", "نگهبان تونل: تست ۱۰ ثانیه‌ای جواب نداد ($failures از 2)")

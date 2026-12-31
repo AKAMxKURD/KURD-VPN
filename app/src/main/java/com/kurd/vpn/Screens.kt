@@ -385,14 +385,14 @@ fun AddConfigButton(
  * failure = red 0 ms, never tested = grey dash, testing = amber dots.
  */
 @Composable
-fun PingBadge(pingMs: Long?, testing: Boolean = false) {
+fun PingBadge(pingMs: Long?, testing: Boolean = false, reason: String = "") {
     val (text, color) = when {
         testing -> "..." to KurdColors.Amber
-        pingMs == null -> "—" to KurdColors.TextDim
+        pingMs == null -> ("— " + reason.ifBlank { tr("تست نشده", "Not tested", "تاقی نەکراوەتەوە") }) to KurdColors.TextDim
         pingMs in 1..400 -> "$pingMs ms" to KurdColors.Green
         pingMs in 401..900 -> "$pingMs ms" to KurdColors.Amber
         pingMs > 900 -> "$pingMs ms" to KurdColors.RedBright
-        else -> "—" to KurdColors.RedBright
+        else -> ("— " + reason.ifBlank { tr("وصل نشد", "Failed", "پەیوەست نەبوو") }) to KurdColors.RedBright
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -406,6 +406,7 @@ fun PingBadge(pingMs: Long?, testing: Boolean = false) {
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 color = color,
             )
         }
@@ -6653,8 +6654,14 @@ object UiTaskController {
             // re-test others). Config/account ones without their
             // config/account get an honest skip reason in result,
             // history and their own log — never silently untested.
+            // v6.13.74: selectors (quick/scout/mae/smart) are tested
+            // too, last. Before, their result was cleared here but
+            // they were excluded from the queue, so their cards
+            // stayed "—" forever (akma).
             val queue: List<MethodDef> = ordered + methods.filter {
                 it !in ordered && it.id !in TestSelectors
+            } + TestSelectors.mapNotNull { id ->
+                methods.firstOrNull { it.id == id }
             }
             // Clear every stale result/ping up front (queue + selectors)
             // so no card keeps showing an old number during/after a run.
@@ -7725,7 +7732,19 @@ fun ProtocolCard(
                     )
                     if (selected) SelectedCheck()
                 }
-                if (showTest) PingBadge(pingMs, testingThis) else ReadinessLabel(m.id)
+                if (showTest) {
+                    val rawResult = prefStr("test_result_${m.id}", "")
+                    val pingReason = when {
+                        pingMs != null && pingMs > 0 -> ""
+                        rawResult.startsWith("✅") -> tr("وصل شد، پینگ گرفته نشد", "Connected, no ping", "پەیوەست بوو، پینگ نەگیرا")
+                        rawResult.startsWith("⏭") -> rawResult.removePrefix("⏭").trim().take(42)
+                        rawResult.startsWith("❌") -> tr("وصل نشد؛ دلیل در لاگش", "Failed; see its log", "پەیوەست نەبوو")
+                        rawResult.startsWith("⏹") -> tr("تست متوقف شد", "Test stopped", "تاقیکردنەوە وەستا")
+                        rawResult.startsWith("…") -> tr("در حال تست", "Testing", "لە تاقیکردنەوەدایە")
+                        else -> tr("تست نشده", "Not tested", "تاقی نەکراوەتەوە")
+                    }
+                    PingBadge(pingMs, testingThis, pingReason)
+                } else ReadinessLabel(m.id)
                 if (subtitle.isNotBlank()) {
                     Text(
                         subtitle,
