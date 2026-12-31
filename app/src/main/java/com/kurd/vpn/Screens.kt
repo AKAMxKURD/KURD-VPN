@@ -6867,6 +6867,9 @@ object UiTaskController {
                 val variants: List<Pair<String, () -> Unit>> = when (m.id) {
                     "game" -> listOf("auto","pulse","nitro","shield","hyper")
                         .map { v -> v to { Prefs.setStr("game_mode", v)
+                            Prefs.setStr("game_method", when(v){
+                                "nitro"->"wg"; "shield"->"wgmasque"
+                                "hyper"->"masque"; else->"handshake"})
                             Prefs.setStr("game_tunnel_mode", "tunnel") } } +
                         listOf("dns" to { Prefs.setStr("game_tunnel_mode", "dns") })
                     "masque" -> listOf(

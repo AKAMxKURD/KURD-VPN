@@ -4096,7 +4096,8 @@ class KurdVpnService : VpnService() {
             .map { it.trim() }.filter { it.isNotEmpty() }
         val ownLinks = Prefs.str("config_wayout", "").lines()
             .map { it.trim() }.filter { it.contains("://") }
-        val candidates = (spareLinks + ownLinks +
+        val lastExit = Prefs.str("wayout_last_exit", "").trim()
+        val candidates = (listOf(lastExit).filter{it.isNotEmpty()} + spareLinks + ownLinks +
             Pool.entries.shuffled().map { it.parsed.link })
             .distinct()
             .mapNotNull { Xray.parseLink(it) }

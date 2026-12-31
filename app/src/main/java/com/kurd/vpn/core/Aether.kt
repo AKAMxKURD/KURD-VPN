@@ -549,7 +549,7 @@ object Aether {
             if (transport in listOf("auto", "cdn", "direct")) {
                 args += listOf("--psiphon-mode", transport)
             }
-            if (manual) {
+            if (manual || transport == "cdn") {
                 val cdnIps = Prefs.str("aether_psiphon_cdn_ips", "").trim()
                 if (cdnIps.isNotEmpty()) args += listOf("--psiphon-cdn-ips", cdnIps)
                 val cdnSni = Prefs.str("aether_psiphon_cdn_sni", "").trim()

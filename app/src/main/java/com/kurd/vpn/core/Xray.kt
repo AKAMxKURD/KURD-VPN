@@ -506,6 +506,13 @@ object Xray {
             else -> generalDns()
         }
         val rules = JSONArray()
+        val fakeDnsEarly = !outlineMode && scope.isNotBlank() && !dnsOnly &&
+            V2Settings.bool(scope, "fakedns", false)
+        if (fakeDnsEarly) {
+            rules.put(JSONObject().put("type", "field")
+                .put("network", "udp,tcp").put("port", "53")
+                .put("outboundTag", "dns-out"))
+        }
         if (outlineMode) {
             // Outline ONLY: app DNS (UDP/53) goes to the DNS
             // outbound FIRST (answered by DoH below, never
