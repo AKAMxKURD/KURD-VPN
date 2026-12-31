@@ -1711,38 +1711,6 @@ fun FreeConfigsScreen(back: () -> Unit) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        // One «افزودن کانفیگ» button (QR / file / clipboard as
-        // choices inside it) instead of separate top actions.
-        AddConfigButton(choices = listOf(
-            AddConfigChoice(tr(
-                "چسباندن از کلیپ‌بورد",
-                "Paste from clipboard",
-                "لکاندن لە کلیپبۆرد")) {
-                val cm = ctx.getSystemService(
-                    Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = cm.primaryClip?.getItemAt(0)?.text
-                    ?.toString() ?: ""
-                val n = addOwn(V2Store.extract(clip))
-                toast(ctx, if (n > 0) tr(
-                    "$n کانفیگ از کلیپ‌بورد اضافه شد",
-                    "$n configs added from clipboard",
-                    "$n کانفیگ زیاد کرا")
-                else tr("توی کلیپ‌بورد کانفیگی نیست",
-                    "No config in the clipboard",
-                    "لە کلیپبۆرددا کانفیگ نییە"))
-            },
-            AddConfigChoice(tr(
-                "اسکن QR از گالری",
-                "Scan QR from gallery",
-                "سکانى QR لە گالێری")) {
-                qrLauncher.launch(arrayOf("image/*"))
-            },
-            AddConfigChoice(tr(
-                "انتخاب فایل", "Choose file",
-                "هەڵبژاردنی فایل")) {
-                fileLauncher.launch(arrayOf("*/*"))
-            },
-        ))
         Spacer(Modifier.height(8.dp))
         Text(tr("⚠ این کانفیگ‌ها مال صاحب ناشناس‌اند؛ برای کارهای حساس " +
             "استفاده نکن. ★ = ذخیره، با آپدیت نمی‌رود.",
