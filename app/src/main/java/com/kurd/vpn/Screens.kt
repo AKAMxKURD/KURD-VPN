@@ -3418,6 +3418,16 @@ fun GameBody() {
                     "PL" to "لهستان", "CZ" to "چک", "SE" to "سوئد"),
                 country,
             ) { Prefs.setStr("game_country", it) }
+            val tunnelMode = prefStr("game_tunnel_mode", "tunnel")
+            Text(tr("حالت و راه اتصال", "Mode & path", "شێواز و ڕێگا"),
+                fontSize = 14.sp)
+            ChoiceChips(
+                listOf("tunnel" to tr("تونل هوشمند · همهٔ بازی از کم‌پینگ‌ترین راه",
+                        "Smart tunnel", "تونێلی زیرەک"),
+                    "dns" to tr("DNS هوشمند · فقط ورود بازی، خود بازی با اینترنت تو",
+                        "Smart DNS", "DNSی زیرەک")),
+                tunnelMode,
+            ) { Prefs.setStr("game_tunnel_mode", it) }
             val gameMode = prefStr("game_mode", "auto")
             Text(tr("حالت گیم", "Game mode", "شێوازی یاری"),
                 fontSize = 14.sp)
@@ -3491,6 +3501,33 @@ fun GameBody() {
         }
     }
     GameLagCard()
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("تست راه‌ها", "Test paths", "تاقیکردنەوەی ڕێگاکان"),
+                fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(tr("هر راه با ترافیک واقعی تست می‌شود؛ پینگ و لرزش در لاگ گیم می‌آید.",
+                "Each path is tested with real traffic.",
+                "هەر ڕێگایەک بە ترافیکی ڕاستەقینە."),
+                fontSize = 12.5.sp)
+            listOf("auto" to "خودکار", "pulse" to "پالس",
+                "nitro" to "نیترو", "shield" to "شیلد",
+                "hyper" to "هایپر").forEach { (id, label) ->
+                OutlinedButton(onClick = {
+                    Prefs.setStr("game_mode", id)
+                    Prefs.setStr("game_method", when (id) {
+                        "nitro" -> "wg"
+                        "shield" -> "wgmasque"
+                        "hyper" -> "masque"
+                        else -> "handshake"
+                    })
+                    UiTaskController.startSingleTest(
+                        Methods.byId("game"))
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("تست راه ", "Test path ", "تاقی ") + label)
+                }
+            }
+        }
+    }
 }
 
 /** v6.13.44 (akma): why is the game lagging? Real measurements,
@@ -3503,7 +3540,8 @@ fun GameLagCard() {
     var result by remember { mutableStateOf("") }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr("علت لگ بازی", "Game lag cause",
+            Text(tr("وضعیت اتصال و پینگ · علت لگ بازی",
+                "Connection status & ping · lag cause",
                 "هۆکاری لگی یاری"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Button(enabled = !busy, modifier = Modifier.fillMaxWidth(),

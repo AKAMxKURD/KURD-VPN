@@ -1871,7 +1871,9 @@ class KurdVpnService : VpnService() {
             LogStore.net("توجه: warp=${exit.warp} ولی ترافیک از تونل رد می‌شود و " +
                 "کشور خروجی ${exit.loc} است؛ اتصال واقعی است")
         }
-        if (def.kind == Kind.GAME && exit != null &&
+        if (def.kind == Kind.GAME &&
+            Prefs.str("game_tunnel_mode", "tunnel") != "dns" &&
+            exit != null &&
             (exit.loc == "IR" || exit.loc.isBlank())) {
             // Game with an Iran (or unproven) exit does not enter
             // games; never present it as game-ready (v6.2.2). The
@@ -2678,6 +2680,15 @@ class KurdVpnService : VpnService() {
                     scanOverride = opts.scanOverride)
             }
             Kind.GAME -> {
+              if (Prefs.str("game_tunnel_mode", "tunnel") == "dns") {
+                // Smart DNS: only game login DNS opens, game itself
+                // stays on own internet (IP unchanged, honest).
+                opts.gameExpected = null
+                LogStore.net("گیم: DNS هوشمند؛ فقط ورود بازی باز می‌شود و خود بازی با اینترنت خودت می‌ماند (IP عوض نمی‌شود)")
+                VpnState.setActiveEngine(EngineId.XRAY.name)
+                Xray.startDirect(this, port, dnsOverride, cancelled,
+                    mode = "dns", deadlineMs = coreDeadline)
+              } else {
                 VpnState.setActiveEngine(EngineId.AETHER.name)
                 // v6.7.1 game: Psiphon chain ping was too high (TCP
                 // only, game UDP encapsulated). Default is now
@@ -2753,6 +2764,7 @@ class KurdVpnService : VpnService() {
                             exitLocOverride = gameCountry)
                     }
                 }
+              }
             }
             Kind.DNS -> {
                 VpnState.setActiveEngine(EngineId.XRAY.name)
