@@ -579,6 +579,10 @@ object TorClassic : Engine {
                 .directory(dir).redirectErrorStream(true)
                 .redirectInput(File("/dev/null"))
             pb.environment()["HOME"] = dir.absolutePath
+            // Go PTs (conjure/lyrebird) must use the pure Go
+            // resolver patched at build time, never Android's
+            // refused system DNS ([::1]:53, akma logs).
+            pb.environment()["GODEBUG"] = "netdns=go"
             pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
             val p = pb.start()
             process = p; CoreProcesses.protect(p)
@@ -663,6 +667,7 @@ object TorClassic : Engine {
                 // station, phantom) — surface it live so the
                 // failure stage is visible instead of silent 10%.
                 val clog = File(dir, "conjure.log")
+                val conjureKinds = mutableMapOf<String, Int>()
                 Thread {
                     var pos = 0L
                     try {
@@ -674,9 +679,45 @@ object TorClassic : Engine {
                                 raf.seek(pos)
                                 var l = raf.readLine()
                                 while (l != null) {
-                                    if (l.isNotBlank())
-                                        LogStore.net(
-                                            "conjure: ${l.take(300)}")
+                                    if (l.isNotBlank()) {
+                                        // Dedupe registration
+                                        // flood: same failure
+                                        // kind summarized.
+                                        val kind = when {
+                                            "registration" in
+                                                l.lowercase() &&
+                                                ("fail" in
+                                                    l.lowercase() ||
+                                                    "error" in
+                                                        l.lowercase())
+                                                -> "reg-fail"
+                                            "lookup" in
+                                                l.lowercase() ||
+                                                "no such host" in
+                                                    l.lowercase()
+                                                -> "dns-fail"
+                                            else -> ""
+                                        }
+                                        if (kind.isEmpty()) {
+                                            LogStore.net("conjure: " +
+                                                l.take(300))
+                                        } else {
+                                            val n = (conjureKinds[
+                                                kind] ?: 0) + 1
+                                            conjureKinds[kind] = n
+                                            if (n <= 2)
+                                                LogStore.net(
+                                                    "conjure: " +
+                                                        l.take(300))
+                                            else if (n % 10 == 0)
+                                                LogStore.net(
+                                                    "conjure: همان " +
+                                                        "خطای $kind " +
+                                                        "$n بار " +
+                                                        "تکرار شد؛ " +
+                                                        "خلاصه شد")
+                                        }
+                                    }
                                     l = raf.readLine()
                                 }
                                 pos = raf.filePointer

@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 61445
-        versionName = "6.14.45"
+        versionCode = 61446
+        versionName = "6.14.46"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -868,6 +868,55 @@ val fetchCores by tasks.registering {
                 } catch (e: Exception) {
                     println("fetchCores: WARNING conjure bridge " +
                         "extract failed: ${e.message}")
+                }
+            }
+
+            // Conjure DNS bootstrap fix (akma log 2027-01-01):
+            // the Go client resolved front/STUN hosts via the
+            // system resolver, which Android refuses ([::1]:53),
+            // so registration failed repeatedly. Inject a
+            // package-main init() that forces the pure Go
+            // resolver onto public UDP DNS by IP literal
+            // (1.1.1.1 / 8.8.8.8 / 9.9.9.9 — UDP DNS answers on
+            // his network); TLS SNI stays the real front name
+            // because only resolution changes, not the dial
+            // target name.
+            srcDirs["conjure"]?.let { src ->
+                try {
+                    val clientDir = File(src, "client")
+                    if (clientDir.isDirectory) {
+                        File(clientDir, "kurd_dns.go").writeText(
+                            "package main\n\n" +
+                            "import (\n" +
+                            "\t\"context\"\n" +
+                            "\t\"net\"\n" +
+                            "\t\"sync/atomic\"\n" +
+                            "\t\"time\"\n" +
+                            ")\n\n" +
+                            "var kurdDnsTry uint32\n\n" +
+                            "func init() {\n" +
+                            "\tservers := []string{\"1.1.1.1:53\", " +
+                            "\"8.8.8.8:53\", \"9.9.9.9:53\"}\n" +
+                            "\tnet.DefaultResolver = &net.Resolver{\n" +
+                            "\t\tPreferGo: true,\n" +
+                            "\t\tDial: func(ctx context.Context, " +
+                            "network, address string) " +
+                            "(net.Conn, error) {\n" +
+                            "\t\t\tn := atomic.AddUint32(" +
+                            "&kurdDnsTry, 1)\n" +
+                            "\t\t\td := net.Dialer{" +
+                            "Timeout: 5 * time.Second}\n" +
+                            "\t\t\treturn d.DialContext(ctx, " +
+                            "\"udp\", servers[int(n)%len(servers)])\n" +
+                            "\t\t},\n" +
+                            "\t}\n" +
+                            "}\n")
+                        println("fetchCores: conjure DNS " +
+                            "bootstrap patch injected")
+                    }
+                } catch (e: Exception) {
+                    println("fetchCores: WARNING conjure DNS " +
+                        "patch failed: ${e.message}")
                 }
             }
 

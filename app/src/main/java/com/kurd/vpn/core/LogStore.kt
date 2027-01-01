@@ -84,6 +84,16 @@ object LogStore {
                     "\\s*[:=]\\s*\\S+"), "$1=***")
             line = line.replace(Regex(
                 "\\b(vless|vmess|trojan|ss)://\\S+"), "$1://***")
+            // Conjure prints its Shared Secret / Representative
+            // in plain text (akma log 2027-01-01) — redact the
+            // value whatever separator it uses, in ALL logs.
+            line = line.replace(Regex(
+                "(?i)(shared secret|representative|covert\\w*|" +
+                    "phantom|secret)\\b[^A-Za-z0-9+/=]{0,4}" +
+                    "[A-Za-z0-9+/=_-]{8,}"), "$1 ***")
+            line = line.replace(Regex(
+                "(?i)(shared secret|representative)\\s*[:=].*"),
+                "$1 ***")
             val spam = line.contains("endpoint is not ready yet") ||
                 line.contains("build dep") ||
                 line.contains("run DNS:") ||

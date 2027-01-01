@@ -524,9 +524,13 @@ object Diagnose {
         // first. Generic rules (Opera/country/port/TLS) must not
         // pollute a Firefox captcha or VPN Gate server failure.
         val noGenericTls = if (out.any {
-                it.stage.contains("تور") })
+                it.stage.contains("تور") ||
+                    it.stage.contains("Conjure") ||
+                    it.stage.contains("meek") })
             out.filter { !it.stage.contains("TLS") &&
-                !it.stage.contains("دست‌دادن") } else out
+                !it.stage.contains("دست‌دادن") &&
+                !it.cause.contains("اپرا") &&
+                !it.fix.contains("اپرا") } else out
         val scoped = when {
             isFirefox -> out.filter {
                 it.stage.contains("موزیلا") ||
