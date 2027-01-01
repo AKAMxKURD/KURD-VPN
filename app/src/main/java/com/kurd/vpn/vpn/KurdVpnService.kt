@@ -5101,39 +5101,40 @@ class KurdVpnService : VpnService() {
             var sessionDown = 0L
             var sessionUp = 0L
             var sinceWrite = 0
-            var source = "none"
-            var lastDown = -1L
-            var lastUp = -1L
             var lastAt = 0L
-            var hevFailStreak = 0
-            var loggedFallback = false
+            var loggedSource = ""
             var backoffMs = 1_000L
             val window = ArrayDeque<Pair<Long, Long>>()
+            // Two real counters are read every tick: hev TUN bytes
+            // (exact tunnel traffic) and this UID's TrafficStats
+            // (core processes share the UID, so their sockets are
+            // the tunnel traffic). Whichever actually moves wins:
+            // hev stats returning zeros forever was the permanent
+            // «download/upload 0» bug on every protocol, because the
+            // old code only fell back when hev returned null.
+            var lastHevDown = -1L
+            var lastHevUp = -1L
+            var lastUidDown = -1L
+            var lastUidUp = -1L
 
-            fun readCounters(): Triple<Long, Long, String>? {
-                if (tun != null) {
-                    val stats = try {
-                        synchronized(hevLock) {
-                            if (hevRunning) TProxyService.TProxyGetStats()
-                            else null
-                        }
-                    } catch (_: Throwable) { null }
-                    if (stats != null && stats.size >= 4) {
-                        hevFailStreak = 0
-                        return Triple(stats[3], stats[1], "hev")
+            fun readHev(): Pair<Long, Long>? {
+                if (tun == null) return null
+                val stats = try {
+                    synchronized(hevLock) {
+                        if (hevRunning) TProxyService.TProxyGetStats()
+                        else null
                     }
-                    hevFailStreak++
-                    if (hevFailStreak < 3) return null
-                }
+                } catch (_: Throwable) { null }
+                if (stats == null || stats.size < 4) return null
+                // [txPackets, txBytes, rxPackets, rxBytes]
+                return stats[3] to stats[1]
+            }
+
+            fun readUid(): Pair<Long, Long>? {
                 val rx = TrafficStats.getUidRxBytes(Process.myUid())
                 val tx = TrafficStats.getUidTxBytes(Process.myUid())
                 if (rx < 0 || tx < 0) return null
-                if (!loggedFallback && tun != null) {
-                    loggedFallback = true
-                    LogStore.error("VPN",
-                        "آمار پل تونل نیامد؛ سرعت از آمار خود برنامه حساب می‌شود.")
-                }
-                return Triple(rx, tx, "uid")
+                return rx to tx
             }
 
             fun alive(): Boolean = gen == generation.get() &&
@@ -5141,30 +5142,52 @@ class KurdVpnService : VpnService() {
 
             // Baseline immediately so the first sample already has speed.
             try {
-                readCounters()?.let { (d, u, src) ->
-                    lastDown = d; lastUp = u; source = src
-                    lastAt = System.currentTimeMillis()
-                }
+                readHev()?.let { lastHevDown = it.first; lastHevUp = it.second }
+                readUid()?.let { lastUidDown = it.first; lastUidUp = it.second }
+                lastAt = System.currentTimeMillis()
             } catch (_: Throwable) { /* loop below retries */ }
 
             while (alive()) {
                 try {
                     delay(1000)
                     if (!alive()) break
-                    val counters = readCounters()
-                    if (counters == null) continue
-                    val (downCounter, upCounter, src) = counters
                     val now = System.currentTimeMillis()
-                    if (src != source || lastDown < 0 || lastAt == 0L) {
-                        // Source switch / first read: re-baseline, no spike.
-                        source = src; lastDown = downCounter; lastUp = upCounter
-                        lastAt = now
-                        continue
-                    }
                     val elapsed = (now - lastAt).coerceAtLeast(1)
-                    val downDelta = (downCounter - lastDown).coerceAtLeast(0)
-                    val upDelta = (upCounter - lastUp).coerceAtLeast(0)
-                    lastDown = downCounter; lastUp = upCounter; lastAt = now
+                    val hev = readHev()
+                    val uid = readUid()
+                    var hevDownDelta = 0L
+                    var hevUpDelta = 0L
+                    if (hev != null) {
+                        if (lastHevDown >= 0) {
+                            hevDownDelta = (hev.first - lastHevDown).coerceAtLeast(0)
+                            hevUpDelta = (hev.second - lastHevUp).coerceAtLeast(0)
+                        }
+                        lastHevDown = hev.first; lastHevUp = hev.second
+                    }
+                    var uidDownDelta = 0L
+                    var uidUpDelta = 0L
+                    if (uid != null) {
+                        if (lastUidDown >= 0) {
+                            uidDownDelta = (uid.first - lastUidDown).coerceAtLeast(0)
+                            uidUpDelta = (uid.second - lastUidUp).coerceAtLeast(0)
+                        }
+                        lastUidDown = uid.first; lastUidUp = uid.second
+                    }
+                    if (hev == null && uid == null) continue
+                    // Prefer exact TUN bytes; if hev is silent while
+                    // the UID counter moves, the UID delta is the
+                    // real traffic (never show a fake permanent 0).
+                    val useHev = hevDownDelta > 0 || hevUpDelta > 0 ||
+                        (uidDownDelta == 0L && uidUpDelta == 0L && hev != null)
+                    val downDelta = if (useHev) hevDownDelta else uidDownDelta
+                    val upDelta = if (useHev) hevUpDelta else uidUpDelta
+                    val src = if (useHev) "hev" else "uid"
+                    if ((downDelta > 0 || upDelta > 0) && src != loggedSource) {
+                        loggedSource = src
+                        LogStore.vpn("آمار ترافیک واقعی از " +
+                            if (useHev) "پل تونل" else "آمار خود برنامه (پل تونل صفر می‌داد)")
+                    }
+                    lastAt = now
                     sessionDown += downDelta
                     sessionUp += upDelta
                     if (!alive()) break
@@ -5175,12 +5198,7 @@ class KurdVpnService : VpnService() {
                     val avgDown = window.sumOf { it.first } / window.size
                     val avgUp = window.sumOf { it.second } / window.size
                     VpnState.setSpeed(avgDown, avgUp)
-                    // Session totals only; usage_* storage deleted
-                    // in v6.13.41 and never written again.
                     if (++sinceWrite >= 30) sinceWrite = 0
-                    // Speed in the notification only when the user
-                    // switch is on (v6.11.12: speed_notification was
-                    // dead — the notification updated regardless).
                     val showSpeed = Prefs.speedNotification &&
                         (V2Settings.activeScope.isBlank() ||
                             V2Settings.bool(V2Settings.activeScope,

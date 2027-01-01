@@ -1053,7 +1053,6 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
                 imported.size
             }
             ServerSpecBody(def)
-            ConfigBox(def)
         }
         def.id in listOf("brook", "hysteria2", "tuic", "shadowtls", "naiveproxy",
             "studio", "singbox", "private", "npv",
@@ -1508,8 +1507,23 @@ fun ProtocolSettingsBody(
         def.id == "tor_snowflake" -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id == "residential" -> ResidentialBody()
+        def.id == "outline" -> Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Auto-fetch best free key; no add-config section.
+            FreeKeysPanel("outline") { imported ->
+                val best = imported.firstOrNull()
+                if (best != null) {
+                    Prefs.setStr("config_outline", best[0] as String)
+                    Prefs.setStr("config_outline_selected_name",
+                        best[3] as String)
+                    Prefs.setSelectedMethod("outline")
+                }
+                imported.size
+            }
+            ServerSpecBody(def)
+        }
         def.id in listOf("brook", "hysteria2", "tuic", "shadowtls", "naiveproxy",
-            "studio", "singbox", "private", "outline", "npv",
+            "studio", "singbox", "private", "npv",
             "fronting") -> ServerSpecBody(def)
         def.id == "aether_manual" -> AetherManualBody(openSub)
         def.id == "aethon_config" -> AethonBody(onOpenMethod)
@@ -3343,39 +3357,27 @@ fun ConfigBox(def: MethodDef) {
 
 @Composable
 fun PoolBox(def: MethodDef) {
-    val ctx = LocalContext.current
+    // Auto-fetch protocols (quick/scout/flux/jump/mami/free) fetch
+    // the best config themselves: NO add-config / subscription
+    // section here, only the fetch-and-test button (Akam).
     val pool by UiTaskController.poolState.collectAsState()
     val status = pool.status
     val busy = pool.running
-    var subs by remember { mutableStateOf(Prefs.str("pool_subs", "")) }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("استخر کانفیگ", "Config pool", "کۆگای کانفیگ"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("خودش کانفیگ‌های رایگان را می‌گیرد، واقعی تست می‌کند و بهترین را نگه می‌دارد؛ کانفیگی لازم نیست بگذاری.",
+                "It fetches free configs itself, tests them for real and keeps the best; nothing to add.",
+                "خۆی کانفیگەکان دەهێنێت و باشترینەکە هەڵدەگرێت."),
+                fontSize = 13.sp, lineHeight = 19.sp,
+                color = KurdColors.TextDim)
             if (status.isNotBlank()) Text(status, fontSize = 14.sp)
             Button(enabled = !busy, onClick = {
                 UiTaskController.startPoolFetch()
             }, modifier = Modifier.fillMaxWidth().height(54.dp)) {
                 Text(tr("گرفتن و تست کانفیگ‌ها", "Fetch & test configs",
                     "وەرگرتن و تاقیکردنەوەی کانفیگەکان"))
-            }
-            Text(tr("آدرس اشتراک‌های خودت (هر خط یکی؛ خالی = پیش‌فرض)",
-                "Your subscription URLs (one per line; empty = default)",
-                "ناونیشانی بەشدارییەکانت (هەر دێڕێک یەکێک؛ بەتاڵ = بنەڕەتی)"),
-                fontSize = 13.sp)
-            Ltr {
-                OutlinedTextField(subs, { subs = it },
-                    Modifier.fillMaxWidth().height(80.dp),
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.Monospace, fontSize = 12.5.sp,
-                        textDirection = TextDirection.Ltr),
-                    placeholder = { Text("https://…/sub.txt") })
-            }
-            OutlinedButton(onClick = {
-                Prefs.setStr("pool_subs", subs.trim()); toast(ctx, L("save"))
-            }) {
-                Text(tr("ذخیرهٔ اشتراک‌ها", "Save subscriptions",
-                    "پاشەکەوتکردنی بەشدارییەکان"))
             }
         }
     }

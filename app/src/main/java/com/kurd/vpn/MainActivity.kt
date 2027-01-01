@@ -12,6 +12,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -61,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1658,20 +1665,68 @@ fun HomeScreen(
             }
             // 3. Two swipe pages (Instagram-style carousel):
             // page 1 = current stats, page 2 = live connect stages.
+            // Smooth finger-following swipe: both pages sit side
+            // by side, the row tracks the finger 1:1, then springs
+            // to the nearest page. Dots grow/shrink with progress.
+            val pagerScope = androidx.compose.runtime.rememberCoroutineScope()
             var homePage by remember { mutableStateOf(0) }
-            var dragX by remember { mutableStateOf(0f) }
-            Box(Modifier.fillMaxWidth().pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragX = 0f },
-                    onDragEnd = {
-                        if (dragX < -60f) homePage = 1
-                        else if (dragX > 60f) homePage = 0
-                        dragX = 0f
-                    },
-                    onDragCancel = { dragX = 0f },
-                ) { _, amount -> dragX += amount }
-            }) {
-            if (homePage == 0) {
+            val pagerOffset = remember { Animatable(0f) }
+            var pagerWidthPx by remember { mutableStateOf(0f) }
+            val pagerProgress by remember {
+                derivedStateOf {
+                    if (pagerWidthPx > 0f)
+                        (-pagerOffset.value / pagerWidthPx)
+                            .coerceIn(0f, 1f)
+                    else 0f
+                }
+            }
+            fun goHomePage(page: Int) {
+                homePage = page
+                pagerScope.launch {
+                    pagerOffset.animateTo(
+                        -page * pagerWidthPx,
+                        spring(dampingRatio = 0.85f, stiffness = 220f))
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))) {
+                val pageWidthPx = with(LocalDensity.current) {
+                    maxWidth.toPx() }
+                LaunchedEffect(pageWidthPx) {
+                    pagerWidthPx = pageWidthPx
+                }
+                fun goToPage(page: Int) = goHomePage(page)
+                val pageWidthDp = maxWidth
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(Modifier.width(pageWidthDp * 2)
+                        .offset { IntOffset(
+                            pagerOffset.value.roundToInt(), 0) }
+                        .pointerInput(pageWidthPx) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    val target = when {
+                                        pagerOffset.value <
+                                            -pageWidthPx * 0.35f -> 1
+                                        else -> 0
+                                    }
+                                    goToPage(target)
+                                },
+                                onDragCancel = { goToPage(homePage) },
+                            ) { change, amount ->
+                                change.consume()
+                                pagerScope.launch {
+                                    pagerOffset.snapTo(
+                                        (pagerOffset.value + amount)
+                                            .coerceIn(-pageWidthPx, 0f))
+                                }
+                            }
+                        }) {
+                        Box(Modifier.width(pageWidthDp)) {
+                            CompositionLocalProvider(
+                                LocalLayoutDirection provides
+                                    if (L.rtl) LayoutDirection.Rtl
+                                    else LayoutDirection.Ltr) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 .shadow(18.dp, RoundedCornerShape(24.dp), clip = false,
@@ -1729,20 +1784,34 @@ fun HomeScreen(
                     start(id, country)
                 })
             }
-            } else {
-                HomeStagesCard(accent = accent, defId = def.id)
-            }
+                            }
+                        }
+                        Box(Modifier.width(pageWidthDp)) {
+                            CompositionLocalProvider(
+                                LocalLayoutDirection provides
+                                    if (L.rtl) LayoutDirection.Rtl
+                                    else LayoutDirection.Ltr) {
+                                HomeStagesCard(accent = accent,
+                                    defId = def.id)
+                            }
+                        }
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 for (i in 0..1) {
-                    Box(Modifier.size(if (homePage == i) 7.dp else 5.dp)
+                    val closeness = 1f - kotlin.math.abs(
+                        pagerProgress - i)
+                    Box(Modifier
+                        .size((5f + 3f * closeness).dp)
                         .clip(CircleShape)
-                        .background(if (homePage == i) accent
-                            else Color.White.copy(alpha = 0.30f))
-                        .clickable { homePage = i })
+                        .background(accent.copy(
+                            alpha = 0.30f + 0.70f * closeness))
+                        .clickable { goHomePage(i) })
                 }
             }
+            Spacer(Modifier.height(10.dp))
             if (busy && state == ConnState.CONNECTED) {
                 Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
                     "Traffic path: phone ← VPN ← internet",
@@ -1981,8 +2050,8 @@ fun LiveStats() {
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                StatCell("↓ ${L("download")}", if (state == ConnState.CONNECTED) fmtSpeed(speed.first) else "—", ltr = true)
-                StatCell("↑ ${L("upload")}", if (state == ConnState.CONNECTED) fmtSpeed(speed.second) else "—", ltr = true)
+                StatCell("↓ ${L("download")}", if (live) fmtSpeed(speed.first) else "—", ltr = true)
+                StatCell("↑ ${L("upload")}", if (live) fmtSpeed(speed.second) else "—", ltr = true)
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -2596,12 +2665,12 @@ fun HomeStatusCard(
         Row(Modifier.fillMaxWidth()) {
             HomeMetricCell(Modifier.weight(1f),
                 tr("دانلود", "Download", "داگرتن"),
-                if (state == ConnState.CONNECTED)
+                if (connected)
                     fmtSpeed(speed.first) else "—", accent) {
                 KurdIconDownload(accent, 17.dp) }
             HomeMetricCell(Modifier.weight(1f),
                 tr("آپلود", "Upload", "بارکردن"),
-                if (state == ConnState.CONNECTED)
+                if (connected)
                     fmtSpeed(speed.second) else "—", accent) {
                 KurdIconUpload(accent, 17.dp) }
             HomeMetricCell(Modifier.weight(1f),
