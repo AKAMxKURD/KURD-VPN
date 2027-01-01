@@ -804,26 +804,18 @@ fun SpeedSectionScreen(
         }
 
 
-        item(key = "emergency_iphunt_btns") {
-            Row(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ShortcutGlassTile(
-                    title = tr("حالت اضطراری", "Emergency mode",
-                        "دۆخی فریاکەوتن"),
-                    accent = accent,
-                    modifier = Modifier.weight(1f),
-                    icon = { KurdIconShield(lerp(accent,
-                        Color(0xFFFF4D62), 0.3f), 19.dp) },
-                ) { openSub("emergency") }
-                ShortcutGlassTile(
-                    title = tr("شکار آی‌پی", "IP hunt",
-                        "گەڕان بەدوای IP"),
-                    accent = accent,
-                    modifier = Modifier.weight(1f),
-                    icon = { KurdIconRadar(lerp(accent,
-                        Color(0xFFFF4D62), 0.3f), 19.dp) },
-                ) { openSub("iphunt") }
-            }
+        // «حالت اضطراری» button removed by akma's order
+        // 2027-01-02 (duplicated protocol testing); the
+        // emergency protocols themselves stay.
+        item(key = "iphunt_btn") {
+            ShortcutGlassTile(
+                title = tr("شکار آی‌پی", "IP hunt",
+                    "گەڕان بەدوای IP"),
+                accent = accent,
+                modifier = Modifier.fillMaxWidth(),
+                icon = { KurdIconRadar(lerp(accent,
+                    Color(0xFFFF4D62), 0.3f), 19.dp) },
+            ) { openSub("iphunt") }
         }
 
         // Connection Info Card (Screenshot 2 exact rows & badges)
