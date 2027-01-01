@@ -621,7 +621,18 @@ fun connectedLabel(methodId: String): String {
             else -> tr("کشور مستقیم کم‌پینگ", "Direct low-ping country",
                 "وڵاتی ڕاستەوخۆ")
         }
-        else -> ""
+        "ai" -> when (Prefs.str("ai_method", "auto")) {
+            "psiphon_wg" -> "سایفون + وایرگارد"
+            "psiphon_wgmasque" -> "سایفون + وایرگارد روی ماسک"
+            "psiphon_masque" -> "سایفون + ماسک"
+            else -> tr("خودکار", "Auto", "خۆکار")
+        }
+        else -> if (methodId.startsWith("psiphon"))
+            when (Prefs.str("psiphon_transport", "auto")) {
+                "cdn" -> "CDN"
+                "direct" -> tr("مستقیم", "Direct", "ڕاستەوخۆ")
+                else -> tr("خودکار", "Auto", "خۆکار")
+            } else ""
     }.trim()
     return if (cfgName.isNotBlank() && cfgName != methodName(def))
         "${methodName(def)} · $cfgName"
@@ -692,6 +703,7 @@ fun CloseButton(onClose: () -> Unit) {
 fun ChoiceChips(
     options: List<Pair<String, String>>,
     selected: String,
+    dotKey: String? = null,
     onPick: (String) -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -732,6 +744,17 @@ fun ChoiceChips(
                     .clickable { onPick(id) }
                     .padding(horizontal = 14.dp, vertical = 9.dp),
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (dotKey != null) {
+                    val dot = prefStr(
+                        "method_dot_${dotKey}_$id", "")
+                    if (dot == "ok" || dot == "fail") Box(
+                        Modifier.size(8.dp).clip(CircleShape)
+                            .background(if (dot == "ok")
+                                Color(0xFF2ECC71)
+                                else KurdColors.RedBright))
+                }
                 Text(
                     label,
                     fontSize = 13.5.sp,
@@ -740,6 +763,7 @@ fun ChoiceChips(
                     overflow = TextOverflow.Ellipsis,
                     color = if (sel && isLightColor(accent)) Color(0xFF141414) else Color.White,
                 )
+                }
             }
         }
     }
@@ -1633,7 +1657,7 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                 ChoiceChips(
                     listOf("auto" to L("auto"), "cdn" to "CDN",
                         "direct" to tr("مستقیم", "Direct", "ڕاستەوخۆ")),
-                    transport,
+                    transport, dotKey = "psiphon_transport",
                 ) { Prefs.setStr("psiphon_transport", it) }
                 if (def.id == "psiphon_beast") {
                     Text(tr("تلاش هم‌زمان Beast", "Beast parallel attempts",
@@ -3728,7 +3752,7 @@ fun AiBody(accent: Color) {
                     "psiphon_wg" to "سایفون + وایرگارد (آمریکا)",
                     "psiphon_wgmasque" to "سایفون + وایرگارد روی ماسک (آمریکا)",
                     "psiphon_masque" to "سایفون + ماسک (آمریکا)"),
-                route,
+                route, dotKey = "ai_method",
             ) { Prefs.setStr("ai_method", it) }
             Text(tr("1. اگر راه انتخابی وصل نشد، خودش راه‌های " +
                     "بعدی را امتحان می‌کند.\n" +
@@ -3775,7 +3799,7 @@ fun GameBody() {
                     "colo_scan" to tr("اسکن وارپ استانبول/دبی/فرانکفورت",
                         "WARP scan Istanbul/Dubai/Frankfurt",
                         "سکانى WARP")),
-                method,
+                method, dotKey = "game_method",
             ) { Prefs.setStr("game_method", it) }
             if (countrySupported) {
                 Text(tr("کشور گیمینگ", "Gaming country",
@@ -3810,7 +3834,7 @@ fun GameBody() {
                         "Smart tunnel", "تونێلی زیرەک"),
                     "dns" to tr("DNS هوشمند · فقط ورود بازی، خود بازی با اینترنت تو",
                         "Smart DNS", "DNSی زیرەک")),
-                tunnelMode,
+                tunnelMode, dotKey = "game_tunnel_mode",
             ) { Prefs.setStr("game_tunnel_mode", it) }
             val gameMode = prefStr("game_mode", "auto")
             Text(tr("حالت گیم", "Game mode", "شێوازی یاری"),
@@ -3821,7 +3845,7 @@ fun GameBody() {
                     "nitro" to tr("نیترو · سبک‌ترین", "Nitro · lightest", "نیتڕۆ"),
                     "shield" to tr("شیلد · اینترنت سخت‌گیر", "Shield · strict network", "شیلد"),
                     "hyper" to tr("هایپر · حجم کمتر", "Hyper · less data", "هایپەر")),
-                gameMode,
+                gameMode, dotKey = "game_mode",
             ) {
                 Prefs.setStr("game_mode", it)
                 Prefs.setStr("game_method", when (it) {
@@ -6932,6 +6956,23 @@ suspend fun runOneTest(
             if (r.startsWith("✅")) "info" else "error")
         Prefs.setStr("test_result_${def.id}", r)
         Prefs.setLong("test_ping_${def.id}", ping)
+        // Status dot beside each method/mode button: green when
+        // that exact method connected, red when it failed.
+        if (r.startsWith("✅") || r.startsWith("❌")) {
+            val dotVal = if (r.startsWith("✅")) "ok" else "fail"
+            val keys = when {
+                def.id.startsWith("psiphon") ->
+                    listOf("psiphon_transport")
+                def.id == "ai" -> listOf("ai_method")
+                def.id == "game" -> listOf("game_method",
+                    "game_mode", "game_tunnel_mode")
+                else -> emptyList()
+            }
+            keys.forEach { k ->
+                Prefs.setStr("method_dot_${k}_" +
+                    Prefs.str(k, "auto"), dotVal)
+            }
+        }
         // v6.13.0: every tested protocol is recorded in the
         // speed-section history with how it was.
         TestHistory.record(def.id, ping, 0L, 0L, r)
@@ -7036,7 +7077,8 @@ suspend fun runOneTest(
                 if (ping <= 0 && VpnState.ping.value > 0) ping = VpnState.ping.value
                 resultPing = if (ping > 0) ping else -1L
                 val ip = VpnState.exitIp.value
-                result = "✅ " + tr("وصل شد", "Connected", "پەیوەست بوو") +
+                result = "✅ " + tr("وصل شد با روش ", "Connected via ",
+                    "پەیوەست بوو بە ") + connectedLabel(def.id) +
                     (if (ping > 0) " · پینگ ${ping}ms"
                      else " · پینگ گرفته نشد (—)") +
                     (if (ip.isNotBlank())
