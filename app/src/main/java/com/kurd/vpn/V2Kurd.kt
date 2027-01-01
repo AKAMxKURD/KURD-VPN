@@ -2430,9 +2430,12 @@ object FreeKeysTask {
                 setStatus(kind, tr("در حال گرفتن لیست تازه…",
                     "Fetching fresh list…",
                     "لیستە نوێکە دەهێنرێت…"), persist = false)
-                val keys = if (kind == "outline")
-                    com.kurd.vpn.core.FreeExtras.fetchOutlineKeys()
-                else com.kurd.vpn.core.FreeExtras.fetchAmneziaFree()
+                val keys = when (kind) {
+                    "outline" -> com.kurd.vpn.core.FreeExtras.fetchOutlineKeys()
+                    "wireguard" -> com.kurd.vpn.core.FreeExtras.fetchWireGuardFree()
+                    "openvpn" -> com.kurd.vpn.core.FreeExtras.fetchOpenVpnFree(appCtx)
+                    else -> com.kurd.vpn.core.FreeExtras.fetchAmneziaFree()
+                }
                 if (keys.isEmpty()) {
                     setStatus(kind, tr(
                         "لیست گرفته نشد؛ اینترنت را چک کن و دوباره بزن.",
@@ -2457,6 +2460,11 @@ object FreeKeysTask {
                             "AmneziaWG. Connect from Home; each " +
                             "is traffic-tested in turn.",
                         "✅ $n کۆنفیگی خۆڕایی دروست کرا."))
+                    return@tryLaunch
+                }
+                if (kind == "openvpn") {
+                    val n = onImport(keys.map { arrayOf<Any>(it.link, kind, 0L, it.label) })
+                    setStatus(kind, "✅ $n کانفیگ OpenVPN رایگان VPN Gate ذخیره شد؛ هنگام اتصال با ترافیک واقعی تست می‌شود. صاحب سرور داوطلب است؛ کار حساس نه.")
                     return@tryLaunch
                 }
                 setStatus(kind, tr(
@@ -2559,11 +2567,12 @@ fun FreeKeysPanel(
                 onClick = { run(kind) },
                 modifier = Modifier.fillMaxWidth()) {
                 Text(if (busy.isNotEmpty()) "…" else
-                    if (kind == "outline")
-                        tr("گرفتن Outline رایگان", "Get free Outline",
-                            "Outline خۆڕایی")
-                    else tr("گرفتن Amnezia رایگان", "Get free Amnezia",
-                        "Amnezia خۆڕایی"), fontSize = 13.sp)
+                    when (kind) {
+                        "outline" -> tr("گرفتن Outline رایگان", "Get free Outline", "Outline خۆڕایی")
+                        "wireguard" -> tr("گرفتن WireGuard رایگان", "Get free WireGuard", "WireGuard خۆڕایی")
+                        "openvpn" -> tr("گرفتن OpenVPN رایگان", "Get free OpenVPN", "OpenVPN خۆڕایی")
+                        else -> tr("گرفتن Amnezia رایگان", "Get free Amnezia", "Amnezia خۆڕایی")
+                    }, fontSize = 13.sp)
             }
             if (status.isNotBlank()) Text(status, fontSize = 13.sp)
             if (kind == "outline") {

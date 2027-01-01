@@ -1061,8 +1061,19 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
             }
             SavedConfigBody(def)
         }
-        def.id in listOf("openvpn", "wireguard_own") ->
+        def.id in listOf("openvpn", "wireguard_own") -> Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FreeKeysPanel(if (def.id == "openvpn") "openvpn" else "wireguard") { imported ->
+                val best = imported.firstOrNull()
+                if (best != null) {
+                    Prefs.setStr("config_${def.id}", best[0] as String)
+                    Prefs.setStr("config_${def.id}_selected_name", best[3] as String)
+                    Prefs.setSelectedMethod(def.id)
+                }
+                imported.size
+            }
             SavedConfigBody(def)
+        }
         def.id == "telegram" -> TelegramBody()
         def.id in listOf("free") -> PoolBox(def)
         else -> ConfigBox(def)

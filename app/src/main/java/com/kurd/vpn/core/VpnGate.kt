@@ -533,6 +533,9 @@ object VpnGateEngine {
      * that country's servers are tried. Caller proves traffic +
      * measured exit country before saying connected.
      */
+    fun freeConfigs(ctx: Context, limit: Int): List<Triple<String,String,String>> =
+        fetchList(ctx).first.sortedByDescending { it.score }.take(limit)
+            .map { Triple(it.config, it.countryShort, it.countryLong) }
     suspend fun start(
         ctx: Context, port: Int, country: String,
         cancelled: () -> Boolean, dnsOverride: String,

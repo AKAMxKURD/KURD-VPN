@@ -124,6 +124,17 @@ object FreeExtras {
             out
         }
 
+    suspend fun fetchWireGuardFree(limit: Int = 60): List<FreeKey> =
+        withContext(Dispatchers.IO) {
+            val body = httpGet("https://raw.githubusercontent.com/wiki/gfpcom/free-proxy-list/lists/wireguard.txt", 15_000) ?: return@withContext emptyList()
+            body.lines().map { it.trim() }.filter { it.startsWith("wireguard://") }
+                .distinct().take(limit).map { FreeKey(it, "", "WireGuard رایگان", "") }
+        }
+    suspend fun fetchOpenVpnFree(ctx: Context, limit: Int = 30): List<FreeKey> =
+        withContext(Dispatchers.IO) {
+            VpnGateEngine.freeConfigs(ctx, limit).map {
+                FreeKey(it.first, it.second, it.third, "") }
+        }
     // ---- Outline persisted proven keys (v6.13.61) ----
     // saved_configs_outline: [{name,text,delay,country,
     // lastChecked,source,fetchedAt}]. Free fetch replaces
