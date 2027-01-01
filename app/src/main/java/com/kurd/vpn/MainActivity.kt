@@ -377,6 +377,7 @@ fun KurdApp() {
                     BatteryDialog()
                     CrashDialog()
                     FirefoxCheckDialog()
+                    FirefoxSignInDialog()
                 }
             }
         }
@@ -625,6 +626,46 @@ fun FirefoxCheckDialog() {
 }
 
 @Composable
+/** Mozilla real sign-in page in a separate-process activity
+ *  (browser-style path); only that page can die, not the app. */
+@Composable
+fun FirefoxSignInDialog() {
+    val req by com.kurd.vpn.core.FirefoxSignIn.request
+        .collectAsState()
+    val r = req ?: return
+    val ctx = LocalContext.current
+    LaunchedEffect(r.id) {
+        try {
+            ctx.startActivity(
+                android.content.Intent(ctx,
+                    FirefoxSignInActivity::class.java)
+                    .putExtra("reqId", r.id)
+                    .putExtra("port", r.entryPort))
+        } catch (e: Throwable) {
+            com.kurd.vpn.core.LogStore.net(
+                "فایرفاکس: باز شدن صفحهٔ ورود موزیلا نشد: " +
+                    (e.message ?: e.javaClass.simpleName))
+            com.kurd.vpn.core.FirefoxSignIn.complete(false)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { /* sign-in page stays */ },
+        title = { Text(tr("ورود موزیلا", "Mozilla sign-in",
+            "چوونەژوورەوەی مۆزیلا")) },
+        text = { Text(tr(
+            "1. صفحهٔ واقعی ورود موزیلا باز شد؛ ایمیل و رمز را همان‌جا بزن.\n" +
+                "2. کپچا یا کد ایمیل اگر آمد، همان‌جا انجامش بده.\n" +
+                "3. تمام شد خودش بسته می‌شود و اتصال ادامه پیدا می‌کند.",
+            "Mozilla's real sign-in page opened; finish there and it closes itself.",
+            "پەڕەی چوونەژوورەوەی مۆزیلا کرایەوە.")) },
+        confirmButton = {
+            TextButton(onClick = {
+                com.kurd.vpn.core.FirefoxSignIn.complete(false)
+            }) { Text(tr("رد کن", "Skip", "بپەڕە")) }
+        },
+    )
+}
+
 fun CrashDialog() {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current

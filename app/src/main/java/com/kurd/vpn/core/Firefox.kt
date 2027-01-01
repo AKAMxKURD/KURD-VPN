@@ -111,7 +111,7 @@ class FirefoxException(
  * firefox_email/password/code. Auto-switch on quota. */
 object FirefoxAccounts {
     data class Acc(val email: String, val password: String,
-        val code: String = "")
+        val code: String = "", val session: String = "")
     fun list(): List<Acc> {
         val raw = SecretStore.get("firefox_accounts")
         val out = mutableListOf<Acc>()
@@ -120,7 +120,7 @@ object FirefoxAccounts {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 out += Acc(o.optString("e"), o.optString("p"),
-                    o.optString("c"))
+                    o.optString("c"), o.optString("s"))
             }
         } catch (_: Throwable) { }
         if (out.isEmpty()) {
@@ -135,7 +135,7 @@ object FirefoxAccounts {
         val arr = org.json.JSONArray()
         list.forEach { arr.put(org.json.JSONObject()
             .put("e", it.email).put("p", it.password)
-            .put("c", it.code)) }
+            .put("c", it.code).put("s", it.session)) }
         SecretStore.put("firefox_accounts", arr.toString())
     }
     fun add(acc: Acc): List<Acc> {
@@ -152,6 +152,17 @@ object FirefoxAccounts {
         SecretStore.put("firefox_email", acc.email)
         SecretStore.put("firefox_password", acc.password)
         SecretStore.put("firefox_code", acc.code)
+        if (acc.session.isNotBlank())
+            SecretStore.put("firefox_session", acc.session)
+    }
+    /** Browser-style sign-in finished: remember this account
+     *  with its session (encrypted at rest in SecretStore),
+     *  keeping any password already stored for it. */
+    fun addSession(email: String, session: String) {
+        val old = list().firstOrNull {
+            it.email.equals(email, true) }
+        add(Acc(email, old?.password ?: "", old?.code ?: "",
+            session))
     }
     /** Next account after active; null if only one. */
     fun rotate(): Acc? {
@@ -184,6 +195,8 @@ object FirefoxEngine : Engine {
      *  The service uses this BEFORE building any carrier to
      *  cap carrier count / enforce the POST budget. */
     fun hasSavedAccount(ctx: Context): Boolean {
+        // Browser-style session counts as signed in.
+        if (FirefoxMozilla.hasSession()) return true
         val email = SecretStore.get("firefox_email").trim()
         val hash = Prefs.str("firefox_email_hash", "")
         // Account changed since last sign-in: NOT signed in
@@ -218,6 +231,7 @@ object FirefoxEngine : Engine {
     override fun isRunning(): Boolean = proc?.isAlive == true
 
     override fun stop() {
+        FirefoxMozilla.stop()
         try { stdinPipe?.close() } catch (_: Throwable) {}
         stdinPipe = null
         val p = proc ?: return
@@ -1145,7 +1159,7 @@ object FirefoxEngine : Engine {
     suspend fun start(
         ctx: Context, port: Int, entryPort: Int,
         cancelled: () -> Boolean, dnsOverride: String,
-        deadlineMs: Long,
+        deadlineMs: Long, allowSignIn: Boolean = true,
     ): Result<Unit> {
         if (!startMutex.tryLock()) {
             LogStore.net("Firefox: شروع تکراری رد شد؛ همان ورود قبلی ادامه دارد")
@@ -1158,14 +1172,14 @@ object FirefoxEngine : Engine {
         }
         try {
             return startLocked(ctx, port, entryPort, cancelled,
-                dnsOverride, deadlineMs)
+                dnsOverride, deadlineMs, allowSignIn)
         } finally { startMutex.unlock() }
     }
 
     private suspend fun startLocked(
         ctx: Context, port: Int, entryPort: Int,
         cancelled: () -> Boolean, dnsOverride: String,
-        deadlineMs: Long,
+        deadlineMs: Long, allowSignIn: Boolean = true,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         fun failStop(
             kind: FirefoxFailKind, message: String,
@@ -1173,6 +1187,59 @@ object FirefoxEngine : Engine {
         ): Result<Unit> {
             stop()
             return fail(kind, message, httpCode)
+        }
+        // Browser-style path first (own code): real Mozilla
+        // sign-in page in-app when no session is stored, then
+        // HAWK token + Guardian pass + TLS CONNECT to Fastly.
+        // The old core path below stays as fallback; nothing
+        // is deleted.
+        if (!FirefoxMozilla.hasSession() && allowSignIn) {
+            val signed = try {
+                FirefoxSignIn.run(entryPort)
+            } catch (_: Throwable) { false }
+            if (!signed && !FirefoxMozilla.hasSession()) {
+                LogStore.net("Firefox: ورود مرورگری تمام نشد؛ " +
+                    "مسیر قبلی با ایمیل/رمز امتحان می‌شود")
+            }
+        }
+        if (FirefoxMozilla.hasSession()) {
+            val country = Prefs.str("firefox_country", "")
+                .trim().uppercase()
+            try {
+                FirefoxMozilla.start(ctx, entryPort, country)
+                if (cancelled()) {
+                    FirefoxMozilla.stop()
+                    return@withContext failStop(
+                        FirefoxFailKind.CANCELLED, "اتصال لغو شد")
+                }
+                val outbound = JSONObject()
+                    .put("type", "socks").put("tag", "proxy")
+                    .put("server", "127.0.0.1")
+                    .put("server_port", FirefoxMozilla.SOCKS_PORT)
+                    .put("version", "5")
+                val served = SingBox.start(ctx,
+                    SingBox.Parsed("Firefox", "socks", "127.0.0.1",
+                        FirefoxMozilla.SOCKS_PORT, outbound,
+                        null, ""),
+                    port, cancelled, dnsOverride = dnsOverride,
+                    deadlineMs = deadlineMs,
+                    internalMethod = "firefox", skipCheck = true)
+                if (served.isSuccess) return@withContext served
+                FirefoxMozilla.stop()
+                LogStore.error("NET", "Firefox: مسیر مرورگر " +
+                    "تا پروکسی رسید ولی sing-box نشد؛ مسیر " +
+                    "قبلی امتحان می‌شود")
+            } catch (t: Throwable) {
+                FirefoxMozilla.stop()
+                val msg = t.message ?: t.javaClass.simpleName
+                LogStore.error("NET",
+                    "Firefox: مسیر مرورگر نشد؛ $msg")
+                if (Prefs.bool("firefox_needs_activation", false))
+                    return@withContext failStop(
+                        FirefoxFailKind.POWER, msg)
+                LogStore.net("Firefox: مسیر قبلی با ایمیل/رمز " +
+                    "امتحان می‌شود")
+            }
         }
         if (!isInstalled(ctx)) {
             return@withContext failStop(

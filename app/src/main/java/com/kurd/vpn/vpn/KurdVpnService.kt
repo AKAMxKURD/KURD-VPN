@@ -1880,6 +1880,12 @@ class KurdVpnService : VpnService() {
             // got the shorter bounded proof.
             def.id == "tor_webtunnel" -> 6
             def.id == "i2p" -> 6
+            // DNSTT (akma log 2027-01-02): bridges carried
+            // traffic and Tor hit 100% in ~5 min, but 3 proof
+            // attempts rejected it after ~8 min. DNSTT is
+            // extremely slow: many more, much longer, lightest
+            // sequential proof rounds, Tor kept alive.
+            def.id == "tor_dnstt" && !opts.testMode -> 8
             opts.isTor -> 3
             slow -> 8
             else -> 4
@@ -1891,6 +1897,7 @@ class KurdVpnService : VpnService() {
             opts.depth == TestDepth.DEEP -> 4_000
             def.id == "i2p" -> 45_000
             def.id == "tor_webtunnel" -> 20_000
+            def.id == "tor_dnstt" && !opts.testMode -> 90_000
             opts.isTor -> 15_000
             else -> if (configLike) 8_000 else 10_000
         }
@@ -1957,12 +1964,32 @@ class KurdVpnService : VpnService() {
                             port, timeoutMs = tMs)
                     }
                 }
-                val exitD = async(Dispatchers.IO) {
-                    if (!directLike && tExitPar > 0)
-                        NetTools.exitInfoFull(port, tExitPar) else null
+                // DNSTT: sequential, lightest first — parallel
+                // probes choke the DNS tunnel and both die.
+                // Exit is asked only after traffic really passed.
+                val dnsttSlow = def.id == "tor_dnstt" &&
+                    !opts.testMode
+                if (dnsttSlow) {
+                    LogStore.net("DNSTT: تور 100٪ آماده است؛ " +
+                        "اثبات ترافیک خیلی کند است، تلاش " +
+                        "$attempt از $attempts با صبر زیاد و " +
+                        "سبک‌ترین تست…")
+                    VpnState.setConnectStage(
+                        "اثبات ترافیک DNSTT (کند) $attempt/$attempts")
                 }
+                val exitD = if (dnsttSlow) null
+                    else async(Dispatchers.IO) {
+                        if (!directLike && tExitPar > 0)
+                            NetTools.exitInfoFull(port, tExitPar)
+                            else null
+                    }
                 ping = pingD.await()
-                if (exit == null) exit = exitD.await()
+                if (exit == null) exit = when {
+                    exitD != null -> exitD.await()
+                    ping >= 0 && !directLike ->
+                        NetTools.exitInfoFull(port, tExitPar)
+                    else -> null
+                }
             }
             if (ping < 0 && directLike && def.id != "i2p") {
                 for (url in listOf("https://dl.google.com/generate_204",
@@ -1988,7 +2015,8 @@ class KurdVpnService : VpnService() {
                 if (directPort > 0 && directPort != port) {
                     val direct = NetTools.probeUrl(directPort,
                         "https://www.gstatic.com/generate_204",
-                        15_000)
+                        if (def.id == "tor_dnstt" &&
+                            !opts.testMode) 90_000 else 15_000)
                     LogStore.net(if (direct >= 0)
                         "تور مستقیم ترافیک رد کرد ($direct ms) " +
                             "ولی از واسط رد نشد؛ مشکل واسط است"
@@ -2006,7 +2034,11 @@ class KurdVpnService : VpnService() {
                 }
                 if (com.kurd.vpn.core.TorClassic
                         .newIdentity { LogStore.net(it) }) {
-                    delay(6_000)
+                    // Circuit rebuild over DNSTT takes far
+                    // longer than over a normal bridge; Tor
+                    // stays alive the whole proof.
+                    delay(if (def.id == "tor_dnstt" &&
+                        !opts.testMode) 25_000 else 6_000)
                 }
             }
             if (def.id in listOf("openvpn", "vpngate") &&
@@ -2018,6 +2050,7 @@ class KurdVpnService : VpnService() {
                     // I2P warms over minutes; staged waits,
                     // not 8 attempts in 10 seconds.
                     null -> if (def.id == "i2p") 20_000L
+                        else if (def.id == "tor_dnstt") 10_000L
                         else if (slow) 1_500L else 800L
                 }
                 if (def.id == "i2p" && !opts.testMode)
@@ -2627,6 +2660,18 @@ class KurdVpnService : VpnService() {
                 "می‌شود (${cachedAuto.size} پل)؛ دوباره از Moat " +
                 "گرفته نمی‌شود")
             cachedAuto
+        } else if (def.id == "tor_webtunnel" &&
+            opts.torBridgeLines.isEmpty() &&
+            Prefs.str("hot_webtunnel_bridges", "").isNotBlank()) {
+            // Signed emergency-config bridges: start without
+            // fetching. (Public default WebTunnel bridges do
+            // not exist by design; lines are never invented.)
+            val hot = Prefs.str("hot_webtunnel_bridges", "")
+                .lines().map { it.trim() }
+                .filter { it.startsWith("webtunnel ") }
+            LogStore.net("تور + WebTunnel: پل کانفیگ اضطراری " +
+                "امضاشده استفاده می‌شود (${hot.size} پل)")
+            hot
         } else if (def.id == "tor_webtunnel" &&
             opts.torBridgeLines.isEmpty()) {
             LogStore.net("تور + WebTunnel: خط پل ذخیره‌شده نیست؛ " +
@@ -4096,14 +4141,21 @@ class KurdVpnService : VpnService() {
         // stop honestly instead of building carrier after
         // carrier only to be refused at sign-in.
         if (!signedIn) {
-            if (!ff.hasCredentials()) {
+            if (!ff.hasCredentials() && opts.testMode) {
+                // Test-all never opens the sign-in page.
                 return Result.failure(IllegalStateException(
-                    "اول در تنظیمات فایرفاکس ایمیل و رمز حساب " +
-                        "رایگان موزیلایت را وارد و ذخیره کن، بعد " +
-                        "وصل شو. حساب موزیلا لازم است؛ بدون " +
-                        "حساب وصل نمی‌شود."))
+                    "حساب موزیلا وارد نشده؛ اول دستی با دکمهٔ " +
+                        "«کپچا / بررسی موزیلا» وارد شو، بعد تست " +
+                        "همه کار می‌کند."))
             }
-            val waitMin = ff.budgetWaitMin()
+            if (!ff.hasCredentials())
+                LogStore.net("فایرفاکس: صفحهٔ واقعی ورود " +
+                    "موزیلا داخل برنامه باز می‌شود؛ ایمیل و " +
+                    "رمز را همان‌جا بزن")
+            // Budget guards the old credential-POST path only;
+            // the browser sign-in page is not a POST we make.
+            val waitMin = if (ff.hasCredentials())
+                ff.budgetWaitMin() else 0
             if (waitMin > 0) {
                 LogStore.error("NET", "فایرفاکس: بودجهٔ ورود " +
                     "تمام شده؛ هیچ حاملی ساخته نمی‌شود. حدود " +
@@ -4453,7 +4505,7 @@ class KurdVpnService : VpnService() {
                 // moves to the next clean carrier; no typing.
                 val chained = com.kurd.vpn.core.FirefoxEngine.start(
                     this, port, useEntryPort, cancelled, dnsOverride,
-                    deadlineMs)
+                    deadlineMs, allowSignIn = !opts.testMode)
                 if (chained.isSuccess) {
                     Prefs.setStr("firefox_carrier_ok", carrier)
                     LogStore.net("فایرفاکس: زنجیره کامل شد " +

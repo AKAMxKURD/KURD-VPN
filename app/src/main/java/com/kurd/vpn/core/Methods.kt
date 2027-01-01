@@ -374,6 +374,11 @@ object Methods {
             "لینک MTProto پروکسی تلگرام (tg://proxy) را وارد کن؛ فقط خود تلگرام از پروکسی رد می‌شود و بقیهٔ گوشی و برنامه‌ها فیلترشکن نمی‌شوند.", "telegram",
             guideFa = "لینک tg://proxy را بچسبان و در تلگرام تأییدش کن؛ این روش فقط برای تلگرام است، نه کل گوشی.",
             group = "telegram", hasConfig = true, hasSettings = true, countries = false),
+        MethodDef("telegram_local", "پروکسی تلگرام محلی", "Local Telegram Proxy", "✈", 0xFF2AABEE, Kind.TOOL,
+            "پروکسی MTProto روی خود گوشی (127.0.0.1) با کد خودمان؛ کانال تبلیغاتی و پروکسی غریبه ندارد. فقط خود تلگرام از آن رد می‌شود، VPN کامل نیست و بقیهٔ برنامه‌ها فیلترشکن نمی‌شوند.",
+            "telegram_local",
+            guideFa = "1. روشنش کن.\n2. «باز کردن در تلگرام» را بزن و پروکسی را تأیید کن.\n3. برنامهٔ KURD VPN را نبند؛ پروکسی روی خود گوشی کار می‌کند.\nفقط تلگرام است، نه کل گوشی.",
+            group = "telegram_local", hasConfig = false, hasSettings = true, countries = false),
         MethodDef("brook", "بروک", "Brook", "Br", 0xFF3BBDCE, Kind.XRAY,
             "لینک brook:// یا مشخصات سرور Brook خودت (نشانی و رمز) را وارد کن؛ با هستهٔ Brook (libbrook.so) وصل می‌شود. شبکهٔ رایگان آماده ندارد و سرور مال خودت است.", "brook", engine = "brook",
             guideFa = "لینک brook:// را کامل بچسبان یا نشانی و رمز سرورت را وارد کن؛ کشور همان کشور سرور Brook توست.",
@@ -547,6 +552,7 @@ object Methods {
         // openvpn-client / sstp-client endpoints.
         "amneziawg", "openvpn", "wireguard_own",
         "telegram" -> Readiness.CONFIG
+        "telegram_local" -> Readiness.READY
         // Account required (own account/key, entered in its panel):
         // never shown as ready/free or plain config.
         "freesocks", "firefox", "residential", "geph" ->

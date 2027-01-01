@@ -1003,8 +1003,24 @@ fun MethodDetailScreen(
 @Composable
 fun AccountQuotaLine(def: MethodDef, inCard: Boolean = false) {
     val text = when (def.id) {
-        "firefox" -> "حجم ماهانه: 50 GB · حجم مانده: نامشخص " +
-            "(موزیلا به برنامه نمی‌گوید) · انقضا: ماهانه تازه می‌شود"
+        "firefox" -> {
+            val rem = Prefs.long("firefox_quota_remaining", -1L)
+            val lim = Prefs.long("firefox_quota_limit", -1L)
+            when {
+                rem == -2L -> "حجم ماهانه: نامحدود · " +
+                    "انقضا: ماهانه تازه می‌شود"
+                rem >= 0 -> "حجم ماهانه: " +
+                    (if (lim > 0) "${"%.0f".format(
+                        java.util.Locale.US, lim / 1e9)} GB"
+                    else "50 GB") +
+                    " · حجم مانده: ${"%.1f".format(
+                        java.util.Locale.US, rem / 1e9)} GB" +
+                    " · انقضا: ماهانه تازه می‌شود"
+                else -> "حجم ماهانه: 50 GB · حجم مانده: " +
+                    "بعد از اولین اتصال معلوم می‌شود · " +
+                    "انقضا: ماهانه تازه می‌شود"
+            }
+        }
         "freesocks" -> "حجم ماهانه: حدود 50 GB · حجم مانده: نامشخص · " +
             "انقضای کلید: حدود 90 روز از ساخت حساب"
         "geph" -> "حجم مانده: نامشخص (گف به برنامه نمی‌گوید) · " +
@@ -3574,8 +3590,56 @@ fun InfoBody(def: MethodDef, openSub: (String) -> Unit) {
 fun ToolBody(def: MethodDef, accent: Color, openSub: (String) -> Unit) {
     when (def.id) {
         "telegram" -> TelegramBody()
+        "telegram_local" -> TelegramLocalBody()
         "widget" -> WidgetBody()
         else -> ToolsBody(openSub)
+    }
+}
+
+@Composable
+fun TelegramLocalBody() {
+    val ctx = LocalContext.current
+    var running by remember {
+        mutableStateOf(com.kurd.vpn.core.LocalTgProxy.running) }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("پروکسی تلگرام محلی",
+                "Local Telegram proxy", "پرۆکسیی ناوخۆیی تەلەگرام"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("1. روشنش کن.\n2. «باز کردن در تلگرام» را بزن و پروکسی را تأیید کن.\n3. KURD VPN را نبند؛ پروکسی روی خود گوشی کار می‌کند.\nفقط تلگرام از آن رد می‌شود؛ VPN کامل نیست و بقیهٔ برنامه‌ها فیلترشکن نمی‌شوند. کانال تبلیغاتی و پروکسی غریبه ندارد.",
+                "1. Turn it on.\n2. Open in Telegram and confirm.\n3. Keep KURD VPN open.\nTelegram only, not a full VPN.",
+                "تەنیا تەلەگرامە، VPNی تەواو نییە."),
+                fontSize = 13.sp)
+            Button(modifier = Modifier.fillMaxWidth()
+                .height(50.dp), onClick = {
+                if (running) {
+                    com.kurd.vpn.core.LocalTgProxy.stop()
+                    running = false
+                } else {
+                    val msg = com.kurd.vpn.core.LocalTgProxy.start()
+                    running = com.kurd.vpn.core.LocalTgProxy.running
+                    toast(ctx, msg)
+                }
+            }) {
+                Text(if (running) tr("خاموش کن", "Turn off", "بیکوژێنەرەوە")
+                    else tr("روشن کن", "Turn on", "هەڵیبکە"))
+            }
+            Button(modifier = Modifier.fillMaxWidth()
+                .height(50.dp), enabled = running, onClick = {
+                try {
+                    ctx.startActivity(android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(
+                            com.kurd.vpn.core.LocalTgProxy.link())))
+                } catch (_: Throwable) {
+                    toast(ctx, tr("تلگرام پیدا نشد",
+                        "Telegram not found", "تەلەگرام نەدۆزرایەوە"))
+                }
+            }) {
+                Text(tr("باز کردن در تلگرام", "Open in Telegram",
+                    "لە تەلەگرام بیکەرەوە"))
+            }
+        }
     }
 }
 
@@ -4237,10 +4301,16 @@ fun FirefoxBody() {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("حساب رایگان موزیلا (لازم است)", "Free Mozilla account (required)", "هەژماری خۆڕایی مۆزیلا (پێویستە)"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text(tr("1. بدون حساب موزیلا وصل نمی‌شود؛ حساب رایگان است و کارت نمی‌خواهد (ماهی 50 گیگ).\n2. اگر حساب نداری با دکمه پایین بساز.\n3. ایمیل و رمز را وارد کن، بعد دکمهٔ «کپچا / بررسی موزیلا» را بزن.\n4. کپچا را رد کن و «تمام شد» را بزن؛ ورود و اتصال خودش ادامه پیدا می‌کند.",
-                "1. A free Mozilla account is required (50 GB/month, no card).\n2. Create one with the button below if needed.\n3. Enter email and password here, save, then connect from Home.\n4. If Mozilla asks for an email code, enter it below and connect again.",
-                "1. هەژماری خۆڕایی مۆزیلا پێویستە.\n2. ئیمەیڵ و وشەی نهێنی لێرە بنووسە و پاشەکەوتی بکە."),
+            Text(tr("1. بدون حساب موزیلا وصل نمی‌شود؛ حساب رایگان است و کارت نمی‌خواهد (ماهی 50 گیگ).\n2. ایمیلت را وارد کن، بعد دکمهٔ «کپچا / بررسی موزیلا» را بزن.\n3. صفحهٔ واقعی ورود موزیلا داخل برنامه باز می‌شود؛ رمز و کپچا یا کد ایمیل را همان‌جا بزن.\n4. تمام شد خودش بسته می‌شود و اتصال ادامه پیدا می‌کند؛ دکمهٔ «تمام شد» لازم نیست.",
+                "1. A free Mozilla account is required (50 GB/month, no card).\n2. Enter your email, tap the captcha button.\n3. Mozilla's real sign-in page opens in the app; password, captcha or email code go there.\n4. It closes itself and connecting continues.",
+                "1. هەژماری خۆڕایی مۆزیلا پێویستە.\n2. ئیمەیڵەکەت بنووسە و دوگمەی کپچا بکە."),
                 fontSize = 13.sp)
+            if (prefBool("firefox_needs_activation", false)) {
+                Text(tr("حساب تازه است و VPN رویش فعال نشده. قدم‌به‌قدم:\n1. مرورگر فایرفاکس را روی گوشی نصب و باز کن.\n2. با همان حساب موزیلا وارد شو.\n3. دکمهٔ VPN فایرفاکس را بزن و «Get started» را بزن.\n4. اگر دکمهٔ VPN نبود، در نوار آدرس about:config را بزن، browser.ipProtection.enabled را پیدا و true کن، بعد مرورگر را ببند و باز کن و قدم 3 را انجام بده.\n5. برگرد اینجا و دوباره وصل شو.",
+                    "Fresh account: activate VPN once in the Firefox browser (VPN button, Get started; or about:config browser.ipProtection.enabled=true), then connect again here.",
+                    "هەژمارەکە نوێیە؛ جارێک لە وێبگەڕی فایرفاکس VPN چالاک بکە."),
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
             Ltr {
                 OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(),
                     singleLine = true,
@@ -4286,10 +4356,10 @@ fun FirefoxBody() {
             }
             Button(
                 onClick = {
-                    if (email.isBlank() || password.isBlank()) {
-                        toast(ctx, tr("اول ایمیل و رمز موزیلا را وارد کن",
-                            "Enter Mozilla email and password first",
-                            "سەرەتا ئیمەیڵ و وشەی نهێنی بنووسە"))
+                    if (email.isBlank()) {
+                        toast(ctx, tr("اول ایمیل موزیلا را وارد کن",
+                            "Enter Mozilla email first",
+                            "سەرەتا ئیمەیڵی مۆزیلا بنووسە"))
                     } else {
                         SecretStore.put("firefox_email", email.trim())
                         SecretStore.put("firefox_password", password)
@@ -9371,6 +9441,29 @@ fun CountryScreen(back: () -> Unit, methodId: String = "") {
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onBackground
                     .copy(alpha = 0.6f))
+        }
+        if (methodId == "firefox") {
+            item(key = "firefox_anycast") {
+                val sel = selected.isBlank()
+                GlassPanel(Modifier.fillMaxWidth(), selected = sel,
+                    onClick = { Prefs.setStr(prefKey, "") }) {
+                    Row(verticalAlignment =
+                        androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("نزدیک‌ترین سرور موزیلا (خودکار)",
+                                "Nearest Mozilla server (auto)",
+                                "نزیکترین سێرڤەری مۆزیلا"),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold)
+                            Text(tr("موزیلا خودش نزدیک‌ترین سرور را می‌دهد؛ کشور واقعی بعد از اتصال اندازه گرفته و نشان داده می‌شود، کشور الکی گفته نمی‌شود.",
+                                "Mozilla picks the nearest server; the real country is measured and shown after connecting.",
+                                "مۆزیلا خۆی نزیکترین سێرڤەر هەڵدەبژێرێت."),
+                                fontSize = 12.sp)
+                        }
+                        if (sel) SelectedCheck()
+                    }
+                }
+            }
         }
         items(Catalog.countries, key = { it.first }) { (code, name) ->
             val sel = selected == code

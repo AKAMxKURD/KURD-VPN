@@ -493,6 +493,23 @@ object Updater {
                 return@withContext Result.failure(IllegalStateException(
                     "امضای فایل دانلودشده با امضای KURD VPN یکی نیست؛ برای امنیت نصب نشد."))
             }
+            // Package + version of the downloaded file itself:
+            // a tampered or wrong APK never reaches the
+            // installer, even with a matching hash.
+            val archive = ctx.packageManager
+                .getPackageArchiveInfo(tmp.absolutePath, 0)
+            val installed = ctx.packageManager
+                .getPackageInfo(ctx.packageName, 0)
+            val newCode = archive?.longVersionCode ?: -1L
+            if (archive == null ||
+                archive.packageName != ctx.packageName ||
+                newCode <= installed.longVersionCode) {
+                tmp.delete(); partsDir.deleteRecursively()
+                return@withContext Result.failure(IllegalStateException(
+                    "فایل دانلودشده نسخهٔ تازهٔ KURD VPN نیست " +
+                        "(بسته یا نسخه‌اش نمی‌خواند)؛ برای امنیت " +
+                        "نصب نشد."))
+            }
             partsDir.deleteRecursively()
             if (out.exists()) out.delete()
             if (!tmp.renameTo(out)) {
