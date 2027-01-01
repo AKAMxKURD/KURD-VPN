@@ -1665,7 +1665,6 @@ fun HomeScreen(
                     },
                     sizeDp = orbSize,
                 ) { toggle() }
-                StatusPill()
                 CompactConnectTimer()
                 val healthStage by VpnState.healthStage.collectAsState()
                 if (healthStage.isNotBlank() && healthStage != "قطع") {
