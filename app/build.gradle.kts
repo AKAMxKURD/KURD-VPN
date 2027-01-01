@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 61435
-        versionName = "6.14.35"
+        versionCode = 61436
+        versionName = "6.14.36"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -471,6 +471,81 @@ val fetchCores by tasks.registering {
                 "tor geoip asset")
             requireCore(File(assetDir, "tor-geoip6"), 1_000_000,
                 "tor geoip6 asset")
+        }
+
+        // --- dnscrypt-proxy (official DNSCrypt release, ISC) ---
+        // Real DNSCrypt protocol only (DoH/ODoH disabled in our
+        // generated config); arm64 binary run as libdnscrypt.so.
+        run {
+            val tmp = File(tmpDir, "dnscrypt-proxy-android_arm64.zip")
+            download(
+                "https://github.com/DNSCrypt/dnscrypt-proxy/releases/" +
+                    "download/2.1.22/" +
+                    "dnscrypt-proxy-android_arm64-2.1.22.zip",
+                tmp
+            )
+            verifySha256(tmp,
+                "fd1a69c0f25ed7318a9791de446930133e3ca498e9453707e5bb33950f01ffe1",
+                "dnscrypt-proxy android_arm64 2.1.22")
+            val destDir = File(outDir, "arm64-v8a").apply { mkdirs() }
+            project.copy {
+                from(project.zipTree(tmp))
+                into(destDir)
+                include("android-arm64/dnscrypt-proxy")
+                eachFile {
+                    setRelativePath(RelativePath(true, "libdnscrypt.so"))
+                }
+                includeEmptyDirs = false
+            }
+            requireCore(File(destDir, "libdnscrypt.so"), 5_000_000,
+                "dnscrypt arm64-v8a libdnscrypt.so")
+        }
+
+        // --- i2pd (Purple I2P official android binary, BSD-3) ---
+        // Experimental I2P router; arm64 binary as libi2pd.so plus
+        // reseed/family certificates as assets (copied to the app
+        // data dir on first run; verify=true stays on).
+        run {
+            val tmp = File(tmpDir, "i2pd_android_binary.zip")
+            download(
+                "https://github.com/PurpleI2P/i2pd-android/releases/" +
+                    "download/3.0.0/i2pd_3.0.0_android_binary.zip",
+                tmp
+            )
+            verifySha256(tmp,
+                "38b7ab84347153bd048134d6d2a13a7582a70b0c90d2e63261608223e752b9d6",
+                "i2pd android binary 3.0.0")
+            val destDir = File(outDir, "arm64-v8a").apply { mkdirs() }
+            project.copy {
+                from(project.zipTree(tmp))
+                into(destDir)
+                include("i2pd-aarch64")
+                eachFile {
+                    setRelativePath(RelativePath(true, "libi2pd.so"))
+                }
+                includeEmptyDirs = false
+            }
+            requireCore(File(destDir, "libi2pd.so"), 5_000_000,
+                "i2pd arm64-v8a libi2pd.so")
+            val assetDir = layout.buildDirectory.dir("generated/assets")
+                .get().asFile.apply { mkdirs() }
+            project.copy {
+                from(project.zipTree(tmp))
+                into(assetDir)
+                include("certificates/**")
+                eachFile {
+                    val rel = relativePath.pathString
+                    setRelativePath(RelativePath(true,
+                        "i2p-certificates/" +
+                            rel.removePrefix("certificates/")))
+                }
+                includeEmptyDirs = false
+            }
+            val certCount = File(assetDir, "i2p-certificates")
+                .walkTopDown().count { it.isFile }
+            if (certCount < 5) throw IllegalStateException(
+                "fetchCores: i2p certificates missing (count=$certCount)")
+            println("fetchCores: OK i2p certificates = $certCount files")
         }
 
         // --- sing-box (official SagerNet release, GPL-3.0-or-later) ---

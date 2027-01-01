@@ -500,11 +500,27 @@ object Xray {
         val vpnDns = if (scope.isBlank() || dnsOnly) ""
             else V2Settings.str(scope, "vpn_dns", "").trim()
                 .takeIf { validDns(it) == it } ?: ""
+        // v6.14.36 DNSCrypt: dnsOverride may be host:port
+        // (127.0.0.1:53535, the local dnscrypt-proxy listener).
+        // Xray's own DNS uses that exact port and app DNS on
+        // port 53 is redirected to it below; plain-IP overrides
+        // keep the proven port-53 path unchanged.
+        val dnsHostPort = dnsOverride.trim().let { v ->
+            val i = v.lastIndexOf(':')
+            if (dnsOnly && i > 0) {
+                val h = validDns(v.substring(0, i))
+                val p = v.substring(i + 1).toIntOrNull()
+                if (p != null && p in 1..65535 && h == v.substring(0, i))
+                    h to p else null
+            } else null
+        }
         val dns = when {
+            dnsHostPort != null -> dnsHostPort.first
             dnsOnly -> validDns(dnsOverride)
             vpnDns.isNotBlank() -> vpnDns
             else -> generalDns()
         }
+        val dnsPort = dnsHostPort?.second ?: 53
         val rules = JSONArray()
         val fakeDnsEarly = !outlineMode && scope.isNotBlank() && !dnsOnly &&
             V2Settings.bool(scope, "fakedns", false)
@@ -524,6 +540,12 @@ object Xray {
             rules.put(JSONObject().put("type", "field")
                 .put("network", "udp").put("port", "443")
                 .put("outboundTag", "block"))
+        }
+        if (dnsPort != 53) {
+            // App DNS (UDP/TCP 53) -> local DNSCrypt listener.
+            rules.put(JSONObject().put("type", "field")
+                .put("network", "udp,tcp").put("port", "53")
+                .put("outboundTag", "dns-redirect"))
         }
         rules.put(JSONObject().put("type", "field")
             .put("inboundTag", JSONArray().put("dns-in"))
@@ -619,7 +641,7 @@ object Xray {
         }
         if (!outlineMode) {
             dnsServers.put(JSONObject().put("address", dns)
-                .put("port", 53))
+                .put("port", dnsPort))
             if (!dnsOnly && dns != "1.1.1.1")
                 dnsServers.put("1.1.1.1")
         }
@@ -672,6 +694,13 @@ object Xray {
                         val f = fragmentOutbounds()
                         for (i in 0 until f.length()) put(f.getJSONObject(i))
                     }
+                }
+                .apply {
+                    if (dnsPort != 53) put(JSONObject()
+                        .put("tag", "dns-redirect")
+                        .put("protocol", "freedom")
+                        .put("settings", JSONObject()
+                            .put("redirect", "$dns:$dnsPort")))
                 }
                 .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
                 .put(JSONObject().put("tag", "block").put("protocol", "blackhole")))
@@ -761,6 +790,7 @@ object Xray {
             "iran" -> "کانفیگ ایران: تکه‌تکه‌کردن ClientHello + DNS ضدتحریم؛ آی‌پی ایران می‌ماند"
             "dns" -> "DNS تحریم: فقط DNS عوض می‌شود ($dnsOverride)؛ ترافیک مستقیم و آی‌پی ایران می‌ماند"
             "dns_changer" -> "DNS چنجر: فقط DNS عوض می‌شود ($dnsOverride)؛ ترافیک مستقیم و آی‌پی عوض نمی‌شود"
+            "dnscrypt" -> "DNSCrypt: فقط DNS رمزنگاری می‌شود ($dnsOverride)؛ ترافیک مستقیم و آی‌پی عوض نمی‌شود"
             else -> "اتصال مستقیم داخلی: بدون سرور؛ آی‌پی عوض نمی‌شود"
         })
         return startWithOutbound(ctx, freedomOutbound(fragment),

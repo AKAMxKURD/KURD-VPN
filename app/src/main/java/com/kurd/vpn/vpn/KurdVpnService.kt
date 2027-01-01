@@ -153,7 +153,10 @@ class KurdVpnService : VpnService() {
     @Volatile private var sessionEngineIds: Set<EngineId> = emptySet()
     /** URnetwork session live: TUN fd is owned by the SDK IoLoop
      *  (tun == null here), watch/stats must not use hev/SOCKS. */
-    @Volatile private var urActive = false
+    @Volatile private var urActive = false; firewallActive = false
+    /** Per-app firewall session: blackhole TUN, no SOCKS/hev. */
+    @Volatile private var firewallActive = false
+    @Volatile private var firewallDroppedBytes = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
@@ -299,7 +302,7 @@ class KurdVpnService : VpnService() {
 
     /** Per-protocol test cap; slow engines get a longer proof budget. */
     private fun testCapMs(methodId: String, depth: TestDepth): Long =
-        if (methodId == "tor_dnstt")
+        if (methodId == "tor_dnstt" || methodId == "i2p")
             if (depth == TestDepth.FAST) 180_000L else 300_000L
         else if (methodId == "tor_webtunnel")
             if (depth == TestDepth.FAST) 90_000L else 180_000L
@@ -313,7 +316,7 @@ class KurdVpnService : VpnService() {
                 "psiphon", "psiphon_wg", "psiphon_masque", "ai",
                 "smart", "quick", "scout", "flux", "mae", "free", "v2kurd",
                 "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
-                "firefox", "vpngate", "urnetwork",
+                "firefox", "vpngate", "urnetwork", "dnscrypt",
                 "wg", "masque", "wiw", "gool", "mim", "openvpn",
                 "amneziawg", "wireguard_own"))
             if (depth == TestDepth.FAST) 60_000L else 90_000L
@@ -421,7 +424,7 @@ class KurdVpnService : VpnService() {
             if (gen == generation.get()) {
                 try { stopHev() } catch (_: Throwable) {}
                 // UR disconnect is immediate too, not queued.
-                urActive = false
+                urActive = false; firewallActive = false
                 try { com.kurd.vpn.core.UrEngine.stop() }
                 catch (_: Throwable) {}
             }
@@ -883,6 +886,7 @@ class KurdVpnService : VpnService() {
         // Outline: TUN DNS is exactly 1.1.1.1 (no IPv6 DNS,
         // see allowIpv6Dns), answered by DoH in the core.
         def.id == "outline" -> listOf("1.1.1.1")
+        def.id == "dnscrypt" -> listOf("127.0.0.1")
         def.id == "dns_changer" -> {
             val primary = Prefs.dnsChangerPrimary.trim()
             val secondary = Prefs.dnsChangerSecondary.trim()
@@ -1021,6 +1025,22 @@ class KurdVpnService : VpnService() {
         // URnetwork owns the packet path (SDK DeviceLocal + IoLoop
         // on the TUN fd): no SOCKS, no hev, no local port. Separate
         // branch so the proven hev path is untouched.
+        if (def.id == "firewall") {
+            doStartFirewall(gen, def, opts, depth, proxyOnly)
+            return
+        }
+        if (Prefs.bool("firewall_enabled", false) &&
+            Prefs.strSet("firewall_blocked").isNotEmpty()) {
+            // Honest limit (Android: one TUN; hev path has no
+            // per-app UID drop): never pretend blocked apps are
+            // blocked while a protocol tunnel is connected.
+            LogStore.error("VPN",
+                "فایروال روشن است ولی وقتی پروتکل وصل است جدا اعمال " +
+                    "نمی‌شود (اندروید فقط یک تونل اجازه می‌دهد)؛ " +
+                    "برنامه‌های انتخابی الان از همین پروتکل می‌روند. " +
+                    "برای قطع واقعی اینترنتشان، پروتکل را قطع و " +
+                    "فایروال را وصل کن.")
+        }
         if (def.id == "urnetwork") {
             doStartUr(gen, def, countryEff, opts, depth, proxyOnly)
             return
@@ -1426,6 +1446,107 @@ class KurdVpnService : VpnService() {
      * satisfied window; own-app traffic bypasses the TUN, so no
      * direct IP check from this process is used as proof.
      */
+
+    /**
+     * Per-app firewall (akma 2027-01-01 «همه رو اضافه کن»): a real
+     * blackhole TUN containing ONLY the chosen apps
+     * (addAllowedApplication per blocked app, all IPv4+IPv6 routes
+     * inside, packets drained and dropped, no forwarder). Every
+     * other app stays direct. Android allows one TUN and the hev
+     * protocol path cannot drop by app UID, so while a protocol
+     * tunnel is connected the firewall is NOT silently applied —
+     * that limit is stated in the panel and logged on connect.
+     */
+    private suspend fun doStartFirewall(
+        gen: Int, def: MethodDef, opts: Opts,
+        depth: TestDepth?, proxyOnly: Boolean,
+    ) {
+        if (proxyOnly) {
+            failLocked(gen, "فایروال حالت پروکسی ندارد؛ حالت پروکسی " +
+                "را خاموش کن تا تونل مسدود ساخته شود.")
+            return
+        }
+        if (opts.testMode) {
+            failLocked(gen, "فایروال تست اتصال ندارد؛ خودش یک " +
+                "قابلیت است، نه پروتکل.")
+            return
+        }
+        val blocked = Prefs.strSet("firewall_blocked")
+            .filter { it != packageName }.toSet()
+        if (blocked.isEmpty()) {
+            failLocked(gen, "اول در تنظیمات فایروال برنامه‌هایی که " +
+                "اینترنتشان قطع شود را تیک بزن، بعد وصل شو.")
+            return
+        }
+        VpnState.setHealthStage("تونل")
+        if (depth == null) VpnState.setConnectStage("در حال وصل شدن")
+        val builder = Builder()
+            .setSession("KURD VPN Firewall")
+            .setMtu(1500)
+            .setBlocking(true)
+        try {
+            builder.addAddress("10.10.0.2", 32)
+            builder.addRoute("0.0.0.0", 0)
+            builder.addDnsServer("10.10.0.1")
+            try {
+                builder.addAddress("fd00:10::2", 128)
+                builder.addRoute("::", 0)
+            } catch (e: Exception) {
+                LogStore.error("VPN",
+                    "فایروال: مسیر IPv6 ساخته نشد: ${e.message}")
+            }
+            var added = 0
+            for (pkg in blocked) {
+                try {
+                    builder.addAllowedApplication(pkg); added++
+                } catch (e: Exception) {
+                    LogStore.error("VPN",
+                        "فایروال: برنامهٔ $pkg پیدا نشد و رد شد")
+                }
+            }
+            if (added == 0) {
+                failLocked(gen, "هیچ‌کدام از برنامه‌های انتخابی " +
+                    "پیدا نشدند؛ لیست فایروال را دوباره انتخاب کن.")
+                return
+            }
+            val fd = builder.establish()
+            if (fd == null) {
+                failLocked(gen, "ساخت تونل فایروال ناموفق بود " +
+                    "(اجازهٔ VPN داده نشد؟)")
+                return
+            }
+            tun = fd
+            firewallActive = true
+            firewallDroppedBytes = 0L
+            Prefs.setBool("firewall_enabled", true)
+            // Drain + drop: blocked apps' packets go nowhere.
+            Thread {
+                val buf = ByteArray(32767)
+                try {
+                    java.io.FileInputStream(fd.fileDescriptor).use { input ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            firewallDroppedBytes += n
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }.apply { isDaemon = true; name = "kurd-firewall" }.start()
+            LogStore.vpn("فایروال روشن شد: اینترنت $added برنامه " +
+                "کامل قطع است (تونل مسدود)؛ بقیهٔ گوشی مستقیم و " +
+                "آی‌پی عوض نمی‌شود. برای برگشت، فایروال را قطع کن.")
+            val proof = Proof(-1L, null, hevUdpTcp = false, dnsMs = -1L)
+            connectedLocked(gen, def, 0,
+                "فایروال · اینترنت $added برنامه قطع است · بقیه مستقیم",
+                "متصل · فایروال هر برنامه", proof,
+                proxy = false, depth = depth)
+        } catch (t: Throwable) {
+            firewallActive = false
+            failLocked(gen, "فایروال شروع نشد: " +
+                (t.message ?: t.javaClass.simpleName))
+        }
+    }
+
     private suspend fun doStartUr(
         gen: Int, def: MethodDef, countryEff: String, opts: Opts,
         depth: TestDepth?, proxyOnly: Boolean,
@@ -1577,6 +1698,10 @@ class KurdVpnService : VpnService() {
         val base = when {
             def.id == "dns_changer" ->
                 "DNS چنجر · ${dnsServers.joinToString(" / ")} (فقط DNS عوض می‌شود، آی‌پی عوض نمی‌شود)"
+            def.id == "dnscrypt" ->
+                "DNSCrypt · DNS رمزنگاری‌شده (فقط DNS؛ آی‌پی عوض نمی‌شود)"
+            def.id == "i2p" ->
+                "I2P (آزمایشی) · شبکهٔ داخلی ‎.i2p‎ اثبات شد؛ اینترنت عادی قول داده نمی‌شود"
             def.kind == Kind.DNS ->
                 "DNS · ${dnsServers.first()} (فقط DNS عوض می‌شود، آی‌پی ایران می‌ماند)"
             def.kind == Kind.AI ->
@@ -1731,7 +1856,7 @@ class KurdVpnService : VpnService() {
         val slow = opts.isPsiphon || opts.isTor || def.kind == Kind.AI ||
             def.id in listOf("lantern", "geph", "wayout", "openvpn",
                 "wireguard_own", "amneziawg", "opera", "veepn",
-                "firefox", "vpngate")
+                "firefox", "vpngate", "i2p", "dnscrypt")
         // Same proof as manual; only attempts/timeouts scale to the cap.
         // DEEP gets more attempts than FAST so a slow-but-working manual
         // protocol (Psiphon/Tor) is not falsely marked "does not connect".
@@ -1748,13 +1873,17 @@ class KurdVpnService : VpnService() {
             opts.outlineFastProof -> 4_000
             opts.depth == TestDepth.FAST -> 2_500
             opts.depth == TestDepth.DEEP -> 4_000
+            def.id == "i2p" -> 25_000
             else -> if (configLike) 8_000 else 10_000
         }
         // Direct/DNS methods: proof must not force Cloudflare trace or
         // gstatic (both can be filtered while the direct path works);
         // real HTTPS to another host + the DNS proof below is the proof,
         // and a missing exit IP is "unknown", not a failure.
-        val directLike = def.kind == Kind.DIRECT || isDnsOnlyMethod(def)
+        // I2P: no clearnet exit to prove; proof is a real .i2p
+        // fetch through the router SOCKS (below), exit unknown.
+        val directLike = def.kind == Kind.DIRECT ||
+            isDnsOnlyMethod(def) || def.id == "i2p"
         var ping = -1L
         var exit: NetTools.ExitInfo? = null
         for (attempt in 1..attempts) {
@@ -1783,7 +1912,10 @@ class KurdVpnService : VpnService() {
                 else tMs
             coroutineScope {
                 val pingD = async(Dispatchers.IO) {
-                    NetTools.pingThroughSocks(port, timeoutMs = tMs)
+                    if (def.id == "i2p") NetTools.pingThroughSocks(
+                        port, "http://stats.i2p/", tMs)
+                    else NetTools.pingThroughSocks(
+                        port, timeoutMs = tMs)
                 }
                 val exitD = async(Dispatchers.IO) {
                     if (!directLike && tExitPar > 0)
@@ -1958,6 +2090,14 @@ class KurdVpnService : VpnService() {
         // Proving the TUN DNS server for every method rejected working
         // tunnels whenever that resolver did not answer in-chain.
         VpnState.setHealthStage("DNS")
+        if (def.id == "i2p") {
+            // .i2p names resolve inside I2P itself; clearnet DNS
+            // through the router is not promised (outproxy off).
+            LogStore.net("I2P: رسیدن واقعی به ‎stats.i2p‎ از داخل " +
+                "روتر اثبات شد · پینگ $ping ms · اینترنت عادی و " +
+                "کشور خروجی قول داده نمی‌شود")
+            return Proof(ping, null, true, ping)
+        }
         val dnsServer = if (directLike || def.kind == Kind.AI ||
             def.id == "outline")
             dnsServers.first() else "1.1.1.1"
@@ -2199,7 +2339,7 @@ class KurdVpnService : VpnService() {
         // URnetwork has no SOCKS port to probe; its window status
         // is watched in watchCore instead. Probing port 0 would
         // falsely kill a working tunnel after two ticks.
-        if (!urActive) startPingLoop(port, gen)
+        if (!urActive && !firewallActive) startPingLoop(port, gen)
         watchCore(gen)
     }
 
@@ -2521,8 +2661,13 @@ class KurdVpnService : VpnService() {
         // Only DNS/direct methods pin the exact chosen DNS in the core;
         // general config/pool methods keep the [dns, 1.1.1.1] fallback
         // (v5.1), instead of dnsOnly with no fallback.
-        val dnsOverride = if (isDnsOnlyMethod(def) ||
-            def.kind == Kind.DIRECT) dnsServers.first() else ""
+        val dnsOverride = when {
+            def.id == "dnscrypt" ->
+                "127.0.0.1:${com.kurd.vpn.core.DnscryptEngine.LISTEN_PORT}"
+            isDnsOnlyMethod(def) || def.kind == Kind.DIRECT ->
+                dnsServers.first()
+            else -> ""
+        }
         // v6.2 generic binary engines (brook/chisel) route by
         // engine string / id, whatever kind the catalog assigns: run
         // the binary from nativeLibraryDir with config_<id> args, get a
@@ -2604,6 +2749,22 @@ class KurdVpnService : VpnService() {
                 VpnState.setActiveEngine(EngineId.XRAY.name)
                 return Xray.startDirect(this, port, dnsOverride, cancelled,
                     mode = "dns_changer", deadlineMs = coreDeadline)
+            }
+            "dnscrypt" -> {
+                VpnState.setActiveEngine(EngineId.DNSCRYPT.name)
+                val dc = com.kurd.vpn.core.DnscryptEngine.start(
+                    this, cancelled,
+                    if (opts.testMode) coreDeadline else 90_000L)
+                if (dc.isFailure) return dc
+                return Xray.startDirect(this, port, dnsOverride,
+                    cancelled, mode = "dnscrypt",
+                    deadlineMs = coreDeadline)
+            }
+            "i2p" -> {
+                VpnState.setActiveEngine(EngineId.I2P.name)
+                return com.kurd.vpn.core.I2pEngine.start(
+                    this, port, cancelled,
+                    if (opts.testMode) coreDeadline else 240_000L)
             }
             "hysteria2", "tuic", "shadowtls", "naiveproxy" -> return startSingBoxConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)
@@ -4776,7 +4937,8 @@ class KurdVpnService : VpnService() {
                 // Exact session engines, ALL of them: a leftover
                 // unrelated engine must not mask a dead session
                 // core, and one dead chain leg is a dead session.
-                val coreAlive = if (urActive)
+                val coreAlive = if (firewallActive) tun != null
+                else if (urActive)
                     com.kurd.vpn.core.UrEngine.isAlive()
                 else if (sessionEngineIds.isEmpty())
                     Engines.anyRunning()
@@ -4784,7 +4946,7 @@ class KurdVpnService : VpnService() {
                     .filter { it.id in sessionEngineIds }
                     .all { try { it.isRunning() }
                         catch (_: Throwable) { false } }
-                val hevAlive = urActive || tun == null || try {
+                val hevAlive = urActive || firewallActive || tun == null || try {
                     synchronized(hevLock) {
                         // Only while hevRunning: after a stop the flag
                         // is false and native hev is never touched.
@@ -5549,7 +5711,7 @@ class KurdVpnService : VpnService() {
         stopHev()
         Engines.stopAll()
         // URnetwork: closing the IoLoop closes its TUN fd in Go.
-        urActive = false
+        urActive = false; firewallActive = false
         try { com.kurd.vpn.core.UrEngine.stop() } catch (_: Throwable) {}
         closeTun()
     }
@@ -5690,7 +5852,7 @@ class KurdVpnService : VpnService() {
             // Flag-guarded single stop; loops that outlive the cancel
             // see hevRunning=false and never touch native hev.
             stopHev()
-            urActive = false
+            urActive = false; firewallActive = false
             try { com.kurd.vpn.core.UrEngine.stop() } catch (_: Throwable) {}
             Engines.stopAll(); closeTun(); scope.cancel()
         } catch (_: Throwable) {}

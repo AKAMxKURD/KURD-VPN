@@ -54,6 +54,10 @@ enum class EngineId(val fa: String, val libName: String) {
     FIREFOX("Firefox", "libfox.so"),
     // v6.13.44: native SoftEther, VPN Gate second path only.
     SOFTETHER("SoftEther", "libsoftether.so"),
+    // v6.14.36: dnscrypt-proxy (ISC) + i2pd (BSD-3), official
+    // arm64 binaries fetched pinned in build.gradle.kts.
+    DNSCRYPT("DNSCrypt", "libdnscrypt.so"),
+    I2P("I2P", "libi2pd.so"),
     // v6.7.0: native SoftEther (govpn) + TrustTunnel (sing-trusttunnel).
 }
 
@@ -108,6 +112,7 @@ object CoreProcesses {
         "libbrook.so", "libawg.so", "libchisel.so",
         "libgeph.so", "liblanternd.so", "libtor.so", "libfox.so",
         "libsoftether.so", "libdnstt.so", "libconjure.so",
+        "libdnscrypt.so", "libi2pd.so",
     )
 
     /** v6.8.5 root cause (KURD BRIDGE, akma's phone): killOrphans killed
@@ -1607,7 +1612,7 @@ object Engines {
         AetherEngine, XrayEngine, SingBoxEngine,
         BrookEngine, AwgEngine, ChiselEngine,
         GephEngine, LanternEngine, TorClassic, FirefoxEngine,
-        SoftEtherEngine,
+        SoftEtherEngine, DnscryptEngine, I2pEngine,
             )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
 
@@ -1625,6 +1630,8 @@ object Engines {
         def.id in listOf("hysteria2", "tuic", "shadowtls", "naiveproxy") -> EngineId.SINGBOX
         def.id == "aethon_config" -> EngineId.AETHER
         def.id == "dns_changer" -> EngineId.XRAY
+        def.id == "dnscrypt" -> EngineId.DNSCRYPT
+        def.id == "i2p" -> EngineId.I2P
         def.engine == "brook" || def.id == "brook" -> EngineId.BROOK
         def.engine == "chisel" || def.id == "chisel" -> EngineId.CHISEL
         def.engine == "awg" || def.id == "amneziawg" -> EngineId.AWG

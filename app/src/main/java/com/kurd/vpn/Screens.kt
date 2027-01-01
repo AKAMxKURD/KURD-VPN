@@ -1566,6 +1566,9 @@ fun ProtocolSettingsBody(
         def.id == "aether_manual" -> AetherManualBody(openSub)
         def.id == "aethon_config" -> AethonBody(onOpenMethod)
         def.id == "dns_changer" -> DnsChangerBody()
+        def.id == "dnscrypt" -> DnsCryptBody()
+        def.id == "i2p" -> I2pBody()
+        def.id == "firewall" -> FirewallBody()
         def.kind == Kind.AETHER -> AetherSettings(def, openSub)
         def.kind == Kind.AUTO -> AutoBody(def)
         def.kind == Kind.AI -> AiBody(accent)
@@ -5317,6 +5320,198 @@ fun TorPtBody(def: MethodDef) {
 
 /** Tor+DNSTT own settings: resolver choice only. Bridges are the
  *  public ones published for Iran; nothing to paste. */
+
+/** DNSCrypt own panel: server choice/auto, honest IP note. */
+@Composable
+fun DnsCryptBody() {
+    var server by remember { mutableStateOf(
+        Prefs.str("dnscrypt_server", "")) }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("DNS رمزنگاری‌شده (DNSCrypt)",
+                "Encrypted DNS (DNSCrypt)", "DNSی هەڵگیراو"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("۱) پرسش‌های DNS با پروتکل واقعی DNSCrypt رمزنگاری و امضا می‌شوند؛ DoH نیست. ۲) رایگان و بدون حساب است. ۳) فقط DNS عوض می‌شود؛ آی‌پی عوض نمی‌شود و سایت فیلترشده باز نمی‌شود. ۴) اولین اتصال لیست سرورها گرفته می‌شود و کمی طول می‌کشد.",
+                "1) Real DNSCrypt protocol, not DoH. 2) Free, no account. 3) DNS only; IP does not change. 4) First connect fetches the server list.",
+                "١) DNSCryptی ڕاستەقینەیە. ٢) بەخۆڕاییە. ٣) تەنیا DNS دەگۆڕێت؛ IP ناگۆڕێت."),
+                fontSize = 13.sp, lineHeight = 20.sp)
+            Text(tr("سرور DNSCrypt", "DNSCrypt server", "سێرڤەر"),
+                fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            for ((id, label) in
+                com.kurd.vpn.core.DnscryptEngine.SERVERS) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable {
+                            server = id
+                            Prefs.setStr("dnscrypt_server", id)
+                        }.padding(vertical = 6.dp)) {
+                    RadioButton(server == id, {
+                        server = id
+                        Prefs.setStr("dnscrypt_server", id)
+                    })
+                    Text(label, fontSize = 13.5.sp)
+                }
+            }
+            Text(tr("تست و لاگ همین کارت در بالای صفحه است؛ اگر سروری جواب نداد «خودکار» را بزن.",
+                "Test and log are at the top of this page; if a server fails, pick Auto.",
+                "تاقیکردنەوە و لاگ لە سەرەوەیە."),
+                fontSize = 12.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+/** I2P experimental own panel: honest limits, no fake exit. */
+@Composable
+fun I2pBody() {
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("I2P (آزمایشی)", "I2P (experimental)",
+                "I2P (تاقیکردنەوە)"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("۱) شبکهٔ واقعی I2P با موتور i2pd؛ رایگان، بدون حساب و کانفیگ. ۲) خیلی کند است و بیشتر برای سایت‌های داخلی ‎.i2p‎ است. ۳) اینترنت عادی و کشور خروجی قول داده نمی‌شود؛ خروجی جعلی هم نشان داده نمی‌شود. ۴) وصل‌شدن اول چند دقیقه طول می‌کشد؛ صبر کن. ۵) پروکسی وب ‎.i2p‎ روی 127.0.0.1:4444 است.",
+                "1) Real I2P (i2pd), free, no account. 2) Very slow, mainly .i2p sites. 3) No clearnet/country promised or faked. 4) First connect takes minutes. 5) .i2p web proxy 127.0.0.1:4444.",
+                "١) I2Pی ڕاستەقینەیە. ٢) زۆر خاوە. ٣) ئینتەرنێتی ئاسایی بەڵێن نادرێت."),
+                fontSize = 13.sp, lineHeight = 20.sp)
+            Text(tr("تست و لاگ همین کارت در بالای صفحه است؛ تستش طولانی است چون روتر باید به شبکه برسد.",
+                "Test and log are at the top; its test is long because the router must reach the network.",
+                "تاقیکردنەوەکەی درێژە."),
+                fontSize = 12.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+/** Per-app firewall own panel: blocked-app picker + on/off. */
+@Composable
+fun FirewallBody() {
+    val ctx = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var tick by remember { mutableIntStateOf(0) }
+    val blocked = remember(tick) { Prefs.strSet("firewall_blocked") }
+    val enabled = remember(tick) { Prefs.bool("firewall_enabled", false) }
+    val state by VpnState.state.collectAsState()
+    val active by VpnState.activeMethod.collectAsState()
+    val firewallLive = state == ConnState.CONNECTED &&
+        active == "firewall"
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) {
+            val pm = ctx.packageManager
+            pm.getInstalledApplications(0)
+                .filter { it.packageName != ctx.packageName &&
+                    pm.getLaunchIntentForPackage(it.packageName) != null }
+                .map { AppEntry(
+                    pm.getApplicationLabel(it).toString(),
+                    it.packageName, false) }
+                .sortedBy { it.label.lowercase() }
+        }
+        loaded = true
+    }
+    val shown = remember(apps, query) {
+        apps.filter { query.isBlank() ||
+            it.label.contains(query, true) ||
+            it.pkg.contains(query, true) }
+    }
+    fun setBlocked(next: Set<String>) {
+        Prefs.setStrSet("firewall_blocked", next)
+        tick++
+        if (firewallLive) toast(ctx, tr(
+            "لیست عوض شد؛ برای اعمال، فایروال را قطع و دوباره وصل کن.",
+            "List changed; reconnect the firewall to apply.",
+            "لیستەکە گۆڕا؛ دووبارە پەیوەست بکە."))
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("فایروال هر برنامه",
+                    "Per-app firewall", "دیوارەئاگر"),
+                    fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text(tr("۱) برنامه‌هایی که تیک می‌زنی اینترنتشان کامل قطع می‌شود. ۲) بقیهٔ گوشی مستقیم کار می‌کند و آی‌پی عوض نمی‌شود. ۳) وقتی یک پروتکل وصل است فایروال جدا اعمال نمی‌شود (اندروید فقط یک تونل اجازه می‌دهد)؛ برای قطع واقعی، پروتکل را قطع و فایروال را وصل کن.",
+                    "1) Ticked apps lose internet completely. 2) Rest stays direct, IP unchanged. 3) While a protocol is connected the firewall cannot apply separately (Android: one TUN).",
+                    "١) هەڵبژێردراوەکان ئینتەرنێتیان دەبڕێت. ٢) IP ناگۆڕێت."),
+                    fontSize = 13.sp, lineHeight = 20.sp)
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("فایروال روشن", "Firewall on",
+                            "دیوارەئاگر چالاکە"),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.5.sp)
+                        Text(if (firewallLive) tr(
+                            "الان روشن است؛ اینترنت برنامه‌های تیک‌خورده قطع است.",
+                            "On now; ticked apps are blocked.",
+                            "ئێستا چالاکە.")
+                            else tr("خاموش است.",
+                            "Off.", "کوژاوەتەوە."),
+                            fontSize = 12.5.sp,
+                            color = KurdColors.TextDim)
+                    }
+                    Switch(checked = enabled || firewallLive,
+                        onCheckedChange = { on ->
+                            Prefs.setBool("firewall_enabled", on)
+                            tick++
+                            if (on) {
+                                if (blocked.isEmpty()) toast(ctx, tr(
+                                    "اول یک برنامه را تیک بزن.",
+                                    "Tick an app first.",
+                                    "سەرەتا بەرنامەیەک هەڵبژێرە."))
+                                else if (state == ConnState.CONNECTED &&
+                                    active != "firewall") toast(ctx, tr(
+                                    "پروتکل وصل است؛ فایروال جدا اعمال نمی‌شود. پروتکل را قطع کن، بعد فایروال را وصل کن.",
+                                    "A protocol is connected; disconnect it, then connect the firewall.",
+                                    "پرۆتۆکۆڵ پەیوەستە."))
+                                else {
+                                    Prefs.setSelectedMethod("firewall")
+                                    ConnectionController.start(
+                                        "firewall", "")
+                                }
+                            } else if (firewallLive) {
+                                ConnectionController.stop()
+                            }
+                        })
+                }
+                Text("${blocked.size} / ${apps.size} " + tr(
+                    "برنامه برای قطع اینترنت انتخاب شده",
+                    "apps selected to block", "بەرنامە هەڵبژێردراوە"),
+                    fontSize = 12.sp, color = KurdColors.TextDim)
+            }
+        }
+        OutlinedTextField(query, { query = it },
+            Modifier.fillMaxWidth(), label = { Text(L("search")) },
+            singleLine = true, shape = RoundedCornerShape(14.dp))
+        if (!loaded) Text(tr("در حال خواندن برنامه‌ها...",
+            "Loading apps...", "دەخوێنرێتەوە..."),
+            fontSize = 13.sp, color = KurdColors.TextDim)
+        else if (shown.isEmpty()) Text(tr("برنامه‌ای پیدا نشد.",
+            "No app found.", "نەدۆزرایەوە."),
+            fontSize = 13.sp, color = KurdColors.TextDim)
+        for (app in shown) {
+            val on = app.pkg in blocked
+            GlassPanel(Modifier.fillMaxWidth().clickable {
+                setBlocked(if (on) blocked - app.pkg
+                    else blocked + app.pkg)
+            }) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(app.label, fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(app.pkg, fontSize = 11.5.sp,
+                            color = KurdColors.TextDim, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                    Switch(checked = on, onCheckedChange = {
+                        setBlocked(if (it) blocked + app.pkg
+                            else blocked - app.pkg)
+                    })
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun DnsttBody() {
     var resolver by remember { mutableStateOf(
@@ -7022,7 +7217,8 @@ private val TestOrder = listOf(
     "wiw", "mim", "psiphon",
     "psiphon_masque", "tor_wg", "tor", "tor_masque", "ai", "game",
     "lantern", "wayout", "opera", "veepn", "tor_snowflake",
-    "tor_webtunnel", "tor_dnstt", "tor_obfs4", "tor_meek", "tor_conjure")
+    "tor_webtunnel", "tor_dnstt", "tor_obfs4", "tor_meek", "tor_conjure",
+    "dnscrypt", "i2p")
 
 /** Catalog entries shown as cards (INFO/store/tools never appear;
  *  TOOL entries telegram/clean_ip are real protocols with own cards). */
@@ -7033,7 +7229,7 @@ fun connectableMethods(): List<MethodDef> = Methods.all.filter {
 }
 
 fun testTimeoutMs(def: MethodDef): Long =
-    if (def.id == "tor_dnstt") 195_000L else
+    if (def.id == "tor_dnstt" || def.id == "i2p") 195_000L else
     // v6.11.2: matches the service caps (slow families 45s) plus a
     // real cleanup grace, so a queued test is not marked dead
     // before it even starts.
@@ -7043,12 +7239,12 @@ fun testTimeoutMs(def: MethodDef): Long =
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
             "wg", "masque", "wiw", "gool", "mim", "openvpn",
-            "amneziawg", "wireguard_own")) 75_000L
+            "amneziawg", "wireguard_own", "dnscrypt")) 75_000L
     else 30_000L // service hard cap 15s + cleanup grace
 
 /** Deep test caps: patient enough for Psiphon/Tor to really come up. */
 fun deepTestTimeoutMs(def: MethodDef): Long =
-    if (def.id == "tor_dnstt") 315_000L else
+    if (def.id == "tor_dnstt" || def.id == "i2p") 315_000L else
     if (def.id in listOf("lantern", "geph", "tor_snowflake",
             "tor_webtunnel", "tor_obfs4", "tor_meek", "tor_conjure", "tor", "tor_wg", "tor_masque",
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",

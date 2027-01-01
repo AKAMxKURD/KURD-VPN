@@ -252,6 +252,13 @@ object Methods {
             "فقط سرور DNS گوشی عوض می‌شود؛ DNSهای ضدتحریم (مثل شکن) و عمومی داخل لیستش هست و DNS خودت را هم با اسم ثبت می‌کنی. ترافیک از سرور دوردست نمی‌رود، آی‌پی عوض نمی‌شود و سایت فیلترشده باز نمی‌شود.", "dns_changer",
             guideFa = "از لیست یک DNS انتخاب کن یا با «ثبت DNS» اسم و DNS بالا و پایین خودت را ذخیره کن، تست بگیر و وصل شو. برای سایت تحریمی ضدتحریم‌ها را بزن؛ آی‌پی عوض نمی‌شود.",
             group = "dns_changer", hasConfig = false, hasSettings = true, countries = false),
+        // v6.14.36 (akma): real DNSCrypt (dnscrypt-proxy, ISC),
+        // DNSCrypt protocol only — DoH/ODoH off in generated config.
+        MethodDef("dnscrypt", "DNSCrypt", "DNSCrypt", "DCr", 0xFF7B3BCE, Kind.DNS,
+            "پروتکل واقعی DNSCrypt با موتور dnscrypt-proxy: پرسش‌های DNS رمزنگاری و امضاشده به سرور DNSCrypt می‌روند تا فیلتر DNS و جعل جواب سخت شود. رایگان و بدون حساب است. فقط DNS عوض می‌شود؛ آی‌پی عوض نمی‌شود و سایت فیلترشده باز نمی‌شود.",
+            "dnscrypt", engine = "dnscrypt",
+            guideFa = "1) در تنظیماتش سرور را روی «خودکار (بهترین)» بگذار یا یک سرور انتخاب کن. 2) برگرد صفحهٔ اصلی و وصل شو؛ اولین بار لیست سرورها گرفته می‌شود و کمی طول می‌کشد. 3) آی‌پی عوض نمی‌شود؛ فقط DNS رمزنگاری می‌شود.",
+            group = "dnscrypt", hasConfig = false, hasSettings = true, countries = false),
         // --- special modes (aether presets) ---
         MethodDef("ai", "مخصوص AI", "AI Mode", "AI", 0xFF3BCE72, Kind.AI,
             "برای ChatGPT و Gemini و بقیهٔ هوش مصنوعی‌ها. پیش‌فرض با سایفون از آمریکا خارج می‌شود؛ اگر راه دیگری انتخاب کنی کشور خروجی دست ما نیست.", "ai",
@@ -325,6 +332,14 @@ object Methods {
             "urnetwork", engine = "urnetwork",
             guideFa = "1) تنظیمات همین کارت را باز کن و تیک قوانین را بزن. 2) «ساخت حساب فوری» را بزن؛ عبارت بازیابی فقط یک بار نشان داده می‌شود، کپی و جای امن نگهش دار. 3) کشور را انتخاب کن یا روی خودکار بگذار. 4) برگرد صفحهٔ اصلی و وصل شو. اگر کشوری ارائه‌دهندهٔ آنلاین نداشت، کشور نزدیک یا خودکار را بزن.",
             group = "urnetwork", hasConfig = false, hasSettings = true, countries = true),
+        // v6.14.36 (akma): I2P experimental, real i2pd router
+        // (Purple I2P, BSD-3). Internal .i2p network mainly; no
+        // clearnet exit is promised or faked.
+        MethodDef("i2p", "I2P (آزمایشی)", "I2P (experimental)", "I2P", 0xFF3BCEA8, Kind.XRAY,
+            "شبکهٔ واقعی I2P با موتور i2pd، رایگان و بدون حساب و کانفیگ. آزمایشی و خیلی کند است و بیشتر برای سایت‌های داخلی ‎.i2p‎ است؛ اینترنت عادی از آن قول داده نمی‌شود و کشور/خروجی جعلی ندارد. وصل‌شدن اول چند دقیقه طول می‌کشد.",
+            "i2p", engine = "i2p",
+            guideFa = "1) وصل شو و چند دقیقه صبر کن تا روتر I2P به شبکه وصل شود. 2) سایت‌های ‎.i2p‎ از مرورگر باز می‌شوند؛ سایت عادی ممکن است باز نشود، این طبیعی است. 3) اگر وصل نشد لاگ همین کارت علت را می‌گوید.",
+            group = "i2p", hasConfig = false, hasSettings = true, countries = false),
         MethodDef("openvpn", "OpenVPN", "OpenVPN", "OV", 0xFF3BCEC1, Kind.XRAY,
             "پروفایل .ovpn خودت (سرور، گواهی و کلید داخل همان فایل) را وارد کن؛ موتور واقعی OpenVPN داخل برنامه است (endpoint رسمی sing-box) و با همان وصل می‌شود. سرور رایگان آماده ندارد.", "openvpn", engine = "singbox",
             guideFa = "متن کامل فایل .ovpn را بچسبان و وصل شو؛ اگر نام کاربری و رمز جدا دارد دو خط username= و password= را هم به همان متن اضافه کن. کشور همان کشور سرور پروفایل است.",
@@ -391,6 +406,13 @@ object Methods {
             "آی‌پی‌های تمیز کلادفلر را روی اینترنت خودت واقعی اسکن و رتبه‌بندی می‌کند (پینگ و سالم‌بودن) تا بهترین را در کانفیگ‌ها و Aether استفاده کنی؛ خودش تونل نیست و به‌تنهایی وصل نمی‌کند.", "clean_ip",
             guideFa = "اسکن را بزن و صبر کن تمام شود؛ آی‌پی‌های سالم با پینگ کمتر را بردار و در کانفیگ یا ساخت کانفیگ Aether بگذار.",
             group = "clean_ip", hasConfig = false, hasSettings = true, countries = false),
+        // v6.14.36 (akma): per-app firewall. Real blackhole TUN
+        // containing ONLY the blocked apps; everything else direct.
+        MethodDef("firewall", "فایروال هر برنامه", "Per-app firewall", "FW", 0xFFCE3B5A, Kind.DIRECT,
+            "اینترنت برنامه‌هایی که انتخاب می‌کنی کامل قطع می‌شود (همهٔ ترافیکشان داخل یک تونل مسدود می‌رود و دور ریخته می‌شود) و بقیهٔ گوشی مستقیم کار می‌کند. آی‌پی عوض نمی‌شود. وقتی یک پروتکل وصل است، فایروال جدا اعمال نمی‌شود؛ اندروید فقط یک تونل اجازه می‌دهد.",
+            "firewall",
+            guideFa = "1) در تنظیماتش برنامه‌هایی که اینترنتشان قطع شود را تیک بزن. 2) کلید فایروال را روشن کن یا از صفحهٔ اصلی وصل شو. 3) برای برگشت اینترنت آن برنامه‌ها فایروال را خاموش/قطع کن.",
+            group = "firewall", hasConfig = false, hasSettings = true, countries = false),
     )
 
     /** Pure config/server-config protocols: no separate card, they live
@@ -459,7 +481,7 @@ object Methods {
         // v6.13.41: Firefox (saved Mozilla account) and VPN Gate
         // (free volunteer list) are testable like Opera/VeePN.
         "firefox", "vpngate", "gatepro", "warp_country", "urnetwork",
-        "geph", "freesocks",
+        "geph", "freesocks", "dnscrypt", "i2p",
     )
     fun isTestable(id: String): Boolean = id in testableIds
 
@@ -515,7 +537,7 @@ object Methods {
         // v6.13.41: VPN Gate free volunteer list, no account.
         "vpngate", "gatepro", "warp_country",
         // URnetwork: instant account created in its own panel.
-        "urnetwork" -> Readiness.READY
+        "urnetwork", "i2p" -> Readiness.READY
         // Own config/link/server required, with a real engine in the
         // app that runs that config (Xray/sing-box/bundled Go cores).
         "v2kurd", "revive", "outline", "studio", "private", "singbox", "hysteria2", "tuic",
@@ -537,7 +559,7 @@ object Methods {
         "tor_conjure" -> Readiness.READY
         // Direct/DNS/SNI: real, but the exit IP stays Iranian.
         "iran_config",
-        "dns_changer" -> Readiness.IP_SAME
+        "dns_changer", "dnscrypt", "firewall" -> Readiness.IP_SAME
         else -> Readiness.CONFIG
     }
 }
