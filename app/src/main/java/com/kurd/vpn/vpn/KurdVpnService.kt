@@ -520,7 +520,7 @@ class KurdVpnService : VpnService() {
         val proxyOnlyTemp: Boolean = false,
         val aetherMethod: Method? = null,
         var scanOverride: String? = null,
-        val psiphonTransport: String? = null,
+        var psiphonTransport: String? = null,
         var psiphonMode: String? = null,
         var torMode: String? = null,
         val torBridgeLines: List<String> = emptyList(),
@@ -1612,6 +1612,11 @@ class KurdVpnService : VpnService() {
      * WireGuard chain, as Methods text always promised.
      */
     private fun applyOnlyModeFallback(def: MethodDef, opts: Opts) {
+        // Psiphon direct/meek timeout: attempt2 CDN transport.
+        if (opts.isPsiphon && opts.psiphonTransport != "cdn") {
+            opts.psiphonTransport = "cdn"
+            LogStore.net("سایفون مستقیم نشد؛ تلاش دوم: راه CDN")
+        }
         when {
             def.id == "psiphon" && opts.psiphonMode == "only" -> {
                 opts.psiphonMode = "chain"
@@ -2389,6 +2394,7 @@ class KurdVpnService : VpnService() {
                     "aethon_config") -> 25_000L
             onlyAttempt1 && def.id == "tor" -> 150_000L
             onlyAttempt1 -> 120_000L
+            def.id == "tor_snowflake" -> 90_000L
             isLongWaitMethod(def, opts) -> 360_000L
             else -> 180_000L
         }
@@ -2458,7 +2464,7 @@ class KurdVpnService : VpnService() {
                     .get("residential_pass")
                 if (user.isBlank() || pass.isBlank())
                     return Result.failure(IllegalStateException(
-                        "آی‌پی‌ت لو می‌ره"))
+                        "حساب Residential وارد نشده؛ در تنظیماتش نام کاربری و رمز حسابت را بزن. آی‌پی‌ت لو می‌ره"))
                 val cc = Prefs.str("residential_country", "US")
                     .trim().uppercase()
                 val fullUser = if (user.contains("-country-")) user
@@ -2524,7 +2530,7 @@ class KurdVpnService : VpnService() {
                     else "تازه از لیست رسمی گرفته می‌شود (کش نیست)")
                 return com.kurd.vpn.core.VpnGateEngine.start(
                     this, port, country, cancelled, dnsOverride,
-                    coreDeadline)
+                    coreDeadline, fallbackCountry = def.id == "gatepro")
             }
             "openvpn", "wireguard_own" -> return startEndpointConfig(
                 def.id, port, cancelled, dnsOverride, coreDeadline)

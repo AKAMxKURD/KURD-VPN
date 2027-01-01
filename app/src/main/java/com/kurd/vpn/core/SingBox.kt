@@ -1201,7 +1201,7 @@ object SingBox {
         val vpnDns = if (scope.isBlank()) ""
             else V2Settings.str(scope, "vpn_dns", "").trim()
                 .takeIf { Xray.validDns(it) == it } ?: ""
-        val outlineMode = internalMethod == "outline"
+        val outlineMode = internalMethod in listOf("outline", "opera", "veepn")
         val remoteServer = when {
             outlineMode -> JSONObject().put("type", "https")
                 .put("tag", "dns").put("server", "1.1.1.1")

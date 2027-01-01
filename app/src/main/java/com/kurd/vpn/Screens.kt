@@ -6719,6 +6719,11 @@ suspend fun runOneTest(
         com.kurd.vpn.core.SecretStore.get("firefox_email").isBlank())
         return save("⏭ " + tr("حساب موزیلا وارد نشده؛ در تنظیمات فایرفاکس ایمیل را بزن",
             "No Mozilla account saved", "هەژماری مۆزیلا نییە"))
+    if (def.id == "residential" &&
+        (Prefs.str("residential_user", "").isBlank() ||
+            com.kurd.vpn.core.SecretStore.get("residential_pass").isBlank()))
+        return save("⏭ " + tr("حساب ندارد؛ اول در تنظیماتش نام کاربری و رمز حسابت را بزن",
+            "No account saved", "هەژمار نییە"))
     if (def.id == "geph" &&
         com.kurd.vpn.core.SecretStore.get("config_geph").isBlank())
         return save("⏭ " + tr("کلید حساب گف وارد نشده؛ در تنظیمات گف حساب بساز",
@@ -7164,9 +7169,10 @@ object UiTaskController {
                                 "hyper"->"masque"; else->"handshake"})
                             Prefs.setStr("game_tunnel_mode", "tunnel") } } +
                         listOf("dns" to { Prefs.setStr("game_tunnel_mode", "dns") })
+                    // H3 known blocked on Akam net: H2 success is
+                    // whole result, no 3min H3 fail after it.
                     "masque" -> listOf(
-                        "h2" to { Prefs.setBool("masque_h2", true) },
-                        "h3" to { Prefs.setBool("masque_h2", false) })
+                        "h2" to { Prefs.setBool("masque_h2", true) })
                     else -> listOf("" to {})
                 }
                 var agg = ""

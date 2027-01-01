@@ -425,7 +425,8 @@ object Aether {
         args += if (scanVariant || handshakeVia != null || gameMode)
             "--no-quick-reconnect" else "--quick-reconnect"
         // Handshake-via is HTTP/3 only (official aether v2.5.0).
-        val h2 = if (handshakeVia != null) false else forceH2 ?: if (manual) {
+        val exitHop = manual && Prefs.str("aether_exit_node", "").isNotBlank()
+        val h2 = if (exitHop) true else if (handshakeVia != null) false else forceH2 ?: if (manual) {
             Prefs.str("aether_manual_transport",
                 if (Prefs.bool("masque_h2", true)) "h2" else "h3") == "h2"
         } else Prefs.bool("masque_h2", true)
@@ -1002,7 +1003,10 @@ object Aether {
                     psiphonTransportOverride = transport,
                     psiphonModeOverride = "only")
                 LogStore.net("Beast: تلاش $transport روی پورت ${port + off}")
-                val proc = spawn(ctx, args)
+                val dir = File(ctx.filesDir, "aether-beast-$off").apply { mkdirs() }
+                workDir(ctx).listFiles()?.filter { it.name.endsWith(".toml") }
+                    ?.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
+                val proc = spawn(ctx, args, dir)
                 CoreProcesses.protect(proc); pumpLog(proc)
                 racers += Triple(transport, port + off, proc)
             }

@@ -536,7 +536,7 @@ object VpnGateEngine {
     suspend fun start(
         ctx: Context, port: Int, country: String,
         cancelled: () -> Boolean, dnsOverride: String,
-        deadlineMs: Long,
+        deadlineMs: Long, fallbackCountry: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         LogStore.net(VOLUNTEER_WARNING_FA)
         val (servers, source) = fetchList(ctx)
@@ -548,9 +548,13 @@ object VpnGateEngine {
         }
         val want = country.trim().uppercase()
             .takeIf { it.matches(Regex("^[A-Z]{2}$")) } ?: ""
-        val pool = servers
+        var pool = servers
             .filter { want.isBlank() || it.countryShort == want }
             .sortedByDescending { it.score }
+        if (pool.isEmpty() && fallbackCountry && want.isNotBlank()) {
+            LogStore.net("Gate Pro: کشور $want الان سرور ندارد؛ کشور موجود دیگری خودش امتحان می‌شود")
+            pool = servers.sortedByDescending { it.score }
+        }
         if (pool.isEmpty()) {
             val have = servers.map { it.countryShort }.distinct()
                 .sorted().joinToString("، ")
@@ -608,7 +612,7 @@ object VpnGateEngine {
             // still handshakes/auths. Prove real traffic + exit
             // country HERE, up to ~30s, terminal error = next
             // server at once. Only a proven server returns.
-            val proofDeadline = System.currentTimeMillis() + 30_000L
+            val proofDeadline = System.currentTimeMillis() + 15_000L
             var proven = false
             var exitLoc = ""
             while (System.currentTimeMillis() < proofDeadline) {
@@ -641,7 +645,7 @@ object VpnGateEngine {
             lastError = when (SingBox.openVpnTerminalError) {
                 "cipher" -> "رمزگذاری سرور ${server.ip} توافق نشد"
                 "auth" -> "سرور ${server.ip} ورود را قبول نکرد"
-                else -> "سرور ${server.ip} در 30 ثانیه آماده نشد"
+                else -> "سرور ${server.ip} در 15 ثانیه آماده نشد"
             }
             LogStore.error("NET",
                 "VPN Gate: $lastError؛ سرور بعدی…")
