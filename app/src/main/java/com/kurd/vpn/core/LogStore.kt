@@ -80,7 +80,7 @@ object LogStore {
             var line = raw.replace(Regex("\u001B\\[[0-9;]*m"), "")
             // v6.13.56: never log secrets/config private keys.
             line = line.replace(Regex(
-                "(?i)(private[_ ]?key|password|token|secret|uuid)" +
+                "(?i)(private[_ ]?key|password|token|secret|uuid|device_?password|sessionToken|apiKey|access_token|refresh_token)" +
                     "\\s*[:=]\\s*\\S+"), "$1=***")
             line = line.replace(Regex(
                 "\\b(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|https?|wireguard|brook|naive|shadowtls|anytls|tt|chisel)://\\S+"), "$1://***")
