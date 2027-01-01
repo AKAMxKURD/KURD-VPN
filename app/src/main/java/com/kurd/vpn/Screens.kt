@@ -3467,13 +3467,15 @@ fun ToolsBody(openSub: (String) -> Unit) {
 
 @Composable
 fun AiBody(accent: Color) {
-    val route = prefStr("ai_method", "psiphon_wg")
+    val route = prefStr("ai_method", "auto")
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(L("ai_route"), fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp)
             ChoiceChips(
-                listOf("psiphon_wg" to "سایفون + وایرگارد (آمریکا)",
+                listOf("auto" to tr("خودکار — بهترین تنظیم",
+                        "Auto — best settings", "خۆکار — باشترین"),
+                    "psiphon_wg" to "سایفون + وایرگارد (آمریکا)",
                     "psiphon_wgmasque" to "سایفون + وایرگارد روی ماسک (آمریکا)",
                     "psiphon_masque" to "سایفون + ماسک (آمریکا)"),
                 route,
@@ -3495,14 +3497,16 @@ fun AiBody(accent: Color) {
 
 @Composable
 fun GameBody() {
-    val method = prefStr("game_method", "handshake")
+    val method = prefStr("game_method", "auto")
     val country = prefStr("game_country", "DE")
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("روش گیم", "Game route", "ڕێگای یاری"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             ChoiceChips(
-                listOf("handshake" to tr("کشور مستقیم کم‌پینگ (پیشنهادی)",
+                listOf("auto" to tr("خودکار — بهترین تنظیم",
+                        "Auto — best settings", "خۆکار — باشترین"),
+                    "handshake" to tr("کشور مستقیم کم‌پینگ (پیشنهادی)",
                         "Direct country, low ping (recommended)",
                         "وڵاتی ڕاستەوخۆ، پینگی کەم"),
                     "wg" to tr("وایرگارد", "WireGuard", "وایەرگارد"),

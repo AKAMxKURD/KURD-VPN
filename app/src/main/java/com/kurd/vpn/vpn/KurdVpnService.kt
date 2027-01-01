@@ -2719,7 +2719,8 @@ class KurdVpnService : VpnService() {
                 val aiMemory = Prefs.str(
                     "ai_last_route_${networkKey()}", "")
                 val aiFirst = aiMemory.ifBlank {
-                    Prefs.str("ai_method", "psiphon_wg") }
+                    Prefs.str("ai_method", "auto")
+                        .let { if (it == "auto") "psiphon_wg" else it } }
                 val aiChain = listOf(aiFirst, "psiphon_wg",
                     "psiphon_masque", "psiphon_wgmasque").distinct()
                 val aiRoute = aiChain.getOrElse(
@@ -2760,8 +2761,9 @@ class KurdVpnService : VpnService() {
                 // country is proven, UDP is direct datagram.
                 // Attempt 2: WIW with --exit-loc !IR. Turkey has no
                 // free real exit in these cores and is never faked.
-                val chosen = Prefs.str("game_method", "handshake")
-                    .ifBlank { "handshake" }
+                val chosen = Prefs.str("game_method", "auto")
+                    .ifBlank { "auto" }
+                    .let { if (it == "auto") "handshake" else it }
                 val gameCountry = Prefs.str("game_country", "DE")
                     .trim().uppercase().ifBlank { "DE" }
                     .takeIf { it in Catalog.psiphonRegions } ?: "DE"
