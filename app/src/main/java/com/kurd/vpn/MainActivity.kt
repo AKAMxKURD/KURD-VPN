@@ -1698,6 +1698,8 @@ fun HomeScreen(
                 )
             }
 
+            HomeBadges(accent = accent,
+                onLastConnect = { id -> start(id, country) })
             if (busy && state == ConnState.CONNECTED) {
                 Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
                     "Traffic path: phone ← VPN ← internet",
@@ -2851,6 +2853,115 @@ fun HomeEagle(connected: Boolean, accent: Color) {
                 fontWeight = FontWeight.Bold,
                 color = KurdColors.TextDim,
                 modifier = Modifier.offset(x = 42.dp, y = (-16).dp))
+        }
+    }
+}
+
+
+/** Home badges: 1) IP cleanliness (proxy/hosting flags via ip-api,
+ *  through the tunnel when connected; tap rechecks), 2) last
+ *  connection shown; tap auto-connects to it. */
+@Composable
+fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
+    val state by VpnState.state.collectAsState()
+    val exitIp by VpnState.exitIp.collectAsState()
+    val connected = state == ConnState.CONNECTED ||
+        state == ConnState.PROXY
+    var clean by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun check() {
+        if (checking) return
+        checking = true
+        scope.launch {
+            clean = kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val proxy = if (connected) java.net.Proxy(
+                        java.net.Proxy.Type.SOCKS,
+                        java.net.InetSocketAddress("127.0.0.1",
+                            com.kurd.vpn.core.Prefs.localPort))
+                    else java.net.Proxy.NO_PROXY
+                    val conn = java.net.URL(
+                        "http://ip-api.com/json/?fields=status,proxy,hosting,mobile")
+                        .openConnection(proxy) as
+                        java.net.HttpURLConnection
+                    conn.connectTimeout = 6000
+                    conn.readTimeout = 6000
+                    val body = conn.inputStream.bufferedReader()
+                        .readText()
+                    val j = org.json.JSONObject(body)
+                    when {
+                        j.optString("status") != "success" -> null
+                        j.optBoolean("proxy") ||
+                            j.optBoolean("hosting") -> "dirty"
+                        else -> "clean"
+                    }
+                }.getOrNull()
+            }
+            checking = false
+        }
+    }
+    LaunchedEffect(connected, exitIp) { check() }
+    val lastId = com.kurd.vpn.core.Prefs.lastMethod
+    val lastDef = if (lastId.isNotBlank())
+        Methods.byId(lastId) else null
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+            .background(Brush.verticalGradient(listOf(
+                Color(0xFF1C1416), Color(0xFF100B0C))))
+            .border(1.dp, accent.copy(alpha = 0.35f),
+                RoundedCornerShape(16.dp))
+            .clickable { check() }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(
+                when (clean) {
+                    "clean" -> Color(0xFF2ECC71)
+                    "dirty" -> KurdColors.RedBright
+                    else -> Color.White.copy(alpha = 0.35f)
+                }))
+            Column {
+                Text(tr("تمیزی آی‌پی", "IP cleanliness",
+                    "پاکی IP"), fontSize = 10.5.sp,
+                    color = KurdColors.TextDim)
+                Text(when {
+                    checking -> tr("در حال بررسی…", "Checking…",
+                        "پشکنین…")
+                    clean == "clean" -> tr("تمیز ✅", "Clean ✅",
+                        "پاکە ✅")
+                    clean == "dirty" -> tr("مشکوک ⚠️",
+                        "Suspicious ⚠️", "گوماناوی ⚠️")
+                    else -> tr("نامشخص", "Unknown", "نادیار")
+                }, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White)
+            }
+        }
+        Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+            .background(Brush.verticalGradient(listOf(
+                Color(0xFF1C1416), Color(0xFF100B0C))))
+            .border(1.dp, accent.copy(alpha = 0.35f),
+                RoundedCornerShape(16.dp))
+            .clickable(enabled = lastDef != null && !connected) {
+                if (lastDef != null) onLastConnect(lastDef.id)
+            }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("↺", fontSize = 16.sp, color = accent,
+                fontWeight = FontWeight.Bold)
+            Column {
+                Text(tr("آخرین اتصال", "Last connection",
+                    "دوایین پەیوەندی"), fontSize = 10.5.sp,
+                    color = KurdColors.TextDim)
+                Text(lastDef?.let { methodName(it) }
+                    ?: tr("ندارد", "None", "نییە"),
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
