@@ -2205,6 +2205,9 @@ fun HomeStatusCard(
     val speed by VpnState.speed.collectAsState()
     val since by VpnState.connectedSince.collectAsState()
     var ipHidden by remember { mutableStateOf(false) }
+    var rePinging by remember { mutableStateOf(false) }
+    val homeCtx = androidx.compose.ui.platform.LocalContext.current
+    val homeScope = androidx.compose.runtime.rememberCoroutineScope()
     val connected = state == ConnState.CONNECTED || state == ConnState.PROXY
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(connected, since) {
@@ -2367,13 +2370,64 @@ fun HomeStatusCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = connected && !rePinging) {
+                            // Tap quality: fresh ping + exit IP
+                            // through the tunnel; say if IP changed.
+                            rePinging = true
+                            val oldIp = ip
+                            homeScope.launch {
+                                try {
+                                    val port = com.kurd.vpn.core.Prefs
+                                        .localPort
+                                    var p = -1L
+                                    for (i in 1..3) {
+                                        p = com.kurd.vpn.core.NetTools
+                                            .pingThroughSocks(port)
+                                        if (p > 0) break
+                                    }
+                                    if (p > 0) VpnState.setPing(p)
+                                    val exit = com.kurd.vpn.core
+                                        .NetTools.exitInfoFull(port)
+                                    if (exit != null &&
+                                        exit.ip.isNotBlank()) {
+                                        VpnState.setExitIp(exit.ip)
+                                        if (exit.loc.isNotBlank())
+                                            VpnState.setExitCountry(
+                                                exit.loc)
+                                        toast(homeCtx, when {
+                                            oldIp.isNotBlank() &&
+                                                exit.ip != oldIp ->
+                                                "آی‌پی عوض شد: " +
+                                                    "${exit.ip}" +
+                                                    if (p > 0)
+                                                        " · پینگ $p ms"
+                                                    else ""
+                                            p > 0 ->
+                                                "پینگ تازه: $p ms · " +
+                                                    "آی‌پی همان قبلی است"
+                                            else -> "آی‌پی همان قبلی " +
+                                                "است؛ پینگ گرفته نشد"
+                                        })
+                                    } else toast(homeCtx,
+                                        if (p > 0)
+                                            "پینگ تازه: $p ms"
+                                        else "پینگ گرفته نشد")
+                                } catch (_: Throwable) {
+                                    toast(homeCtx, "پینگ گرفته نشد")
+                                }
+                                rePinging = false
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(tr("کیفیت", "Quality", "کوالێتی"), fontSize = 12.sp, color = KurdColors.TextDim)
                     KurdIconSignalBars(bars = bars.coerceAtMost(3), barCount = 3, activeColor = barColor, heightDp = 15.dp)
                     Text(
-                        qualityText,
+                        if (rePinging) "…" else qualityText,
                         fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,

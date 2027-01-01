@@ -5653,8 +5653,8 @@ fun AetherConfigBuilderScreen(back: () -> Unit, connect: (String) -> Unit) {
  * exit-node, finalMask, dialMode, Psiphon, Tor, address, port, IP
  * version, other settings (collapsed), scan pill, command, log.
  */
-@Composable
-/** PattNG-style validation: exact reason, never silent drop. */
+/** PattNG-style validation: exact reason, never silent drop.
+ *  Not @Composable: click handlers call it. */
 fun aetherBuilderError(ctx: android.content.Context): String? {
     if (Prefs.str("aether_remarks", "").isBlank())
         return "ملاحظات (اسم کانفیگ) اجباری است."
