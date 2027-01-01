@@ -1686,9 +1686,16 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                     Text(tr("تلاش هم‌زمان Beast", "Beast parallel attempts",
                         "هەوڵی هاوکات"), fontSize = 14.sp)
                     ChoiceChips(
-                        listOf("3" to "3", "4" to "4", "6" to "6"),
+                        listOf("1" to "1", "2" to "2", "3" to "3",
+                            "4" to "4", "6" to "6"),
                         prefStr("psiphon_beast_parallel", "3"),
                     ) { Prefs.setStr("psiphon_beast_parallel", it) }
+                    Text(tr("عدد بیشتر = شاید زودتر وصل شود، ولی باتری و مصرف اینترنت بیشتر می‌شود. پیش‌فرض ۳ است.",
+                        "Higher = may connect sooner, but uses more battery and data. Default is 3.",
+                        "ژمارەی زیاتر = پاتری و داتای زیاتر."),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.6f))
                 }
                 // v6.13.44 item 3: slow Psiphon server auto-switch
                 val psiSpeed = prefBool("psiphon_speed_switch", true)
