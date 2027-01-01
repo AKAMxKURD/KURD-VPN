@@ -3734,6 +3734,142 @@ fun GameBody() {
                 "Each path is tested with real traffic.",
                 "هەر ڕێگایەک بە ترافیکی ڕاستەقینە."),
                 fontSize = 12.5.sp)
+            var deepRunning by remember { mutableStateOf(false) }
+            var deepCancel by remember { mutableStateOf(false) }
+            var deepLines by remember {
+                mutableStateOf<List<String>>(emptyList()) }
+            val deepScope = rememberCoroutineScope()
+            Button(enabled = !deepRunning,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                onClick = {
+                    deepRunning = true; deepCancel = false
+                    deepLines = emptyList()
+                    deepScope.launch {
+                        val origMode = Prefs.str("game_mode", "auto")
+                        val origMethod = Prefs.str("game_method", "auto")
+                        val methods = listOf(
+                            "handshake" to "کشور مستقیم",
+                            "wg" to "وایرگارد", "masque" to "ماسک",
+                            "wgmasque" to "وایرگارد روی ماسک",
+                            "wiw" to "وارپ در وارپ",
+                            "psiphon_game" to "سایفون گیمینگ",
+                            "hy2tuic" to "Hysteria2/TUIC",
+                            "colo_scan" to "اسکن وارپ")
+                        val combos = methods.map {
+                            Triple("auto", it.first,
+                                "خودکار × ${it.second}") } + listOf(
+                            Triple("pulse", "handshake",
+                                "پالس × کشور مستقیم"),
+                            Triple("nitro", "wg", "نیترو × وایرگارد"),
+                            Triple("shield", "wgmasque",
+                                "شیلد × وایرگارد روی ماسک"),
+                            Triple("hyper", "masque", "هایپر × ماسک"))
+                        for ((idx, combo) in combos.withIndex()) {
+                            if (deepCancel) break
+                            val (modeId, methodId, label) = combo
+                            deepLines = deepLines +
+                                "${idx + 1}/${combos.size} $label …"
+                            Prefs.setStr("game_mode", modeId)
+                            Prefs.setStr("game_method", methodId)
+                            ConnectionController.stop()
+                            var w = 0L
+                            while (VpnState.state.value !=
+                                ConnState.IDLE && w < 8_000 &&
+                                !deepCancel) {
+                                kotlinx.coroutines.delay(200); w += 200
+                            }
+                            if (deepCancel) break
+                            ConnectionController.start("game",
+                                Prefs.str("game_country", "DE"))
+                            val deadline = System.currentTimeMillis() +
+                                90_000L
+                            var ok = false
+                            while (System.currentTimeMillis() <
+                                deadline && !deepCancel) {
+                                kotlinx.coroutines.delay(300)
+                                if (VpnState.activeMethod.value ==
+                                    "game" && VpnState.state.value in
+                                    listOf(ConnState.CONNECTED,
+                                        ConnState.PROXY)) {
+                                    ok = true; break
+                                }
+                                if (VpnState.activeMethod.value ==
+                                    "game" && VpnState.state.value ==
+                                    ConnState.ERROR) break
+                            }
+                            if (ok) {
+                                val samples = mutableListOf<Long>()
+                                var sent = 0
+                                repeat(10) {
+                                    sent++
+                                    val ms = com.kurd.vpn.core
+                                        .NetTools.pingThroughSocks(
+                                            Prefs.localPort,
+                                            timeoutMs = 4_000)
+                                    if (ms >= 0) samples += ms
+                                }
+                                val ping = if (samples.isEmpty()) -1L
+                                    else samples.sorted()[
+                                        samples.size / 2]
+                                val jitter = if (samples.size >= 2)
+                                    samples.zipWithNext { a, b ->
+                                        kotlin.math.abs(b - a) }
+                                        .average().toLong() else -1L
+                                val loss = if (sent > 0)
+                                    (sent - samples.size) * 100 / sent
+                                    else -1
+                                val exit = com.kurd.vpn.core.NetTools
+                                    .exitInfoFull(Prefs.localPort,
+                                        5_000)
+                                deepLines = deepLines +
+                                    "✅ $label · پینگ " +
+                                    (if (ping >= 0) "$ping ms" else "—") +
+                                    " · جیتر " +
+                                    (if (jitter >= 0) "$jitter ms"
+                                        else "—") +
+                                    " · گم‌شدن $loss%" +
+                                    (exit?.let { " · IP ${it.ip} " +
+                                        "(${countryFaName(it.loc)})" }
+                                        ?: "")
+                            } else if (!deepCancel) {
+                                deepLines = deepLines +
+                                    "❌ $label · وصل نشد" +
+                                    VpnState.detail.value
+                                        .takeIf { it.isNotBlank() }
+                                        ?.let { " ($it)" }.orEmpty()
+                            }
+                            ConnectionController.stop()
+                        }
+                        Prefs.setStr("game_mode", origMode)
+                        Prefs.setStr("game_method", origMethod)
+                        deepLines = deepLines + if (deepCancel)
+                            "⏹ تست عمیق متوقف شد."
+                            else "✅ تست عمیق تمام شد."
+                        deepRunning = false
+                    }
+                }) {
+                Text(if (deepRunning)
+                    tr("تست عمیق در حال انجام…", "Deep test running…",
+                        "تاقیکردنەوەی قووڵ…")
+                    else tr("تست عمیق همهٔ روش‌ها × حالت‌ها",
+                        "Deep test all methods × modes",
+                        "تاقیکردنەوەی قووڵی هەموو ڕێگاکان"),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (deepRunning) {
+                OutlinedButton(onClick = {
+                    deepCancel = true
+                    ConnectionController.stop()
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("توقف تست عمیق", "Stop deep test",
+                        "وەستاندن"), maxLines = 1)
+                }
+            }
+            deepLines.forEach { line ->
+                Text(line, fontSize = 12.5.sp, lineHeight = 19.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.92f))
+            }
             listOf("auto" to "خودکار", "pulse" to "پالس",
                 "nitro" to "نیترو", "shield" to "شیلد",
                 "hyper" to "هایپر").forEach { (id, label) ->
