@@ -1682,7 +1682,14 @@ fun HomeScreen(
 
             }
             // 3. Sleek Unified Glass Status Card (Screenshot 0 horizontal margin ~24dp)
-            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                .shadow(18.dp, RoundedCornerShape(24.dp), clip = false,
+                    spotColor = accent.copy(alpha = 0.35f))
+                .border(1.dp, Brush.verticalGradient(listOf(
+                    accent.copy(alpha = 0.55f),
+                    Color.White.copy(alpha = 0.10f),
+                    accent.copy(alpha = 0.30f))),
+                    RoundedCornerShape(24.dp))) {
                 HomeStatusCard(
                     defId = def.id,
                     accent = accent,
@@ -1762,31 +1769,42 @@ private fun StatusPill() {
         ConnState.ERROR -> (detail.ifBlank { L("error") }).take(34) to KurdColors.RedBright
         ConnState.IDLE -> L("not_connected") to Color.White.copy(alpha = 0.42f)
     }
-    Row(
-        Modifier
-            .shadow(8.dp, CircleShape, clip = false, spotColor = KurdColors.Red.copy(alpha = 0.25f))
-            .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(Color(0xFF281F21), Color(0xFF171213))))
-            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.10f))), CircleShape)
-            .padding(horizontal = 16.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            label,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (state == ConnState.ERROR) KurdColors.RedBright else Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Box(
-            Modifier
-                .size(7.dp)
-                .shadow(4.dp, CircleShape, spotColor = dotColor)
-                .clip(CircleShape)
-                .background(dotColor)
-        )
+    // Sample style below K: big status text + three dots.
+    // Same label text, design only.
+    Column(horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                label,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (state == ConnState.ERROR)
+                    KurdColors.RedBright else Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .shadow(6.dp, CircleShape, spotColor = dotColor)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(26.dp).height(1.dp)
+                .background(KurdColors.Red.copy(alpha = 0.55f)))
+            Box(Modifier.size(5.dp).clip(CircleShape)
+                .background(KurdColors.Red))
+            Box(Modifier.size(4.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.35f)))
+            Box(Modifier.size(4.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.18f)))
+            Box(Modifier.width(26.dp).height(1.dp)
+                .background(KurdColors.Red.copy(alpha = 0.55f)))
+        }
     }
 }
 
