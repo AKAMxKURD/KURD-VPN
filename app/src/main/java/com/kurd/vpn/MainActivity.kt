@@ -665,6 +665,7 @@ fun FirefoxSignInDialog() {
     )
 }
 
+@Composable
 fun CrashDialog() {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
