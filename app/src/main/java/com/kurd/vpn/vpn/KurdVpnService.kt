@@ -2659,7 +2659,16 @@ class KurdVpnService : VpnService() {
             LogStore.net("${def.fa}: پل ذخیره‌شدهٔ قبلی استفاده " +
                 "می‌شود (${cachedAuto.size} پل)؛ دوباره از Moat " +
                 "گرفته نمی‌شود")
-            cachedAuto
+            if (def.id == "tor_meek") cachedAuto + listOf(
+                "meek_lite 192.0.2.18:80 " +
+                    "BE776A53492E1E044A26F17306E1BC46A55A1625 " +
+                    "url=https://meek.azureedge.net/ " +
+                    "front=ajax.aspnetcdn.com",
+                "meek_lite 192.0.2.20:80 " +
+                    "url=https://1314488750.rsc.cdn77.org " +
+                    "front=www.phpmyadmin.net " +
+                    "utls=HelloRandomizedALPN",
+            ).filter { it !in cachedAuto } else cachedAuto
         } else if (def.id == "tor_webtunnel" &&
             opts.torBridgeLines.isEmpty() &&
             Prefs.str("hot_webtunnel_bridges", "").isNotBlank()) {
@@ -2727,15 +2736,20 @@ class KurdVpnService : VpnService() {
                         LogStore.net("تور + meek: Moat پل نداد؛ " +
                             "پل پیش‌فرض عمومی مرورگر تور " +
                             "(meek_lite) استفاده می‌شود")
+                        // Azure first: CDN77 front returned
+                        // 502/PROTOCOL_ERROR repeatedly on
+                        // akma's network (2027-01-02 log);
+                        // both official defaults stay, Tor
+                        // tries the next when one refuses.
                         listOf(
-                            "meek_lite 192.0.2.20:80 " +
-                                "url=https://1314488750.rsc.cdn77.org " +
-                                "front=www.phpmyadmin.net " +
-                                "utls=HelloRandomizedALPN",
                             "meek_lite 192.0.2.18:80 " +
                                 "BE776A53492E1E044A26F17306E1BC46A55A1625 " +
                                 "url=https://meek.azureedge.net/ " +
                                 "front=ajax.aspnetcdn.com",
+                            "meek_lite 192.0.2.20:80 " +
+                                "url=https://1314488750.rsc.cdn77.org " +
+                                "front=www.phpmyadmin.net " +
+                                "utls=HelloRandomizedALPN",
                         )
                     } else return Result.failure(
                         IllegalStateException(

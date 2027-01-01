@@ -253,8 +253,12 @@ object Diagnose {
                 stage = "نشانی سرور AmneziaWG")
 
         // Filtered/fake DNS answer (his MCI Opera log: 10.10.34.35).
-        if (Regex("""\b10\.10\.\d+\.\d+\b""").containsMatchIn(log) ||
-            has("DNS فیلتر", "آدرس واقعی", "نام سرور ورود جواب نداد"))
+        if ((Regex("""\b10\.10\.\d+\.\d+\b""").containsMatchIn(log) ||
+            has("DNS فیلتر", "آدرس واقعی", "نام سرور ورود جواب نداد")) &&
+            // meek front 502 (akma 2027-01-02): DNS worked,
+            // the CDN front itself refused; fake-IP item is
+            // wrong there, single correct diagnosis below.
+            !(methodFa.contains("meek") && has("502")))
             out += Finding(
                 "فیلترینگ اسم سرور $methodFa را با یک آدرس جعلی " +
                     "(10.10.x.x) جواب داده؛ یعنی اسمش روی اینترنت تو " +
