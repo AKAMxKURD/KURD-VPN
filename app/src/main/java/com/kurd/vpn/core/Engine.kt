@@ -110,6 +110,8 @@ object CoreProcesses {
         "libaether.so", "libxray.so", "libsingbox.so",
         "libpsiphon-tunnel-core.so", "liblyrebird.so", "liblyrebird2.so",
         "libbrook.so", "libawg.so", "libchisel.so",
+        "libtrusttunnel.so", "libmieru.so", "libsudoku.so",
+        "libconjure.so",
         "libgeph.so", "liblanternd.so", "libtor.so", "libfox.so",
         "libsoftether.so", "libdnstt.so", "libconjure.so",
         "libdnscrypt.so", "libi2pd.so",

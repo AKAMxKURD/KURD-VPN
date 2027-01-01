@@ -7796,9 +7796,16 @@ object UiTaskController {
                 try { ConnectionController.stop() } catch (_: Throwable) {}
                 try {
                     if (autoAfter) {
-                        Prefs.setSelectedMethod("quick")
+                        // Best tested (lowest ping, proof)
+                        // stays default; quick only if none.
+                        val bestId = Prefs.str("last_method", "")
+                        Prefs.setSelectedMethod(
+                            bestId.ifBlank { "quick" })
                         Prefs.setBool("auto_connect", true)
-                    } else Prefs.setSelectedMethod(prevSelected)
+                    } else if (kind == "game-all" &&
+                        Prefs.str("last_method", "") == "game")
+                        Prefs.setSelectedMethod("game")
+                    else Prefs.setSelectedMethod(prevSelected)
                 } catch (_: Throwable) {}
                 try {
                     if (prevProxy) Prefs.setBool("proxy_only", true)

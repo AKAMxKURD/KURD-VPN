@@ -905,7 +905,9 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                         val keep = listOf("config_", "saved_configs_",
                             "geph", "freesocks", "firefox", "account",
                             "key", "token", "sub", "v2kurd", "free_",
-                            "tg_proxy", "selected_method", "country")
+                            "tg_proxy", "selected_method", "country",
+                            "aether_saved_configs", "dns_saved_entries",
+                            "tg_proxies", "residential", "saved")
                         try {
                             val sp = ctx.getSharedPreferences(
                                 "kurd_vpn", android.content.Context.MODE_PRIVATE)
