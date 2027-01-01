@@ -288,7 +288,8 @@ object Diagnose {
                     "نشد، کمی بعد دوباره بزن تا خروجی عوض شود.",
                 stage = "گرفتن سرور رایگان اپرا")
         // Snowflake DataChannel.
-        if (has("DataChannel", "snowflake") &&
+        if (methodFa.contains("Snowflake") &&
+            has("DataChannel", "snowflake") &&
             has("timeout", "timed out", "8%", "stuck", "قطع"))
             out += Finding(
                 "مسیر Snowflake روی اینترنت تو بسته است؛ واسطه جواب " +

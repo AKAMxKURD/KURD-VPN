@@ -699,6 +699,10 @@ object TorClassic : Engine {
                 // station, phantom) — surface it live so the
                 // failure stage is visible instead of silent 10%.
                 val clog = File(dir, "conjure.log")
+                // Only THIS run's log: old runs replayed huge
+                // stale conjure logs at start (akma 2027-01-01).
+                try { if (clog.exists()) clog.writeText("") }
+                catch (_: Throwable) {}
                 val conjureKinds = mutableMapOf<String, Int>()
                 Thread {
                     var pos = 0L
