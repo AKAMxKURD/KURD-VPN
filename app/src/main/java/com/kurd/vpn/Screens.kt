@@ -5739,14 +5739,14 @@ fun AetherBuilderFields(
         Prefs.setStr("aether_custom_command",
             if (editedCommand.trim() != command.trim())
                 editedCommand.trim() else "")
-        if (!finalMaskValid(Prefs.str("aether_final_mask", ""))) {
+        if (!finalMaskValid(Prefs.s"aether_final_mask")) {
             toast(ctx, tr("finalMask باید خالی یا یک JSON درست باشد",
                 "finalMask must be empty or one valid JSON object",
                 "finalMask دەبێت بەتاڵ بێت یان JSONێکی دروست"))
         } else {
             val name = saveCurrentAetherCfg()
             UiTaskController.clearAetherScanReady()
-            toast(ctx, tr("ذخیره شد: ", "Saved: ", "پاشەکەوت کرا: ") +
+            toast(ctx, "ذخیره شد: " +
                 name + " ✅")
             // Back to the protocol page (on/off + saved configs), with
             // the new config already selected.
@@ -5754,10 +5754,10 @@ fun AetherBuilderFields(
         }
     }
 
-    val defaultLabel = tr("پیش‌فرض", "Default", "بنەڕەتی")
+    val defaultLabel = "پیش‌فرض"
     val chainOptions = listOf(
-        "off" to tr("خاموش", "Off", "کوژاوە"),
-        "chain" to tr("داخل تونل", "Inside tunnel", "لە تونێلدا"),
+        "off" to "خاموش",
+        "chain" to "داخل تونل",
         "reverse" to tr("حامل تونل", "Tunnel carrier", "هەڵگری تونێل"),
         "only" to tr("تنها", "Only", "تەنیا"),
     )
@@ -6092,7 +6092,7 @@ fun AetherBuilderFields(
             Button(onClick = {
                 val err = aetherBuilderError(ctx)
                 if (err != null) { toast(ctx, err); return@Button }
-                if (!finalMaskValid(Prefs.str("aether_final_mask", ""))) {
+                if (!finalMaskValid(Prefs.s"aether_final_mask")) {
                     toast(ctx, tr(
                         "finalMask باید خالی یا یک JSON درست باشد",
                         "finalMask must be empty or one valid JSON object",
