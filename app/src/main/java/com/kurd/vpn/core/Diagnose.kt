@@ -35,7 +35,7 @@ object Diagnose {
         val isVpnGate = methodFa.contains("VPN Gate") ||
             has("VPN Gate", "vpngate")
         val isGeph = methodFa.contains("گف") ||
-            has("Geph", "geph", "broker")
+            has("Geph:", "geph5_client", "گف:")
         val isLantern = methodFa.contains("لنترن") ||
             has("Lantern", "lantern", "radiance")
         val isOpenVpn = methodFa.contains("OpenVPN") ||
@@ -106,6 +106,18 @@ object Diagnose {
                 "حجم ماهانهٔ حسابت را چک کن و کشور را " +
                     "«خودکار» کن و دوباره بزن.",
                 stage = "روشن شدن پروکسی موزیلا")
+
+        // ---------- Psiphon / Beast ----------
+        if (has("meek round trip", "psiphon") &&
+            has("timed out", "timeout"))
+            out += Finding(
+                "سایفون به سرورهایش نرسیده (meek timeout)؛ " +
+                    "مسیر مستقیم سایفون روی این اینترنت بسته است، " +
+                    "مشکل از گف نیست.",
+                "برنامه سایفون را از داخل حامل ماسک/وایرگارد " +
+                    "می‌برد و سرور تازه می‌گیرد؛ همان راه قبلی " +
+                    "تکرار نمی‌شود. اگر باز نشد اینترنت را عوض کن.",
+                stage = "رسیدن سایفون به سرور (meek)")
 
         // ---------- VPN Gate ----------
         if (isVpnGate && has("لیست سرورهای VPN Gate گرفته نشد",

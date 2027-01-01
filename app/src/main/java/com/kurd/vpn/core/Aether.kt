@@ -642,6 +642,9 @@ object Aether {
             if (transport in listOf("auto", "cdn", "direct")) {
                 args += listOf("--psiphon-mode", transport)
             }
+            // Fresh shipped server entries on every Psiphon run,
+            // not only manual/CDN: stale entries meek-timeout.
+            args += listOf("--psiphon-server-entries", "shipped-list")
             if (manual || transport == "cdn") {
                 val cdnIps = Prefs.str("aether_psiphon_cdn_ips", "").trim()
                 if (cdnIps.isNotEmpty()) args += listOf("--psiphon-cdn-ips", cdnIps)
@@ -657,8 +660,6 @@ object Aether {
                     "off" -> args += listOf("--psiphon-tactics", "0")
                     "on" -> args += listOf("--psiphon-tactics", "1")
                 }
-                if (Prefs.bool("aether_psiphon_server_entries", true))
-                    args += listOf("--psiphon-server-entries", "shipped-list")
             }
         }
         if (manualHandshake != null)
@@ -991,24 +992,39 @@ object Aether {
         stop(); logHelpers(ctx)
         val parallel = Prefs.str("psiphon_beast_parallel", "3")
             .toIntOrNull()?.coerceIn(1, 6) ?: 3
+        // Carrier underneath Psiphon (MASQUE H2 / WG WARP chain),
+        // every shape distinct: no same retry in one run. Direct
+        // Psiphon-only meek timed out on his line, so it is gone.
         val shapes = listOf(
-            "cdn" to 0, "direct" to 20, "auto" to 40,
-            "cdn" to 60, "direct" to 80, "auto" to 100,
+            Triple("psiphon_masque", "cdn", 0),
+            Triple("psiphon_wg", "direct", 20),
+            Triple("psiphon_masque", "auto", 40),
+            Triple("psiphon_wg", "cdn", 60),
+            Triple("psiphon_masque", "direct", 80),
+            Triple("psiphon_wg", "auto", 100),
         ).take(parallel)
-        val method = Catalog.method("psiphon_wg")
         val racers = mutableListOf<Triple<String, Int, Process>>()
         try {
-            for ((transport, off) in shapes) {
+            for ((methodId, transport, off) in shapes) {
+                val method = Catalog.method(methodId)
                 val args = buildArgs(ctx, method, country, port + off,
                     psiphonTransportOverride = transport,
-                    psiphonModeOverride = "only")
-                LogStore.net("Beast: تلاش $transport روی پورت ${port + off}")
+                    psiphonModeOverride = "chain")
+                LogStore.net("Beast: تلاش $methodId/$transport " +
+                    "(حامل زیر سایفون، سرور تازه) روی پورت ${port + off}")
                 val dir = File(ctx.filesDir, "aether-beast-$off").apply { mkdirs() }
+                // Fresh Psiphon datastore per racer: stale entries
+                // and shared DB locks caused meek timeouts.
+                dir.walkTopDown().filter {
+                    it.name.contains("psiphon", true) ||
+                    it.name.contains("datastore", true)
+                }.sortedByDescending { it.path.length }
+                    .forEach { it.deleteRecursively() }
                 workDir(ctx).listFiles()?.filter { it.name.endsWith(".toml") }
                     ?.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
                 val proc = spawn(ctx, args, dir)
                 CoreProcesses.protect(proc); pumpLog(proc)
-                racers += Triple(transport, port + off, proc)
+                racers += Triple("$methodId/$transport", port + off, proc)
             }
             val deadline = System.currentTimeMillis() + deadlineMs
             while (System.currentTimeMillis() < deadline) {
