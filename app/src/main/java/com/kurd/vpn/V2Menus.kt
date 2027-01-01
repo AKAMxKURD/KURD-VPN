@@ -780,11 +780,27 @@ fun V2SettingsScreen(scope: String, back: () -> Unit) {
                         "ناونیشانی IPv6 پێش بخە."), false, tick = bump)
 
                 SwitchRow(scope, "fakedns",
-                    tr("فعال‌سازی DNS مجازی (FakeDNS)", "FakeDNS",
-                        "FakeDNS"),
-                    tr("برای نام‌گشایی دامنه‌ها نشانی‌های IP مجازی برمی‌گرداند.",
-                        "Returns fake IPs for domain resolution.",
-                        "IPی ساختە دەگەڕێنێتەوە."), false, tick = bump)
+                    tr("DNS مجازی (FakeIP) — پیش‌فرض روشن", "FakeIP DNS (default on)",
+                        "FakeIP DNS"),
+                    tr("برنامه‌ها IP واقعی نمی‌گیرند؛ دامنه داخل تونل حل می‌شود و DNS جعلی/مسموم اتصال را خراب نمی‌کند.",
+                        "Apps never hold real IPs; domains resolve inside the tunnel, poisoned DNS cannot break it.",
+                        "IPی ساختە دەگەڕێنێتەوە."), true, tick = bump)
+                if (scope == "v2kurd") {
+                    SwitchRow(scope, "load_balance",
+                        tr("تعادل بار چند کانفیگ", "Load balance configs",
+                            "هاوسەنگی بار"),
+                        tr("از سالم‌ترین کانفیگ‌های پینگ‌خورده، کم‌تأخیرترین سالم خودکار انتخاب و هنگام خرابی عوض می‌شود. اول پینگ بزن.",
+                            "Picks the lowest-latency healthy config and fails over automatically. Ping first.",
+                            "کەمترین دواکەوتن هەڵدەبژێرێت."), false, tick = bump)
+                    TextRow(scope, "ssh_payload",
+                        tr("قالب Payload برای SSH (خالی = خاموش؛ [host] [port] [crlf])",
+                            "SSH payload template (blank = off)",
+                            "SSH payload"), "", bump)
+                    TextRow(scope, "ssh_remote_proxy",
+                        tr("پروکسی راه دور SSH Payload (host:port)",
+                            "SSH payload remote proxy (host:port)",
+                            "SSH remote proxy"), "", bump)
+                }
                 TextRow(scope, "vpn_dns",
                     tr("VPN DNS (فقط IPv4/IPv6)", "VPN DNS", "VPN DNS"),
                     "8.8.8.8", bump)

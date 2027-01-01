@@ -74,6 +74,10 @@ object RealDelay {
         val xrayItems = mutableListOf<Pair<String, Xray.Parsed>>()
         val singItems = mutableListOf<Pair<String, SingBox.Parsed>>()
         for (t in unique) {
+            ConfigValidator.validate(t)?.let { reason ->
+                LogStore.error("NET",
+                    "کانفیگ پیش از تست رد شد: $reason")
+            }
             val engine = Engines.forConfig(
                 scope.ifBlank { "v2kurd" }, t)
             val sp = if (engine == EngineId.SINGBOX) SingBox.parseAny(t) else null
@@ -168,9 +172,10 @@ object RealDelay {
         onProbe: () -> Unit = {},
     ): List<Long> =
         coroutineScope {
-            // Fast: 5 at once, ONE 4s generate_204 probe.
-            // Normal: 3 heavy probes, one retry (proven).
-            val sem = Semaphore(if (fast) 5 else 3)
+            // Parallel real in-tunnel probes (2027-01-02):
+            // fast 8 at once, normal 6; each number is a real
+            // HTTPS delay THROUGH that config, never TCP ping.
+            val sem = Semaphore(if (fast) 8 else 6)
             ports.map { port ->
                 async(Dispatchers.IO) {
                     sem.withPermit {

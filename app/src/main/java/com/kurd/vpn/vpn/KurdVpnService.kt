@@ -3437,7 +3437,53 @@ class KurdVpnService : VpnService() {
                         com.kurd.vpn.core.FreeSocks.config()
                     else -> Prefs.str("config_${def.id}", "")
                 }
-                if (text.isBlank()) {
+                val invalidReason = if (text.isNotBlank() &&
+                    def.id != "freesocks")
+                    com.kurd.vpn.core.ConfigValidator.validate(text)
+                    else null
+                if (invalidReason != null) {
+                    Result.failure(IllegalStateException(invalidReason))
+                } else if (def.id == "v2kurd" &&
+                    com.kurd.vpn.core.V2Settings.bool(
+                        "v2kurd", "load_balance", false)) {
+                    // Load balance: healthy pinged configs from
+                    // the v2kurd list, selected first, lowest
+                    // real latency wins inside the core.
+                    val healthy = try {
+                        val arr = org.json.JSONArray(
+                            Prefs.str("v2kurd_configs", "[]"))
+                        val items = mutableListOf<Pair<String, Long>>()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            val ping = o.optLong("ping", -1)
+                            val txt = o.optString("text", "")
+                            if (ping > 0 && txt.isNotBlank())
+                                items += txt to ping
+                        }
+                        items.sortedBy { it.second }
+                            .map { it.first }
+                    } catch (_: Throwable) { emptyList() }
+                    val group = (listOf(text) + healthy)
+                        .distinct().take(8)
+                    VpnState.setActiveEngine(EngineId.SINGBOX.name)
+                    if (group.size >= 2) SingBox.startLoadBalance(
+                        this, group, port, cancelled,
+                        dnsOverride = dnsOverride,
+                        deadlineMs = coreDeadline)
+                    else {
+                        LogStore.error("NET",
+                            "تعادل بار روشن است ولی کانفیگ سالم " +
+                                "پینگ‌خورده کم است؛ اول پینگ بزن. " +
+                                "فعلاً فقط کانفیگ انتخابی وصل می‌شود.")
+                        val parsed = SingBox.parseAny(text)
+                        if (parsed == null) Result.failure(
+                            IllegalStateException(
+                                "کانفیگ خوانده نشد."))
+                        else SingBox.start(this, parsed, port,
+                            cancelled, dnsOverride = dnsOverride,
+                            deadlineMs = coreDeadline)
+                    }
+                } else if (text.isBlank()) {
                     Result.failure(IllegalStateException(
                         when {
                             def.id == "freesocks" ->
@@ -5282,7 +5328,14 @@ class KurdVpnService : VpnService() {
                     }
                     return@launch
                 }
-                delay(5000)
+                // Screen off: check every 10s (battery);
+                // screen on: 5s. Core death still caught.
+                val interactive = try {
+                    getSystemService(
+                        android.os.PowerManager::class.java)
+                        .isInteractive
+                } catch (_: Throwable) { true }
+                delay(if (interactive) 5_000L else 10_000L)
             }
           } catch (e: CancellationException) { throw e }
           catch (t: Throwable) {
@@ -5706,6 +5759,7 @@ class KurdVpnService : VpnService() {
             // hev stats returning zeros forever was the permanent
             // «download/upload 0» bug on every protocol, because the
             // old code only fell back when hev returned null.
+            var idleTicks = 0
             var lastHevDown = -1L
             var lastHevUp = -1L
             var lastUidDown = -1L
@@ -5743,7 +5797,11 @@ class KurdVpnService : VpnService() {
 
             while (alive()) {
                 try {
-                    delay(1000)
+                    // Idle battery (2027-01-02): no traffic for
+                    // ~30s -> sample every 5s instead of 1s.
+                    // Tunnel is never touched; first new traffic
+                    // is seen within 5s and sampling speeds up.
+                    delay(if (idleTicks >= 30) 5_000L else 1_000L)
                     if (!alive()) break
                     val now = System.currentTimeMillis()
                     val elapsed = (now - lastAt).coerceAtLeast(1)
@@ -5782,6 +5840,8 @@ class KurdVpnService : VpnService() {
                             if (useHev) "پل تونل" else "آمار خود برنامه (پل تونل صفر می‌داد)")
                     }
                     lastAt = now
+                    idleTicks = if (downDelta > 0 || upDelta > 0)
+                        0 else idleTicks + 1
                     sessionDown += downDelta
                     sessionUp += upDelta
                     if (!alive()) break

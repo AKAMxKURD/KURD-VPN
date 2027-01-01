@@ -533,7 +533,7 @@ object Xray {
         val dnsPort = dnsHostPort?.second ?: 53
         val rules = JSONArray()
         val fakeDnsEarly = !outlineMode && scope.isNotBlank() && !dnsOnly &&
-            V2Settings.bool(scope, "fakedns", false)
+            V2Settings.bool(scope, "fakedns", true)
         if (fakeDnsEarly) {
             rules.put(JSONObject().put("type", "field")
                 .put("network", "udp,tcp").put("port", "53")
@@ -624,7 +624,7 @@ object Xray {
                 "اشتراک LAN با رمز: آدرس خصوصی LAN پیدا نشد؛ " +
                     "پروکسی فقط روی خود گوشی (127.0.0.1) ماند.")
         val fakeDns = !outlineMode && scope.isNotBlank() && !dnsOnly &&
-            V2Settings.bool(scope, "fakedns", false)
+            V2Settings.bool(scope, "fakedns", true)
         fun socksInbound(tag: String, listen: String,
                          auth: Pair<String, String>?): JSONObject {
             val settings = JSONObject().put("udp", socksUdp)

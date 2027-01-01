@@ -544,12 +544,20 @@ object FastConnect {
         withContext(Dispatchers.IO) {
             if (host.matches(Regex("""\d+\.\d+\.\d+\.\d+""")) ||
                 host.contains(':')) return@withContext null
-            val ips = try {
+            val allIps = try {
                 InetAddress.getAllByName(host)
                     .map { it.hostAddress ?: "" }
                     .filter { it.matches(Regex("""\d+\.\d+\.\d+\.\d+""")) }
-                    .distinct().take(8)
+                    .distinct()
             } catch (_: Throwable) { emptyList() }
+            // Reject fake/poisoned DNS answers (10.10.x.x etc.):
+            // dialing them can never reach the real server.
+            val ips = allIps.filter { !DnsGuard.isFakeAnswer(it) }
+                .take(8)
+            if (allIps.isNotEmpty() && ips.isEmpty())
+                LogStore.error("NET",
+                    "DNS جعلی رد شد: جواب نام سرور نشانی واقعی نبود؛ " +
+                        "موتور خودش با DNS امن حل می‌کند.")
             if (ips.size < 2) return@withContext null
             coroutineScope {
                 val results = ips.map { ip ->

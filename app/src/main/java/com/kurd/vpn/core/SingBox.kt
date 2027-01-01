@@ -785,7 +785,8 @@ object SingBox {
         if (user.isNotBlank()) ob.put("user", user)
         if (pass.isNotBlank()) ob.put("password", pass)
         val skip = setOf("_host", "_port", "security", "sni", "host",
-            "alpn", "fp", "allowInsecure", "insecure", "type", "path")
+            "alpn", "fp", "allowInsecure", "insecure", "type", "path",
+            "payload", "remote_proxy")
         for ((k, v) in p) {
             if (k in skip || v.isBlank()) continue
             val key = k.replace("-", "_")
@@ -1254,10 +1255,12 @@ object SingBox {
                 .put("server", "dns-hosts"))
         }
         // fakedns: fakeip server for A/AAAA; other types keep the
-        // remote server as final. Default off.
+        // remote server as final. Default ON (2027-01-02): apps
+        // never hold a real IP, so poisoned DNS has nothing to
+        // poison; user can switch it off in v2kurd settings.
         if (!outlineMode && scope.isNotBlank() &&
             dnsOverride.isBlank() &&
-            V2Settings.bool(scope, "fakedns", false)) {
+            V2Settings.bool(scope, "fakedns", true)) {
             dnsServers.put(JSONObject().put("type", "fakeip")
                 .put("tag", "dns-fake")
                 .put("inet4_range", "198.18.0.0/15")
@@ -1440,9 +1443,28 @@ object SingBox {
                 } else parsed
             } catch (_: Throwable) { parsed }
         } else parsed
+        // SSH Payload: local payload proxy + detour, only for
+        // ssh configs with a template (link or v2kurd settings).
+        val payloadParsed = if (effParsed.protocol == "ssh") {
+            val spec = SshPayload.specFor(effParsed.link)
+            if (spec == null) effParsed else {
+                val lp = SshPayload.start(spec)
+                if (lp <= 0) return@withContext Result.failure(
+                    IllegalStateException(
+                        "SSH Payload شروع نشد؛ قالب و پروکسی راه دور را چک کن."))
+                val ob = JSONObject(effParsed.outbound.toString())
+                    .put("detour", "ssh-payload")
+                val extra = JSONArray()
+                    .put(JSONObject().put("type", "http")
+                        .put("tag", "ssh-payload")
+                        .put("server", "127.0.0.1")
+                        .put("server_port", lp))
+                effParsed.copy(outbound = ob, extra = extra)
+            }
+        } else effParsed
         val dir = File(ctx.filesDir, "singbox").apply { mkdirs() }
         val cfg = File(dir, "config.json")
-        cfg.writeText(buildConfig(effParsed, port, dnsOverride,
+        cfg.writeText(buildConfig(payloadParsed, port, dnsOverride,
             internalMethod).toString())
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
@@ -1549,10 +1571,60 @@ object SingBox {
         }
     }
 
+    /**
+     * Load balance (own code, 2027-01-02): several user configs
+     * in one sing-box urltest group. The core really probes each
+     * member through its own tunnel and routes new connections
+     * to the lowest-latency healthy one, failing over when it
+     * dies. Members with endpoints/extras (WireGuard, ShadowTLS
+     * carrier, sidecar protocols) are skipped honestly.
+     */
+    suspend fun startLoadBalance(
+        ctx: Context, texts: List<String>, port: Int,
+        cancelled: () -> Boolean = { false },
+        dnsOverride: String = "", deadlineMs: Long = 30_000,
+    ): Result<Unit> {
+        val members = mutableListOf<Parsed>()
+        for (t in texts.distinct()) {
+            if (ConfigValidator.validate(t) != null) continue
+            val p = parseAny(t) ?: continue
+            if (p.outbound == null || p.extra != null) continue
+            if (p.protocol in listOf("mieru", "sudoku",
+                    "trusttunnel", "wireguard", "openvpn")) continue
+            members += p
+            if (members.size >= 8) break
+        }
+        if (members.size < 2) return Result.failure(
+            IllegalStateException(
+                "تعادل بار دست‌کم ۲ کانفیگ سالمِ قابل اجرا می‌خواهد؛ " +
+                    "اول پینگ بزن تا سالم‌ها معلوم شوند."))
+        val extra = JSONArray()
+        val tags = JSONArray()
+        members.forEachIndexed { i, p ->
+            val ob = JSONObject(p.outbound.toString())
+                .put("tag", "lb-$i")
+            extra.put(ob); tags.put("lb-$i")
+        }
+        val group = JSONObject().put("type", "urltest")
+            .put("tag", "proxy").put("outbounds", tags)
+            .put("url", "https://www.gstatic.com/generate_204")
+            .put("interval", "1m").put("tolerance", 50)
+            .put("idle_timeout", "10m")
+        val synthetic = Parsed(
+            "تعادل بار (${members.size} کانفیگ)", "loadbalance",
+            members.first().address, members.first().port,
+            group, null, members.first().link, extra)
+        LogStore.net("تعادل بار: ${members.size} کانفیگ سالم در یک " +
+            "گروه؛ کم‌تأخیرترین سالم خودکار انتخاب می‌شود.")
+        return start(ctx, synthetic, port, cancelled,
+            dnsOverride = dnsOverride, deadlineMs = deadlineMs)
+    }
+
     /** Synchronous stop: descendants first, then destroy/escalate.
      *  The reference is kept until the core is really dead. Call off
      *  the UI thread. */
     fun stop() {
+        SshPayload.stop()
         mieruDir?.let { dir ->
             try {
                 val pb = ProcessBuilder(

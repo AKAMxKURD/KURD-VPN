@@ -664,6 +664,13 @@ fun V2KurdScreen(back: () -> Unit, goHome: () -> Unit) {
         val cur = SectionTasks.v2Flow().value.toMutableList()
         var added = 0
         for (t in texts) {
+            // Validate before adding: broken config is refused
+            // at once with one clear reason, never stored.
+            val invalid = com.kurd.vpn.core.ConfigValidator
+                .validate(t)
+            if (invalid != null) {
+                toast(appCtx, invalid); continue
+            }
             if (cur.any { it.text == t }) continue
             val e = V2Entry(UUID.randomUUID().toString(), "", t, sub = sub)
             e.name = V2Store.info(e).first
