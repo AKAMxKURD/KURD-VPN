@@ -2606,17 +2606,20 @@ fun HomeStatusCard(
                     java.net.InetSocketAddress("127.0.0.1",
                         com.kurd.vpn.core.Prefs.localPort))
                 val conn = java.net.URL(
-                    "http://ip-api.com/json/?fields=status,proxy,hosting")
+                    "https://ipapi.co/json/")
                     .openConnection(proxy) as
                     java.net.HttpURLConnection
                 conn.connectTimeout = 6000
                 conn.readTimeout = 6000
                 val j = org.json.JSONObject(
                     conn.inputStream.bufferedReader().readText())
+                val org = (j.optString("org") + " " +
+                    j.optString("asn")).lowercase()
                 when {
-                    j.optString("status") != "success" -> null
-                    j.optBoolean("proxy") ||
-                        j.optBoolean("hosting") -> "dirty"
+                    j.optString("ip").isBlank() -> null
+                    listOf("hosting", "cloud", "server",
+                        "datacenter", "vps").any {
+                        org.contains(it) } -> "dirty"
                     else -> "clean"
                 }
             }.getOrNull()
@@ -3122,7 +3125,7 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
                             com.kurd.vpn.core.Prefs.localPort))
                     else java.net.Proxy.NO_PROXY
                     val conn = java.net.URL(
-                        "http://ip-api.com/json/?fields=status,proxy,hosting,mobile,query")
+                        "https://ipapi.co/json/")
                         .openConnection(proxy) as
                         java.net.HttpURLConnection
                     conn.connectTimeout = 6000
@@ -3130,11 +3133,14 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
                     val body = conn.inputStream.bufferedReader()
                         .readText()
                     val j = org.json.JSONObject(body)
-                    seenIp = j.optString("query")
+                    seenIp = j.optString("ip")
+                    val org = (j.optString("org") + " " +
+                        j.optString("asn")).lowercase()
                     when {
-                        j.optString("status") != "success" -> null
-                        j.optBoolean("proxy") ||
-                            j.optBoolean("hosting") -> "dirty"
+                        j.optString("ip").isBlank() -> null
+                        listOf("hosting", "cloud", "server",
+                            "datacenter", "vps").any {
+                            org.contains(it) } -> "dirty"
                         else -> "clean"
                     }
                 }.getOrNull()
