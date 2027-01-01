@@ -1202,8 +1202,23 @@ fun ProtocolSettingsBody(
         Text(L("country_note"), fontSize = 12.5.sp,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
     }
-    if (def.id in listOf("geph", "firefox", "freesocks", "urnetwork", "outline"))
-        SettingsSectionTitle(tr("قابلیت‌ها", "Capabilities", "تواناکان"))
+    SettingsSectionTitle(tr("قابلیت‌ها", "Capabilities", "تواناکان"))
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("رفرش خودکار IP بعد از اتصال", "Auto-refresh IP", "نوێکردنەوەی IP"),
+                    Modifier.weight(1f), fontSize = 15.sp)
+                Switch(prefBool("auto_ip_refresh", true), {
+                    Prefs.setBool("auto_ip_refresh", it) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("اعلان سرعت", "Speed notification", "ئاگاداری خێرایی"),
+                    Modifier.weight(1f), fontSize = 15.sp)
+                Switch(prefBool("speed_notification", false), {
+                    Prefs.setBool("speed_notification", it) })
+            }
+        }
+    }
     if (def.id in listOf("geph", "firefox", "freesocks", "urnetwork")) AccountQuotaLine(def)
     if (def.id == "outline") {
         val speedTest = prefBool("outline_speed_test", true)
@@ -1226,8 +1241,7 @@ fun ProtocolSettingsBody(
     }
     val mainClass = def.kind in listOf(Kind.GAME, Kind.AI, Kind.AUTO, Kind.AETHER) ||
         def.id in listOf("opera", "veepn", "warp_country", "gatepro", "mami", "jump", "aethon_config")
-    if (!mainClass)
-        SettingsSectionTitle(tr("تنظیمات پیشرفته", "Advanced settings", "ڕێکخستنی پێشکەوتوو"))
+    SettingsSectionTitle(tr("تنظیمات پیشرفته", "Advanced settings", "ڕێکخستنی پێشکەوتوو"))
     when {
         def.id == "lantern" -> LanternBody(openSub)
         // v6.7.1: Geph has NO configs section; the account-key field
@@ -1268,6 +1282,16 @@ fun ProtocolSettingsBody(
         def.kind == Kind.TOOL -> ToolBody(def, accent, openSub)
         def.kind == Kind.INFO -> InfoBody(def, openSub)
         else -> AutoBody(def)
+    }
+    if (mainClass) {
+        GlassPanel(Modifier.fillMaxWidth(), onClick = { openSub("log:" + def.id) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("لاگ این پروتکل", "Protocol log", "لۆگی پرۆتۆکۆڵ"),
+                    Modifier.weight(1f), fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold)
+                Text("  ‹", fontSize = 20.sp)
+            }
+        }
     }
     // v6.13.55 (akma): MTU only in general Settings, not here.
 }
