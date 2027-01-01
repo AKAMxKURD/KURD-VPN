@@ -2804,60 +2804,6 @@ fun RouteMapCard(
 }
 
 
-/** Gemini eagle at Home bottom: connected = wings open, bright,
- *  gentle bob; disconnected = dimmed asleep with Zzz. Same chosen
- *  loading_eagle.png asset, never redrawn. */
-@Composable
-fun HomeEagle(connected: Boolean, accent: Color) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val eagle = remember {
-        runCatching {
-            ctx.assets.open("loading_eagle.png").use {
-                android.graphics.BitmapFactory.decodeStream(it)
-            }?.asImageBitmap()
-        }.getOrNull()
-    }
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(connected) {
-        while (connected) {
-            kotlinx.coroutines.delay(700)
-            tick++
-        }
-    }
-    val bob = if (connected && tick % 2 == 0) (-3).dp else 0.dp
-    Box(Modifier.fillMaxWidth().height(64.dp),
-        contentAlignment = Alignment.Center) {
-        if (connected) {
-            Box(Modifier.size(72.dp).background(
-                Brush.radialGradient(listOf(
-                    accent.copy(alpha = 0.40f), Color.Transparent))))
-        }
-        if (eagle != null) {
-            androidx.compose.foundation.Image(
-                bitmap = eagle,
-                contentDescription = if (connected)
-                    "عقاب بیدار" else "عقاب خوابیده",
-                modifier = Modifier
-                    .offset(y = bob)
-                    .size(64.dp)
-                    .alpha(if (connected) 1f else 0.38f),
-                colorFilter = if (connected) null else
-                    androidx.compose.ui.graphics.ColorFilter
-                        .colorMatrix(
-                            androidx.compose.ui.graphics.ColorMatrix()
-                                .apply { setToSaturation(0.15f) }),
-            )
-        }
-        if (!connected) {
-            Text("Z z z", fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = KurdColors.TextDim,
-                modifier = Modifier.offset(x = 42.dp, y = (-16).dp))
-        }
-    }
-}
-
-
 /** Home badges: 1) IP cleanliness (proxy/hosting flags via ip-api,
  *  through the tunnel when connected; tap rechecks), 2) last
  *  connection shown; tap auto-connects to it. */
