@@ -10,6 +10,9 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.Socket
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * v6.14.36 (akma «همه رو اضافه کن»): two real extra engines.
@@ -187,7 +190,8 @@ object DnscryptEngine : Engine {
                 "موتور DNSCrypt شروع نشد: ${t.message}"))
         }
         process = p
-        val deadline = System.currentTimeMillis() + deadlineMs
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + deadlineMs
         try {
             while (System.currentTimeMillis() < deadline) {
                 if (cancelled()) throw CancellationException()
@@ -223,6 +227,7 @@ object I2pEngine : Engine {
     @Volatile private var process: Process? = null
     @Volatile var routerReady: Boolean = false
         private set
+    @Volatile private var reseedFailed: Boolean = false
 
     override fun isInstalled(ctx: Context): Boolean =
         extraBinary(ctx, id.libName).let { it.isFile && it.length() > 1_000_000 }
@@ -230,6 +235,24 @@ object I2pEngine : Engine {
     override fun stop() {
         stopProc(process); process = null; routerReady = false
     }
+
+    // v6.14.42 (akma log 21:13): i2pd only ever reached the first
+    // built-in reseed host (reseed2.i2p.net), it was filtered, and
+    // the router sat at 0 routers for 4 minutes. Full official
+    // reseed list (i2pd Config.cpp defaults), reordered so the
+    // filtered host is last, PLUS an app-side prefetch: resolve
+    // each host over DoH by IP literal, fetch i2pseeds.su3 over
+    // TLS with real SNI + hostname verification (no trust-all),
+    // hand the local file to i2pd which still verifies the SU3
+    // signature with the bundled certificates (verify = true).
+    private val RESEED_HOSTS = listOf(
+        "reseed.diva.exchange", "reseed-fr.i2pd.xyz",
+        "reseed-pl.i2pd.xyz", "i2p.novg.net",
+        "reseed.stormycloud.org", "reseed.i2pgit.org",
+        "reseed.onion.im", "i2pseed.creativecowpat.net:8443",
+        "www2.mk16.de", "reseed.sahil.world",
+        "i2p.diyarciftci.xyz", "bybyh.de", "spiral.likogan.dev",
+        "reseed2.i2p.net")
 
     private fun copyCertificates(ctx: Context, dataDir: File) {
         val dest = File(dataDir, "certificates")
@@ -249,6 +272,156 @@ object I2pEngine : Engine {
         copyTree("i2p-certificates", dest)
     }
 
+    /** HTTPS GET to [ip] with SNI/hostname = [host]; body or null. */
+    private fun httpsGetByIp(ip: String, host: String, port: Int,
+                             path: String, accept: String,
+                             timeoutMs: Int): ByteArray? {
+        var sock: SSLSocket? = null
+        return try {
+            val raw = Socket()
+            raw.connect(java.net.InetSocketAddress(ip, port), timeoutMs)
+            // Layered socket over the IP connection with the real
+            // hostname for SNI + verification (reflection: the
+            // Android stub hides this overload, runtime has it).
+            val ssl = SSLSocketFactory.getDefault().javaClass
+                .getMethod("createSocket", Socket::class.java,
+                    String::class.java, Int::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType)
+                .invoke(SSLSocketFactory.getDefault(), raw, host,
+                    port, true) as SSLSocket
+            sock = ssl
+            ssl.soTimeout = timeoutMs
+            val params = ssl.sslParameters
+            params.serverNames = listOf(SNIHostName(host))
+            params.endpointIdentificationAlgorithm = "HTTPS"
+            ssl.sslParameters = params
+            ssl.startHandshake()
+            val req = "GET $path HTTP/1.1\r\nHost: $host\r\n" +
+                "Accept: $accept\r\nUser-Agent: KURD-VPN\r\n" +
+                "Connection: close\r\n\r\n"
+            ssl.outputStream.write(req.toByteArray(Charsets.US_ASCII))
+            ssl.outputStream.flush()
+            val all = ssl.inputStream.readBytes()
+            val headEnd = indexOfHeaderEnd(all)
+            if (headEnd < 0) return null
+            val head = String(all, 0, headEnd, Charsets.US_ASCII)
+            if (!head.startsWith("HTTP/1.1 200") &&
+                !head.startsWith("HTTP/1.0 200")) return null
+            var body = all.copyOfRange(headEnd + 4, all.size)
+            if (head.contains("chunked", true)) body = dechunk(body)
+            body
+        } catch (_: Throwable) { null }
+        finally { try { sock?.close() } catch (_: Throwable) {} }
+    }
+
+    private fun indexOfHeaderEnd(b: ByteArray): Int {
+        for (i in 0 until b.size - 3)
+            if (b[i] == 13.toByte() && b[i + 1] == 10.toByte() &&
+                b[i + 2] == 13.toByte() && b[i + 3] == 10.toByte())
+                return i
+        return -1
+    }
+
+    private fun dechunk(b: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < b.size) {
+            var j = i
+            while (j < b.size - 1 &&
+                !(b[j] == 13.toByte() && b[j + 1] == 10.toByte())) j++
+            if (j >= b.size - 1) break
+            val size = String(b, i, j - i, Charsets.US_ASCII)
+                .trim().substringBefore(';').toIntOrNull(16) ?: break
+            if (size <= 0) break
+            val start = j + 2
+            if (start + size > b.size) break
+            out.write(b, start, size)
+            i = start + size + 2
+        }
+        return out.toByteArray()
+    }
+
+    /** Resolve A records via DoH JSON on IP literals (no system DNS). */
+    private fun dohResolve(host: String): List<String> {
+        val providers = listOf(
+            Triple("1.1.1.1", "cloudflare-dns.com",
+                "/dns-query?name=$host&type=A"),
+            Triple("8.8.8.8", "dns.google",
+                "/resolve?name=$host&type=A"))
+        for ((ip, sni, path) in providers) {
+            val body = httpsGetByIp(ip, sni, 443, path,
+                "application/dns-json", 6_000) ?: continue
+            try {
+                val answers = org.json.JSONObject(
+                    String(body, Charsets.UTF_8))
+                    .optJSONArray("Answer") ?: continue
+                val ips = mutableListOf<String>()
+                for (i in 0 until answers.length()) {
+                    val a = answers.optJSONObject(i) ?: continue
+                    if (a.optInt("type") == 1)
+                        a.optString("data").takeIf {
+                            it.matches(Regex("[0-9.]+")) }
+                            ?.let { ips += it }
+                }
+                if (ips.isNotEmpty()) return ips
+            } catch (_: Throwable) {}
+        }
+        return emptyList()
+    }
+
+    /**
+     * Prefetch a signed reseed file when NetDB is (near) empty.
+     * Returns the local .su3 file, or null when every reseed host
+     * is unreachable — logged honestly, host by host.
+     */
+    private fun prefetchReseed(dir: File,
+                               cancelled: () -> Boolean): File? {
+        val netDb = File(dir, "netDb")
+        val known = netDb.walkTopDown()
+            .count { it.isFile && it.name.startsWith("routerInfo") }
+        if (known >= 25) {
+            LogStore.net("I2P: $known روتر از قبل ذخیره شده؛ " +
+                "reseed لازم نیست و شروع سریع‌تر است ✅")
+            return null
+        }
+        LogStore.net("I2P: روتر ذخیره‌شده کم است ($known)؛ " +
+            "فایل reseed از سرورهای رسمی گرفته می‌شود…")
+        val dest = File(dir, "i2pseeds.su3")
+        for (hostPort in RESEED_HOSTS) {
+            if (cancelled()) return null
+            val host = hostPort.substringBefore(':')
+            val port = hostPort.substringAfter(':', "443")
+                .toIntOrNull() ?: 443
+            val ips = dohResolve(host)
+            if (ips.isEmpty()) {
+                LogStore.net("I2P reseed: $host — آدرسش پیدا نشد")
+                continue
+            }
+            var got: ByteArray? = null
+            for (ip in ips.take(2)) {
+                got = httpsGetByIp(ip, host, port,
+                    "/i2pseeds.su3", "application/octet-stream",
+                    10_000)
+                if (got != null) break
+            }
+            // SU3 magic "I2Psu3" + sane size; i2pd still verifies
+            // the signature itself before using a single router.
+            if (got != null && got.size > 10_000 &&
+                String(got, 0, 6, Charsets.US_ASCII) == "I2Psu3") {
+                dest.writeBytes(got)
+                LogStore.net("I2P reseed: از $host جواب آمد ✅ " +
+                    "(${got.size / 1024}KB؛ امضایش را خود i2pd " +
+                    "با گواهی‌های رسمی چک می‌کند)")
+                return dest
+            }
+            LogStore.net("I2P reseed: $host جواب نداد/بسته بود")
+        }
+        LogStore.net("I2P reseed: هیچ‌کدام از ${RESEED_HOSTS.size} " +
+            "سرور رسمی روی این اینترنت جواب نداد؛ روتر بدون " +
+            "reseed بالا نمی‌آید.")
+        return null
+    }
+
     suspend fun start(
         ctx: Context, socksPort: Int, cancelled: () -> Boolean,
         deadlineMs: Long,
@@ -263,6 +436,11 @@ object I2pEngine : Engine {
             LogStore.error("NET",
                 "I2P: کپی گواهی‌های reseed نشد: ${t.message}")
         }
+        // NetDB persists in filesDir/i2p across starts (never
+        // wiped), so after one good reseed later starts are fast.
+        val seedFile = prefetchReseed(dir, cancelled)
+        if (cancelled()) throw CancellationException()
+        val urls = RESEED_HOSTS.joinToString(",") { "https://$it/" }
         val conf = File(dir, "i2pd.conf")
         conf.writeText(
             """
@@ -297,6 +475,9 @@ object I2pEngine : Engine {
             enabled = false
             [reseed]
             verify = true
+            urls = $urls
+            ${if (seedFile != null) "file = ${seedFile.absolutePath}" else ""}
+            threshold = 25
             [limits]
             transittunnels = 0
             [persist]
@@ -306,6 +487,8 @@ object I2pEngine : Engine {
             "127.0.0.1:$socksPort · پروکسی وب ‎.i2p‎ روی 4444 · " +
             "خروجی اینترنت عادی خاموش است؛ خیلی کند و بیشتر داخلی")
         routerReady = false
+        reseedFailed = false
+        var reseedFailCount = 0
         val p = try {
             startLogged(listOf(bin.absolutePath,
                 "--conf=${conf.absolutePath}",
@@ -314,13 +497,19 @@ object I2pEngine : Engine {
                     line.contains("RouterInfo", true) ||
                     line.contains("integrated", true))
                     routerReady = true
+                if (line.contains("reseed seems to be totally failed",
+                        true) || line.contains("Reseed failed", true)) {
+                    reseedFailCount++
+                    if (reseedFailCount >= 2) reseedFailed = true
+                }
             }
         } catch (t: Throwable) {
             return@withContext Result.failure(IllegalStateException(
                 "موتور I2P شروع نشد: ${t.message}"))
         }
         process = p
-        val deadline = System.currentTimeMillis() + deadlineMs
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + deadlineMs
         try {
             while (System.currentTimeMillis() < deadline) {
                 if (cancelled()) throw CancellationException()
@@ -330,23 +519,45 @@ object I2pEngine : Engine {
                         IllegalStateException(
                             "روتر I2P بسته شد؛ علت در لاگ همین کارت است."))
                 }
+                // Fail honestly and fast when reseeding is dead
+                // and no routers are known — not after 4 minutes.
+                if (reseedFailed && seedFile == null && !routerReady) {
+                    stop()
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "I2P در مرحلهٔ reseed ماند: هیچ سرور " +
+                                "رسمی reseed روی این اینترنت جواب " +
+                                "نداد و روتری شناخته نشد (0 روتر). " +
+                                "اینترنت را عوض کن (وای‌فای/دیتا) " +
+                                "یا بعداً دوباره بزن؛ I2P آزمایشی " +
+                                "و خیلی کند است."))
+                }
                 val socksUp = try {
                     Socket().use { s ->
                         s.connect(java.net.InetSocketAddress(
                             "127.0.0.1", socksPort), 1_000); true
                     }
                 } catch (_: Throwable) { false }
-                if (socksUp) {
-                    LogStore.net("I2P: SOCKS روتر بالا آمد؛ " +
-                        "حالا رسیدن واقعی به شبکهٔ ‎.i2p‎ تست می‌شود…")
+                if (socksUp && (routerReady ||
+                        System.currentTimeMillis() - startedAt > 45_000)) {
+                    LogStore.net("I2P: SOCKS روتر بالا آمد و روترها " +
+                        "شناخته شدند؛ حالا رسیدن واقعی به شبکهٔ " +
+                        "‎.i2p‎ تست می‌شود…")
                     return@withContext Result.success(Unit)
                 }
                 delay(1_500)
             }
             stop()
             Result.failure(IllegalStateException(
-                "روتر I2P در وقت مقرر بالا نیامد؛ روی این اینترنت " +
-                    "reseed/اتصال به شبکهٔ I2P نرسید."))
+                if (reseedFailed || seedFile == null)
+                    "I2P در مرحلهٔ reseed ماند: سرورهای رسمی " +
+                        "reseed روی این اینترنت جواب ندادند و " +
+                        "روتری شناخته نشد. اینترنت را عوض کن یا " +
+                        "بعداً دوباره بزن؛ I2P آزمایشی و خیلی کند است."
+                else
+                    "روتر I2P در وقت مقرر بالا نیامد؛ reseed آمد " +
+                        "ولی شبکهٔ I2P روی این اینترنت کامل نشد. " +
+                        "I2P آزمایشی و خیلی کند است؛ دوباره بزن."))
         } catch (e: CancellationException) {
             stop(); throw e
         }

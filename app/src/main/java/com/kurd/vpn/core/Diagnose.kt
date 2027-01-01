@@ -422,6 +422,19 @@ object Diagnose {
                 "فقط خط کامل پل را بچسبان، بدون هیچ متن اضافه " +
                     "قبل یا بعدش.",
                 stage = "خواندن خط پل")
+        if ((methodFa.contains("I2P") || has("i2pd", "reseed")) &&
+            has("reseed", "0 روتر", "totally failed"))
+            out += Finding(
+                "روتر I2P در مرحلهٔ reseed ماند: سرورهای رسمی " +
+                    "reseed روی این اینترنت جواب ندادند و هیچ " +
+                    "روتری شناخته نشد (0 روتر)، برای همین شبکهٔ " +
+                    "‎.i2p‎ بالا نیامد. علت از لاگ معلوم است.",
+                "اینترنت را عوض کن (وای‌فای/دیتا) و دوباره بزن؛ " +
+                    "حالا همهٔ سرورهای رسمی reseed یکی‌یکی " +
+                    "امتحان می‌شوند و بعد از یک reseed موفق، " +
+                    "روترها ذخیره می‌مانند. I2P آزمایشی، خیلی " +
+                    "کند و بیشتر داخلی است.",
+                stage = "reseed شبکهٔ I2P")
         // Timeout: stage-specific, and not swallowed just because
         // another rule matched — but never duplicated when a more
         // specific stage above already explains the same timeout.
@@ -430,7 +443,9 @@ object Diagnose {
         val alreadyExplained = out.any {
             it.stage.contains("TLS") || it.stage.contains("Snowflake") ||
                 it.stage.contains("ماسک") || it.stage.contains("واسطه") ||
-                it.stage.contains("دست‌دادن") }
+                it.stage.contains("دست‌دادن") ||
+                it.stage.contains("reseed") ||
+                it.stage.contains("Conjure") }
         if (timeoutish && !alreadyExplained)
             out += Finding(
                 "سرور $methodFa در زمان خودش جواب نداده؛ روی این " +
