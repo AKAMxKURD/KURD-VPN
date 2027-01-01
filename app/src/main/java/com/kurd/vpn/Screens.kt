@@ -66,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -1158,13 +1159,34 @@ fun ResidentialBody() {
 /** Settings side: only this protocol's own relevant settings. */
 @Composable
 fun SettingsSectionTitle(title: String) {
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp),
+    // Screenshot layout, own raised 3D minimal style: a full-width
+    // section button-bar (always visible, never tap-to-reveal),
+    // softly animated in. No save button anywhere: every control
+    // auto-saves the moment it changes.
+    val accent = MaterialTheme.colorScheme.primary
+    var shown by remember(title) { mutableStateOf(false) }
+    LaunchedEffect(title) { shown = true }
+    val alpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(350), label = "sectionIn")
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp)
+        .alpha(alpha)
+        .shadow(10.dp, RoundedCornerShape(16.dp), clip = false,
+            spotColor = accent.copy(alpha = 0.30f))
+        .clip(RoundedCornerShape(16.dp))
+        .background(Brush.verticalGradient(listOf(
+            Color(0xFF241719), Color(0xFF140D0F))))
+        .border(1.dp, accent.copy(alpha = 0.45f),
+            RoundedCornerShape(16.dp))
+        .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.primary)
+        Box(Modifier.width(4.dp).height(20.dp)
+            .clip(RoundedCornerShape(50)).background(accent))
         Spacer(Modifier.width(10.dp))
-        Box(Modifier.weight(1f).height(1.dp)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)))
+        Text(title, Modifier.weight(1f), fontSize = 15.sp,
+            fontWeight = FontWeight.ExtraBold, color = Color.White,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
     }
 }
 
@@ -1247,6 +1269,11 @@ fun ProtocolSettingsBody(
         }
         Text(L("country_note"), fontSize = 12.5.sp,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+    }
+    if (def.id in listOf("geph", "firefox", "freesocks",
+            "urnetwork", "outline")) {
+        SettingsSectionTitle(tr("قابلیت‌ها", "Capabilities",
+            "تواناکان"))
     }
     if (def.id in listOf("geph", "firefox", "freesocks", "urnetwork")) AccountQuotaLine(def)
     if (def.id == "outline") {
