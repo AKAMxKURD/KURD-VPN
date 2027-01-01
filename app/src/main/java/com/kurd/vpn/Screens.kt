@@ -8557,14 +8557,39 @@ fun CleanIpScreen(back: () -> Unit, goHome: () -> Unit) {
             }
             if (clean.results.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
-                Text(tr("IPهای سالم، مرتب‌شده با پینگ واقعی",
-                    "Working IPs, sorted by real ping",
-                    "IPە ساغەکان، ڕیزکراو بە پینگی ڕاستەقینە"),
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("همهٔ IPهای اسکن‌شده", "All scanned IPs",
+                        "هەموو IPە سکانکراوەکان") +
+                        " (${clean.results.size})",
+                        Modifier.weight(1f), fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    OutlinedButton(onClick = {
+                        val cm = ctx.getSystemService(
+                            android.content.Context.CLIPBOARD_SERVICE)
+                            as ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData
+                            .newPlainText("clean-ips",
+                                clean.results.joinToString("\n") {
+                                    it.first }))
+                        toast(ctx, tr("همهٔ IPها کپی شد",
+                            "All IPs copied", "هەموو IPەکان کۆپی کران"))
+                    }) {
+                        Text(tr("کپی همه", "Copy all", "کۆپی هەموو"),
+                            maxLines = 1)
+                    }
+                }
+                Text(tr("مرتب‌شده با پینگ واقعی؛ روی هر IP بزن تا انتخاب و ذخیره شود.",
+                    "Sorted by real ping; tap an IP to select and save it.",
+                    "ڕیزکراو بە پینگی ڕاستەقینە."),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onBackground
+                        .copy(alpha = 0.65f))
             }
         }
-        items(clean.results, key = { it.first }) { (ip, ping) ->
+        items(clean.results.withIndex().toList(),
+            key = { it.value.first }) { (idx, pair) ->
+            val (ip, ping) = pair
             val sel = ip == bestIp
             GlassPanel(Modifier.fillMaxWidth(), selected = sel, onClick = {
                 UiTaskController.saveCleanIp(ip, ping)
@@ -8572,14 +8597,30 @@ fun CleanIpScreen(back: () -> Unit, goHome: () -> Unit) {
                     "هەڵبژێردرا و پاشەکەوت کرا: ") + ip)
             }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${idx + 1}.", fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
                     Ltr {
                         Text(ip, Modifier.weight(1f), fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                     }
                     PingBadge(ping)
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = {
+                        val cm = ctx.getSystemService(
+                            android.content.Context.CLIPBOARD_SERVICE)
+                            as ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData
+                            .newPlainText("clean-ip", ip))
+                        toast(ctx, tr("کپی شد: ", "Copied: ",
+                            "کۆپی کرا: ") + ip)
+                    }) {
+                        Text(tr("کپی", "Copy", "کۆپی"), maxLines = 1)
+                    }
                     if (sel) {
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                         SelectedCheck()
                     }
                 }
