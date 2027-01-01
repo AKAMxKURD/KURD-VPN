@@ -185,13 +185,22 @@ internal fun TextLine(title: String, key: String, def: String, numeric: Boolean 
 @Composable
 private fun MtuGeneralField() {
     var mtuText by remember { mutableStateOf(com.kurd.vpn.core.Prefs.str("mtu_general", "")) }
+    val mtuVal = mtuText.trim().toIntOrNull()
+    val mtuBad = mtuText.isNotBlank() && (mtuVal == null || mtuVal !in 1200..1500)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     OutlinedTextField(
         value = mtuText,
         onValueChange = { v ->
             val clean = v.filter { it.isDigit() }.take(4)
             mtuText = clean
-            com.kurd.vpn.core.Prefs.setStr("mtu_general", clean)
+            val n = clean.trim().toIntOrNull()
+            // Only a valid MTU (or blank = auto) is saved; an
+            // out-of-range number is shown as an error below and
+            // never silently stored/ignored by the tunnel.
+            if (clean.isBlank() || (n != null && n in 1200..1500))
+                com.kurd.vpn.core.Prefs.setStr("mtu_general", clean)
         },
+        isError = mtuBad,
         modifier = Modifier.fillMaxWidth(),
         label = { Text(tr(
             "MTU (خالی = خودکار، مثلاً 1280)",
@@ -200,6 +209,12 @@ private fun MtuGeneralField() {
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
     )
+    if (mtuBad) Text(tr(
+        "MTU باید بین 1200 تا 1500 باشد؛ این عدد ذخیره نشد.",
+        "MTU must be 1200..1500; this value was not saved.",
+        "MTU دەبێت 1200 تا 1500 بێت."),
+        fontSize = 12.sp, color = Color(0xFFFF5252))
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -827,6 +842,13 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                     listOf("exclude" to tr("همه جز انتخاب‌شده‌ها", "All except selected", "هەموو جگە لە هەڵبژێردراوەکان"), "only" to tr("فقط انتخاب‌شده‌ها", "Only selected", "تەنیا هەڵبژێردراوەکان")),
                     prefStr("split_mode", "exclude"),
                 ) { Prefs.setStr("split_mode", it) }
+                if (prefStr("split_mode", "exclude") == "only" &&
+                    Prefs.strSet("split_bypass").isEmpty()) {
+                    Text(tr("⚠️ حالت «فقط انتخاب‌شده‌ها» است ولی هیچ برنامه‌ای انتخاب نشده؛ تا برنامه انتخاب نکنی اتصال انجام نمی‌شود.",
+                        "Only-selected mode with no apps chosen; connect is blocked until you pick apps.",
+                        "هیچ بەرنامەیەک هەڵنەبژێردراوە."),
+                        fontSize = 12.sp, color = Color(0xFFFF5252))
+                }
                 KurdRedButton(tr("انتخاب برنامه‌ها", "Choose apps", "هەڵبژاردنی بەرنامەکان"), heightDp = 44.dp, accent = accent) { openSub("split") }
             }
         }
@@ -838,29 +860,6 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                 SwitchLine(tr("محافظ نشت IPv6", "IPv6 leak guard", "پارێزەری IPv6"), "ipv6_guard", true,
                     tr("1. روشن باشد IPv6 داخل تونل مهار می‌شود و بیرون نشت نمی‌کند.\n2. از اتصال بعدی اثر می‌گذارد.",
                        "1. IPv6 stays inside the tunnel.\n2. Applies from next connect.", "IPv6 لە ناو تونێل دەمێنێتەوە."))
-                var ipv6Result by remember { mutableStateOf("") }
-                val scope2 = rememberCoroutineScope()
-                KurdDarkButton(tr("تست نشت IPv6", "Test IPv6 leak", "تاقیکردنەوەی IPv6"), Modifier.fillMaxWidth(), 44.dp) {
-                    ipv6Result = "در حال تست…"
-                    scope2.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        val ip6 = try {
-                            val c = java.net.URL("https://api6.ipify.org")
-                                .openConnection() as java.net.HttpURLConnection
-                            c.connectTimeout = 6000; c.readTimeout = 6000
-                            val t = c.inputStream.bufferedReader().readText().trim()
-                            c.disconnect(); t
-                        } catch (_: Throwable) { "" }
-                        val live = com.kurd.vpn.core.VpnState.state.value ==
-                            com.kurd.vpn.core.ConnState.CONNECTED
-                        ipv6Result = when {
-                            ip6.isBlank() -> "🟡 نامشخص: شبکه‌ات IPv6 بیرونی نداد (یا بسته است)."
-                            live -> "🟢 IPv6 از داخل تونل دیده شد: $ip6"
-                            else -> "🔴 VPN وصل نیست و IPv6 مستقیم دیده شد: $ip6"
-                        }
-                    }
-                }
-                if (ipv6Result.isNotBlank())
-                    Text(ipv6Result, fontSize = 12.5.sp, color = Color.White)
                 val apkFile = remember { java.io.File(ctx.applicationInfo.sourceDir) }
                 Text(tr("حجم برنامه: ${apkFile.length() / 1048576} مگابایت", "App size: ${apkFile.length() / 1048576} MB", "قەبارە: ${apkFile.length() / 1048576} MB"),
                     fontSize = 12.sp, color = KurdColors.TextDim)

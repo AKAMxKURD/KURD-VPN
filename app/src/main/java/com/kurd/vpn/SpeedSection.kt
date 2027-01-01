@@ -525,6 +525,27 @@ fun SpeedSectionScreen(
         }
     }
 
+    // IPv6 shown here in تست نت (not Settings): tunnel exit via
+    // SOCKS when connected, direct network IPv6 when not. The
+    // label always says which path answered, nothing is guessed.
+    var ipv6Shown by remember { mutableStateOf("…") }
+    LaunchedEffect(live, tick) {
+        ipv6Shown = try {
+            withContext(Dispatchers.IO) {
+                val port = if (live) Prefs.localPort else 0
+                val v6 = Pool.httpGetViaSocks(
+                    "https://api6.ipify.org", 6_000, port,
+                    probe = true)?.trim().orEmpty()
+                when {
+                    v6.contains(":") && live -> "$v6 (تونل)"
+                    v6.contains(":") -> "$v6 (مستقیم)"
+                    live -> "ندارد (تونل IPv6 نداد)"
+                    else -> "ندارد (شبکه IPv6 نداد)"
+                }
+            }
+        } catch (_: Throwable) { "بررسی نشد" }
+    }
+
     // Comparison is per network (wifi/cell): a direct result from
     // another network is never compared against this one.
     val netKey = remember(tick) { Aether.networkKey(ctx) }
@@ -619,15 +640,18 @@ fun SpeedSectionScreen(
                     // v6.13.58 (akma): "unknown" IPv6 read as a leak.
                     // No external IPv6 answer = nothing leaked, safe.
                     // Each line is auto-numbered once in the UI.
+                    // Honest: this probe goes through the tunnel
+                    // SOCKS, so it only proves the tunnel's IPv6
+                    // exit. It does not by itself prove no leak;
+                    // the guard claim rests on the ::/0 TUN route.
                     if (v6.contains(":")) {
-                        out += "نشتی IPv6: ندارد؛ این آدرس از داخل " +
-                            "تونل آمده ($v6)، نه از شبکهٔ خودت."
+                        out += "IPv6 خروجی تونل: $v6"
+                        out += "این فقط خروجی تونل را نشان می‌دهد؛ " +
+                            "مهار نشتی با مسیر ::/0 داخل تونل است."
                     } else {
-                        out += "نشتی IPv6: ندارد؛ شبکه IPv6 بیرونی نداد."
-                        out += "یعنی آدرس IPv6 واقعی تو بیرون از VPN " +
-                            "دیده نشده و از این نظر امنه."
-                        out += "نشتی واقعی فقط وقتیه که IPv6 واقعی " +
-                            "خودت بیرون از VPN دیده بشه."
+                        out += "IPv6 خروجی تونل: ندارد؛ این پروتکل " +
+                            "IPv6 بیرونی نداد و IPv6 برنامه‌ها داخل " +
+                            "تونل مهار می‌شود."
                     }
                 } else {
                     out += "بررسی نشتی فقط هنگام اتصال VPN انجام می‌شود."
@@ -968,6 +992,13 @@ fun SpeedSectionScreen(
                     InfoRowItem(
                         label = tr("آدرس IP", "IP address", "ناونیشانی IP"),
                         value = if (live && exitIp.isNotBlank()) exitIp else Prefs.str("direct_ip", "—").ifBlank { "—" },
+                        ltrValue = true,
+                        accent = accent,
+                        icon = { KurdIconGlobe(KurdColors.TextDim, 14.dp) },
+                    )
+                    InfoRowItem(
+                        label = "IPv6",
+                        value = ipv6Shown,
                         ltrValue = true,
                         accent = accent,
                         icon = { KurdIconGlobe(KurdColors.TextDim, 14.dp) },

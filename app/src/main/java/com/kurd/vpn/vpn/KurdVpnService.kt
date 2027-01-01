@@ -1495,6 +1495,14 @@ class KurdVpnService : VpnService() {
         val splitOn = Prefs.bool("split_enabled", false)
         val splitMode = Prefs.str("split_mode", "exclude")
         if (splitOn && splitMode == "only" &&
+            Prefs.strSet("split_bypass").isEmpty()) {
+            // Never fall back to all-apps: that is the opposite of
+            // what the user chose. No tunnel is built.
+            LogStore.error("VPN", "اسپلیت «فقط انتخابی» بدون " +
+                "برنامهٔ انتخاب‌شده؛ تونل ساخته نشد.")
+            return null
+        }
+        if (splitOn && splitMode == "only" &&
             Prefs.strSet("split_bypass").isNotEmpty()) {
             for (pkg in Prefs.strSet("split_bypass")) {
                 try { builder.addAllowedApplication(pkg) }
@@ -4953,6 +4961,12 @@ class KurdVpnService : VpnService() {
         }
         val splitOn = Prefs.bool("split_enabled", false)
         val splitMode = Prefs.str("split_mode", "exclude")
+        if (splitOn && splitMode == "only" &&
+            Prefs.strSet("split_bypass").isEmpty()) {
+            LogStore.error("VPN", "اسپلیت «فقط انتخابی» بدون " +
+                "برنامهٔ انتخاب‌شده؛ تونل ساخته نشد.")
+            return null
+        }
         if (splitOn && splitMode == "only" && Prefs.strSet("split_bypass").isNotEmpty()) {
             // Only selected apps enter the tunnel; our own core traffic
             // stays out automatically (we are not in the allowed list).
