@@ -429,6 +429,7 @@ object Methods {
         // v6.13.41: Firefox (saved Mozilla account) and VPN Gate
         // (free volunteer list) are testable like Opera/VeePN.
         "firefox", "vpngate", "gatepro", "warp_country", "urnetwork",
+        "geph", "freesocks",
     )
     fun isTestable(id: String): Boolean = id in testableIds
 

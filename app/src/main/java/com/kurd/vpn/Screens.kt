@@ -1167,19 +1167,7 @@ fun ProtocolSettingsBody(
         "vpngate" -> "vpngate_country"
         else -> "country"
     }, "")
-    val splitOn = prefBool("split_enabled", false)
     SettingsSectionTitle(tr("تنظیمات اصلی", "Main settings", "ڕێکخستنی سەرەکی"))
-    // Split tunnel is a tunnel setting: not for DNS-only methods.
-    if (def.kind != Kind.DNS && def.id != "dns_changer" &&
-        def.kind != Kind.INFO && def.kind != Kind.TOOL) {
-        ModeChip(
-            if (splitOn) tr("تقسیم تونل: روشن", "Split tunnel: on",
-                "دابەشکردنی تونێل: چالاک")
-            else tr("همهٔ برنامه‌ها از تونل", "All apps via tunnel",
-                "هەموو بەرنامەکان لە تونێلەوە"),
-            splitOn,
-        ) { openSub("split") }
-    }
     // Country picker only where countries=true. Aethon keeps its own
     // country field inside its settings (it depends on its protocol).
     if (def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate"))) {
@@ -6724,6 +6712,14 @@ suspend fun runOneTest(
         com.kurd.vpn.core.SecretStore.get("firefox_email").isBlank())
         return save("⏭ " + tr("حساب موزیلا وارد نشده؛ در تنظیمات فایرفاکس ایمیل را بزن",
             "No Mozilla account saved", "هەژماری مۆزیلا نییە"))
+    if (def.id == "geph" &&
+        com.kurd.vpn.core.SecretStore.get("config_geph").isBlank())
+        return save("⏭ " + tr("کلید حساب گف وارد نشده؛ در تنظیمات گف حساب بساز",
+            "No Geph account key saved", "کلیلی Geph نییە"))
+    if (def.id == "freesocks" &&
+        com.kurd.vpn.core.FreeSocks.config().isBlank())
+        return save("⏭ " + tr("کانفیگ FreeSocks گرفته نشده؛ اول در تنظیماتش کانفیگ بگیر",
+            "No FreeSocks config fetched", "کانفیگی FreeSocks نییە"))
     if (def.id in ConfigMethodIds && def.id != "amneziawg" &&
         def.id != "geph" && def.id != "outline" && !hasStoredConfig(def))
         return save("⏭ " + tr("کانفیگ ندارد؛ اول کانفیگش را وارد کن",
