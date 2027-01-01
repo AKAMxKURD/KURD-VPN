@@ -3846,8 +3846,21 @@ fun GameBody() {
     val country = prefStr("game_country", "DE")
     val countrySupported = method in
         listOf("auto", "handshake", "psiphon_game")
-    SettingsSectionTitle(tr("روش اصلی گیم", "Main game route",
-        "ڕێگای سەرەکی یاری"))
+    // Akam order 2027-01-02 (برعکس): game mode FIRST, then
+    // the method (WireGuard-like) on top of it.
+    Text(tr("می‌شود هر دو را با هم انتخاب کرد، می‌شود فقط یکی را تکی انتخاب کرد.",
+        "Pick both together, or just one single.",
+        "دەتوانیت هەردووکیان یان تەنیا یەکێک هەڵبژێریت."),
+        fontSize = 13.sp)
+    val gamePick = prefStr("game_pick", "both")
+    ChoiceChips(
+        listOf("both" to tr("هر دو با هم", "Both together", "هەردووک"),
+            "method" to tr("فقط روش تکی", "Method only", "تەنیا ڕێگا"),
+            "mode" to tr("فقط حالت تکی", "Mode only", "تەنیا شێواز")),
+        gamePick,
+    ) { Prefs.setStr("game_pick", it) }
+    SettingsSectionTitle(tr("۱. حالت گیم", "1. Game mode",
+        "١. شێوازی یاری"))
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("روش گیم", "Game route", "ڕێگای یاری"),
@@ -3893,8 +3906,8 @@ fun GameBody() {
             }
         }
     }
-    SettingsSectionTitle(tr("حالت‌های گیم", "Game modes",
-        "شێوازەکانی یاری"))
+    SettingsSectionTitle(tr("۲. روش روی حالت گیم", "2. Method on top",
+        "٢. ڕێگا لەسەر شێوازی یاری"))
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val tunnelMode = prefStr("game_tunnel_mode", "tunnel")

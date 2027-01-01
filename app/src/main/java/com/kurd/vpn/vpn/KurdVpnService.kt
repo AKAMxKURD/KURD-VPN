@@ -3306,18 +3306,32 @@ class KurdVpnService : VpnService() {
                 // country is proven, UDP is direct datagram.
                 // Attempt 2: WIW with --exit-loc !IR. Turkey has no
                 // free real exit in these cores and is never faked.
+                // Akam final 2027-01-02: BOTH (method+mode)
+                // or SINGLE (only one) — user toggles.
+                val gamePick = Prefs.str("game_pick", "both")
                 val gameMode = Prefs.str("game_mode", "auto")
-                val chosen = when (gameMode) {
+                val modeRoute = when (gameMode) {
                     "pulse" -> "handshake"
                     "nitro" -> "wg"
                     "shield" -> "wgmasque"
                     "hyper" -> "masque"
-                    else -> Prefs.str("game_method", "auto")
-                        .ifBlank { "auto" }
-                        .let { if (it == "auto") "handshake" else it }
+                    else -> "handshake"
                 }
-                LogStore.net("گیم: حالت «$gameMode» با روش واقعی " +
-                    "«$chosen» وصل می‌شود")
+                val methodRoute = Prefs.str("game_method", "auto")
+                    .ifBlank { "auto" }
+                    .let { if (it == "auto") "handshake" else it }
+                val chosen = when (gamePick) {
+                    "mode" -> modeRoute
+                    else -> methodRoute
+                }
+                LogStore.net(when (gamePick) {
+                    "mode" -> "گیم: فقط حالت «$gameMode» تکی " +
+                        "وصل می‌شود (روش «$chosen»)"
+                    "method" -> "گیم: فقط روش «$chosen» تکی " +
+                        "وصل می‌شود"
+                    else -> "گیم: هر دو با هم؛ حالت «$gameMode» " +
+                        "+ روش واقعی «$chosen»"
+                })
                 val gameCountry = Prefs.str("game_country", "DE")
                     .trim().uppercase().ifBlank { "DE" }
                     .takeIf { it in Catalog.psiphonRegions } ?: "DE"
