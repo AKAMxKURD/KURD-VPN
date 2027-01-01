@@ -1731,6 +1731,13 @@ class KurdVpnService : VpnService() {
     }
 
     private fun canRecover(def: MethodDef, opts: Opts): Boolean =
+        // Bridge Tor (WebTunnel/obfs4/meek/DNSTT/Conjure/Snowflake):
+        // a second attempt would repeat the exact same Moat fetch /
+        // bridge bootstrap and was even labelled HTTP/3 (akma log
+        // 2027-01-01: Moat blocked, useless identical retry). One
+        // honest attempt, then manual-bridge guidance.
+        def.id !in listOf("tor_webtunnel", "tor_obfs4", "tor_meek",
+            "tor_dnstt", "tor_conjure", "tor_snowflake") &&
         opts.depth != TestDepth.FAST && def.id != "smart" &&
             (isAetherFamily(def) || def.id in listOf(
                 "lantern", "geph", "wayout", "free", "opera", "veepn")) &&
@@ -1741,8 +1748,9 @@ class KurdVpnService : VpnService() {
 
     /** Methods whose core keeps making progress past 180s. */
     private fun isLongWaitMethod(def: MethodDef, opts: Opts): Boolean {
-        val ids = listOf("tor", "tor_snowflake", "mim",
-            "psiphon_masque", "tor_masque")
+        val ids = listOf("tor", "tor_snowflake", "tor_webtunnel",
+            "tor_obfs4", "tor_meek", "tor_dnstt", "tor_conjure",
+            "mim", "psiphon_masque", "tor_masque")
         return def.id in ids || opts.aetherMethod?.id in ids
     }
 
@@ -1796,7 +1804,9 @@ class KurdVpnService : VpnService() {
 
     /** Only-mode tor/psiphon have no WARP transport to flip H2/H3. */
     private fun isOnlyMode(def: MethodDef, opts: Opts): Boolean =
-        def.id in listOf("tor", "tor_snowflake", "psiphon") ||
+        def.id in listOf("tor", "tor_snowflake", "tor_webtunnel",
+            "tor_obfs4", "tor_meek", "tor_dnstt", "tor_conjure",
+            "psiphon") ||
             opts.aetherMethod?.id in listOf("tor", "tor_snowflake", "psiphon")
 
     private fun recoveryH2(def: MethodDef, opts: Opts, forceH2: Boolean?): Boolean? {
@@ -2548,10 +2558,30 @@ class KurdVpnService : VpnService() {
                 .map { it.trim() }.filter { it.isNotEmpty() }
             lines
         } else opts.torBridgeLines
-        return com.kurd.vpn.core.TorClassic.start(this, port,
+        // Tor has NO UDP: hev udp:tcp straight into Tor's SOCKS
+        // produced a flood of "socks5: parsing failed" (akma log
+        // 2027-01-01) and app UDP/DNS broke. Tor now listens on
+        // port+11 and an Xray relay owns the main SOCKS port:
+        // TCP -> Tor, DNS UDP/53 -> DNS-over-TCP through Tor,
+        // every other UDP -> dropped cleanly, never reaching Tor.
+        val torPort = port + 11
+        val tor = com.kurd.vpn.core.TorClassic.start(this, torPort,
             opts.torCountry, bridgeLines = bridges,
             upstreamSocksPort = upstream, cancelled = cancelled,
             deadlineMs = deadlineMs)
+        if (tor.isFailure) return tor
+        LogStore.net("تور: واسط Xray روی پورت اصلی؛ DNS روی TCP " +
+            "از داخل تور، بقیهٔ UDP تمیز انداخته می‌شود " +
+            "(تور UDP ندارد)")
+        val relay = com.kurd.vpn.core.Xray.startTorRelay(
+            this, port, torPort, cancelled)
+        if (relay.isFailure) {
+            com.kurd.vpn.core.TorClassic.stop()
+            return Result.failure(IllegalStateException(
+                "واسط تور شروع نشد: " +
+                    (relay.exceptionOrNull()?.message ?: "")))
+        }
+        return relay
     }
 
     private suspend fun startCore(
@@ -4862,21 +4892,33 @@ class KurdVpnService : VpnService() {
           try {
             var failures = 0
             var tick = 0
+            // Slow protocols (Tor family/DNSTT/I2P/Snowflake/Conjure):
+            // akma log 2027-01-01 WebTunnel connected for real
+            // (ping 2173ms, DNS 5869ms) and the old guard (probe
+            // every 10s, 3.5s timeout, 2 failures) killed it 41s
+            // later. Slow = probe every 20s, 20s timeout, and only
+            // 6 consecutive failures (~3+ minutes sustained) count
+            // as dead. Core death is still caught by watchCore.
+            val slowId = VpnState.activeMethod.value
+            val slowGuard = slowId.startsWith("tor") ||
+                slowId in listOf("i2p", "dnstt", "snowflake") ||
+                "snowflake" in slowId || "conjure" in slowId ||
+                "dnstt" in slowId || "webtunnel" in slowId
+            val guardDelayMs = if (slowGuard) 20_000L else 10_000L
+            val guardTimeoutMs = if (slowGuard) 20_000 else 3_500
+            val guardMaxFailures = if (slowGuard) 6 else 2
             while (gen == generation.get() &&
                 VpnState.state.value in listOf(ConnState.CONNECTED, ConnState.PROXY)) {
-                // v6.13.44 (akma): tunnel watchdog every 10 seconds
-                // (not minutes) — ONE lightweight generate_204 probe
-                // through the tunnel, short timeout, tiny data.
-                // Screen off: 20s to spare battery, still fast.
                 val interactive = try {
                     getSystemService(android.os.PowerManager::class.java)
                         .isInteractive
                 } catch (_: Throwable) { true }
-                delay(if (interactive) 10_000 else 20_000)
+                delay(if (interactive) guardDelayMs
+                    else guardDelayMs * 2)
                 tick++
                 if (gen != generation.get()) return@launch
                 val ping = NetTools.pingThroughSocks(port,
-                    timeoutMs = 3_500)
+                    timeoutMs = guardTimeoutMs)
                 if (gen != generation.get()) return@launch
                 VpnState.setPing(ping)
                 if (ping > 0) {
@@ -4889,8 +4931,12 @@ class KurdVpnService : VpnService() {
                 }
                 if (ping < 0) {
                     failures++
-                    LogStore.error("NET", "نگهبان تونل: تست ۱۰ ثانیه‌ای جواب نداد ($failures از 2)")
-                    if (failures >= 2) {
+                    LogStore.error("NET", "نگهبان تونل: تست جواب نداد " +
+                        "($failures از $guardMaxFailures" +
+                        (if (slowGuard)
+                            "؛ روش کند است، صبر نگهبان بیشتر است"
+                            else "") + ")")
+                    if (failures >= guardMaxFailures) {
                         scope.launch {
                             try {
                                 lock.withLock {
@@ -4910,7 +4956,8 @@ class KurdVpnService : VpnService() {
                         return@launch
                     }
                 } else failures = 0
-                if (Prefs.bool("auto_ip_refresh", true) && tick % 6 == 0) {
+                if (Prefs.bool("auto_ip_refresh", true) &&
+                    tick % (if (slowGuard) 18 else 6) == 0) {
                     val info = NetTools.exitInfoFull(port)
                     if (info != null && gen == generation.get() &&
                         VpnState.state.value in
@@ -5582,11 +5629,14 @@ class KurdVpnService : VpnService() {
         // Classic tor + WARP carrier upstream SOCKS on port+7.
         // Tor alone needs it too: the recovery attempt rides the
         // carrier, so +7 must be free before attempt 1 starts.
-        if (opts.torCountry.isNotBlank() &&
+        if (def.id in listOf("tor_webtunnel", "tor_dnstt",
+                "tor_obfs4", "tor_meek", "tor_conjure") ||
+            (opts.torCountry.isNotBlank() &&
             def.id in listOf("tor", "tor_wg", "tor_masque",
-                "aethon_config", "aether_manual"))
-            return listOf(port, port + 7)
-        if (opts.torCountry.isNotBlank()) return listOf(port)
+                "aethon_config", "aether_manual")))
+            return listOf(port, port + 7, port + 11)
+        if (opts.torCountry.isNotBlank())
+            return listOf(port, port + 11)
         return when (def.kind) {
             Kind.POOL, Kind.AUTO -> listOf(port, port + 1)
             Kind.AETHER, Kind.AI, Kind.GAME -> {

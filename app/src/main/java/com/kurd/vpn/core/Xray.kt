@@ -488,6 +488,7 @@ object Xray {
     private fun buildConfig(
         outbound: JSONObject, port: Int, dnsOverride: String = "",
         entryPort: Int = 0, outlineMode: Boolean = false,
+        torRelayMode: Boolean = false,
     ): JSONObject {
         val scope = V2Settings.activeScope
         val sniffing = if (scope.isBlank()) Prefs.bool("sniffing", true)
@@ -528,6 +529,19 @@ object Xray {
             rules.put(JSONObject().put("type", "field")
                 .put("network", "udp,tcp").put("port", "53")
                 .put("outboundTag", "dns-out"))
+        }
+        if (torRelayMode) {
+            // Tor relay: Tor has no UDP at all. App DNS (UDP/53)
+            // is answered by DNS-over-TCP through Tor (dns-out
+            // below); every other UDP packet is dropped here
+            // cleanly so it never reaches Tor's SOCKS as a
+            // malformed request. TCP goes to Tor untouched.
+            rules.put(JSONObject().put("type", "field")
+                .put("network", "udp").put("port", "53")
+                .put("outboundTag", "dns-out"))
+            rules.put(JSONObject().put("type", "field")
+                .put("network", "udp")
+                .put("outboundTag", "block"))
         }
         if (outlineMode) {
             // Outline ONLY: app DNS (UDP/53) goes to the DNS
@@ -627,8 +641,8 @@ object Xray {
         val remoteDns = if (scope.isBlank()) ""
             else V2Settings.str(scope, "remote_dns", "")
         val dnsServers = JSONArray()
-        if (outlineMode) {
-            // Plain DNS over TCP through the ss tunnel.
+        if (outlineMode || torRelayMode) {
+            // Plain DNS over TCP through the tunnel.
             // DoH timed out on slow free keys (akma log
             // 2026-12-31); TCP DNS is lighter and still
             // inside the tunnel, never local/poisoned.
@@ -639,7 +653,7 @@ object Xray {
             dnsServers.put(JSONObject().put("address", remoteDns)
                 .put("domains", JSONArray().put("geosite:geolocation-!cn")))
         }
-        if (!outlineMode) {
+        if (!outlineMode && !torRelayMode) {
             dnsServers.put(JSONObject().put("address", dns)
                 .put("port", dnsPort))
             if (!dnsOnly && dns != "1.1.1.1")
@@ -763,6 +777,27 @@ object Xray {
             outlineMode = outlineMode)
     }
 
+    /**
+     * Tor relay: Xray owns the main SOCKS port, Tor listens on
+     * [torPort]. TCP -> Tor SOCKS; DNS UDP/53 -> DNS-over-TCP
+     * through Tor; other UDP -> blackhole (Tor has no UDP, and
+     * hev udp:tcp straight into Tor flooded its log with
+     * "socks5: parsing failed").
+     */
+    suspend fun startTorRelay(
+        ctx: Context, port: Int, torPort: Int,
+        cancelled: () -> Boolean = { false },
+        deadlineMs: Long = 20_000,
+    ): Result<Unit> {
+        val ob = JSONObject().put("tag", "proxy")
+            .put("protocol", "socks")
+            .put("settings", JSONObject()
+                .put("address", "127.0.0.1")
+                .put("port", torPort))
+        return startWithOutbound(ctx, ob, port, "Tor relay",
+            "", cancelled, deadlineMs, torRelayMode = true)
+    }
+
     /** KURD BRIDGE exit: [parsed] chained behind the entry SOCKS on
      *  [entryPort]; the exit server is never dialed directly. */
     suspend fun startChained(
@@ -801,7 +836,7 @@ object Xray {
         ctx: Context, outbound: JSONObject, port: Int, name: String,
         dnsOverride: String = "", cancelled: () -> Boolean = { false },
         deadlineMs: Long = 30_000, entryPort: Int = 0,
-        outlineMode: Boolean = false,
+        outlineMode: Boolean = false, torRelayMode: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
         if (!isInstalled(ctx)) {
@@ -815,7 +850,7 @@ object Xray {
         val cfg = File(dir, "config.json")
         ensureGeoAssets(ctx, dir)
         cfg.writeText(buildConfig(outbound, port, dnsOverride,
-            entryPort, outlineMode).toString())
+            entryPort, outlineMode, torRelayMode).toString())
         try { cfg.setReadable(false, false); cfg.setReadable(true, true) }
         catch (_: Exception) {}
         LogStore.net("شروع هستهٔ Xray: $name روی پورت $port")

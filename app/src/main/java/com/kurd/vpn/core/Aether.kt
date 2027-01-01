@@ -1482,7 +1482,7 @@ object NetTools {
         port: Int, url: String = "https://www.gstatic.com/generate_204",
         timeoutMs: Int = 10_000,
     ): Long = withContext(Dispatchers.IO) {
-        val perSample = timeoutMs.coerceIn(800, 10_000)
+        val perSample = timeoutMs.coerceIn(800, 25_000)
         val primary = pingOne(port, url, perSample)
         if (primary < 0) {
             if (url != "https://www.gstatic.com/generate_204")

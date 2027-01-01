@@ -37,6 +37,24 @@ object Moat {
     private const val REFLECTOR = "https://1723079976.rsc.cdn77.org/"
     private val FRONTS = listOf("cdn.zk.mk", "www.cdn77.com")
 
+    // Brief failure cache: when Moat is blocked on this network,
+    // repeating direct+meek fronts burns ~1-2 minutes per connect
+    // for the same answer. 10 minutes, then it tries again for real.
+    private val failCache = mutableMapOf<String, Long>()
+    private fun checkFailCache(type: String) {
+        val at = failCache[type] ?: return
+        val ageMin = (System.currentTimeMillis() - at) / 60_000
+        if (ageMin < 10) throw IllegalStateException(
+            "گرفتن خودکار پل $type روی این اینترنت بسته است " +
+                "($ageMin دقیقه پیش هم نشد)؛ دوباره همان راه " +
+                "تکرار نمی‌شود. راه دستی: @GetBridgesBot در " +
+                "تلگرام یا لینک رسمی پل در تنظیمات همین کارت.")
+    }
+    private fun markFail(type: String) {
+        failCache[type] = System.currentTimeMillis()
+    }
+    private fun clearFail(type: String) { failCache.remove(type) }
+
     data class Result(
         val webtunnel: List<String>,
         val otherTypes: List<String>,
@@ -85,6 +103,7 @@ object Moat {
     suspend fun fetchTransport(ctx: Context, type: String,
         log: (String) -> Unit): List<String> =
         withContext(Dispatchers.IO) {
+            checkFailCache(type)
             try {
                 val lines = parseType(directPost(SETTINGS_PATH,
                     transportBody(type)), type)
@@ -93,14 +112,25 @@ object Moat {
             } catch (e: Throwable) {
                 log("Moat مستقیم نشد (${e.message})؛ راه meek")
             }
-            val viaMeek = parseType(meekPost(ctx, SETTINGS_PATH,
-                transportBody(type), log), type)
+            val viaMeek = try {
+                parseType(meekPost(ctx, SETTINGS_PATH,
+                    transportBody(type), log), type)
+            } catch (e: Throwable) {
+                markFail(type); throw e
+            }
             log("Moat از راه meek: ${viaMeek.size} پل $type")
-            if (viaMeek.isNotEmpty()) return@withContext viaMeek
-            val builtin = parseType(meekPost(ctx,
-                "/moat/circumvention/builtin",
-                "{\"transports\":[\"$type\"]}", log), type)
+            if (viaMeek.isNotEmpty()) {
+                clearFail(type); return@withContext viaMeek
+            }
+            val builtin = try {
+                parseType(meekPost(ctx,
+                    "/moat/circumvention/builtin",
+                    "{\"transports\":[\"$type\"]}", log), type)
+            } catch (e: Throwable) {
+                markFail(type); throw e
+            }
             log("Moat داخلی: ${builtin.size} پل $type")
+            if (builtin.isEmpty()) markFail(type) else clearFail(type)
             builtin
         }
 
@@ -316,6 +346,7 @@ object Moat {
      */
     suspend fun fetchWebTunnel(ctx: Context,
         log: (String) -> Unit): Result = withContext(Dispatchers.IO) {
+        checkFailCache("webtunnel")
         // 1) Direct settings.
         try {
             val r = parse(directPost(SETTINGS_PATH, settingsBody()),
@@ -323,22 +354,35 @@ object Moat {
             log("Moat مستقیم: ${r.webtunnel.size} پل WebTunnel" +
                 if (r.otherTypes.isNotEmpty())
                     " · بقیه: ${r.otherTypes.joinToString()}" else "")
-            if (r.webtunnel.isNotEmpty()) return@withContext r
+            if (r.webtunnel.isNotEmpty()) {
+                clearFail("webtunnel"); return@withContext r
+            }
         } catch (e: Throwable) {
             log("Moat مستقیم نشد (${e.message})؛ راه meek امتحان می‌شود")
         }
         // 2) Meek-fronted settings.
-        val viaMeek = parse(
-            meekPost(ctx, SETTINGS_PATH, settingsBody(), log), "meek")
+        val viaMeek = try {
+            parse(meekPost(ctx, SETTINGS_PATH, settingsBody(), log),
+                "meek")
+        } catch (e: Throwable) {
+            markFail("webtunnel"); throw e
+        }
         log("Moat از راه meek: ${viaMeek.webtunnel.size} پل WebTunnel" +
             if (viaMeek.otherTypes.isNotEmpty())
                 " · بقیه: ${viaMeek.otherTypes.joinToString()}" else "")
-        if (viaMeek.webtunnel.isNotEmpty()) return@withContext viaMeek
+        if (viaMeek.webtunnel.isNotEmpty()) {
+            clearFail("webtunnel"); return@withContext viaMeek
+        }
         // 3) Defaults once.
-        val defaults = parse(
-            meekPost(ctx, DEFAULTS_PATH, defaultsBody(), log),
-            "meek-defaults")
+        val defaults = try {
+            parse(meekPost(ctx, DEFAULTS_PATH, defaultsBody(), log),
+                "meek-defaults")
+        } catch (e: Throwable) {
+            markFail("webtunnel"); throw e
+        }
         log("Moat پیش‌فرض: ${defaults.webtunnel.size} پل WebTunnel")
+        if (defaults.webtunnel.isEmpty()) markFail("webtunnel")
+        else clearFail("webtunnel")
         defaults
     }
 }

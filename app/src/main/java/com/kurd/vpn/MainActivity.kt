@@ -1674,33 +1674,68 @@ fun HomeScreen(
             // to the nearest page. Dots grow/shrink with progress.
             val pagerScope = androidx.compose.runtime.rememberCoroutineScope()
             var homePage by remember { mutableStateOf(0) }
-            val pagerOffset = remember { Animatable(0f) }
+            // Offset is plain synchronous state: drag events set it
+            // directly on the UI thread. (Before, every drag event
+            // launched an async snapTo coroutine; a queued snap could
+            // run after drag-end and cancel the settle spring, leaving
+            // the pager stuck half-way with both panels cut off.)
+            var pagerOffsetPx by remember { mutableStateOf(0f) }
             var pagerWidthPx by remember { mutableStateOf(0f) }
+            var pagerSettleJob by remember {
+                mutableStateOf<kotlinx.coroutines.Job?>(null) }
+            var pagerGen by remember { mutableStateOf(0) }
             val pagerProgress by remember {
                 derivedStateOf {
                     if (pagerWidthPx > 0f) {
-                        val pos = -pagerOffset.value / pagerWidthPx - 1f
+                        val pos = -pagerOffsetPx / pagerWidthPx - 1f
                         ((pos % 2f) + 2f) % 2f
                     } else 0f
                 }
             }
             var dragTotal by remember { mutableStateOf(0f) }
+            fun settlePager(targetIndex: Int) {
+                val w = pagerWidthPx
+                if (w <= 0f) return
+                val gen = ++pagerGen
+                pagerSettleJob?.cancel()
+                val anim = Animatable(pagerOffsetPx)
+                pagerSettleJob = pagerScope.launch {
+                    try {
+                        anim.animateTo(-targetIndex * w,
+                            spring(dampingRatio = 0.85f,
+                                stiffness = 220f)) {
+                            if (gen == pagerGen)
+                                pagerOffsetPx = value
+                        }
+                    } finally {
+                        // Never rest between pages: if this settle is
+                        // still the current one, land exactly on the
+                        // normalized middle copy of the target page.
+                        if (gen == pagerGen) {
+                            val norm = when (targetIndex) {
+                                0 -> 2; 3 -> 1; else -> targetIndex
+                            }
+                            pagerOffsetPx = -norm * w
+                        }
+                    }
+                }
+            }
             fun goHomePage(page: Int) {
                 homePage = page
-                pagerScope.launch {
-                    pagerOffset.animateTo(
-                        -(page + 1) * pagerWidthPx,
-                        spring(dampingRatio = 0.85f, stiffness = 220f))
-                }
+                settlePager(page + 1)
             }
             BoxWithConstraints(Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))) {
                 val pageWidthPx = with(LocalDensity.current) {
                     maxWidth.toPx() }
                 LaunchedEffect(pageWidthPx) {
+                    val first = pagerWidthPx == 0f
                     pagerWidthPx = pageWidthPx
-                    if (pagerOffset.value == 0f && pageWidthPx > 0f) {
-                        pagerOffset.snapTo(-pageWidthPx)
+                    if (pageWidthPx > 0f && (first ||
+                            pagerOffsetPx == 0f)) {
+                        // Start on the middle copy of page 1 (stats),
+                        // exactly one full page wide, nothing cut.
+                        pagerOffsetPx = -(homePage + 1) * pageWidthPx
                     }
                 }
                 fun goToPage(page: Int) = goHomePage(page)
@@ -1709,10 +1744,17 @@ fun HomeScreen(
                     LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(Modifier.requiredWidth(pageWidthDp * 4)
                         .offset { IntOffset(
-                            pagerOffset.value.roundToInt(), 0) }
+                            pagerOffsetPx.roundToInt(), 0) }
                         .pointerInput(pageWidthPx) {
                             detectHorizontalDragGestures(
-                                onDragStart = { dragTotal = 0f },
+                                onDragStart = {
+                                    dragTotal = 0f
+                                    // Finger owns the pager now: stop
+                                    // any settle so it cannot fight or
+                                    // be cancelled half-way later.
+                                    pagerGen++
+                                    pagerSettleJob?.cancel()
+                                },
                                 onDragEnd = {
                                     // Circular: either direction
                                     // flips page1<->page2 forever.
@@ -1725,37 +1767,17 @@ fun HomeScreen(
                                         else -> startIndex
                                     }.coerceIn(0, 3)
                                     homePage = (targetIndex + 1) % 2
-                                    pagerScope.launch {
-                                        pagerOffset.animateTo(
-                                            -targetIndex * pageWidthPx,
-                                            spring(
-                                                dampingRatio = 0.85f,
-                                                stiffness = 220f))
-                                        // Normalize to the middle
-                                        // copy for endless wrap.
-                                        val norm = when (targetIndex) {
-                                            0 -> 2; 3 -> 1
-                                            else -> targetIndex
-                                        }
-                                        if (norm != targetIndex) {
-                                            pagerOffset.snapTo(
-                                                -norm * pageWidthPx)
-                                        }
-                                    }
+                                    settlePager(targetIndex)
                                 },
                                 onDragCancel = { goToPage(homePage) },
                             ) { change, amount ->
                                 change.consume()
                                 dragTotal += amount
-                                pagerScope.launch {
-                                    pagerOffset.snapTo(
-                                        (pagerOffset.value + amount)
-                                            .coerceIn(
-                                                -pageWidthPx * 3, 0f))
-                                }
+                                pagerOffsetPx = (pagerOffsetPx + amount)
+                                    .coerceIn(-pageWidthPx * 3, 0f)
                             }
                         }) {
-                        Box(Modifier.width(pageWidthDp)) {
+                        Box(Modifier.requiredWidth(pageWidthDp)) {
                             CompositionLocalProvider(
                                 LocalLayoutDirection provides
                                     if (L.rtl) LayoutDirection.Rtl
@@ -1764,7 +1786,7 @@ fun HomeScreen(
                                     defId = def.id)
                             }
                         }
-                        Box(Modifier.width(pageWidthDp)) {
+                        Box(Modifier.requiredWidth(pageWidthDp)) {
                             CompositionLocalProvider(
                                 LocalLayoutDirection provides
                                     if (L.rtl) LayoutDirection.Rtl
@@ -1828,7 +1850,7 @@ fun HomeScreen(
             }
                             }
                         }
-                        Box(Modifier.width(pageWidthDp)) {
+                        Box(Modifier.requiredWidth(pageWidthDp)) {
                             CompositionLocalProvider(
                                 LocalLayoutDirection provides
                                     if (L.rtl) LayoutDirection.Rtl
@@ -1837,7 +1859,7 @@ fun HomeScreen(
                                     defId = def.id)
                             }
                         }
-                        Box(Modifier.width(pageWidthDp)) {
+                        Box(Modifier.requiredWidth(pageWidthDp)) {
                             CompositionLocalProvider(
                                 LocalLayoutDirection provides
                                     if (L.rtl) LayoutDirection.Rtl

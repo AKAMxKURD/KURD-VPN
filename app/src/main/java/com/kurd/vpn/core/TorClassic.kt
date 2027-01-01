@@ -31,6 +31,7 @@ object TorClassic : Engine {
     @Volatile private var bootstrapped = false
     @Volatile private var lastBootstrapPct = 0
     @Volatile private var dnsttProcesses: List<Process> = emptyList()
+    private val warnGate = mutableMapOf<String, Pair<Long, Int>>()
 
     /** Public Tor-over-DNSTT bridges published by the Tor Project
      *  forum for users in Iran (April 2026 guide, for Orbot custom
@@ -313,7 +314,13 @@ object TorClassic : Engine {
             (if (upstreamSocksPort > 0)
                 " از داخل حامل وارپ (پورت $upstreamSocksPort)" else "") +
             (if (bridges.isNotEmpty())
-                " با ${bridges.size} خط پل" else "") +
+                " با ${bridges.size} خط پل (انتقال: " +
+                    bridges.groupingBy {
+                        it.substringBefore(' ')
+                    }.eachCount().entries.joinToString("، ") {
+                        "${it.key} ×${it.value}"
+                    } + "؛ lyrebird همان انتقال را ثبت کرد)"
+                else "") +
             " · ExitNodes واقعی + StrictNodes")
         try {
             val pb = ProcessBuilder(
@@ -336,8 +343,40 @@ object TorClassic : Engine {
                             LogStore.net("تور: آماده‌سازی $pct٪")
                         } else if (line.contains("[warn]", true) ||
                             line.contains("[err]", true)) {
-                            LogStore.error("NET",
-                                "تور: ${line.take(300)}")
+                            // Dedupe floods (socks5 parsing /
+                            // private-address rejects came dozens
+                            // per second): first of each kind,
+                            // then a count summary every minute.
+                            val kind = when {
+                                "socks5: parsing failed" in line ->
+                                    "socks-parse"
+                                "private" in line.lowercase() ->
+                                    "private-addr"
+                                else -> line.take(60)
+                            }
+                            val nowMs = System.currentTimeMillis()
+                            synchronized(warnGate) {
+                                val (lastAt, count) =
+                                    warnGate[kind] ?: (0L to 0)
+                                when {
+                                    count == 0 -> {
+                                        warnGate[kind] = nowMs to 1
+                                        LogStore.error("NET",
+                                            "تور: ${line.take(300)}")
+                                    }
+                                    nowMs - lastAt >= 60_000 -> {
+                                        warnGate[kind] = nowMs to 1
+                                        LogStore.error("NET",
+                                            "تور: همان هشدار " +
+                                                "($kind) در یک دقیقهٔ " +
+                                                "گذشته $count بار " +
+                                                "تکرار شد؛ خلاصه شد " +
+                                                "تا لاگ پر نشود")
+                                    }
+                                    else -> warnGate[kind] =
+                                        lastAt to count + 1
+                                }
+                            }
                         }
                     }
                 } catch (_: Throwable) {}
