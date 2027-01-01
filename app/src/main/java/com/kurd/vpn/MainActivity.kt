@@ -1642,7 +1642,9 @@ fun HomeScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val h = maxHeight
-        val orbSize = (h * 0.215f).coerceIn(144.dp, 178.dp)
+        // Bigger K using the freed IP-bar space (akma
+        // 2027-01-02), no empty gap left behind.
+        val orbSize = (h * 0.27f).coerceIn(168.dp, 222.dp)
         val mapHeight = (h * 0.175f).coerceIn(116.dp, 132.dp)
         Column(
             Modifier
@@ -1837,15 +1839,10 @@ fun HomeScreen(
                                     color = accent,
                                     fontWeight = FontWeight.Bold)
                             }
-                            HomeBadges(accent = accent,
-                                onLastConnect = { id ->
-                                    com.kurd.vpn.core.Prefs
-                                        .setStr("selected_method",
-                                            id)
-                                    com.kurd.vpn.core.Prefs
-                                        .setStr("method", id)
-                                    start(id, country)
-                                })
+                            // Bottom IP-cleanliness bar removed
+                            // by akma's order 2027-01-02; cleanliness
+                            // now sits above the IP in the stats
+                            // panel, freed space grows the K orb.
                         }
                     }
                 }
@@ -2600,6 +2597,37 @@ fun HomeStatusCard(
     val speed by VpnState.speed.collectAsState()
     val since by VpnState.connectedSince.collectAsState()
     var ipHidden by remember { mutableStateOf(false) }
+    // IP cleanliness above the real IP in the stats cell
+    // (akma 2027-01-02): تمیز / غیر تمیز, checked through
+    // the tunnel when connected.
+    var ipClean by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(connected, ip) {
+        ipClean = null
+        if (!connected || ip.isBlank()) return@LaunchedEffect
+        ipClean = kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val proxy = java.net.Proxy(
+                    java.net.Proxy.Type.SOCKS,
+                    java.net.InetSocketAddress("127.0.0.1",
+                        com.kurd.vpn.core.Prefs.localPort))
+                val conn = java.net.URL(
+                    "http://ip-api.com/json/?fields=status,proxy,hosting")
+                    .openConnection(proxy) as
+                    java.net.HttpURLConnection
+                conn.connectTimeout = 6000
+                conn.readTimeout = 6000
+                val j = org.json.JSONObject(
+                    conn.inputStream.bufferedReader().readText())
+                when {
+                    j.optString("status") != "success" -> null
+                    j.optBoolean("proxy") ||
+                        j.optBoolean("hosting") -> "dirty"
+                    else -> "clean"
+                }
+            }.getOrNull()
+        }
+    }
     var rePinging by remember { mutableStateOf(false) }
     val homeCtx = androidx.compose.ui.platform.LocalContext.current
     val homeScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -2708,7 +2736,12 @@ fun HomeStatusCard(
             HomeMetricCell(Modifier.weight(1f).clickable {
                     if (connected && ip.isNotBlank())
                         ipHidden = !ipHidden },
-                "IP",
+                when (ipClean) {
+                    "clean" -> tr("تمیز", "Clean", "پاکە")
+                    "dirty" -> tr("غیر تمیز", "Not clean",
+                        "پاک نییە")
+                    else -> "IP"
+                },
                 if (connected && ip.isNotBlank()) {
                     if (ipHidden) "•••.•••.•••.•••" else ip
                 } else "—", accent) {
