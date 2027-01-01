@@ -4714,15 +4714,6 @@ fun FreeProxyBody(def: MethodDef) {
                 color = KurdColors.TextDim,
             )
         }
-        // Auto-connect switch card matching Screenshot 3
-        GlassPanel(Modifier.fillMaxWidth()) {
-            SwitchLine(
-                tr("اتصال خودکار", "Auto-connect", "پەیوەندی خۆکار"),
-                "auto_connect",
-                true,
-                tr("اتصال خودکار هنگام راه‌اندازی", "Auto-connect on launch", "پەیوەندی خۆکار کاتی کردنەوە"),
-            )
-        }
         Text(
             tr(
                 "1. کشور دقیق داخل منطقه را سرور تعیین می‌کند و پس از اتصال با IP واقعی نمایش داده می‌شود.\n2. استفاده غیررسمی از شبکه رایگان است و ممکن است محدود شود.",
@@ -7074,7 +7065,8 @@ suspend fun runOneTest(
                     if (attempt < 6) delay(600)
                 }
                 // -1 = connected, ping unknown (dash, not red 0).
-                if (ping <= 0 && VpnState.ping.value > 0) ping = VpnState.ping.value
+                // No stale global fallback: VpnState.ping may belong
+                // to an earlier protocol/method.
                 resultPing = if (ping > 0) ping else -1L
                 val ip = VpnState.exitIp.value
                 result = "✅ " + tr("وصل شد با روش ", "Connected via ",
@@ -7437,6 +7429,12 @@ object UiTaskController {
             }
             var done = 0
             var netGone = false
+            // Variants mutate game prefs; restore the user's own
+            // game settings when test-all ends (any exit path).
+            val origGameMode = Prefs.str("game_mode", "auto")
+            val origGameMethod = Prefs.str("game_method", "auto")
+            val origGameTunnel = Prefs.str("game_tunnel_mode",
+                "tunnel")
             for (m in queue) {
                 while (testPaused && !cancelRequested) kotlinx.coroutines.delay(500)
                     if (cancelRequested) break
@@ -7480,6 +7478,9 @@ object UiTaskController {
                 Prefs.setBool("masque_h2", true)
                 putResult(m.id, agg)
             }
+            Prefs.setStr("game_mode", origGameMode)
+            Prefs.setStr("game_method", origGameMethod)
+            Prefs.setStr("game_tunnel_mode", origGameTunnel)
             val best = bestTestedMethod()
             if (best != null && !cancelRequested)
                 Prefs.setStr("last_method", best.id)
@@ -8002,7 +8003,7 @@ fun protocolMatches(
             "ready" -> Methods.readiness(d.id) == Readiness.READY
             "config" -> d.hasConfig ||
                 Methods.readiness(d.id) == Readiness.CONFIG
-            "account" -> d.id in listOf("geph", "freesocks", "urnetwork")
+            "account" -> Methods.readiness(d.id) == Readiness.ACCOUNT
             "country" -> d.countries
             "ipsame" -> Methods.readiness(d.id) == Readiness.IP_SAME
             else -> true

@@ -494,10 +494,10 @@ object Methods {
         // openvpn-client / sstp-client endpoints.
         "amneziawg", "openvpn", "wireguard_own",
         "telegram" -> Readiness.CONFIG
-        // Account-issued WireGuard file required; no in-app login.
-        "freesocks", "firefox", "residential" -> Readiness.CONFIG
-        // v6.6.0: real geph5 engine in app; own account secret needed.
-        "geph" -> Readiness.READY
+        // Account required (own account/key, entered in its panel):
+        // never shown as ready/free or plain config.
+        "freesocks", "firefox", "residential", "geph" ->
+            Readiness.ACCOUNT
         // No engine for the named brand/protocol in the app (v6.2.2):
         // Lantern/Geph must NOT say "needs config" as if pasting a
         // config made Lantern/Geph itself work — their own engine and
