@@ -438,8 +438,9 @@ object Aether {
             args += listOf("--noize", noize)
         }
         if (masqueFamily(method.protocol)) {
-            val sni = Prefs.str("aether_masque_sni", "chatgpt.com").trim()
-                .ifBlank { "chatgpt.com" }
+            val sni = Prefs.str("aether_masque_sni",
+                "www.chess.com,chatgpt.com").trim()
+                .ifBlank { "www.chess.com,chatgpt.com" }
             val names = sni.split(",").map { it.trim() }
                 .filter { hostLike(it) && !it.matches(Regex("""^(\d{1,3}\.){3}\d{1,3}$""")) }
                 .distinct()
@@ -488,7 +489,7 @@ object Aether {
             if (h2) {
                 args += "--h2"
                 if (!wayoutProfile) args += fragmentArgs("aether_",
-                    defaultOn = !manual, exact = manual)
+                    defaultOn = true, exact = false)
             } else if (wayoutProfile) {
                 // Real STUN opener on the MASQUE flow itself (aether
                 // --opener), not a side socket. No --h3 flag: H3 is
@@ -510,7 +511,7 @@ object Aether {
             }
             if (manual) {
                 args += echArgs("aether_")
-                args += fingerprintArgs(Prefs.str("aether_fingerprint", "chrome"))
+                args += fingerprintArgs(Prefs.str("aether_fingerprint", "chrome120"))
             }
         }
         if (manual) {

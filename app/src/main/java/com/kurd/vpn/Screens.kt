@@ -5382,11 +5382,11 @@ private val AetherCfgFieldKeys = listOf(
     "aether_target_strategy", "aether_remarks",
 )
 private val AetherCfgDefaults: Map<String, Any> = mapOf(
-    "aether_manual_proto" to "masque", "aether_manual_transport" to "h3",
-    "aether_masque_sni" to "chatgpt.com",
+    "aether_manual_proto" to "masque", "aether_manual_transport" to "h2",
+    "aether_masque_sni" to "www.chess.com,chatgpt.com",
     "aether_ech_dns" to "udp://1.1.1.1",
     "aether_ech_domain" to "cloudflare-ech.com",
-    "aether_fingerprint" to "chrome", "aether_opener" to "auto",
+    "aether_fingerprint" to "chrome120", "aether_opener" to "auto",
     "scan_mode" to "balanced", "aether_noize" to "auto",
     "aether_manual_psiphon_mode" to "off", "psiphon_transport" to "auto",
     "aether_psiphon_server_entries" to true,
@@ -5467,7 +5467,7 @@ fun aetherCfgSummary(fields: JSONObject): String {
     val proto = fields.optString("aether_manual_proto", "masque")
     parts += aetherProtoLabel(proto)
     if (proto in listOf("masque", "mim", "wgmasque")) {
-        parts += if (fields.optString("aether_manual_transport", "h3") == "h2")
+        parts += if (fields.optString("aether_manual_transport", "h2") == "h2")
             "HTTP/2" else "HTTP/3"
     }
     fun modeLabel(mode: String): String = when (mode) {
@@ -5915,17 +5915,10 @@ fun AetherManualBody(
     }
     when (page) {
         "register" -> WarpKeysPage(back = { page = "builder" })
+        // Builder is its own full form page (✓ AETHER ✕ header,
+        // fields top-to-bottom, scan pill, command, log) — no extra
+        // title/panel wrapping around it.
         "builder" -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CloseButton { page = "protocol" }
-                Spacer(Modifier.width(12.dp))
-                Text(tr("ساخت کانفیگ Aether", "Build Aether config",
-                    "دروستکردنی کانفیگی Aether"),
-                    fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f))
-                SectionHelpChip("aether_builder")
-            }
             AetherBuilderFields(
                 onRegister = { page = "register" },
                 connect = doConnect,
@@ -6107,7 +6100,7 @@ fun AetherBuilderFields(
     val tick = listOf(proto, scan, noize, psiMode, torMode, ipVersion,
         exitNode, dialMode,
         prefStr("aether_manual_transport", "h2"),
-        prefStr("aether_fingerprint", "chrome"),
+        prefStr("aether_fingerprint", "chrome120"),
         prefStr("aether_opener", "auto"),
         prefStr("aether_custom_command", ""),
         prefStr("aether_masque_sni", ""), prefStr("aether_peer_addr", ""),
@@ -6128,7 +6121,7 @@ fun AetherBuilderFields(
         prefStr("aether_api_host", ""),
         prefStr("aether_final_mask", ""),
         prefBool("aether_ech", false).toString(),
-        prefBool("aether_fragment", false).toString(),
+        prefBool("aether_fragment", true).toString(),
         prefBool("aether_psiphon_server_entries", true).toString(),
         prefBool("aether_tor_relays", false).toString(),
         prefStr("aether_handshake_via", ""),
@@ -6163,6 +6156,7 @@ fun AetherBuilderFields(
         }
     }
 
+    val warpVisible = psiMode != "only" && torMode != "only"
     val defaultLabel = "پیش‌فرض"
     val chainOptions = listOf(
         "off" to "خاموش",
@@ -6187,7 +6181,16 @@ fun AetherBuilderFields(
             }
             Text("AETHER", Modifier.weight(1f), fontSize = 21.sp,
                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            Spacer(Modifier.width(38.dp))
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.08f))
+                    .border(1.dp, Gold.copy(alpha = 0.35f), CircleShape)
+                    .clickable { onSaved() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("✕", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
         }
         // WARP-keys pill -> photo-2 page.
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
@@ -6200,27 +6203,78 @@ fun AetherBuilderFields(
         }
         PattTextField(tr("ملاحظات", "Remarks", "تێبینی"), "aether_remarks",
             ltr = false)
-        PattDropdown(
-            tr("پروتکل", "Protocol", "پرۆتۆکۆڵ"),
-            listOf("wg" to "WireGuard", "masque" to "MASQUE",
-                "wiw" to "WARP-in-WARP", "mim" to "MASQUE-in-MASQUE",
-                "wgmasque" to "WireGuard over MASQUE"),
-            proto,
-        ) { Prefs.setStr("aether_manual_proto", it) }
-        PattDropdown(L("scan"), scanOptions(), scan) {
-            Prefs.setStr("scan_mode", it)
+        if (warpVisible) {
+            PattDropdown(
+                tr("پروتکل", "Protocol", "پرۆتۆکۆڵ"),
+                listOf("masque" to "MASQUE", "wg" to "WireGuard",
+                    "wiw" to "WARP-in-WARP", "mim" to "MASQUE-in-MASQUE",
+                    "wgmasque" to "WireGuard over MASQUE"),
+                proto,
+            ) { Prefs.setStr("aether_manual_proto", it) }
+                if (proto in listOf("masque", "mim", "wgmasque")) {
+                    PattDropdown(
+                        tr("حمل‌ونقل MASQUE", "MASQUE transport",
+                            "گواستنەوەی MASQUE"),
+                        listOf("h3" to "HTTP/3", "h2" to "HTTP/2"),
+                        prefStr("aether_manual_transport", "h2"),
+                    ) { Prefs.setStr("aether_manual_transport", it) }
+                    PattTextField("SNI MASQUE", "aether_masque_sni",
+                        "www.chess.com,chatgpt.com")
+                    if (prefStr("aether_manual_transport", "h2") == "h2")
+                    PattSwitchRow(
+                        tr("تکه‌تکه‌کردن ClientHello",
+                            "Fragment ClientHello", "پارچەکردنی ClientHello"),
+                        tr("فقط روی HTTP/2", "HTTP/2 only",
+                            "تەنیا لەسەر HTTP/2"),
+                        prefBool("aether_fragment", true),
+                    ) { Prefs.setBool("aether_fragment", it) }
+                    if (prefBool("aether_fragment", true)) {
+                        PattTextField(tr("اندازهٔ تکه", "Fragment size",
+                            "قەبارەی پارچە"), "aether_fragment_size")
+                        PattTextField(tr("تأخیر تکه", "Fragment delay",
+                            "دواکەوتنی پارچە"), "aether_fragment_delay")
+                    }
+                    PattSwitchRow(
+                        "Encrypted Client Hello (ECH)", "",
+                        prefBool("aether_ech", false),
+                    ) { Prefs.setBool("aether_ech", it) }
+                    if (prefBool("aether_ech", false)) {
+                        PattTextField(tr("DNS برای ECH", "ECH DNS",
+                            "DNS بۆ ECH"), "aether_ech_dns", "udp://1.1.1.1")
+                        PattTextField(tr("دامنهٔ ECH", "ECH domain",
+                            "دۆمەینی ECH"), "aether_ech_domain",
+                            "cloudflare-ech.com")
+                    }
+                    PattDropdown(
+                        tr("اثر انگشت", "Fingerprint", "پەنجەمۆر"),
+                        fingerprintOptions(),
+                        prefStr("aether_fingerprint", "chrome120"),
+                    ) { Prefs.setStr("aether_fingerprint", it) }
+                    if (prefStr("aether_manual_transport", "h2") == "h3") {
+                        PattDropdown(
+                            "opener",
+                            listOf("auto" to L("auto"), "stun" to "STUN",
+                                "quic-v2" to "QUIC v2",
+                                "off" to tr("خاموش", "Off", "کوژاوە")),
+                            prefStr("aether_opener", "auto"),
+                        ) { Prefs.setStr("aether_opener", it) }
+                    }
+                }
+            PattDropdown(L("scan"), scanOptions(), scan) {
+                Prefs.setStr("scan_mode", it)
+            }
+            PattDropdown(
+                tr("مبهم‌سازی", "Obfuscation (noize)", "تێکەڵکردن"),
+                listOf("auto" to L("auto"),
+                    "off" to tr("خاموش", "Off", "کوژاوە"),
+                    "light" to tr("سبک", "Light", "سووک"),
+                    "firewall" to tr("فایروال", "Firewall", "دیواری ئاگر"),
+                    "balanced" to tr("متعادل", "Balanced", "هاوسەنگ"),
+                    "gfw" to "GFW",
+                    "aggressive" to tr("تهاجمی", "Aggressive", "هێرشکار")),
+                noize,
+            ) { Prefs.setStr("aether_noize", it) }
         }
-        PattDropdown(
-            tr("مبهم‌سازی", "Obfuscation (noize)", "تێکەڵکردن"),
-            listOf("auto" to L("auto"),
-                "off" to tr("خاموش", "Off", "کوژاوە"),
-                "light" to tr("سبک", "Light", "سووک"),
-                "firewall" to tr("فایروال", "Firewall", "دیواری ئاگر"),
-                "balanced" to tr("متعادل", "Balanced", "هاوسەنگ"),
-                "gfw" to "GFW",
-                "aggressive" to tr("تهاجمی", "Aggressive", "هێرشکار")),
-            noize,
-        ) { Prefs.setStr("aether_noize", it) }
         PattDropdown(
             "exit-node",
             listOf("" to "freedom ($defaultLabel)") +
@@ -6344,6 +6398,20 @@ fun AetherBuilderFields(
                     "aether_tor_bridge_lines", singleLine = false)
             }
         }
+            if (proto in listOf("wiw", "mim")) {
+                PattTextField(tr("هاپ بیرونی (آی‌پی:پورت)",
+                    "Outer hop (ip:port)", "هۆپی دەرەکی (ip:port)"),
+                    "aether_outer")
+                PattTextField(tr("هاپ داخلی (آی‌پی:پورت)",
+                    "Inner hop (ip:port)", "هۆپی ناوەکی (ip:port)"),
+                    "aether_inner")
+            }
+            if (proto == "wgmasque") {
+                PattTextField(tr("اندپوینت وایرگارد داخلی",
+                    "Inner WireGuard endpoint",
+                    "خاڵی کۆتایی وایەرگاردی ناوەکی"), "aether_gool_peer")
+                PattTextField("NAT64", "aether_nat64")
+            }
         PattTextField(tr("نشانی", "Address", "ناونیشان"), "aether_peer_addr")
         PattTextField(tr("پورت", "Port", "پۆرت"), "aether_peer_port")
         PattDropdown(
@@ -6367,69 +6435,6 @@ fun AetherBuilderFields(
         }
         if (showOther) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (proto in listOf("masque", "mim", "wgmasque")) {
-                    PattDropdown(
-                        tr("حمل‌ونقل MASQUE", "MASQUE transport",
-                            "گواستنەوەی MASQUE"),
-                        listOf("h3" to "HTTP/3", "h2" to "HTTP/2"),
-                        prefStr("aether_manual_transport", "h2"),
-                    ) { Prefs.setStr("aether_manual_transport", it) }
-                    PattTextField("SNI MASQUE", "aether_masque_sni",
-                        "chatgpt.com")
-                    if (prefStr("aether_manual_transport", "h2") == "h2")
-                    PattSwitchRow(
-                        tr("تکه‌تکه‌کردن ClientHello",
-                            "Fragment ClientHello", "پارچەکردنی ClientHello"),
-                        tr("فقط روی HTTP/2", "HTTP/2 only",
-                            "تەنیا لەسەر HTTP/2"),
-                        prefBool("aether_fragment", false),
-                    ) { Prefs.setBool("aether_fragment", it) }
-                    if (prefBool("aether_fragment", false)) {
-                        PattTextField(tr("اندازهٔ تکه", "Fragment size",
-                            "قەبارەی پارچە"), "aether_fragment_size")
-                        PattTextField(tr("تأخیر تکه", "Fragment delay",
-                            "دواکەوتنی پارچە"), "aether_fragment_delay")
-                    }
-                    PattSwitchRow(
-                        "Encrypted Client Hello (ECH)", "",
-                        prefBool("aether_ech", false),
-                    ) { Prefs.setBool("aether_ech", it) }
-                    if (prefBool("aether_ech", false)) {
-                        PattTextField(tr("DNS برای ECH", "ECH DNS",
-                            "DNS بۆ ECH"), "aether_ech_dns", "udp://1.1.1.1")
-                        PattTextField(tr("دامنهٔ ECH", "ECH domain",
-                            "دۆمەینی ECH"), "aether_ech_domain",
-                            "cloudflare-ech.com")
-                    }
-                    PattDropdown(
-                        tr("اثر انگشت", "Fingerprint", "پەنجەمۆر"),
-                        fingerprintOptions(),
-                        prefStr("aether_fingerprint", "chrome"),
-                    ) { Prefs.setStr("aether_fingerprint", it) }
-                    if (prefStr("aether_manual_transport", "h2") == "h3") {
-                        PattDropdown(
-                            "opener",
-                            listOf("auto" to L("auto"), "stun" to "STUN",
-                                "quic-v2" to "QUIC v2",
-                                "off" to tr("خاموش", "Off", "کوژاوە")),
-                            prefStr("aether_opener", "auto"),
-                        ) { Prefs.setStr("aether_opener", it) }
-                    }
-                }
-                if (proto in listOf("wiw", "mim")) {
-                    PattTextField(tr("هاپ بیرونی (آی‌پی:پورت)",
-                        "Outer hop (ip:port)", "هۆپی دەرەکی (ip:port)"),
-                        "aether_outer")
-                    PattTextField(tr("هاپ داخلی (آی‌پی:پورت)",
-                        "Inner hop (ip:port)", "هۆپی ناوەکی (ip:port)"),
-                        "aether_inner")
-                }
-                if (proto == "wgmasque") {
-                    PattTextField(tr("اندپوینت وایرگارد داخلی",
-                        "Inner WireGuard endpoint",
-                        "خاڵی کۆتایی وایەرگاردی ناوەکی"), "aether_gool_peer")
-                    PattTextField("NAT64", "aether_nat64")
-                }
                 PattTextField(tr("DNS داخل تونل", "Tunnel DNS",
                     "DNSی ناو تونێل"), "aether_dns")
                 PattTextField(tr("کشور خروجی اجباری (مثل !IR)",
