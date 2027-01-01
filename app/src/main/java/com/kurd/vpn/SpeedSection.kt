@@ -6,8 +6,14 @@ import android.app.NotificationManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.content.Intent
+import android.media.RingtoneManager
+import android.os.Build
 import android.os.PowerManager
 import android.os.StatFs
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -90,7 +96,15 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URL
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Calendar
@@ -270,6 +284,183 @@ object NetTest {
     val liveUpS = mutableStateOf(0L)
     val phaseS = mutableStateOf(TestPhase.IDLE)
     val jitterS = mutableStateOf(-1L)
+}
+
+/**
+ * «شکار آی‌پی بدون فیلتر» (own code, no Shizuku/root): keeps probing
+ * Telegram / YouTube / Instagram over IPv4 and IPv6 with a real TLS
+ * handshake (SNI included, so an SNI-blocked path fails honestly).
+ * When all three answer on one family it notifies with sound and
+ * vibration. It cannot toggle airplane mode itself; the card guides
+ * the user to do it by hand and the loop retests automatically as
+ * soon as the network comes back with (hopefully) a fresh IP.
+ */
+object IpHunt {
+    data class SiteResult(
+        val name: String,
+        val v4: Long,   // ms, -1 = failed, -2 = no IPv4 address
+        val v6: Long,   // ms, -1 = failed, -2 = no IPv6 address
+    )
+
+    val runningS = mutableStateOf(false)
+    val resultsS = mutableStateOf<List<SiteResult>>(emptyList())
+    val attemptS = mutableIntStateOf(0)
+    val foundS = mutableStateOf("")
+    val noteS = mutableStateOf("")
+
+    private val sites = listOf(
+        "تلگرام" to "telegram.org",
+        "یوتیوب" to "www.youtube.com",
+        "اینستاگرام" to "www.instagram.com",
+    )
+
+    private fun probeFamily(host: String, v6: Boolean): Long {
+        val t0 = System.currentTimeMillis()
+        return try {
+            val addrs = InetAddress.getAllByName(host).filter {
+                if (v6) it is Inet6Address else it is Inet4Address
+            }
+            if (addrs.isEmpty()) return -2L
+            var lastErr: Throwable? = null
+            for (addr in addrs.take(3)) {
+                try {
+                    Socket().use { raw ->
+                        raw.connect(InetSocketAddress(addr, 443), 4_000)
+                        raw.soTimeout = 4_000
+                        val ssl = (SSLSocketFactory.getDefault()
+                            as SSLSocketFactory)
+                            .createSocket(raw, host, 443, true)
+                            as SSLSocket
+                        ssl.use { s ->
+                            s.soTimeout = 4_000
+                            val params = s.sslParameters
+                            params.serverNames = listOf(SNIHostName(host))
+                            s.sslParameters = params
+                            s.startHandshake()
+                        }
+                    }
+                    return (System.currentTimeMillis() - t0)
+                        .coerceAtLeast(1L)
+                } catch (t: Throwable) { lastErr = t }
+            }
+            if (lastErr != null) -1L else -1L
+        } catch (_: Throwable) { -1L }
+    }
+
+    private suspend fun probeAll(): List<SiteResult> =
+        withContext(Dispatchers.IO) {
+            sites.map { (name, host) ->
+                SiteResult(name, probeFamily(host, false),
+                    probeFamily(host, true))
+            }
+        }
+
+    private fun networkUp(ctx: Context): Boolean = try {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val net = cm?.activeNetwork
+        val caps = if (net != null) cm.getNetworkCapabilities(net)
+            else null
+        caps != null && (caps.hasTransport(
+            NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+    } catch (_: Throwable) { false }
+
+    private fun alertFound(ctx: Context, family: String) {
+        try {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            val sound = RingtoneManager.getDefaultUri(
+                RingtoneManager.TYPE_NOTIFICATION)
+            val ch = NotificationChannel("ip_hunt",
+                "شکار آی‌پی بدون فیلتر",
+                NotificationManager.IMPORTANCE_HIGH)
+            ch.setSound(sound, null)
+            ch.enableVibration(true)
+            ch.vibrationPattern = longArrayOf(0, 250, 120, 250)
+            nm.createNotificationChannel(ch)
+            val n = Notification.Builder(ctx, "ip_hunt")
+                .setContentTitle("KURD VPN")
+                .setContentText("آی‌پی بدون فیلتر پیدا شد ($family): " +
+                    "تلگرام، یوتیوب و اینستاگرام پاسخ دادند.")
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSound(sound)
+                .setVibrate(longArrayOf(0, 250, 120, 250))
+                .setAutoCancel(true)
+                .build()
+            nm.notify(7006, n)
+        } catch (_: Throwable) { }
+        if (Prefs.bool("vibrate_on_toggle", true)) {
+            try {
+                val vibrator: Vibrator? =
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        ctx.getSystemService(VibratorManager::class.java)
+                            ?.defaultVibrator
+                    } else {
+                        @Suppress("DEPRECATION")
+                        ctx.getSystemService(Vibrator::class.java)
+                    }
+                vibrator?.vibrate(VibrationEffect.createWaveform(
+                    longArrayOf(0, 250, 120, 250), -1))
+            } catch (_: Throwable) { }
+        }
+    }
+
+    fun start(ctx: Context) {
+        if (runningS.value) return
+        runningS.value = true
+        foundS.value = ""
+        attemptS.intValue = 0
+        noteS.value = ""
+        val appCtx = ctx.applicationContext
+        com.kurd.vpn.core.TaskFg.acquire(appCtx,
+            "شکار آی‌پی بدون فیلتر در پس‌زمینه ادامه دارد")
+        NetTest.scope.launch {
+            var wasDown = false
+            try {
+                while (runningS.value) {
+                    if (!networkUp(appCtx)) {
+                        wasDown = true
+                        noteS.value = "شبکه قطع است؛ " +
+                            "به محض برگشتن، خودکار دوباره تست می‌شود."
+                        delay(1_500)
+                        continue
+                    }
+                    if (wasDown) {
+                        wasDown = false
+                        noteS.value = "شبکه برگشت؛ " +
+                            "با آی‌پی تازه دوباره تست شد."
+                    }
+                    attemptS.intValue += 1
+                    val res = probeAll()
+                    resultsS.value = res
+                    val v4Ok = res.all { it.v4 > 0L }
+                    val v6Ok = res.all { it.v6 > 0L }
+                    if (v4Ok || v6Ok) {
+                        val family = if (v4Ok) "IPv4" else "IPv6"
+                        foundS.value = family
+                        noteS.value = "پیدا شد؛ همین آی‌پی را نگه دار " +
+                            "و حالت پرواز را دیگر نزن."
+                        alertFound(appCtx, family)
+                        break
+                    }
+                    // Wait, but retest at once if the network drops
+                    // and returns (manual airplane toggle = new IP).
+                    var waited = 0L
+                    while (runningS.value && waited < 8_000L) {
+                        delay(500); waited += 500
+                        if (!networkUp(appCtx)) { wasDown = true; break }
+                    }
+                }
+            } catch (_: CancellationException) {
+            } catch (t: Throwable) {
+                noteS.value = "خطا: ${t.message ?: t.javaClass.simpleName}"
+            }
+            runningS.value = false
+            com.kurd.vpn.core.TaskFg.release()
+        }
+    }
+
+    fun stop() { runningS.value = false }
 }
 
 fun sensitiveVerdict(methodId: String, live: Boolean, leakBad: Boolean?, exitLoc: String): List<String> {
@@ -655,6 +846,102 @@ fun SpeedSectionScreen(
                         Text(line, fontSize = 12.5.sp,
                             color = Color.White.copy(alpha = 0.9f),
                             lineHeight = 18.sp)
+                    }
+                }
+            }
+        }
+
+        // «شکار آی‌پی بدون فیلتر»: continuous site probe + manual
+        // airplane guide, no Shizuku/root.
+        item(key = "iphunt") {
+            val huntRunning by IpHunt.runningS
+            val huntResults by IpHunt.resultsS
+            val huntAttempt by IpHunt.attemptS
+            val huntFound by IpHunt.foundS
+            val huntNote by IpHunt.noteS
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("شکار آی‌پی بدون فیلتر",
+                        "Unfiltered IP hunt", "گەڕان بەدوای IP"),
+                        fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                        color = Color.White)
+                    Text("1. بدون VPN شروع کن؛ تلگرام، یوتیوب و " +
+                        "اینستاگرام پیوسته تست می‌شوند.",
+                        fontSize = 12.sp, color = KurdColors.TextDim)
+                    Text("2. اگر پاسخ ندادند، حالت پرواز را روشن و " +
+                        "خاموش کن تا آی‌پی عوض شود؛ تست خودش ادامه دارد.",
+                        fontSize = 12.sp, color = KurdColors.TextDim)
+                    Text("3. هر سه که پاسخ دادند، با صدا و لرزش خبر می‌دهم.",
+                        fontSize = 12.sp, color = KurdColors.TextDim)
+                    if (live) {
+                        Text("الان VPN وصل است؛ برای شکار آی‌پی اول " +
+                            "VPN را قطع کن، وگرنه تست از داخل تونل می‌رود.",
+                            fontSize = 12.sp, color = KurdColors.Amber)
+                    }
+                    KurdRedButton(
+                        text = if (huntRunning)
+                            tr("توقف شکار", "Stop hunt", "وەستاندن")
+                        else tr("شروع شکار آی‌پی", "Start IP hunt",
+                            "دەستپێکردن"),
+                        enabled = true, heightDp = 50.dp, accent = accent,
+                    ) {
+                        if (huntRunning) IpHunt.stop()
+                        else IpHunt.start(ctx)
+                    }
+                    KurdDarkButton(
+                        tr("باز کردن حالت پرواز", "Open airplane mode",
+                            "کردنەوەی دۆخی فڕۆکە"),
+                        Modifier.fillMaxWidth(), 46.dp,
+                    ) {
+                        try {
+                            ctx.startActivity(Intent(
+                                android.provider.Settings
+                                    .ACTION_AIRPLANE_MODE_SETTINGS))
+                        } catch (_: Throwable) {
+                            try {
+                                ctx.startActivity(Intent(
+                                    android.provider.Settings
+                                        .ACTION_SETTINGS))
+                            } catch (_: Throwable) { }
+                        }
+                    }
+                    if (huntAttempt > 0) {
+                        Text("تلاش $huntAttempt" +
+                            if (huntRunning) " · در حال تست…" else "",
+                            fontSize = 12.sp, color = KurdColors.TextDim)
+                    }
+                    huntResults.forEach { r ->
+                        fun cell(ms: Long): String = when {
+                            ms > 0L -> "پاسخ داد ($ms ms)"
+                            ms == -2L -> "ندارد"
+                            else -> "وصل نشد"
+                        }
+                        Row(Modifier.fillMaxWidth(),
+                            horizontalArrangement =
+                                Arrangement.SpaceBetween) {
+                            Text(r.name, fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White)
+                            Text("IPv4: ${cell(r.v4)}",
+                                fontSize = 12.sp,
+                                color = if (r.v4 > 0L)
+                                    Color(0xFF4ADE80)
+                                else Color(0xFFFF5252))
+                            Text("IPv6: ${cell(r.v6)}",
+                                fontSize = 12.sp,
+                                color = if (r.v6 > 0L)
+                                    Color(0xFF4ADE80)
+                                else Color(0xFFFF5252))
+                        }
+                    }
+                    if (huntFound.isNotBlank()) {
+                        Text("✅ آی‌پی بدون فیلتر پیدا شد ($huntFound).",
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            color = Color(0xFF4ADE80))
+                    }
+                    if (huntNote.isNotBlank()) {
+                        Text(huntNote, fontSize = 12.sp,
+                            color = KurdColors.TextDim)
                     }
                 }
             }
