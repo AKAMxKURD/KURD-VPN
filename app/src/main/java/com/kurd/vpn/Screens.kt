@@ -4953,10 +4953,13 @@ private val AetherCfgFieldKeys = listOf(
     "aether_gool_peer", "aether_nat64", "ip_version", "aether_dns",
     "aether_exit_loc", "local_port", "lan_share", "aether_api_address",
     "aether_api_sni", "aether_api_host", "aether_custom_command",
+    "aether_handshake_via", "aether_psiphon_tactics",
+    "aether_tor_bridge_source", "aether_tcp_user_timeout",
+    "aether_target_strategy", "aether_remarks",
 )
 private val AetherCfgDefaults: Map<String, Any> = mapOf(
     "aether_manual_proto" to "masque", "aether_manual_transport" to "h3",
-    "aether_masque_sni" to "www.cloudflare.com",
+    "aether_masque_sni" to "chatgpt.com",
     "aether_ech_dns" to "udp://1.1.1.1",
     "aether_ech_domain" to "cloudflare-ech.com",
     "aether_fingerprint" to "chrome", "aether_opener" to "auto",
@@ -5057,6 +5060,11 @@ fun aetherCfgSummary(fields: JSONObject): String {
         .takeIf { it.isNotEmpty() }?.let {
             parts += tr("تور", "Tor", "تۆر") + ": $it"
         }
+    val outer = fields.optString("aether_outer").trim()
+    val inner = fields.optString("aether_inner").trim()
+    if (outer.isNotEmpty()) parts += "$outer → $inner"
+    val gool = fields.optString("aether_gool_peer").trim()
+    if (gool.isNotEmpty()) parts += gool
     val addr = fields.optString("aether_peer_addr").trim()
     val port = fields.optString("aether_peer_port").trim()
     if (addr.isNotEmpty()) parts += addr +
@@ -5426,7 +5434,7 @@ fun AetherLogBox() {
                     RoundedCornerShape(14.dp))
                 .padding(12.dp),
         ) {
-            val tail = lines.takeLast(30)
+            val tail = lines.takeLast(500)
             if (tail.isEmpty()) {
                 Text("—", color = Color.White.copy(alpha = 0.5f),
                     fontSize = 12.sp)
@@ -5596,6 +5604,57 @@ fun AetherConfigBuilderScreen(back: () -> Unit, connect: (String) -> Unit) {
  * version, other settings (collapsed), scan pill, command, log.
  */
 @Composable
+/** PattNG-style validation: exact reason, never silent drop. */
+fun aetherBuilderError(ctx: android.content.Context): String? {
+    if (Prefs.str("aether_remarks", "").isBlank())
+        return "ملاحظات (اسم کانفیگ) اجباری است."
+    val proto = Prefs.str("aether_manual_proto", "masque")
+    val psi = Prefs.str("aether_manual_psiphon_mode", "off")
+    val tor = Prefs.str("aether_manual_tor_mode", "off")
+    val masque = proto in listOf("masque", "mim", "wgmasque")
+    if (psi == "reverse" && !masque)
+        return "سایفون حامل فقط با پروتکل روی MASQUE می‌شود."
+    if (tor == "reverse" && !masque)
+        return "تور حامل فقط با پروتکل روی MASQUE می‌شود."
+    if (psi != "off" && tor != "off" &&
+        !((psi == "chain" && tor == "reverse") ||
+            (psi == "reverse" && tor == "chain")))
+        return "سایفون و تور فقط تودرتو می‌شوند: یکی داخل تونل، یکی حامل."
+    if (!finalMaskValid(Prefs.str("aether_final_mask", "")))
+        return "finalMask باید خالی یا یک JSON درست باشد."
+    val exit = Prefs.str("aether_exit_node", "").trim()
+    if (exit.isNotBlank() && exit !in Xray.exitNodeNames())
+        return "exit-node «$exit» پیدا نشد؛ اول آن کانفیگ را ذخیره کن."
+    val addr = Prefs.str("aether_peer_addr", "").trim()
+    val port = Prefs.str("aether_peer_port", "").trim()
+    if ((addr.isBlank()) != (port.isBlank()))
+        return "نشانی و پورت هر دو با هم، یا هر دو خالی (اسکن خودکار)."
+    if (addr.isNotBlank() &&
+        !addr.matches(Regex("""^(\d{1,3}\.){3}\d{1,3}$""")))
+        return "نشانی تک‌هاپ باید IP باشد."
+    if (port.isNotBlank() && (port.toIntOrNull() ?: 0) !in 1..65535)
+        return "پورت درست نیست (1 تا 65535)."
+    if (proto in listOf("wiw", "mim")) {
+        val outer = Prefs.str("aether_outer", "").trim()
+        val inner = Prefs.str("aether_inner", "").trim()
+        if ((outer.isBlank()) != (inner.isBlank()))
+            return "هر دو هاپ با هم، یا هر دو خالی (اسکن هر دو را پیدا می‌کند)."
+        if (outer.isNotBlank() &&
+            outer.substringBeforeLast(":") == inner.substringBeforeLast(":"))
+            return "دو هاپ باید نشانی متفاوت داشته باشند."
+    }
+    if (Prefs.str("aether_tor_bridges_mode", "auto") == "own" &&
+        tor != "off" &&
+        Prefs.str("aether_tor_bridge_lines", "").lines()
+            .none { it.isNotBlank() && !it.trim().startsWith("#") })
+        return "دست‌کم یک خط پل شخصی لازم است."
+    val tcp = Prefs.str("aether_tcp_user_timeout", "").trim()
+    if (tcp.isNotBlank() && (tcp.toIntOrNull() ?: 0) <= 0)
+        return "tcpUserTimeout باید عدد میلی‌ثانیه باشد."
+    return null
+}
+
+@Composable
 fun AetherBuilderFields(
     onRegister: () -> Unit,
     connect: (String) -> Unit,
@@ -5618,12 +5677,12 @@ fun AetherBuilderFields(
     val exitNode = prefStr("aether_exit_node", "")
     val dialMode = prefStr("aether_dial_mode", "")
     val savedRaw = prefStr("aether_saved_configs", "")
-    val savedNames = remember(savedRaw) { loadSavedAetherCfgs().map { it.name } }
+    val savedNames = remember(savedRaw) { Xray.exitNodeNames() }
 
     // Recompute the displayed command when any field changes.
     val tick = listOf(proto, scan, noize, psiMode, torMode, ipVersion,
         exitNode, dialMode,
-        prefStr("aether_manual_transport", "h3"),
+        prefStr("aether_manual_transport", "h2"),
         prefStr("aether_fingerprint", "chrome"),
         prefStr("aether_opener", "auto"),
         prefStr("aether_custom_command", ""),
@@ -5645,9 +5704,16 @@ fun AetherBuilderFields(
         prefStr("aether_api_host", ""),
         prefStr("aether_final_mask", ""),
         prefBool("aether_ech", false).toString(),
-        prefBool("aether_fragment", true).toString(),
+        prefBool("aether_fragment", false).toString(),
         prefBool("aether_psiphon_server_entries", true).toString(),
-        prefBool("aether_tor_relays", false).toString()).joinToString("|")
+        prefBool("aether_tor_relays", false).toString(),
+        prefStr("aether_handshake_via", ""),
+        prefStr("aether_psiphon_tactics", "auto"),
+        prefStr("aether_tor_bridge_source", "both"),
+        prefStr("aether_tcp_user_timeout", ""),
+        prefStr("aether_target_strategy", ""),
+        prefStr("local_port", "").toString(),
+        prefBool("lan_share", false).toString()).joinToString("|")
     val command = remember(tick) {
         try { Aether.displayCommand(ctx, Aether.manualArgs(ctx)) }
         catch (_: Exception) { "" }
@@ -5655,6 +5721,11 @@ fun AetherBuilderFields(
     var editedCommand by remember(command) { mutableStateOf(command) }
 
     fun saveConfig() {
+        val err = aetherBuilderError(ctx)
+        if (err != null) { toast(ctx, err); return }
+        Prefs.setStr("aether_custom_command",
+            if (editedCommand.trim() != command.trim())
+                editedCommand.trim() else "")
         if (!finalMaskValid(Prefs.str("aether_final_mask", ""))) {
             toast(ctx, tr("finalMask باید خالی یا یک JSON درست باشد",
                 "finalMask must be empty or one valid JSON object",
@@ -5743,17 +5814,39 @@ fun AetherBuilderFields(
                 "JSONی خاوی finalMask بۆ exit-node، قالب: " +
                     "{ FinalMaskObject }"),
             "aether_final_mask", singleLine = false, helper = defaultLabel)
-        PattDropdown(
-            "exit-node dialMode",
-            listOf("" to defaultLabel, "oob.0" to "oob.0") +
-                if (dialMode.isNotBlank() && dialMode != "oob.0")
-                    listOf(dialMode to dialMode) else emptyList(),
-            dialMode, helper = defaultLabel,
-        ) { Prefs.setStr("aether_dial_mode", it) }
+        if (exitNode.isNotBlank()) Text(
+            "finalMask و dialMode فقط با freedom کار می‌کنند و الان خاموش‌اند.",
+            fontSize = 12.5.sp, color = Color(0xFFFFC107))
+        if (exitNode.isBlank()) {
+            PattDropdown(
+                "exit-node dialMode",
+                listOf("" to defaultLabel, "oob.0" to "oob.0",
+                    "oob.0,0" to "oob.0,0", "ttl.10" to "ttl.10",
+                    "Decoy222.auto.chatgpt.com" to
+                        "Decoy222.auto.chatgpt.com"),
+                dialMode, helper = defaultLabel,
+            ) { Prefs.setStr("aether_dial_mode", it) }
+            PattTextField("dialMode (متن آزاد)", "aether_dial_mode")
+        }
         PattDropdown(tr("سایفون", "Psiphon", "سایفۆن"), chainOptions,
             psiMode) { Prefs.setStr("aether_manual_psiphon_mode", it) }
+        if (proto in listOf("masque", "mim", "wgmasque") &&
+            psiMode != "only" && torMode != "only" &&
+            prefStr("aether_manual_transport", "h2") == "h3") {
+            PattDropdown(
+                tr("هندشیک از طریق سایفون (کشور)",
+                    "Handshake via Psiphon (country)",
+                    "هەندشێک لە ڕێگەی سایفۆن (وڵات)"),
+                listOf("" to tr("خاموش", "Off", "کوژاوە")) +
+                    Catalog.psiphonRegions.sorted().map {
+                        it to "${flagEmoji(it)} ${countryFaName(it)} ($it)"
+                    },
+                prefStr("aether_handshake_via", ""),
+            ) { Prefs.setStr("aether_handshake_via", it) }
+        }
         // Psiphon settings appear IMMEDIATELY under the Psiphon dropdown.
-        if (psiMode != "off") {
+        if (psiMode != "off" ||
+            prefStr("aether_handshake_via", "").isNotBlank()) {
             PattDropdown(
                 tr("حمل‌ونقل سایفون", "Psiphon transport",
                     "گواستنەوەی سایفۆن"),
@@ -5761,7 +5854,7 @@ fun AetherBuilderFields(
                     "direct" to tr("مستقیم", "Direct", "ڕاستەوخۆ")),
                 prefStr("psiphon_transport", "auto"),
             ) { Prefs.setStr("psiphon_transport", it) }
-            PattDropdown(
+            if (psiMode != "off") PattDropdown(
                 L("country"),
                 listOf("" to L("auto")) + Catalog.countries
                     .filter { it.first.isNotBlank() }
@@ -5782,6 +5875,20 @@ fun AetherBuilderFields(
                 "--psiphon-server-entries shipped-list",
                 prefBool("aether_psiphon_server_entries", true),
             ) { Prefs.setBool("aether_psiphon_server_entries", it) }
+            PattDropdown(
+                tr("تاکتیک‌های سایفون", "Psiphon tactics",
+                    "تاکتیکەکانی سایفۆن"),
+                listOf("auto" to L("auto"),
+                    "off" to tr("خاموش", "Off", "کوژاوە"),
+                    "on" to tr("روشن", "On", "کراوە")),
+                prefStr("aether_psiphon_tactics", "auto"),
+            ) { Prefs.setStr("aether_psiphon_tactics", it) }
+            OutlinedButton(onClick = {
+                if (Aether.clearPsiphonData(ctx))
+                    toast(ctx, "دادهٔ سایفون پاک شد ✅")
+                else toast(ctx, "اول اتصال/اسکن را قطع کن.")
+            }) { Text(tr("پاک‌کردن دادهٔ سایفون", "Clear Psiphon data",
+                "پاککردنەوەی داتای سایفۆن")) }
         }
         PattDropdown(tr("تور (Tor)", "Tor", "تۆر (Tor)"), chainOptions,
             torMode) { Prefs.setStr("aether_manual_tor_mode", it) }
@@ -5789,20 +5896,31 @@ fun AetherBuilderFields(
         if (torMode != "off") {
             PattDropdown(
                 tr("پل‌های تور", "Tor bridges", "پردەکانی تۆر"),
-                listOf("auto" to L("auto"),
+                listOf("auto" to tr("وقتی تور بسته است", "When Tor is blocked",
+                        "کاتێک تۆر داخراوە"),
                     "on" to tr("از اول پل", "Bridges first",
                         "سەرەتا پرد"),
-                    "off" to tr("بدون پل", "No bridges", "بەبێ پرد")),
+                    "off" to tr("بدون پل", "No bridges", "بەبێ پرد"),
+                    "own" to tr("خط پل شخصی", "My own bridge lines",
+                        "دێڕی پردی خۆم")),
                 prefStr("aether_tor_bridges_mode", "auto"),
             ) { Prefs.setStr("aether_tor_bridges_mode", it) }
-            PattTextField(tr("خط پل (هر خط یکی)",
-                "Bridge lines (one per line)",
-                "دێڕی پرد (هەر دێڕێک یەکێک)"),
-                "aether_tor_bridge_lines", singleLine = false)
-            PattSwitchRow(tr("رله‌های تور", "Tor relays",
-                "ڕێڵەکانی تۆر"), "",
-                prefBool("aether_tor_relays", false),
-            ) { Prefs.setBool("aether_tor_relays", it) }
+            if (prefStr("aether_tor_bridges_mode", "auto") in
+                listOf("auto", "on")) {
+                PattDropdown(
+                    tr("منابع پل", "Bridge sources", "سەرچاوەکانی پرد"),
+                    listOf("both" to "bridgedb + رله‌های عمومی",
+                        "relays" to "فقط رله‌های عمومی",
+                        "bridgedb" to "فقط bridgedb"),
+                    prefStr("aether_tor_bridge_source", "both"),
+                ) { Prefs.setStr("aether_tor_bridge_source", it) }
+            }
+            if (prefStr("aether_tor_bridges_mode", "auto") == "own") {
+                PattTextField(tr("خط پل (هر خط یکی، حداکثر 6)",
+                    "Bridge lines (one per line, max 6)",
+                    "دێڕی پرد (هەر دێڕێک یەکێک)"),
+                    "aether_tor_bridge_lines", singleLine = false)
+            }
         }
         PattTextField(tr("نشانی", "Address", "ناونیشان"), "aether_peer_addr")
         PattTextField(tr("پورت", "Port", "پۆرت"), "aether_peer_port")
@@ -5832,18 +5950,19 @@ fun AetherBuilderFields(
                         tr("حمل‌ونقل MASQUE", "MASQUE transport",
                             "گواستنەوەی MASQUE"),
                         listOf("h3" to "HTTP/3", "h2" to "HTTP/2"),
-                        prefStr("aether_manual_transport", "h3"),
+                        prefStr("aether_manual_transport", "h2"),
                     ) { Prefs.setStr("aether_manual_transport", it) }
                     PattTextField("SNI MASQUE", "aether_masque_sni",
-                        "www.cloudflare.com")
+                        "chatgpt.com")
+                    if (prefStr("aether_manual_transport", "h2") == "h2")
                     PattSwitchRow(
                         tr("تکه‌تکه‌کردن ClientHello",
                             "Fragment ClientHello", "پارچەکردنی ClientHello"),
                         tr("فقط روی HTTP/2", "HTTP/2 only",
                             "تەنیا لەسەر HTTP/2"),
-                        prefBool("aether_fragment", true),
+                        prefBool("aether_fragment", false),
                     ) { Prefs.setBool("aether_fragment", it) }
-                    if (prefBool("aether_fragment", true)) {
+                    if (prefBool("aether_fragment", false)) {
                         PattTextField(tr("اندازهٔ تکه", "Fragment size",
                             "قەبارەی پارچە"), "aether_fragment_size")
                         PattTextField(tr("تأخیر تکه", "Fragment delay",
@@ -5865,7 +5984,7 @@ fun AetherBuilderFields(
                         fingerprintOptions(),
                         prefStr("aether_fingerprint", "chrome"),
                     ) { Prefs.setStr("aether_fingerprint", it) }
-                    if (prefStr("aether_manual_transport", "h3") == "h3") {
+                    if (prefStr("aether_manual_transport", "h2") == "h3") {
                         PattDropdown(
                             "opener",
                             listOf("auto" to L("auto"), "stun" to "STUN",
@@ -5895,7 +6014,17 @@ fun AetherBuilderFields(
                     "Forced exit country (e.g. !IR)",
                     "وڵاتی دەرچوونی ناچاری (وەک !IR)"), "aether_exit_loc")
                 PattTextField("tcpUserTimeout", "aether_tcp_user_timeout")
-                PattTextField("targetStrategy", "aether_target_strategy")
+                PattDropdown(
+                    "targetStrategy",
+                    listOf("" to defaultLabel, "AsIs" to "AsIs",
+                        "UseIP" to "UseIP", "UseIPv4" to "UseIPv4",
+                        "UseIPv6" to "UseIPv6",
+                        "ForceIP" to "ForceIP", "ForceIPv4" to "ForceIPv4",
+                        "ForceIPv6" to "ForceIPv6",
+                        "ForceIPv4v6" to "ForceIPv4v6",
+                        "ForceIPv6v4" to "ForceIPv6v4"),
+                    prefStr("aether_target_strategy", ""),
+                ) { Prefs.setStr("aether_target_strategy", it) }
                 PattTextField(tr("نشانی API", "API address",
                     "ناونیشانی API"), "aether_api_address")
                 PattTextField(tr("نام سرور API (SNI)", "API server name (SNI)",
@@ -5948,6 +6077,8 @@ fun AetherBuilderFields(
             })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
+                val err = aetherBuilderError(ctx)
+                if (err != null) { toast(ctx, err); return@Button }
                 if (!finalMaskValid(Prefs.str("aether_final_mask", ""))) {
                     toast(ctx, tr(
                         "finalMask باید خالی یا یک JSON درست باشد",
@@ -5977,6 +6108,11 @@ fun AetherBuilderFields(
 fun fingerprintOptions(): List<Pair<String, String>> = listOf(
     "chrome" to "Chrome", "chrome120" to "Chrome 120",
     "firefox" to "Firefox", "python" to "Semi-Python", "go" to "Go",
+    "chrome_shuffle" to "Chrome (shuffle extensions)",
+    "chrome120_shuffle" to "Chrome 120 (shuffle extensions)",
+    "firefox_shuffle" to "Firefox (shuffle extensions)",
+    "python_shuffle" to "Semi-Python (shuffle extensions)",
+    "go_shuffle" to "Go (shuffle extensions)",
 )
 
 /**
@@ -5995,7 +6131,7 @@ fun WarpKeysPage(back: () -> Unit) {
     val exitNode = prefStr("reg_exit_node", "")
     val dialMode = prefStr("reg_dial_mode", "")
     val savedRaw = prefStr("aether_saved_configs", "")
-    val savedNames = remember(savedRaw) { loadSavedAetherCfgs().map { it.name } }
+    val savedNames = remember(savedRaw) { Xray.exitNodeNames() }
     val defaultLabel = tr("پیش‌فرض", "Default", "بنەڕەتی")
 
     val tick = listOf(choice, fingerprint, exitNode, dialMode,
@@ -6075,11 +6211,15 @@ fun WarpKeysPage(back: () -> Unit) {
             apiOptions(prefStr("reg_api_address", "")),
             prefStr("reg_api_address", ""), helper = defaultLabel,
         ) { Prefs.setStr("reg_api_address", it) }
+        PattTextField(tr("نشانی API (متن آزاد، IP یا دامنه:پورت)",
+            "API address (free text)", "ناونیشانی API"), "reg_api_address")
         PattDropdown(tr("نام سرور API (SNI)", "API server name (SNI)",
             "ناوی ڕاژەی API (SNI)"),
             apiOptions(prefStr("reg_api_sni", "")),
             prefStr("reg_api_sni", ""), helper = defaultLabel,
         ) { Prefs.setStr("reg_api_sni", it) }
+        PattTextField(tr("نام سرور API (متن آزاد)", "API SNI (free text)",
+            "ناوی ڕاژەی API"), "reg_api_sni")
         PattDropdown(tr("میزبان API", "API host", "خانەخوێی API"),
             apiOptions(prefStr("reg_api_host", "")),
             prefStr("reg_api_host", ""),
@@ -6147,13 +6287,20 @@ fun WarpKeysPage(back: () -> Unit) {
                 "JSONی خاوی finalMask بۆ exit-node، قالب: " +
                     "{ FinalMaskObject }"),
             "reg_final_mask", singleLine = false, helper = defaultLabel)
-        PattDropdown(
-            "exit-node dialMode",
-            listOf("" to defaultLabel, "oob.0" to "oob.0") +
-                if (dialMode.isNotBlank() && dialMode != "oob.0")
-                    listOf(dialMode to dialMode) else emptyList(),
-            dialMode, helper = defaultLabel,
-        ) { Prefs.setStr("reg_dial_mode", it) }
+        if (exitNode.isNotBlank()) Text(
+            "finalMask و dialMode فقط با freedom کار می‌کنند و الان خاموش‌اند.",
+            fontSize = 12.5.sp, color = Color(0xFFFFC107))
+        if (exitNode.isBlank()) {
+            PattDropdown(
+                "exit-node dialMode",
+                listOf("" to defaultLabel, "oob.0" to "oob.0",
+                    "oob.0,0" to "oob.0,0", "ttl.10" to "ttl.10",
+                    "Decoy222.auto.chatgpt.com" to
+                        "Decoy222.auto.chatgpt.com"),
+                dialMode, helper = defaultLabel,
+            ) { Prefs.setStr("reg_dial_mode", it) }
+            PattTextField("dialMode (متن آزاد)", "reg_dial_mode")
+        }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             PattPillButton(
                 if (busy) tr("در حال دریافت کلید…", "Getting keys…",
@@ -6185,7 +6332,18 @@ fun WarpKeysPage(back: () -> Unit) {
                 UiTaskController.startRegisterKeys(ctx, choice)
             }
         }
+        if (busy) {
+            OutlinedButton(onClick = { Aether.cancelRegister() },
+                modifier = Modifier.fillMaxWidth()) {
+                Text(tr("لغو دریافت کلید", "Cancel", "هەڵوەشاندنەوە"))
+            }
+        }
         if (result.isNotBlank()) Text(result, fontSize = 13.5.sp)
+        Aether.keyStatusLines(ctx).forEach {
+            Text(it, fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onBackground
+                    .copy(alpha = 0.75f))
+        }
         AetherCommandBox(command, editedCommand,
             onEdited = { editedCommand = it },
             onUseSettings = {

@@ -93,6 +93,59 @@ object Aether {
     private fun renewalDir(ctx: Context): File =
         File(ctx.filesDir, "aether-renewal").apply { mkdirs() }
 
+    /** Key status lines (never the private key): device id head + IPs. */
+    fun keyStatusLines(ctx: Context): List<String> {
+        val files = listOf(
+            "WireGuard" to "aether-wg.toml",
+            "WireGuard داخلی" to "aether-wg-secondary.toml",
+            "MASQUE" to "aether-masque.toml",
+            "MASQUE داخلی" to "aether-masque-secondary.toml",
+            "WireGuard روی MASQUE" to "aether-masque-gool.toml")
+        return files.map { (label, name) ->
+            val f = File(workDir(ctx), name)
+            if (!f.exists()) "$label: کلیدی نیست؛ در اولین اسکن یا اتصال ثبت می‌شود"
+            else {
+                val text = try { f.readText() } catch (_: Exception) { "" }
+                fun field(k: String): String =
+                    Regex("""(?m)^$k\s*=\s*"?([^"\n]+)"?""")
+                        .find(text)?.groupValues?.get(1)?.trim() ?: ""
+                val id = field("device_id").take(8)
+                val v4 = field("ipv4").ifBlank { field("address") }
+                val v6 = field("ipv6")
+                "$label: کلید هست" +
+                    (if (id.isNotBlank()) " · $id" else "") +
+                    (if (v4.isNotBlank()) " · $v4" else "") +
+                    (if (v6.isNotBlank()) " · $v6" else "")
+            }
+        }
+    }
+
+    fun hasKeyFor(ctx: Context, proto: String): Boolean {
+        val names = when (proto) {
+            "wg" -> listOf("aether-wg.toml")
+            "wiw" -> listOf("aether-wg.toml", "aether-wg-secondary.toml")
+            "mim" -> listOf("aether-masque.toml", "aether-masque-secondary.toml")
+            "wgmasque", "gool" ->
+                listOf("aether-masque.toml", "aether-masque-gool.toml")
+            else -> listOf("aether-masque.toml")
+        }
+        return names.all { File(workDir(ctx), it).exists() }
+    }
+
+    /** Clear Psiphon cached data (not WARP identities). */
+    fun clearPsiphonData(ctx: Context): Boolean {
+        if (isBusy()) return false
+        var removed = false
+        workDir(ctx).walkTopDown().forEach { f ->
+            if (f.isFile && f.name.contains("psiphon", true)) {
+                if (f.delete()) removed = true
+            }
+        }
+        LogStore.net(if (removed) "دادهٔ سایفون پاک شد ✅"
+            else "دادهٔ ذخیره‌شدهٔ سایفون پیدا نشد")
+        return true
+    }
+
     /** wifi / cell / other — same key the service uses for mae_best. */
     fun networkKey(ctx: Context): String = try {
         val cm = ctx.getSystemService(
@@ -204,8 +257,17 @@ object Aether {
             host.contains(":")
     }
 
+    private fun hostPort(v: String): Boolean {
+        val host = v.substringBeforeLast(":").trim('[', ']')
+        val port = v.substringAfterLast(":").toIntOrNull() ?: return false
+        return port in 1..65535 && (hostLike(host) || host.contains(":"))
+    }
+
     /** TLS fingerprint -> real core TLS flags (our own values). */
-    fun fingerprintArgs(fp: String): List<String> = when (fp) {
+    fun fingerprintArgs(fpIn: String): List<String> {
+        val shuffle = fpIn.endsWith("_shuffle")
+        val fp = fpIn.removeSuffix("_shuffle")
+        val base = when (fp) {
         "chrome120" -> listOf(
             "--tls-groups", "X25519:P-256:P-384",
             "--tls-cert-compression", "brotli", "--tls-alps", "old",
@@ -213,18 +275,22 @@ object Aether {
         "firefox" -> listOf(
             "--tls-groups", "X25519:P-256:P-384:P-521",
             "--tls-cert-compression", "zlib:brotli:zstd",
-            "--disable-extension-permutation", "--enable-ech-grease")
+            "--enable-ech-grease")
         "python" -> listOf(
             "--tls-groups", "X25519:P-256:P-384",
-            "--disable-extension-permutation", "--disable-ocsp-stapling",
+            "--disable-ocsp-stapling",
             "--disable-sct", "--disable-session-ticket")
         "go" -> listOf(
-            "--tls-groups", "X25519:P-256:P-384:P-521",
-            "--disable-extension-permutation")
+            "--tls-groups", "X25519:P-256:P-384:P-521")
         else -> listOf(
             "--tls-groups", "X25519MLKEM768:X25519:P-256:P-384",
             "--tls-cert-compression", "brotli", "--tls-alps", "new",
             "--enable-grease-sigalgs", "--enable-ech-grease")
+        }
+        // PattNG 2026-12-23: normal fingerprints keep extension order
+        // (SNI first, some firewalls need it); *_shuffle permutes.
+        return if (shuffle) base
+            else base + "--disable-extension-permutation"
     }
 
     private fun echArgs(prefix: String): List<String> {
@@ -243,6 +309,7 @@ object Aether {
 
     private fun fragmentArgs(
         prefix: String, defaultOn: Boolean = false,
+        exact: Boolean = false,
     ): List<String> {
         // v6.11.8: MASQUE/H2 fragments by default (akma's v6.11.7 logs:
         // every MASQUE gateway scan died with the whole ClientHello and
@@ -250,19 +317,26 @@ object Aether {
         // (either key ever written) still wins over the default.
         val explicit = Prefs.has("${prefix}fragment") ||
             Prefs.has("fragment_hello")
-        val on = if (explicit)
+        val on = if (exact) Prefs.bool("${prefix}fragment", false)
+            else if (explicit)
             Prefs.bool("${prefix}fragment", Prefs.bool("fragment_hello", false))
         else defaultOn
         if (!on) return emptyList()
         val args = mutableListOf("--fragment")
-        val size = if (Prefs.bool("masque_v2", false)) "5-10"
+        val size = if (!exact && Prefs.bool("masque_v2", false)) "5-10"
             else Prefs.str("${prefix}fragment_size", "").trim()
-            .ifBlank { "8-16" }
-        val delayV = if (Prefs.bool("masque_v2", false)) "5-15"
+            .ifBlank { if (exact) "" else "8-16" }
+        val delayV = if (!exact && Prefs.bool("masque_v2", false)) "5-15"
             else Prefs.str("${prefix}fragment_delay", "").trim()
-            .ifBlank { if (defaultOn) "2-10" else "" }
-        if (size.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-size", size)
-        if (delayV.matches(Regex("""^\d+(-\d+)?$"""))) args += listOf("--fragment-delay", delayV)
+            .ifBlank { if (!exact && defaultOn) "2-10" else "" }
+        fun rangeOk(v: String, lo: Int, hi: Int): Boolean {
+            if (!v.matches(Regex("""^\d+(-\d+)?$"""))) return false
+            val a = v.substringBefore("-").toIntOrNull() ?: return false
+            val b = v.substringAfter("-", v).toIntOrNull() ?: return false
+            return a in lo..hi && b in lo..hi && a <= b
+        }
+        if (rangeOk(size, 1, 4096)) args += listOf("--fragment-size", size)
+        if (rangeOk(delayV, 0, 1000)) args += listOf("--fragment-delay", delayV)
         return args
     }
 
@@ -363,12 +437,14 @@ object Aether {
             args += listOf("--noize", noize)
         }
         if (masqueFamily(method.protocol)) {
-            val sni = Prefs.str("aether_masque_sni", "www.cloudflare.com").trim()
-                .ifBlank { "www.cloudflare.com" }
-            val names = sni.split(",").map { it.trim() }.filter { hostLike(it) }
-            val customSni = manual && names.isNotEmpty() &&
-                sni != "www.cloudflare.com"
-            if (customSni) {
+            val sni = Prefs.str("aether_masque_sni", "chatgpt.com").trim()
+                .ifBlank { "chatgpt.com" }
+            val names = sni.split(",").map { it.trim() }
+                .filter { hostLike(it) && !it.matches(Regex("""^(\d{1,3}\.){3}\d{1,3}$""")) }
+                .distinct()
+            if (manual && sni.equals("auto", true)) {
+                // auto = core's own Cloudflare names: send no flag.
+            } else if (manual && names.isNotEmpty()) {
                 args += listOf("--masque-sni", names.joinToString(","))
             } else if (wayoutProfile) {
                 // KURD BRIDGE entry profile unchanged (proven): rotating
@@ -402,15 +478,16 @@ object Aether {
                 // akma's network; gfw is the documented next step, on
                 // both the H2 first attempt and the H3 retry. A manual
                 // explicit noize choice still wins.
-                val chosenNoize = if (manual && noize in
-                    listOf("off", "light", "firewall", "balanced",
-                        "gfw", "aggressive")) noize else "gfw"
-                args += listOf("--noize", chosenNoize)
+                if (manual) {
+                    if (!h2 && noize in listOf("off", "light", "firewall",
+                            "balanced", "gfw", "aggressive"))
+                        args += listOf("--noize", noize)
+                } else args += listOf("--noize", "gfw")
             }
             if (h2) {
                 args += "--h2"
                 if (!wayoutProfile) args += fragmentArgs("aether_",
-                    defaultOn = true)
+                    defaultOn = !manual, exact = manual)
             } else if (wayoutProfile) {
                 // Real STUN opener on the MASQUE flow itself (aether
                 // --opener), not a side socket. No --h3 flag: H3 is
@@ -426,7 +503,7 @@ object Aether {
                 when {
                     opener in listOf("stun", "quic-v2", "off") ->
                         args += listOf("--opener", opener)
-                    handshakeVia == null ->
+                    !manual && handshakeVia == null ->
                         args += listOf("--opener", "stun")
                 }
             }
@@ -449,24 +526,31 @@ object Aether {
             "wiw" -> {
                 val outer = Prefs.str("aether_outer", "").trim()
                 val inner = Prefs.str("aether_inner", "").trim()
-                if (!scanVariant && ipPort(outer) && ipPort(inner) && outer != inner) {
+                if (!scanVariant && hostPort(outer) && hostPort(inner) &&
+                    outer.substringBeforeLast(":") != inner.substringBeforeLast(":")) {
                     args += listOf("--wiw-outer", outer, "--wiw-inner", inner)
                 } else args += "--wiw-scan"
             }
             "mim" -> {
                 val outer = Prefs.str("aether_outer", "").trim()
                 val inner = Prefs.str("aether_inner", "").trim()
-                if (!scanVariant && ipPort(outer) && ipPort(inner) && outer != inner) {
+                if (!scanVariant && hostPort(outer) && hostPort(inner) &&
+                    outer.substringBeforeLast(":") != inner.substringBeforeLast(":")) {
                     args += listOf("--mim-outer", outer, "--mim-inner", inner)
                 } else args += "--mim-scan"
             }
             "wgmasque", "gool" -> {
                 val inner = Prefs.str("aether_gool_peer", "").trim()
-                if (ipPort(inner)) args += listOf("--gool-peer", inner)
-                val nat64 = Prefs.str("aether_nat64", "").trim().uppercase()
-                if (nat64 == "OFF" || nat64.matches(Regex("""^[A-Z]{2}$"""))) {
+                if (hostPort(inner)) args += listOf("--gool-peer", inner)
+                val nat64 = Prefs.str("aether_nat64", "").trim()
+                val natOk = nat64.equals("off", true) ||
+                    nat64.split(",").all { part ->
+                        val t = part.trim().uppercase()
+                        t in listOf("NL", "GB", "FI", "US") ||
+                            part.trim().matches(Regex("""^[0-9A-Fa-f:]+/96$"""))
+                    }
+                if (nat64.isNotEmpty() && natOk)
                     args += listOf("--nat64", nat64.lowercase())
-                }
             }
         }
         // v5.1: scanned peer belongs to the manual config only; applying a
@@ -524,13 +608,20 @@ object Aether {
             val coreHost = if (corePort == port) bindHost else "127.0.0.1"
             args += listOf("--bind", "$coreHost:$corePort")
         }
-        if (psiMode != "off") {
-            args += when (psiMode) {
+        // Manual handshake-via Psiphon country (PattNG): MASQUE H3
+        // only, neither Psiphon nor Tor in only mode.
+        val manualHandshake = if (manual && handshakeVia == null &&
+            masqueFamily(method.protocol) && !h2 &&
+            psiMode != "only" && torMode != "only")
+            Prefs.str("aether_handshake_via", "").trim().uppercase()
+                .takeIf { it in Catalog.psiphonRegions } else null
+        if (psiMode != "off" || manualHandshake != null) {
+            if (psiMode != "off") args += when (psiMode) {
                 "reverse" -> "--psiphon-reverse"
                 "only" -> "--psiphon-only"
                 else -> "--psiphon"
             }
-            if (psiMode != "only") {
+            if (psiMode != "off" && psiMode != "only") {
                 val psiHost = if (psiPort == port) bindHost else "127.0.0.1"
                 args += listOf("--psiphon-bind", "$psiHost:$psiPort")
             }
@@ -538,9 +629,9 @@ object Aether {
             // Psiphon actually offers; anything else is not sent (the
             // service rejects it honestly before connecting).
             val region = if (aiMode) "US" else country.uppercase()
-            if (region in Catalog.psiphonRegions) {
+            if (psiMode != "off" && region in Catalog.psiphonRegions) {
                 args += listOf("--psiphon-region", region)
-            } else if (region.isNotBlank()) {
+            } else if (psiMode != "off" && region.isNotBlank()) {
                 LogStore.error("NET",
                     "کشور $region در سایفون نیست و فرستاده نشد؛ کشور دیگری انتخاب کن.")
             }
@@ -554,16 +645,23 @@ object Aether {
                 val cdnIps = Prefs.str("aether_psiphon_cdn_ips", "").trim()
                 if (cdnIps.isNotEmpty()) args += listOf("--psiphon-cdn-ips", cdnIps)
                 val cdnSni = Prefs.str("aether_psiphon_cdn_sni", "").trim()
-                if (cdnSni.isNotEmpty() && hostLike(cdnSni)) {
+                if (cdnIps.isNotEmpty() && cdnSni.isNotEmpty() &&
+                    cdnSni.split(",").all { hostLike(it.trim()) }) {
                     args += listOf("--psiphon-cdn-sni", cdnSni)
                 }
                 val cdnSets = Prefs.str("aether_psiphon_cdn_sets", "").trim()
-                if (cdnSets.isNotEmpty()) args += listOf("--psiphon-cdn-sets", cdnSets)
-                // v6.2.1: --psiphon-tactics is NOT sent. It is not a
-                // verified flag of aether v2.5.0; an unknown option
-                // kills the core at startup, so the field was a trap.
+                if (cdnSets.isNotEmpty() && transport != "direct")
+                    args += listOf("--psiphon-cdn-sets", cdnSets)
+                when (Prefs.str("aether_psiphon_tactics", "auto")) {
+                    "off" -> args += listOf("--psiphon-tactics", "0")
+                    "on" -> args += listOf("--psiphon-tactics", "1")
+                }
+                if (Prefs.bool("aether_psiphon_server_entries", true))
+                    args += listOf("--psiphon-server-entries", "shipped-list")
             }
         }
+        if (manualHandshake != null)
+            args += listOf("--handshake-via", manualHandshake)
         if (torMode != "off") {
             args += when (torMode) {
                 "reverse" -> "--tor-reverse"
@@ -580,13 +678,25 @@ object Aether {
                 torBridgeLines.forEach { args += listOf("--tor-bridge", it) }
             } else if (manual) {
                 when (Prefs.str("aether_tor_bridges_mode", "auto")) {
-                    "on" -> args += "--tor-bridges"
+                    "on" -> {
+                        args += "--tor-bridges"
+                        when (Prefs.str("aether_tor_bridge_source", "both")) {
+                            "relays" -> args += "--tor-relays"
+                        }
+                    }
                     "off" -> args += "--no-tor-bridges"
+                    "own" -> {
+                        args += "--tor-bridges"
+                        Prefs.str("aether_tor_bridge_lines", "").lines()
+                            .map { it.trim().removePrefix("Bridge ").trim() }
+                            .filter { it.isNotEmpty() && !it.startsWith("#") }
+                            .take(6)
+                            .forEach { args += listOf("--tor-bridge", it) }
+                    }
+                    else -> when (Prefs.str("aether_tor_bridge_source", "both")) {
+                        "relays" -> args += "--tor-relays"
+                    }
                 }
-                Prefs.str("aether_tor_bridge_lines", "").lines()
-                    .map { it.trim() }.filter { it.isNotEmpty() }
-                    .forEach { args += listOf("--tor-bridge", it) }
-                if (Prefs.bool("aether_tor_relays", false)) args += "--tor-relays"
             }
         }
         if (!exitLocOverride.isNullOrBlank() &&
@@ -618,8 +728,10 @@ object Aether {
     private fun peerFromPrefs(): String {
         val addr = Prefs.str("aether_peer_addr", "").trim()
         val port = Prefs.str("aether_peer_port", "").trim()
-        if (addr.isNotEmpty() && port.isNotEmpty()) return "$addr:$port"
-        return Prefs.str("aether_peer", "").trim()
+        // Both fields or nothing: a stale aether_peer from another
+        // config must never leak into a config with no address.
+        return if (addr.isNotEmpty() && port.isNotEmpty())
+            "$addr:$port" else ""
     }
 
     private fun freePort(): Int = try {
@@ -684,7 +796,7 @@ object Aether {
     fun registerArgs(choice: String): List<String> {
         val args = mutableListOf("--register", registerValue(choice))
         args += apiArgs("reg_")
-        args += fragmentArgs("reg_")
+        args += fragmentArgs("reg_", exact = true)
         args += echArgs("reg_")
         args += fingerprintArgs(Prefs.str("reg_fingerprint", "chrome"))
         return args
@@ -796,13 +908,20 @@ object Aether {
                 handshakeVia = handshakeVia,
                 exitLocOverride = exitLocOverride,
                 wayoutProfile = wayoutProfile)
-        if (manual && "--upstream" !in args) {
+        val manualHandshake = manual &&
+            Prefs.str("aether_handshake_via", "").isNotBlank() &&
+            Prefs.str("aether_exit_node", "").isBlank() &&
+            Prefs.str("aether_final_mask", "").isBlank() &&
+            Prefs.str("aether_dial_mode", "").isBlank()
+        if (manual && "--upstream" !in args && !manualHandshake) {
             // Hop wait is sliced from this start's deadline (test cap):
             // never a fixed 15s on top of a 15s protocol budget.
             val hop = Xray.startExitHop(ctx, port + 3,
                 Prefs.str("aether_exit_node", ""),
                 Prefs.str("aether_final_mask", ""),
                 Prefs.str("aether_dial_mode", ""),
+                tcpUserTimeout = Prefs.str("aether_tcp_user_timeout", ""),
+                targetStrategy = Prefs.str("aether_target_strategy", ""),
                 deadlineMs = (deadlineMs / 3).coerceAtMost(15_000L))
             if (hop.isFailure) return@withContext hop
             args = args + listOf("--upstream", "socks5://127.0.0.1:${port + 3}")
@@ -970,6 +1089,7 @@ object Aether {
                 IllegalStateException("هستهٔ aether داخل برنامه نیست"))
             if (liveConnection()) return@withContext Result.failure(
                 IllegalStateException("اول اتصال فعلی را قطع کن، بعد کلید تازه بگیر."))
+            registerCancelled = false
             val port = Prefs.localPort
             val hop = Xray.startExitHop(ctx, port + 3,
                 Prefs.str("reg_exit_node", ""),
@@ -980,8 +1100,16 @@ object Aether {
             try {
                 val dir = renewalDir(ctx)
                 dir.listFiles()?.forEach { it.delete() }
-                var args = listOf(binary(ctx).absolutePath) + registerArgs(choice) +
-                    listOf("--log-level", "info")
+                val custom = Prefs.str("reg_custom_command", "").trim()
+                var args = if (custom.isNotEmpty()) {
+                    val tokens = tokenize(custom)
+                    val rest = if (tokens.firstOrNull() == "aether")
+                        tokens.drop(1) else tokens
+                    listOf(binary(ctx).absolutePath) + rest
+                } else listOf(binary(ctx).absolutePath) +
+                    registerArgs(choice)
+                if ("--log-level" !in args)
+                    args = args + listOf("--log-level", "info")
                 if ("--upstream" !in args) {
                     args = args + listOf("--upstream", "socks5://127.0.0.1:${port + 3}")
                 }
@@ -991,7 +1119,10 @@ object Aether {
                 val p = spawn(ctx, args, dir)
                 registerProcess = p; CoreProcesses.protect(p)
                 pumpLog(p, lines)
-                val finished = p.waitFor(240, TimeUnit.SECONDS)
+                val carrier = args.any { it in listOf(
+                    "--tor-reverse", "--psiphon-reverse") }
+                val finished = p.waitFor(
+                    if (carrier) 600 else 240, TimeUnit.SECONDS)
                 if (!finished) {
                     CoreProcesses.killTree(p)
                     registerProcess = null
@@ -1002,7 +1133,11 @@ object Aether {
                 val ready = synchronized(lines) {
                     lines.any { it.contains("identities ready", true) }
                 }
-                if (p.exitValue() != 0 || !ready) {
+                if (registerCancelled && !ready) {
+                    return@withContext Result.failure(IllegalStateException(
+                        "گرفتن کلید لغو شد؛ کلید قبلی سالم ماند."))
+                }
+                if ((p.exitValue() != 0 && !registerCancelled) || !ready) {
                     return@withContext Result.failure(IllegalStateException(
                         "کلید تازه ساخته نشد (کد ${p.exitValue()})؛ کلید قبلی سالم ماند. لاگ را ببین."))
                 }
@@ -1060,18 +1195,19 @@ object Aether {
             "reg_fingerprint",
         ).associateWith { Prefs.str(it, "") }
         val savedBool = Prefs.bool("fragment_hello", false)
+        val savedRegFragment = Prefs.bool("reg_fragment", false)
         val strategies: List<Pair<String, () -> Unit>> = listOf(
             "تنظیم فعلی" to {},
             "تکه‌تکه کوچک" to {
-                Prefs.setBool("fragment_hello", true)
+                Prefs.setBool("reg_fragment", true)
                 Prefs.setStr("reg_fragment_size", "8-16")
                 Prefs.setStr("reg_fragment_delay", "2-10")
             },
             "تکه‌تکه + SNI تمیز" to {
-                Prefs.setBool("fragment_hello", true)
+                Prefs.setBool("reg_fragment", true)
                 Prefs.setStr("reg_fragment_size", "5-10")
                 Prefs.setStr("reg_fragment_delay", "5-15")
-                Prefs.setStr("reg_api_sni", "www.cloudflare.com")
+                Prefs.setStr("reg_api_sni", "api.cloudflareclient.com")
                 Prefs.setStr("reg_api_host", "api.cloudflareclient.com")
             },
             // v6.13.62: rotate TLS fingerprint when registration
@@ -1080,7 +1216,7 @@ object Aether {
                 val cur = Prefs.str("reg_fingerprint", "chrome")
                 Prefs.setStr("reg_fingerprint",
                     if (cur == "chrome120") "firefox" else "chrome120")
-                Prefs.setBool("fragment_hello", true)
+                Prefs.setBool("reg_fragment", true)
             },
         )
         var last: Result<String>? = null
@@ -1096,17 +1232,28 @@ object Aether {
                 val msg = r.exceptionOrNull()?.message ?: ""
                 // Live connection / missing core: retrying other
                 // strategies cannot help; stop honestly.
-                if (msg.contains("قطع کن") || msg.contains("داخل برنامه نیست"))
+                if (msg.contains("قطع کن") || msg.contains("داخل برنامه نیست") ||
+                    msg.contains("لغو شد"))
                     return r
             }
             return last ?: Result.failure(
                 IllegalStateException("کلید تازه ساخته نشد"))
         } finally {
             saved.forEach { (k, v) ->
-                if (k != "fragment_hello") Prefs.setStr(k, v)
+                if (k != "fragment_hello" && k != "reg_fragment")
+                    Prefs.setStr(k, v)
             }
             Prefs.setBool("fragment_hello", savedBool)
+            Prefs.setBool("reg_fragment", savedRegFragment)
         }
+    }
+
+    @Volatile private var registerCancelled = false
+    fun cancelRegister() {
+        registerCancelled = true
+        val p = registerProcess
+        if (p != null) Thread { CoreProcesses.killTree(p) }
+            .apply { isDaemon = true }.start()
     }
 
     fun cancelScan() {
@@ -1127,7 +1274,9 @@ object Aether {
             val hop = Xray.startExitHop(ctx, port + 3,
                 Prefs.str("aether_exit_node", ""),
                 Prefs.str("aether_final_mask", ""),
-                Prefs.str("aether_dial_mode", ""))
+                Prefs.str("aether_dial_mode", ""),
+                tcpUserTimeout = Prefs.str("aether_tcp_user_timeout", ""),
+                targetStrategy = Prefs.str("aether_target_strategy", ""))
             if (hop.isFailure) return@withContext Result.failure(
                 hop.exceptionOrNull() ?: IllegalStateException("هاپ خروجی شروع نشد"))
             try {

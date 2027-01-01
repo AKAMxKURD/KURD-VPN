@@ -843,10 +843,23 @@ object Xray {
      * core's own traffic. Exit-node is a saved profile name (config_<id>
      * whose parsed name matches) or empty for freedom+finalMask/dialMode.
      */
+    /** Names usable as exit-node: saved non-Aether config profiles. */
+    fun exitNodeNames(): List<String> {
+        val names = mutableListOf<String>()
+        for ((k, v) in Prefs.all()) {
+            if (!k.startsWith("config_") || k.endsWith("_selected_name") ||
+                v !is String || v.isBlank()) continue
+            parseAny(v)?.name?.takeIf { it.isNotBlank() }
+                ?.let { if (it !in names) names += it }
+        }
+        return names.sorted()
+    }
+
     suspend fun startExitHop(
         ctx: Context, port: Int, exitNode: String,
         finalMask: String, dialMode: String,
         deadlineMs: Long = 15_000,
+        tcpUserTimeout: String = "", targetStrategy: String = "",
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (deadlineMs <= 0) return@withContext Result.failure(
             IllegalStateException("برای هاپ خروجی در سقف زمانی تست وقتی نماند."))
@@ -871,16 +884,27 @@ object Xray {
                 stream.getJSONObject("sockopt")
                     .put("dialMode", dialMode)
             }
+            tcpUserTimeout.trim().toIntOrNull()?.takeIf { it > 0 }?.let {
+                stream.getJSONObject("sockopt").put("tcpUserTimeout", it)
+            }
+            if (targetStrategy.isNotBlank())
+                stream.getJSONObject("sockopt")
+                    .put("domainStrategy", targetStrategy)
             if (stream.length() > 0) exitOutbound.put("streamSettings", stream)
         } else {
             var found: Parsed? = null
+            var matches = 0
             for ((k, v) in Prefs.all()) {
-                if (!k.startsWith("config_") || v !is String || v.isBlank()) continue
+                if (!k.startsWith("config_") || k.endsWith("_selected_name") ||
+                    v !is String || v.isBlank()) continue
                 val parsed = parseAny(v) ?: continue
                 if (parsed.name == name || k.removePrefix("config_") == name) {
-                    found = parsed; break
+                    found = parsed; matches++
                 }
             }
+            if (matches > 1) return@withContext Result.failure(
+                IllegalStateException(
+                    "exit-node «$name» تکراری است؛ اسم کانفیگ‌ها را جدا کن. هسته اجرا نشد."))
             val parsed = found ?: return@withContext Result.failure(
                 IllegalStateException(
                     "exit-node «$name» پیدا نشد؛ اول آن کانفیگ را ذخیره کن. هسته اجرا نشد تا ترافیک از کنارش رد نشود."))

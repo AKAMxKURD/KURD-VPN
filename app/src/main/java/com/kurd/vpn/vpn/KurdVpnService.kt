@@ -802,10 +802,7 @@ class KurdVpnService : VpnService() {
             psiphonMode = aloneMode,
             torMode = aloneTorMode,
             torCountry = if (def.id in listOf("tor", "tor_wg",
-                "tor_masque", "tor_snowflake") ||
-                (def.id == "aether_manual" &&
-                    manualChainMode("aether_manual_tor") in
-                        listOf("chain", "only")))
+                "tor_masque", "tor_snowflake"))
                 countryEff.takeIf {
                     it in Catalog.torExitRegions } ?: "" else "",
             gephChosen = def.id == "geph" &&
@@ -2633,15 +2630,10 @@ class KurdVpnService : VpnService() {
                 VpnState.setActiveEngine(EngineId.AETHER.name)
                 val manualOnce = def.id == "aether_manual" ||
                     Prefs.bool("aether_manual_once", false)
-                if (manualOnce && opts.torCountry.isNotBlank()) {
-                    // Manual Tor + chosen exit country: classic Tor
-                    // with ExitNodes, proven like the Tor card.
-                    Prefs.setBool("aether_manual_once", false)
-                    LogStore.vpn("کانفیگ دستی Aether با تور و کشور " +
-                        "${opts.torCountry} (تور کلاسیک)")
-                    startTorClassic(def, port, gen, forceH2,
-                        opts, aetherDeadline)
-                } else if (manualOnce) {
+                if (manualOnce) {
+                    // Manual config always runs itself: protocol, peer,
+                    // Psiphon, exit-node and bridge lines all apply.
+                    // (Tor country belongs to the Tor cards, not here.)
                     Prefs.setBool("aether_manual_once", false)
                     LogStore.vpn("کانفیگ دستی Aether استفاده می‌شود")
                     Aether.start(this, Aether.manualMethod(), country, port,
@@ -5261,7 +5253,8 @@ class KurdVpnService : VpnService() {
                 if ((def.id == "aether_manual" ||
                         Prefs.bool("aether_manual_once", false)) &&
                     listOf("aether_exit_node", "aether_final_mask",
-                        "aether_dial_mode").any {
+                        "aether_dial_mode", "aether_tcp_user_timeout",
+                        "aether_target_strategy").any {
                         Prefs.str(it, "").isNotBlank() })
                     ports += port + 3
                 ports.toList()
