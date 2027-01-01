@@ -7051,6 +7051,7 @@ fun SavedAetherConfigsSection(
     val configs = remember(raw) { loadSavedAetherCfgs() }
     val selected = prefStr("aether_selected_config", "")
     var deleteCfg by remember { mutableStateOf<SavedAetherCfg?>(null) }
+    var shareCfg by remember { mutableStateOf<SavedAetherCfg?>(null) }
     val testState by UiTaskController.testState.collectAsState()
     val testingAll = testState.running && testState.kind == "configs"
     val testingName = if (testState.running &&
@@ -7079,6 +7080,90 @@ fun SavedAetherConfigsSection(
                 OutlinedButton(onClick = { deleteCfg = null }) {
                     Text(tr("نه", "No", "نا"))
                 }
+            },
+        )
+    }
+
+    shareCfg?.let { cfg ->
+        // Real config share (akma 2027-01-01): QR + link +
+        // text code, all carrying this saved config itself.
+        val cfgText = "KURD-AETHER-CONFIG " + cfg.name + "\n" +
+            cfg.fields.toString()
+        val cfgLink = "kurdvpn://aether-config?data=" +
+            android.util.Base64.encodeToString(
+                cfgText.toByteArray(Charsets.UTF_8),
+                android.util.Base64.URL_SAFE or
+                    android.util.Base64.NO_WRAP)
+        AlertDialog(
+            onDismissRequest = { shareCfg = null },
+            containerColor = Color(0xFF1A1012),
+            title = { Text(tr("اشتراک کانفیگ «${cfg.name}»",
+                "Share config \"${cfg.name}\"",
+                "هاوبەشکردنی کانفیگ")) },
+            text = {
+                Column(
+                    horizontalAlignment =
+                        Alignment.CenterHorizontally,
+                    verticalArrangement =
+                        Arrangement.spacedBy(8.dp)) {
+                    Text(tr("⚠️ این کانفیگ خصوصی توست؛ " +
+                        "عمومی منتشرش نکن، فقط به فرد " +
+                        "مطمئن بده.",
+                        "⚠️ Private config — share only " +
+                            "with someone you trust.",
+                        "⚠️ تایبەتە؛ تەنها بە کەسی " +
+                            "متمانەپێکراو بدە."),
+                        fontSize = 13.sp,
+                        color = Color(0xFFE57373))
+                    val bmp = remember(cfgText) {
+                        qrBitmap(cfgText) }
+                    if (bmp != null) Image(
+                        bmp.asImageBitmap(),
+                        contentDescription = "QR",
+                        modifier = Modifier.size(240.dp))
+                    else Text(tr("QR ساخته نشد؛ از لینک یا " +
+                        "کد متنی استفاده کن.",
+                        "QR failed; use link or text code.",
+                        "QR دروست نەبوو."))
+                    KurdDarkButton(tr("اشتراک با لینک",
+                        "Share by link", "هاوبەشکردن بە لینک"),
+                        Modifier.fillMaxWidth(), 44.dp) {
+                        shareText(ctx, cfgLink)
+                    }
+                    KurdDarkButton(tr("کپی لینک", "Copy link",
+                        "کۆپیکردنی لینک"),
+                        Modifier.fillMaxWidth(), 44.dp) {
+                        val cm = ctx.getSystemService(
+                            Context.CLIPBOARD_SERVICE)
+                            as ClipboardManager
+                        cm.setPrimaryClip(ClipData
+                            .newPlainText("config", cfgLink))
+                        toast(ctx, tr("لینک کپی شد",
+                            "Link copied", "لینک کۆپی کرا"))
+                    }
+                    KurdDarkButton(tr("اشتراک با کد متنی",
+                        "Share by text code",
+                        "هاوبەشکردن بە کۆد"),
+                        Modifier.fillMaxWidth(), 44.dp) {
+                        shareText(ctx, cfgText)
+                    }
+                    KurdDarkButton(tr("کپی کد متنی",
+                        "Copy text code", "کۆپیکردنی کۆد"),
+                        Modifier.fillMaxWidth(), 44.dp) {
+                        val cm = ctx.getSystemService(
+                            Context.CLIPBOARD_SERVICE)
+                            as ClipboardManager
+                        cm.setPrimaryClip(ClipData
+                            .newPlainText("config", cfgText))
+                        toast(ctx, tr("کد کانفیگ کپی شد",
+                            "Config code copied",
+                            "کۆد کۆپی کرا"))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { shareCfg = null }) {
+                    Text(tr("بستن", "Close", "داخستن")) }
             },
         )
     }
@@ -7157,9 +7242,13 @@ fun SavedAetherConfigsSection(
                             toast(ctx, tr("انتخاب شد: ", "Selected: ",
                                 "هەڵبژێردرا: ") + cfg.name)
                         }
-                        SmallChip(L("connect")) {
-                            applySavedAetherCfg(cfg)
-                            connect("aether_manual")
+                        // akma 2027-01-01: no connect button
+                        // in the saved card; share (QR/link/
+                        // code) takes its place.
+                        SmallChip(tr("اشتراک کانفیگ با QR",
+                            "Share config by QR",
+                            "هاوبەشکردنی کانفیگ بە QR")) {
+                            shareCfg = cfg
                         }
                         SmallChip(tr("ویرایش", "Edit", "دەستکاری")) {
                             applySavedAetherCfg(cfg)
