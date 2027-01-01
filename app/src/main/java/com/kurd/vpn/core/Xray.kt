@@ -826,7 +826,7 @@ object Xray {
             }
             stop()
             Result.failure(IllegalStateException(
-                "هستهٔ Xray در ${deadlineMs / 1000} ثانیه آماده نشد."))
+                "هستهٔ Xray در ${fmtMinSec(deadlineMs / 1000)} آماده نشد."))
         } catch (e: CancellationException) {
             stop(); throw e
         } catch (t: Throwable) {
@@ -969,7 +969,7 @@ object Xray {
             }
             stopExitHop()
             Result.failure(IllegalStateException(
-                "هاپ خروجی در ${deadlineMs / 1000} ثانیه آماده نشد."))
+                "هاپ خروجی در ${fmtMinSec(deadlineMs / 1000)} آماده نشد."))
         } catch (e: CancellationException) { stopExitHop(); throw e
         } catch (t: Throwable) {
             stopExitHop()

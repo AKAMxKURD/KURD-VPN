@@ -1808,13 +1808,13 @@ private fun CompactConnectTimer() {
     }
     val usual = if (active.isNotBlank()) Prefs.long("connect_time_$active", 0L) else 0L
     val text = if (justConnected && !connecting) {
-        tr("در $lastSec ثانیه وصل شد ✅", "Connected in ${lastSec}s ✅", "لە $lastSec چرکەدا پەیوەست بوو ✅")
+        tr("در ${com.kurd.vpn.core.fmtMinSec(lastSec)} وصل شد ✅", "Connected in ${lastSec}s ✅", "لە $lastSec چرکەدا پەیوەست بوو ✅")
     } else {
         val elapsed = ((now - startedAt) / 1000L).coerceAtLeast(0L)
         if (usual > 0L && elapsed < usual) {
-            "${elapsed}s · " + tr("حدود ${usual - elapsed}s مانده", "~${usual - elapsed}s left", "~${usual - elapsed}s ماوە")
+            "${com.kurd.vpn.core.fmtMinSec(elapsed)} · " + tr("حدود ${com.kurd.vpn.core.fmtMinSec(usual - elapsed)} مانده", "~${usual - elapsed}s left", "~${usual - elapsed}s ماوە")
         } else {
-            "${elapsed}s · " + tr("در حال تلاش…", "Still trying…", "هێشتا هەوڵ دەدات…")
+            "${com.kurd.vpn.core.fmtMinSec(elapsed)} · " + tr("در حال تلاش…", "Still trying…", "هێشتا هەوڵ دەدات…")
         }
     }
     Text(

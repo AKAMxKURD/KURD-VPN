@@ -645,8 +645,8 @@ object FreeExtras {
             .map { it.third }.take(60)
         val out = (countryFirst + worldwide).take(limit)
         LogStore.net("کشور دلخواه وارپ: 1) ${out.size} پروکسی " +
-            "برای $cc در ${(System.currentTimeMillis() - t0) / 1000} " +
-            "ثانیه گرفته شد (${countryFirst.size} از منبع " +
+            "برای $cc در ${fmtMinSec((System.currentTimeMillis() - t0) / 1000)} " +
+            "گرفته شد (${countryFirst.size} از منبع " +
             "کشوری، ${worldwide.size} از فهرست جهانی). " +
             "2) حالا از داخل وارپ تست و کشورشان اثبات می‌شود…")
         out
@@ -893,7 +893,7 @@ object FreeExtras {
             LogStore.net("کشور دلخواه وارپ: 3) پروکسی سالم پیدا " +
                 "شد؛ خروجی واقعی ${result.exitCountry} اثبات شد " +
                 "(${result.ms} ms، بعد از تست ${tested.get()} " +
-                "پروکسی در ${(System.currentTimeMillis() - t0) / 1000} ثانیه)")
+                "پروکسی در ${fmtMinSec((System.currentTimeMillis() - t0) / 1000)})")
         } else if (!cancelled()) {
             LogStore.error("NET", "کشور دلخواه وارپ: 3) از " +
                 "${tested.get()} پروکسی هیچ‌کدام خروجی $cc را " +

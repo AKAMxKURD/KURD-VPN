@@ -929,7 +929,7 @@ object FirefoxEngine : Engine {
         val sinceLast = System.currentTimeMillis() - lastPost
         if (lastPost > 0L && sinceLast < 45_000L) {
             LogStore.net("Firefox: فاصلهٔ امن بین ورودها؛ " +
-                "${(45_000L - sinceLast) / 1000} ثانیه صبر…")
+                "${fmtMinSec((45_000L - sinceLast) / 1000)} صبر…")
             delay(45_000L - sinceLast)
         }
         delay(3_000L + (System.currentTimeMillis() % 3_000L))

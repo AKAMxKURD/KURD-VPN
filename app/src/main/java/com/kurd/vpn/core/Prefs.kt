@@ -14,6 +14,19 @@ import java.util.concurrent.ConcurrentHashMap
  * UI recomposed on every toggle — and twice a second while connected (usage
  * stats). Now each key has its own flow and only readers of that key update.
  */
+
+/** «2 دقیقه 30 ثانیه» instead of «150 ثانیه» (akma). */
+fun fmtMinSec(totalSec: Long): String {
+    val sec = totalSec.coerceAtLeast(0L)
+    val m = sec / 60L
+    val r = sec % 60L
+    return when {
+        m <= 0L -> "$r ثانیه"
+        r == 0L -> "$m دقیقه"
+        else -> "$m دقیقه $r ثانیه"
+    }
+}
+
 object Prefs {
     @Volatile var appCtx: Context? = null
     private lateinit var sp: SharedPreferences

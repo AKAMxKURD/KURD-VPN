@@ -193,7 +193,7 @@ object TorClassic : Engine {
             }
             stop()
             Result.failure(IllegalStateException(
-                "تور در ${deadlineMs / 1000} ثانیه آماده نشد " +
+                "تور در ${fmtMinSec(deadlineMs / 1000)} آماده نشد " +
                     "(آماده‌سازی تا $lastBootstrapPct٪ رسید)" +
                     (if (cc.isNotBlank())
                         "؛ شاید الان خروجی سالمی در کشور " +

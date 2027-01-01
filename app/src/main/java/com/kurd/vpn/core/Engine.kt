@@ -557,7 +557,7 @@ class GenericBinaryEngine(override val id: EngineId) : Engine {
             }
             stop()
             Result.failure(IllegalStateException(
-                "هستهٔ ${label()} در ${deadlineMs / 1000} ثانیه آماده نشد؛ " +
+                "هستهٔ ${label()} در ${fmtMinSec(deadlineMs / 1000)} آماده نشد؛ " +
                     "سرور/دامنهٔ کانفیگ را بررسی کن و لاگ را ببین."))
         } catch (e: CancellationException) {
             stop(); throw e
@@ -836,7 +836,7 @@ object AwgEngine : Engine {
             }
             stop()
             Result.failure(IllegalStateException(
-                "هستهٔ AmneziaWG در ${deadlineMs / 1000} ثانیه آماده نشد؛ " +
+                "هستهٔ AmneziaWG در ${fmtMinSec(deadlineMs / 1000)} آماده نشد؛ " +
                     "سرور کانفیگ را بررسی کن و لاگ را ببین."))
         } catch (e: CancellationException) {
             stop(); throw e

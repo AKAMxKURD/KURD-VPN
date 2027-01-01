@@ -493,7 +493,7 @@ object SingBox {
         }
         stop()
         return Result.failure(IllegalStateException(
-            "$label در ${deadlineMs / 1000} ثانیه آماده نشد."))
+            "$label در ${fmtMinSec(deadlineMs / 1000)} آماده نشد."))
     }
 
     private suspend fun startMieru(ctx: Context, parsed: Parsed, port: Int,
@@ -1397,7 +1397,7 @@ object SingBox {
         }
         stop()
         return Result.failure(IllegalStateException(
-            "TrustTunnel در ${deadlineMs / 1000} ثانیه آماده نشد."))
+            "TrustTunnel در ${fmtMinSec(deadlineMs / 1000)} آماده نشد."))
     }
 
     suspend fun start(
@@ -1523,7 +1523,7 @@ object SingBox {
             }
             stop()
             Result.failure(IllegalStateException(
-                "هستهٔ sing-box در ${deadlineMs / 1000} ثانیه آماده نشد."))
+                "هستهٔ sing-box در ${fmtMinSec(deadlineMs / 1000)} آماده نشد."))
         } catch (e: CancellationException) {
             stop(); throw e
         } catch (t: Throwable) {

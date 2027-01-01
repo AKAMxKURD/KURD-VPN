@@ -6800,7 +6800,7 @@ suspend fun runOneTest(
     }
     if (result.isEmpty()) result = if (cancelled())
         "⏹ " + tr("تست متوقف شد", "Test stopped", "تاقیکردنەوە وەستا")
-    else "❌ " + tr("در ${capMs / 1000} ثانیه وصل نشد؛ بعدی",
+    else "❌ " + tr("در ${com.kurd.vpn.core.fmtMinSec(capMs / 1000)} وصل نشد؛ بعدی",
         "No connect in ${capMs / 1000}s; next",
         "لە ${capMs / 1000} چرکەدا نەبوو")
     // Settle after a proven connect before tearing hev/TUN down:

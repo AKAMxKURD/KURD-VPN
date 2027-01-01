@@ -280,7 +280,7 @@ object SoftEtherEngine : Engine {
             }
             stop()
             Result.failure(IllegalStateException(
-                "SoftEther در ${waitMs / 1000} ثانیه آماده نشد"))
+                "SoftEther در ${fmtMinSec(waitMs / 1000)} آماده نشد"))
         } catch (t: Throwable) {
             stop()
             Result.failure(IllegalStateException(

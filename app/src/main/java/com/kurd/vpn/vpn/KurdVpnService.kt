@@ -361,7 +361,7 @@ class KurdVpnService : VpnService() {
                     // the next test protocol (no stopSelf in test).
                     if (gen == generation.get()) {
                         failLocked(gen,
-                            "در سقف زمانی تست (${testCapMs(methodId, depth!!) / 1000} ثانیه) وصل نشد.",
+                            "در سقف زمانی تست (${com.kurd.vpn.core.fmtMinSec(testCapMs(methodId, depth!!) / 1000)}) وصل نشد.",
                             joinTimeoutMs = 700L)
                     } else {
                         cleanupLocked()
@@ -975,7 +975,7 @@ class KurdVpnService : VpnService() {
                 " کشور=$countryEff" else "") +
             " پورت=$port DNS=${dnsServers.joinToString(",")}" +
             (if (depth == TestDepth.FAST)
-                " (تست سریع: حداکثر ${testCapMs(def.id, depth) / 1000} ثانیه)"
+                " (تست سریع: حداکثر ${com.kurd.vpn.core.fmtMinSec(testCapMs(def.id, depth) / 1000)})"
                 else if (depth == TestDepth.DEEP) " (تست: بدون سقف زمانی)"
                 else "") +
             if (proxyOnly) " (حالت پروکسی: بدون کلید VPN)" else " (تونل کامل)")
@@ -1084,7 +1084,7 @@ class KurdVpnService : VpnService() {
                 }
             }
             if (testMode && opts.remainingMs() < 2_500L) {
-                lastError = "در سقف زمانی تست (${testCapMs(def.id, depth!!) / 1000} ثانیه) وصل نشد."
+                lastError = "در سقف زمانی تست (${com.kurd.vpn.core.fmtMinSec(testCapMs(def.id, depth!!) / 1000)}) وصل نشد."
                 break
             }
             if (gen != generation.get()) { cleanupLocked(); return }
@@ -2105,7 +2105,7 @@ class KurdVpnService : VpnService() {
                     1000L).coerceAtLeast(1L)
                 VpnState.setLastConnectSec(sec)
                 Prefs.setLong("connect_time_${def.id}", sec)
-                LogStore.vpn("در $sec ثانیه وصل شد")
+                LogStore.vpn("در ${com.kurd.vpn.core.fmtMinSec(sec)} وصل شد")
             }
             // v6.13.74: a real manual connect fills the card ping
             // (quick included) with the proven tunnel ping.
@@ -2319,7 +2319,7 @@ class KurdVpnService : VpnService() {
         }
         if (opts.testMode && sliceMs <= 0) {
             return Result.failure(IllegalStateException(
-                "در سقف زمانی تست (${testCapMs(def.id, opts.depth!!) / 1000} ثانیه) وصل نشد."))
+                "در سقف زمانی تست (${com.kurd.vpn.core.fmtMinSec(testCapMs(def.id, opts.depth!!) / 1000)}) وصل نشد."))
         }
         // v6.11.12: only-mode attempt 1 is capped (tor 150s,
         // psiphon 120s) so the WireGuard-chain fallback (attempt 2)
@@ -5340,7 +5340,7 @@ class KurdVpnService : VpnService() {
             }
             if (busy.isEmpty()) return true
             if (System.currentTimeMillis() >= deadline) {
-                LogStore.error("VPN", "پورت‌های $busy بعد از ${timeoutMs / 1000} ثانیه هنوز آزاد نشده‌اند " +
+                LogStore.error("VPN", "پورت‌های $busy بعد از ${com.kurd.vpn.core.fmtMinSec(timeoutMs / 1000)} هنوز آزاد نشده‌اند " +
                     "(کمکی یتیم اجرای قبلی؟).")
                 return false
             }
