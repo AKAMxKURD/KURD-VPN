@@ -493,6 +493,12 @@ object TorClassic : Engine {
                             lastBootstrapPct = pct
                             if (pct >= 100) bootstrapped = true
                             LogStore.net("تور: آماده‌سازی $pct٪")
+                        } else if (line.contains("conjure", true) ||
+                            line.contains("transport", true) &&
+                            line.contains("plugin", true)) {
+                            // PT registration/stage lines must be
+                            // visible, not silent stuck bootstrap.
+                            LogStore.net("تور: ${line.take(300)}")
                         } else if (line.contains("[warn]", true) ||
                             line.contains("[err]", true)) {
                             // Dedupe floods (socks5 parsing /
@@ -536,6 +542,40 @@ object TorClassic : Engine {
                     }
                 } catch (_: Throwable) {}
             }.apply { isDaemon = true }.start()
+            if (bridges.any { it.startsWith("conjure ") }) {
+                // Conjure client writes its own log (registration,
+                // station, phantom) — surface it live so the
+                // failure stage is visible instead of silent 10%.
+                val clog = File(dir, "conjure.log")
+                Thread {
+                    var pos = 0L
+                    try {
+                        while (p.isAlive) {
+                            if (clog.exists() &&
+                                clog.length() > pos) {
+                                val raf = java.io.RandomAccessFile(
+                                    clog, "r")
+                                raf.seek(pos)
+                                var l = raf.readLine()
+                                while (l != null) {
+                                    if (l.isNotBlank())
+                                        LogStore.net(
+                                            "conjure: ${l.take(300)}")
+                                    l = raf.readLine()
+                                }
+                                pos = raf.filePointer
+                                raf.close()
+                            }
+                            Thread.sleep(1_500)
+                        }
+                    } catch (_: Throwable) {}
+                }.apply { isDaemon = true }.start()
+                LogStore.net("تور + Conjure (آزمایشی): موتور جدا " +
+                    "libconjure ثبت می‌شود (lyrebird نیست)؛ " +
+                    "ثبت‌نام Conjure از راه front انجام می‌شود " +
+                    "و مرحله‌اش در لاگ می‌آید. ظرفیت این شبکه " +
+                    "کم است و ممکن است روی این اینترنت وصل نشود.")
+            }
             val deadline = System.currentTimeMillis() + deadlineMs
             val plainBridges = bridges.isNotEmpty() &&
                 bridges.all { it.first().isDigit() }
@@ -546,15 +586,30 @@ object TorClassic : Engine {
                 // Tor — fail honestly instead of 5 stuck minutes.
                 // A working-but-slow DNSTT passes 10% and keeps
                 // its full long budget.
-                if (plainBridges && lastBootstrapPct < 10 &&
-                    System.currentTimeMillis() - startAt > 90_000) {
+                val conjureBridges = bridges.any {
+                    it.startsWith("conjure ") }
+                if ((plainBridges || conjureBridges) &&
+                    lastBootstrapPct <= 10 &&
+                    System.currentTimeMillis() - startAt >
+                        if (conjureBridges) 150_000 else 90_000) {
                     stop()
                     return@withContext Result.failure(
                         IllegalStateException(
-                            "تور از راه DNSTT جلو نرفت " +
-                                "(آماده‌سازی در $lastBootstrapPct٪ " +
-                                "ماند)؛ تونل DNS روی این اینترنت " +
-                                "ترافیک تور را رد نمی‌کند."))
+                            if (conjureBridges)
+                                "Conjure (آزمایشی) جلو نرفت " +
+                                    "(آماده‌سازی در " +
+                                    "$lastBootstrapPct٪ ماند)؛ " +
+                                    "ثبت‌نام/ایستگاه Conjure روی " +
+                                    "این اینترنت جواب نداد یا " +
+                                    "ظرفیتش پر است. این روش هنوز " +
+                                    "آزمایشی است؛ WebTunnel یا " +
+                                    "Snowflake را بزن."
+                            else
+                                "تور از راه DNSTT جلو نرفت " +
+                                    "(آماده‌سازی در " +
+                                    "$lastBootstrapPct٪ ماند)؛ " +
+                                    "تونل DNS روی این اینترنت " +
+                                    "ترافیک تور را رد نمی‌کند."))
                 }
                 if (cancelled()) {
                     stop()

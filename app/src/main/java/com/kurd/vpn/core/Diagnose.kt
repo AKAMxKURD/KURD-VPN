@@ -370,6 +370,18 @@ object Diagnose {
         // obfs4 bootstrapped 100% then DNS failed, but diagnosis
         // said stuck 0% and told him /webtunnel; meek got the
         // same wrong text).
+        if ((methodFa.contains("Conjure") || has("conjure")) &&
+            has("10%", "۱۰٪", "آماده‌سازی", "Bootstrapped",
+                "ثبت‌نام", "registration", "نشد"))
+            out += Finding(
+                "Conjure روی آماده‌سازی کم (حدود 10٪) مانده؛ " +
+                    "ثبت‌نام یا ایستگاه Conjure جواب نداده. " +
+                    "این روش آزمایشی و کم‌ظرفیت است و خود تیم " +
+                    "تور می‌گوید ممکن است وصل نشود.",
+                "روش مطمئن‌تری بزن: WebTunnel یا Snowflake. " +
+                    "Conjure را بعداً دوباره امتحان کن؛ پل " +
+                    "دستی لازم ندارد.",
+                stage = "ثبت‌نام Conjure (آزمایشی)")
         val torCmd = when {
             methodFa.contains("obfs4") || has("obfs4") -> "/obfs4"
             methodFa.contains("meek") || has("meek_lite") -> "/meek"
@@ -390,7 +402,7 @@ object Diagnose {
                     "یک تست DNS رد نمی‌شود و DNS اپ‌ها از " +
                     "واسط تور می‌رود.",
                 stage = "DNS داخل تور (بعد از وصل شدن)")
-        else if (!torBoot100 &&
+        else if (!torBoot100 && !methodFa.contains("Conjure") &&
             has("Bootstrapped 0%", "tor", "تور") &&
             has("guard", "bridge", "پل", "timed out", "timeout") &&
             has("0%", "stuck", "نشد", "failed"))
