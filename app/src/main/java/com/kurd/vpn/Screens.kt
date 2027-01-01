@@ -3566,6 +3566,22 @@ fun GameBody() {
                 Switch(openAfter, {
                     Prefs.setBool("game_open_after", it) })
             }
+            val adaptiveMtu = prefBool("game_adaptive_mtu", true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("MTU تطبیقی گیم", "Adaptive game MTU",
+                        "MTUی گونجاو"),
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("با گم‌شدن بستهٔ زیاد، MTU خودکار کمتر می‌شود تا بازی روان‌تر شود.",
+                        "High packet loss lowers MTU automatically.",
+                        "بە لەدەستدانی پاکێت MTU کەم دەبێتەوە."),
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.65f))
+                }
+                Switch(adaptiveMtu, {
+                    Prefs.setBool("game_adaptive_mtu", it) })
+            }
             val gameOnly = prefBool("game_only_app", false)
             val gamePkg = prefStr("game_app_pkg", "com.tencent.ig")
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3665,7 +3681,9 @@ fun GameLagCard() {
                             val connected = VpnState.state.value in
                                 listOf(ConnState.CONNECTED, ConnState.PROXY)
                             val samples = mutableListOf<Long>()
-                            if (connected) repeat(3) {
+                            var sent = 0
+                            if (connected) repeat(10) {
+                                sent++
                                 val p = com.kurd.vpn.core.NetTools
                                     .pingThroughSocks(Prefs.localPort,
                                         timeoutMs = 4_000)
@@ -3674,7 +3692,15 @@ fun GameLagCard() {
                             val tunnel = if (samples.isEmpty()) -1L
                                 else samples.sorted()[samples.size / 2]
                             val jitter = if (samples.size >= 2)
-                                samples.max() - samples.min() else -1L
+                                samples.zipWithNext { a, b ->
+                                    kotlin.math.abs(b - a) }
+                                    .average().toLong() else -1L
+                            val lossPct = if (sent > 0)
+                                (sent - samples.size) * 100 / sent
+                                else -1
+                            if (lossPct >= 0)
+                                Prefs.setLong("game_loss_pct",
+                                    lossPct.toLong())
                             val exit = if (connected)
                                 com.kurd.vpn.core.NetTools
                                     .exitInfoFull(Prefs.localPort, 5_000)
@@ -3695,13 +3721,25 @@ fun GameLagCard() {
                                     if (jitter > 60)
                                         " — زیاد است؛ همین لگ می‌سازد، روش/کشور نزدیک‌تر بزن"
                                     else " — خوب است"
+                                if (lossPct >= 0) lines +=
+                                    "${n++}. گم‌شدن بسته: $lossPct٪ " +
+                                    "(${samples.size} از $sent رسید)" +
+                                    when {
+                                        lossPct == 0 -> " — عالی است"
+                                        lossPct <= 10 ->
+                                            " — قابل قبول است"
+                                        else -> " — زیاد است؛ MTU " +
+                                            "تطبیقی از اتصال بعدی " +
+                                            "کمترش می‌کند"
+                                    }
                                 lines += "${n++}. کشور خروجی: " +
                                     (exit?.loc?.ifBlank { "نامشخص" }
                                         ?: "نامشخص") +
                                     if (exit?.loc in listOf("US", "CA"))
                                         " — دور است؛ آلمان/هلند برای بازی بهتر است"
                                     else ""
-                                if (tunnel in 0..90 && jitter in 0..60)
+                                if (tunnel in 0..90 && jitter in 0..60 &&
+                                    lossPct in 0..10)
                                     lines += "${n++}. تونل سالم است؛ لگ احتمالاً از سرور خود بازی یا شلوغی خط است."
                             }
                             result = lines.joinToString("\n")

@@ -4845,6 +4845,18 @@ class KurdVpnService : VpnService() {
                 .toIntOrNull()?.takeIf { it in 1200..1500 }
             if (m != null) return m
         }
+        if (game && Prefs.bool("game_adaptive_mtu", true)) {
+            // Adaptive game MTU: measured packet loss from the
+            // lag test lowers MTU; no loss keeps the light 1280.
+            val loss = Prefs.long("game_loss_pct", 0L)
+            val mtu = when {
+                loss > 20 -> 1200
+                loss > 10 -> 1240
+                else -> minOf(Prefs.mtu, 1280)
+            }
+            LogStore.vpn("MTU تطبیقی گیم: $mtu (گم‌شدن بسته $loss٪)")
+            return mtu
+        }
         if (game) return minOf(Prefs.mtu, 1280)
         if (!Prefs.bool("mtu_auto", true)) return Prefs.mtu
         val linkMtu = try {
