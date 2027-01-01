@@ -2520,12 +2520,10 @@ fun HomeStatusCard(
                             .clickable { onOpenSettings() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        KurdIconSignalBars(
-                            bars = if (connected && bars > 0) bars else 4,
-                            barCount = 4,
-                            activeColor = lerp(accent, Color(0xFFFF4D62), 0.35f).copy(alpha = if (connected) 1f else 0.70f),
-                            heightDp = 15.dp,
-                        )
+                        // Settings gear (quality shown once, left row)
+                        KurdIconGear(
+                            lerp(accent, Color(0xFFFF4D62), 0.35f),
+                            19.dp)
                     }
                 }
             }
