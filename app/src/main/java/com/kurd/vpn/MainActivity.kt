@@ -1628,7 +1628,10 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Orb(
-                    accent = accent,
+                    accent = if (isThis &&
+                        (state == ConnState.CONNECTED ||
+                            state == ConnState.PROXY))
+                        Color(0xFF2ECC71) else accent,
                     state = if (isThis) state else ConnState.IDLE,
                     label = when {
                         busy && state != ConnState.CONNECTING -> L("disconnect")
