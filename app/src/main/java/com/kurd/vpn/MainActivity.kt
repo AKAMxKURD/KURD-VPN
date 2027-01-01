@@ -1709,8 +1709,9 @@ fun HomeScreen(
             // protocol settings button.
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(Brush.verticalGradient(listOf(
-                    Color(0xFF1E1517), Color(0xFF100B0C))))
+                .shadow(10.dp, RoundedCornerShape(18.dp), clip = false,
+                    spotColor = accent.copy(alpha = 0.30f))
+                .background(Color(0xFF171113))
                 .border(1.dp, accent.copy(alpha = 0.40f),
                     RoundedCornerShape(18.dp))
                 .clickable { openDetail(def.id) }
@@ -2890,8 +2891,9 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-            .background(Brush.verticalGradient(listOf(
-                Color(0xFF1C1416), Color(0xFF100B0C))))
+            .shadow(8.dp, RoundedCornerShape(16.dp), clip = false,
+                spotColor = accent.copy(alpha = 0.28f))
+            .background(Color(0xFF171113))
             .border(1.dp, accent.copy(alpha = 0.35f),
                 RoundedCornerShape(16.dp))
             .clickable { check() }
@@ -2921,8 +2923,9 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
             }
         }
         Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-            .background(Brush.verticalGradient(listOf(
-                Color(0xFF1C1416), Color(0xFF100B0C))))
+            .shadow(8.dp, RoundedCornerShape(16.dp), clip = false,
+                spotColor = accent.copy(alpha = 0.28f))
+            .background(Color(0xFF171113))
             .border(1.dp, accent.copy(alpha = 0.35f),
                 RoundedCornerShape(16.dp))
             .clickable(enabled = lastDef != null && !connected) {
