@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -1677,17 +1678,18 @@ fun HomeScreen(
             var pagerWidthPx by remember { mutableStateOf(0f) }
             val pagerProgress by remember {
                 derivedStateOf {
-                    if (pagerWidthPx > 0f)
-                        (-pagerOffset.value / pagerWidthPx)
-                            .coerceIn(0f, 1f)
-                    else 0f
+                    if (pagerWidthPx > 0f) {
+                        val pos = -pagerOffset.value / pagerWidthPx - 1f
+                        ((pos % 2f) + 2f) % 2f
+                    } else 0f
                 }
             }
+            var dragTotal by remember { mutableStateOf(0f) }
             fun goHomePage(page: Int) {
                 homePage = page
                 pagerScope.launch {
                     pagerOffset.animateTo(
-                        -page * pagerWidthPx,
+                        -(page + 1) * pagerWidthPx,
                         spring(dampingRatio = 0.85f, stiffness = 220f))
                 }
             }
@@ -1697,34 +1699,71 @@ fun HomeScreen(
                     maxWidth.toPx() }
                 LaunchedEffect(pageWidthPx) {
                     pagerWidthPx = pageWidthPx
+                    if (pagerOffset.value == 0f && pageWidthPx > 0f) {
+                        pagerOffset.snapTo(-pageWidthPx)
+                    }
                 }
                 fun goToPage(page: Int) = goHomePage(page)
                 val pageWidthDp = maxWidth
                 CompositionLocalProvider(
                     LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Row(Modifier.width(pageWidthDp * 2)
+                    Row(Modifier.requiredWidth(pageWidthDp * 4)
                         .offset { IntOffset(
                             pagerOffset.value.roundToInt(), 0) }
                         .pointerInput(pageWidthPx) {
                             detectHorizontalDragGestures(
+                                onDragStart = { dragTotal = 0f },
                                 onDragEnd = {
-                                    val target = when {
-                                        pagerOffset.value <
-                                            -pageWidthPx * 0.35f -> 1
-                                        else -> 0
+                                    // Circular: either direction
+                                    // flips page1<->page2 forever.
+                                    val startIndex = homePage + 1
+                                    val targetIndex = when {
+                                        dragTotal < -60f ->
+                                            startIndex + 1
+                                        dragTotal > 60f ->
+                                            startIndex - 1
+                                        else -> startIndex
+                                    }.coerceIn(0, 3)
+                                    homePage = (targetIndex + 1) % 2
+                                    pagerScope.launch {
+                                        pagerOffset.animateTo(
+                                            -targetIndex * pageWidthPx,
+                                            spring(
+                                                dampingRatio = 0.85f,
+                                                stiffness = 220f))
+                                        // Normalize to the middle
+                                        // copy for endless wrap.
+                                        val norm = when (targetIndex) {
+                                            0 -> 2; 3 -> 1
+                                            else -> targetIndex
+                                        }
+                                        if (norm != targetIndex) {
+                                            pagerOffset.snapTo(
+                                                -norm * pageWidthPx)
+                                        }
                                     }
-                                    goToPage(target)
                                 },
                                 onDragCancel = { goToPage(homePage) },
                             ) { change, amount ->
                                 change.consume()
+                                dragTotal += amount
                                 pagerScope.launch {
                                     pagerOffset.snapTo(
                                         (pagerOffset.value + amount)
-                                            .coerceIn(-pageWidthPx, 0f))
+                                            .coerceIn(
+                                                -pageWidthPx * 3, 0f))
                                 }
                             }
                         }) {
+                        Box(Modifier.width(pageWidthDp)) {
+                            CompositionLocalProvider(
+                                LocalLayoutDirection provides
+                                    if (L.rtl) LayoutDirection.Rtl
+                                    else LayoutDirection.Ltr) {
+                                HomeStagesCard(accent = accent,
+                                    defId = def.id)
+                            }
+                        }
                         Box(Modifier.width(pageWidthDp)) {
                             CompositionLocalProvider(
                                 LocalLayoutDirection provides
@@ -1798,14 +1837,78 @@ fun HomeScreen(
                                     defId = def.id)
                             }
                         }
+                        Box(Modifier.width(pageWidthDp)) {
+                            CompositionLocalProvider(
+                                LocalLayoutDirection provides
+                                    if (L.rtl) LayoutDirection.Rtl
+                                    else LayoutDirection.Ltr) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                .shadow(18.dp, RoundedCornerShape(24.dp), clip = false,
+                    spotColor = accent.copy(alpha = 0.35f))
+                .border(1.dp, Brush.verticalGradient(listOf(
+                    accent.copy(alpha = 0.55f),
+                    Color.White.copy(alpha = 0.10f),
+                    accent.copy(alpha = 0.30f))),
+                    RoundedCornerShape(24.dp))) {
+                HomeStatusCard(
+                    defId = def.id,
+                    accent = accent,
+                    onOpenSettings = { openDetail(def.id) },
+                )
+            }
+
+            // Wide row on top (sample server-select shape) =
+            // protocol settings button; badges stay below it.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .shadow(10.dp, RoundedCornerShape(18.dp), clip = false,
+                    spotColor = accent.copy(alpha = 0.30f))
+                .background(Color(0xFF171113))
+                .border(1.dp, accent.copy(alpha = 0.40f),
+                    RoundedCornerShape(18.dp))
+                .clickable { openDetail(def.id) }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    KurdSmallIconBadge(42.dp, accent) {
+                        KurdIconGear(lerp(accent,
+                            Color(0xFFFF4D62), 0.30f), 23.dp)
+                    }
+                    Column {
+                        Text(tr("تنظیمات پروتکل",
+                            "Protocol settings", "ڕێکخستنی پرۆتۆکۆڵ"),
+                            fontSize = 11.sp,
+                            color = KurdColors.TextDim)
+                        Text(methodName(def), fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Text("‹", fontSize = 26.sp, color = accent,
+                    fontWeight = FontWeight.Bold)
+            }
+            HomeBadges(accent = accent,
+                onLastConnect = { id ->
+                    com.kurd.vpn.core.Prefs.setStr(
+                        "selected_method", id)
+                    com.kurd.vpn.core.Prefs.setStr("method", id)
+                    start(id, country)
+                })
+            }
+                            }
+                        }
                     }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 for (i in 0..1) {
-                    val closeness = 1f - kotlin.math.abs(
-                        pagerProgress - i)
+                    val dist = kotlin.math.abs(pagerProgress - i)
+                    val closeness = 1f - minOf(dist, 2f - dist)
                     Box(Modifier
                         .size((5f + 3f * closeness).dp)
                         .clip(CircleShape)
