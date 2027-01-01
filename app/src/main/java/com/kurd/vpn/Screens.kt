@@ -1171,8 +1171,18 @@ fun ProtocolSettingsBody(
     }, "")
     // Country picker only where countries=true. Aethon keeps its own
     // country field inside its settings (it depends on its protocol).
+    SettingsSectionTitle(tr("تنظیمات اصلی", "Main settings", "ڕێکخستنی سەرەکی"))
+    if (!(def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate")))) {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("روش اتصال", "Mode", "شێواز"), Modifier.weight(1f),
+                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr("خودکار — بهترین تنظیم", "Auto — best", "خۆکار"),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            }
+        }
+    }
     if (def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate"))) {
-        SettingsSectionTitle(tr("تنظیمات اصلی", "Main settings", "ڕێکخستنی سەرەکی"))
         GlassPanel(Modifier.fillMaxWidth(),
             onClick = { openSub("countries") }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1214,7 +1224,10 @@ fun ProtocolSettingsBody(
             }
         }
     }
-    SettingsSectionTitle(tr("تنظیمات پیشرفته", "Advanced settings", "ڕێکخستنی پێشکەوتوو"))
+    val mainClass = def.kind in listOf(Kind.GAME, Kind.AI, Kind.AUTO, Kind.AETHER) ||
+        def.id in listOf("opera", "veepn", "warp_country", "gatepro", "mami", "jump", "aethon_config")
+    if (!mainClass)
+        SettingsSectionTitle(tr("تنظیمات پیشرفته", "Advanced settings", "ڕێکخستنی پێشکەوتوو"))
     when {
         def.id == "lantern" -> LanternBody(openSub)
         // v6.7.1: Geph has NO configs section; the account-key field
