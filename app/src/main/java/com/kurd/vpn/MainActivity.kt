@@ -1601,7 +1601,7 @@ fun HomeScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val h = maxHeight
-        val orbSize = (h * 0.168f).coerceIn(112.dp, 140.dp)
+        val orbSize = (h * 0.215f).coerceIn(144.dp, 178.dp)
         val mapHeight = (h * 0.175f).coerceIn(116.dp, 132.dp)
         Column(
             Modifier
@@ -3038,6 +3038,7 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
     val connected = state == ConnState.CONNECTED ||
         state == ConnState.PROXY
     var clean by remember { mutableStateOf<String?>(null) }
+    var seenIp by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun check() {
@@ -3053,7 +3054,7 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
                             com.kurd.vpn.core.Prefs.localPort))
                     else java.net.Proxy.NO_PROXY
                     val conn = java.net.URL(
-                        "http://ip-api.com/json/?fields=status,proxy,hosting,mobile")
+                        "http://ip-api.com/json/?fields=status,proxy,hosting,mobile,query")
                         .openConnection(proxy) as
                         java.net.HttpURLConnection
                     conn.connectTimeout = 6000
@@ -3061,6 +3062,7 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
                     val body = conn.inputStream.bufferedReader()
                         .readText()
                     val j = org.json.JSONObject(body)
+                    seenIp = j.optString("query")
                     when {
                         j.optString("status") != "success" -> null
                         j.optBoolean("proxy") ||
@@ -3073,68 +3075,41 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
         }
     }
     LaunchedEffect(connected, exitIp) { check() }
-    val lastId = com.kurd.vpn.core.Prefs.lastMethod
-    val lastDef = if (lastId.isNotBlank())
-        Methods.byId(lastId) else null
-    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp).heightIn(min = 62.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-            .shadow(8.dp, RoundedCornerShape(16.dp), clip = false,
-                spotColor = accent.copy(alpha = 0.28f))
-            .background(Color(0xFF171113))
-            .border(1.dp, accent.copy(alpha = 0.35f),
-                RoundedCornerShape(16.dp))
-            .clickable { check() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(
-                when (clean) {
-                    "clean" -> Color(0xFF2ECC71)
-                    "dirty" -> KurdColors.RedBright
-                    else -> Color.White.copy(alpha = 0.35f)
-                }))
-            Column {
-                Text(tr("تمیزی آی‌پی", "IP cleanliness",
-                    "پاکی IP"), fontSize = 10.5.sp,
-                    color = KurdColors.TextDim)
-                Text(when {
-                    checking -> tr("در حال بررسی…", "Checking…",
-                        "پشکنین…")
-                    clean == "clean" -> tr("تمیز ✅", "Clean ✅",
-                        "پاکە ✅")
-                    clean == "dirty" -> tr("مشکوک ⚠️",
-                        "Suspicious ⚠️", "گوماناوی ⚠️")
-                    else -> tr("نامشخص", "Unknown", "نادیار")
-                }, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                    color = Color.White)
-            }
-        }
-        Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-            .shadow(8.dp, RoundedCornerShape(16.dp), clip = false,
-                spotColor = accent.copy(alpha = 0.28f))
-            .background(Color(0xFF171113))
-            .border(1.dp, accent.copy(alpha = 0.35f),
-                RoundedCornerShape(16.dp))
-            .clickable(enabled = lastDef != null) {
-                if (lastDef != null) onLastConnect(lastDef.id)
-            }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("↺", fontSize = 16.sp, color = accent,
-                fontWeight = FontWeight.Bold)
-            Column {
-                Text(tr("آخرین اتصال", "Last connection",
-                    "دوایین پەیوەندی"), fontSize = 10.5.sp,
-                    color = KurdColors.TextDim)
-                Text(lastDef?.let { methodName(it) }
-                    ?: tr("ندارد", "None", "نییە"),
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                    color = Color.White, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-        }
+    val shownIp = exitIp.ifBlank { seenIp }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+        .clip(RoundedCornerShape(16.dp))
+        .shadow(8.dp, RoundedCornerShape(16.dp), clip = false,
+            spotColor = accent.copy(alpha = 0.28f))
+        .background(Color(0xFF171113))
+        .border(1.dp, accent.copy(alpha = 0.35f),
+            RoundedCornerShape(16.dp))
+        .clickable { check() }
+        .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(
+            when (clean) {
+                "clean" -> Color(0xFF2ECC71)
+                "dirty" -> KurdColors.RedBright
+                else -> Color.White.copy(alpha = 0.35f)
+            }))
+        Text(tr("تمیزی آی‌پی", "IP cleanliness", "پاکی IP"),
+            fontSize = 11.sp, color = KurdColors.TextDim)
+        Text(when {
+            checking -> tr("در حال بررسی…", "Checking…",
+                "پشکنین…")
+            clean == "clean" -> tr("تمیز ✅", "Clean ✅",
+                "پاکە ✅")
+            clean == "dirty" -> tr("مشکوک ⚠️",
+                "Suspicious ⚠️", "گوماناوی ⚠️")
+            else -> tr("بررسی نشد", "Not checked",
+                "پشکنین نەکرا")
+        }, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            color = Color.White)
+        Spacer(Modifier.weight(1f))
+        Text(shownIp.ifBlank { "—" }, fontSize = 13.sp,
+            fontWeight = FontWeight.Bold, color = Color.White,
+            maxLines = 1)
     }
 }
 
