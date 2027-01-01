@@ -199,7 +199,9 @@ object FirefoxMozilla {
         // Carrier first when present (Mozilla refuses IR exits);
         // direct as the second route, never the reverse order
         // for control calls.
-        val routes = if (viaEntry > 0) listOf(viaEntry, 0)
+        // Fail-closed: with a carrier, never fall back to a
+        // direct Iranian-address request to Mozilla.
+        val routes = if (viaEntry > 0) listOf(viaEntry)
             else listOf(0)
         var lastError: Throwable? = null
         for (route in routes) {

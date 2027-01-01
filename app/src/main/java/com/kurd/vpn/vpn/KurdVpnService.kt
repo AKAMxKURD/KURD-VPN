@@ -3941,7 +3941,7 @@ class KurdVpnService : VpnService() {
                     deadlineMs = slice, cancelled = cancelled,
                     scanOverride = "turbo", wayoutProfile = true)
                 "psiphon" -> Aether.start(this,
-                    Catalog.method("psiphon"), "",
+                    Catalog.method("psiphon_wg"), "",
                     entryPort, deadlineMs = slice,
                     cancelled = cancelled, scanOverride = null)
                 "geph" -> com.kurd.vpn.core.GephEngine.start(

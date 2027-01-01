@@ -83,7 +83,7 @@ object LogStore {
                 "(?i)(private[_ ]?key|password|token|secret|uuid)" +
                     "\\s*[:=]\\s*\\S+"), "$1=***")
             line = line.replace(Regex(
-                "\\b(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|http)://\\S+"), "$1://***")
+                "\\b(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|https?|wireguard|brook|naive|shadowtls|anytls|tt|chisel)://\\S+"), "$1://***")
             line = line.replace(Regex(
                 "(?i)(bearer|proxy_pass|presharedkey|authorization)" +
                     "\\s*[:= ]\\s*\\S+"), "$1 ***")
