@@ -382,6 +382,17 @@ object Diagnose {
                     "Conjure را بعداً دوباره امتحان کن؛ پل " +
                     "دستی لازم ندارد.",
                 stage = "ثبت‌نام Conjure (آزمایشی)")
+        if ((methodFa.contains("meek") || has("meek_lite")) &&
+            has("10%", "۱۰٪", "502", "abort", "جبهه"))
+            out += Finding(
+                "تور + meek روی آماده‌سازی کم (حدود 10٪) " +
+                    "مانده؛ جبهه‌های meek روی این اینترنت " +
+                    "جواب نداده‌اند (502/abort). روی 0% " +
+                    "نمانده بود و پل پیش‌فرض رسمی امتحان شد.",
+                "پل دستی بگیر: @GetBridgesBot در تلگرام " +
+                    "/meek، بعد خط کامل را در تنظیمات همین " +
+                    "کارت بچسبان. یا WebTunnel/Snowflake بزن.",
+                stage = "جبههٔ meek")
         val torCmd = when {
             methodFa.contains("obfs4") || has("obfs4") -> "/obfs4"
             methodFa.contains("meek") || has("meek_lite") -> "/meek"
@@ -418,6 +429,7 @@ object Diagnose {
                     "واسط تور می‌رود.",
                 stage = "DNS داخل تور (بعد از وصل شدن)")
         else if (!torBoot100 && !methodFa.contains("Conjure") &&
+            !methodFa.contains("meek") &&
             has("Bootstrapped 0%", "tor", "تور") &&
             has("guard", "bridge", "پل", "timed out", "timeout") &&
             has("0%", "stuck", "نشد", "failed"))

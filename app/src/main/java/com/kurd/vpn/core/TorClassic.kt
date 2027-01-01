@@ -35,6 +35,7 @@ object TorClassic : Engine {
         private set
     @Volatile private var controlPort: Int = 0
     @Volatile private var dataDirPath: String = ""
+    @Volatile private var frontFailures = 0
     private val warnGate = mutableMapOf<String, Pair<Long, Int>>()
 
     /** Public Tor-over-DNSTT bridges published by the Tor Project
@@ -496,6 +497,7 @@ object TorClassic : Engine {
         bootstrapped = false
         lastBootstrapPct = 0
         synchronized(warnGate) { warnGate.clear() }
+        frontFailures = 0
         val dir = File(ctx.filesDir, "tor-classic").apply { mkdirs() }
         val dataDir = File(dir, "data").apply { mkdirs() }
         val (geoip, geoip6) = try {
@@ -589,6 +591,21 @@ object TorClassic : Engine {
                             lastBootstrapPct = pct
                             if (pct >= 100) bootstrapped = true
                             LogStore.net("تور: آماده‌سازی $pct٪")
+                        } else if ((line.contains("502") ||
+                            line.contains("abort", true)) &&
+                            (line.contains("meek", true) ||
+                                line.contains("front", true) ||
+                                line.contains("lyrebird", true) ||
+                                line.contains("cdn", true) ||
+                                line.contains("azure", true))) {
+                            // meek front dying repeatedly
+                            // (akma log 2027-01-01: cdn77 front
+                            // 502, azure front abort, stuck 10%
+                            // for 3 minutes).
+                            frontFailures++
+                            if (frontFailures <= 3)
+                                LogStore.net(
+                                    "تور: ${line.take(300)}")
                         } else if (line.contains("conjure", true) ||
                             line.contains("transport", true) &&
                             line.contains("plugin", true)) {
@@ -687,6 +704,28 @@ object TorClassic : Engine {
                 // its full long budget.
                 val conjureBridges = bridges.any {
                     it.startsWith("conjure ") }
+                val meekBridges = bridges.any {
+                    it.startsWith("meek_lite ") }
+                if (meekBridges && lastBootstrapPct <= 10 &&
+                    ((frontFailures >= 4 &&
+                        System.currentTimeMillis() - startAt >
+                            60_000) ||
+                        System.currentTimeMillis() - startAt >
+                            120_000)) {
+                    stop()
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "تور + meek جلو نرفت (آماده‌سازی در " +
+                                "$lastBootstrapPct٪ ماند)؛ " +
+                                "جبهه‌های meek (CDN77 و Azure) " +
+                                "روی این اینترنت جواب ندادند " +
+                                "(502/abort). پل‌های پیش‌فرض " +
+                                "رسمی مرورگر تور امتحان شدند. " +
+                                "راه دستی: @GetBridgesBot در " +
+                                "تلگرام /meek بگیر و در تنظیمات " +
+                                "همین کارت بچسبان، یا WebTunnel " +
+                                "را بزن."))
+                }
                 if ((plainBridges || conjureBridges) &&
                     lastBootstrapPct <= 10 &&
                     System.currentTimeMillis() - startAt >
