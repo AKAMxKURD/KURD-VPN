@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 61430
-        versionName = "6.14.30"
+        versionCode = 61431
+        versionName = "6.14.31"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -676,6 +676,24 @@ val fetchCores by tasks.registering {
                     "https://github.com/armanlife/arman-vpn-client/archive/refs/tags/v1.0.24.tar.gz",
                     null, null, "core",
                 ),
+                // Tor+DNSTT emergency path: upstream dnstt-client
+                // (public domain/CC0), pinned release tag. Built as
+                // libdnstt.so and run per public Tor bridge.
+                // Tor Conjure PT (BSD-3, experimental upstream):
+                // client only, pure Go. Bridge line is extracted
+                // below from the repo's public client/torrc.
+                GoCore(
+                    "conjure", "libconjure.so", "./client",
+                    null,
+                    "https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/conjure.git",
+                    "main",
+                ),
+                GoCore(
+                    "dnstt", "libdnstt.so", "./dnstt-client",
+                    null,
+                    "https://www.bamsoftware.com/git/dnstt.git",
+                    "v1.20260501.0",
+                ),
             )
             val goAbis = listOf(
                 Triple("arm64-v8a", "arm64", null as String?),
@@ -723,6 +741,33 @@ val fetchCores by tasks.registering {
                     println(
                         "fetchCores: WARNING optional core ${core.name} source " +
                         "fetch FAILED, skipping it (build continues): ${e.message}")
+                }
+            }
+
+            // Conjure bridge line: copy the public Bridge line
+            // from the pinned repo's client/torrc into generated
+            // assets, so no stale/dead line is hardcoded here.
+            srcDirs["conjure"]?.let { src ->
+                try {
+                    val torrc = File(src, "client/torrc")
+                    val line = torrc.readLines()
+                        .map { it.trim() }
+                        .firstOrNull { it.startsWith("Bridge conjure ") }
+                        ?.removePrefix("Bridge ")?.trim()
+                    if (!line.isNullOrBlank()) {
+                        val assetDir = layout.buildDirectory
+                            .dir("generated/assets").get().asFile
+                        assetDir.mkdirs()
+                        File(assetDir, "conjure_bridge.txt")
+                            .writeText(line + "\n")
+                        println("fetchCores: conjure bridge line " +
+                            "extracted from client/torrc")
+                    } else println(
+                        "fetchCores: WARNING no conjure Bridge " +
+                        "line in client/torrc")
+                } catch (e: Exception) {
+                    println("fetchCores: WARNING conjure bridge " +
+                        "extract failed: ${e.message}")
                 }
             }
 
@@ -955,7 +1000,7 @@ val fetchCores by tasks.registering {
                 "methods must error honestly: ${e.message}")
             // Remove any partial optional core so nothing empty ships.
             for (abi in listOf("arm64-v8a")) {
-                for (lib in listOf("libbrook.so", "libawg.so", "libchisel.so", "libfox.so", "libsoftether.so")) {
+                for (lib in listOf("libbrook.so", "libawg.so", "libchisel.so", "libfox.so", "libsoftether.so", "libdnstt.so")) {
                     val f = File(outDir, "$abi/$lib")
                     if (f.isFile && f.length() < 500_000) f.delete()
                 }
@@ -977,6 +1022,9 @@ val fetchCores by tasks.registering {
         // a build without it must fail loudly, not ship silently.
         requireCore(File(outDir, "arm64-v8a/libsoftether.so"), 500_000,
             "softether arm64-v8a libsoftether.so (mandatory)")
+        // Tor+DNSTT card claims a real dnstt engine; mandatory too.
+        requireCore(File(outDir, "arm64-v8a/libdnstt.so"), 500_000,
+            "dnstt arm64-v8a libdnstt.so (mandatory)")
 
         // --- Geph + Lantern engines (v6.6.0, MANDATORY) ---
         // geph5-client (MPL-2.0, Rust) and Lantern Radiance lanternd

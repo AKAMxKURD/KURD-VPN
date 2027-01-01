@@ -157,10 +157,30 @@ object Methods {
             guideFa = "فقط روشنش کن و صبر کن؛ خط پل نمی‌خواهد. اگر وصل نشد، در تنظیماتش خط پل تازه بگذار.",
             group = "aether", hasConfig = false, hasSettings = true, countries = true),
         MethodDef("tor_webtunnel", "تور + WebTunnel", "Tor + WebTunnel", "WT", 0xFF26A69A, Kind.AETHER,
-            "تور از راه WebTunnel: ترافیک دقیقاً شبیه بازدید یک سایت HTTPS معمولی است و برای فیلترینگ سخت ساخته شده. رایگان و بدون حساب است؛ خط پلش داخل مرورگر تور نیست و باید رایگان بگیری: در تلگرام به @GetBridgesBot پیام /webtunnel بده یا از bridges.torproject.org بگیر و در تنظیمات همین کارت بچسبان. موتور lyrebird داخل برنامه است.",
+            "تور از راه WebTunnel: ترافیک دقیقاً شبیه بازدید یک سایت HTTPS معمولی است و برای فیلترینگ سخت ساخته شده. رایگان و بدون حساب است؛ خط پلش خودش خودکار از سرویس پل تور (Moat) گرفته می‌شود و لازم نیست چیزی بچسبانی. اگر خودکار نشد، راه دستی در تنظیماتش هست (@GetBridgesBot). موتور lyrebird داخل برنامه است.",
             "aether", "tor_wg",
-            guideFa = "1) در تلگرام @GetBridgesBot را باز کن و /webtunnel بفرست. 2) خط کامل webtunnel را کپی کن. 3) در تنظیمات همین کارت بچسبان. 4) برگرد و وصل شو. خط پل را به کسی نده؛ اگر لو برود همان پل بسته می‌شود.",
+            guideFa = "فقط روشنش کن؛ پل خودش خودکار گرفته می‌شود. اگر نشد: 1) در تلگرام @GetBridgesBot را باز کن و /webtunnel بفرست. 2) خط کامل را در تنظیمات همین کارت بچسبان. 3) وصل شو. خط پل را به کسی نده.",
             group = "aether", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("tor_dnstt", "تور + DNSTT", "Tor + DNSTT", "DNS", 0xFF8E24AA, Kind.AETHER,
+            "تور از راه تونل DNS (dnstt): وقتی تقریباً همه‌چیز بسته است، ترافیک تور داخل پرسش‌های DNS رد می‌شود و به پل‌های عمومی منتشرشده برای ایران می‌رسد. رایگان، بدون حساب و بدون کانفیگ است؛ موتور dnstt داخل برنامه است. خیلی کند و فقط اضطراری است؛ کشور خروج همان کشور خروجی واقعی تور است و از قبل قول داده نمی‌شود.",
+            "aether", "tor_wg",
+            guideFa = "فقط روشنش کن و چند دقیقه صبر کن؛ چیزی لازم نیست بچسبانی. اگر وصل نشد، در تنظیمات همین کارت resolver دیگری (Cloudflare یا Quad9 یا UDP) انتخاب کن و دوباره بزن. برای بازی و دانلود نیست؛ فقط وقتی روش‌های دیگر وصل نمی‌شوند.",
+            group = "aether", hasConfig = false, hasSettings = true, countries = false),
+        MethodDef("tor_obfs4", "تور + obfs4", "Tor + obfs4", "OB", 0xFF5E35B1, Kind.AETHER,
+            "تور از راه پل obfs4: ترافیک شبیه دادهٔ تصادفی است و فیلتر سخت‌تر پیدایش می‌کند. رایگان و بدون حساب است؛ خط پل خودش خودکار از سرویس پل تور (Moat) گرفته می‌شود. موتور lyrebird داخل برنامه است.",
+            "aether", "tor_wg",
+            guideFa = "فقط روشنش کن؛ پل خودش خودکار گرفته می‌شود. اگر نشد، در تنظیماتش خط پل obfs4 دستی بچسبان.",
+            group = "aether", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("tor_meek", "تور + meek", "Tor + meek", "MK", 0xFF00897B, Kind.AETHER,
+            "تور از راه meek: ترافیک از داخل یک CDN بزرگ رد می‌شود و شبیه بازدید سایت معمولی است. رایگان و بدون حساب است؛ خط پل خودش خودکار از سرویس پل تور گرفته می‌شود. کند است؛ برای وقتی که بقیه بسته‌اند. موتور lyrebird داخل برنامه است.",
+            "aether", "tor_wg",
+            guideFa = "فقط روشنش کن و صبر کن؛ پل خودش خودکار گرفته می‌شود. کند است، برای دانلود و بازی نیست.",
+            group = "aether", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("tor_conjure", "تور + Conjure (آزمایشی)", "Tor + Conjure (experimental)", "CJ", 0xFFAB47BC, Kind.AETHER,
+            "تور از راه Conjure: پروکسی خیالی داخل شبکهٔ ارائه‌دهنده‌های اینترنت همکار ساخته می‌شود. رایگان و بدون حساب است و موتور و پل عمومی‌اش داخل برنامه است، ولی خود تیم تور می‌گوید هنوز آزمایشی است و ممکن است وصل نشود؛ روی آن حساب نکن.",
+            "aether", "tor_wg",
+            guideFa = "فقط روشنش کن و صبر کن؛ چیزی لازم نیست بچسبانی. اگر وصل نشد عادی است؛ Snowflake یا WebTunnel را بزن.",
+            group = "aether", hasConfig = false, hasSettings = true, countries = false),
         // --- separate protocols: manual Aether config / Aethon configs ---
         MethodDef("aether_manual", "ساخت کانفیگ Aether", "Aether Manual Config", "Æ", 0xFF73CE3B, Kind.AETHER,
             "بخش مستقل ساخت دستی کانفیگ Aether مثل PattNG: پروتکل، اسکن، مبهم‌سازی، سایفون/تور، نشانی و پورت، اسکن سرور و کلید تازهٔ WARP؛ با همان کانفیگ وصل می‌شود.", "aether_manual", "manual",
@@ -434,7 +454,7 @@ object Methods {
     val testableIds: Set<String> = setOf(
         "quick", "scout", "flux", "jump", "mami", "mae", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "psiphon_beast",
-        "tor", "tor_wg", "tor_masque", "tor_snowflake", "tor_webtunnel",
+        "tor", "tor_wg", "tor_masque", "tor_snowflake", "tor_webtunnel", "tor_dnstt", "tor_obfs4", "tor_meek", "tor_conjure", "tor_dnstt",
         "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
         // v6.13.41: Firefox (saved Mozilla account) and VPN Gate
         // (free volunteer list) are testable like Opera/VeePN.
@@ -513,8 +533,7 @@ object Methods {
         // config made Lantern/Geph itself work — their own engine and
         // servers are not in this app yet (see
         // LANTERN_GEPH_ENGINE_FA.md). Same for the rest here.
-        "tor_conjure" ->
-            Readiness.NO_ENGINE
+        "tor_conjure" -> Readiness.READY
         // Direct/DNS/SNI: real, but the exit IP stays Iranian.
         "iran_config",
         "dns_changer" -> Readiness.IP_SAME

@@ -299,11 +299,16 @@ class KurdVpnService : VpnService() {
 
     /** Per-protocol test cap; slow engines get a longer proof budget. */
     private fun testCapMs(methodId: String, depth: TestDepth): Long =
+        if (methodId == "tor_dnstt")
+            if (depth == TestDepth.FAST) 180_000L else 300_000L
+        else if (methodId == "tor_webtunnel")
+            if (depth == TestDepth.FAST) 90_000L else 180_000L
+        else
         // v6.11.1: a 15s FAST cap marked psiphon/smart/free/v2kurd and
         // the DNS tunnels dead even when a manual connect works.
         // Slow families get a real budget; the card still shows the
         // measured result only.
-        if (methodId in listOf("lantern", "geph", "tor_snowflake",
+        if (methodId in listOf("lantern", "geph", "tor_snowflake", "tor_webtunnel", "tor_dnstt", "tor_obfs4", "tor_meek", "tor_conjure",
                 "game", "tor", "tor_wg", "tor_masque", "wayout",
                 "psiphon", "psiphon_wg", "psiphon_masque", "ai",
                 "smart", "quick", "scout", "flux", "mae", "free", "v2kurd",
@@ -692,8 +697,35 @@ class KurdVpnService : VpnService() {
                     .map { it.trim() }.filter { it.isNotEmpty() }
                 custom.ifEmpty { Aether.SNOWFLAKE_BRIDGES }
             }
-            "tor_webtunnel" -> Prefs.str("tor_webtunnel_bridge", "")
-                .lines().map { it.trim() }.filter { it.isNotEmpty() }
+            "tor_webtunnel" -> {
+                val manual = Prefs.str("tor_webtunnel_bridge", "")
+                    .lines().map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                val auto = Prefs.str("tor_webtunnel_auto_bridge", "")
+                    .lines().map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                (manual + auto).distinct()
+            }
+            "tor_conjure" -> {
+                val manual = Prefs.str("tor_conjure_bridge", "")
+                    .lines().map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                if (manual.isNotEmpty()) manual else try {
+                    assets.open("conjure_bridge.txt")
+                        .bufferedReader().readLines()
+                        .map { it.trim() }
+                        .filter { it.startsWith("conjure ") }
+                } catch (_: Throwable) { emptyList() }
+            }
+            "tor_obfs4", "tor_meek" -> {
+                val manual = Prefs.str("tor_${def.id}_bridge", "")
+                    .lines().map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                val auto = Prefs.str("tor_${def.id}_auto_bridge", "")
+                    .lines().map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                (manual + auto).distinct()
+            }
             "tor", "tor_wg", "tor_masque" ->
                 Prefs.str("tor_bridge_lines", "").lines()
                     .map { it.trim() }.filter { it.isNotEmpty() }
@@ -777,7 +809,8 @@ class KurdVpnService : VpnService() {
                     manualChainMode("aether_manual_tor") !in
                         listOf("chain", "only")) -> country.uppercase()
             def.id in listOf("tor", "tor_wg", "tor_masque",
-                "tor_snowflake") ->
+                "tor_snowflake", "tor_webtunnel", "tor_obfs4",
+                "tor_meek") ->
                 Prefs.str("tor_country", "").trim().uppercase()
                     .takeIf { it in Catalog.torExitRegions } ?: ""
             // v6.13.41: manual Aether with Tor on + a chosen Tor
@@ -806,7 +839,8 @@ class KurdVpnService : VpnService() {
             psiphonMode = aloneMode,
             torMode = aloneTorMode,
             torCountry = if (def.id in listOf("tor", "tor_wg",
-                "tor_masque", "tor_snowflake"))
+                "tor_masque", "tor_snowflake", "tor_webtunnel",
+                "tor_obfs4", "tor_meek"))
                 countryEff.takeIf {
                     it in Catalog.torExitRegions } ?: "" else "",
             gephChosen = def.id == "geph" &&
@@ -912,20 +946,10 @@ class KurdVpnService : VpnService() {
             failEarlyLocked(gen, def.descFa)
             return
         }
-        if (def.id == "tor_conjure") {
-            failEarlyLocked(gen,
-                "Conjure آزمایشی است و موتورش هنوز داخل برنامه نیست " +
-                    "(در lyrebird نیست و libConjure جدا + ثبت‌نام پل " +
-                    "می‌خواهد)؛ اتصال جعلی ساخته نمی‌شود. " +
-                    "Snowflake یا WebTunnel را بزن.")
-            return
-        }
-        if (def.id == "tor_webtunnel" && opts.torBridgeLines.isEmpty()) {
-            failEarlyLocked(gen,
-                "اول خط پل WebTunnel را در تنظیمات همین پروتکل " +
-                    "بچسبان (از bridges.torproject.org)، بعد وصل شو.")
-            return
-        }
+        // Conjure is experimental upstream; engine + public bridge
+        // are bundled, failure is reported honestly by TorClassic.
+        // WebTunnel with no saved line auto-fetches via Moat in
+        // startTorClassic; manual paste stays an optional fallback.
         if (opts.isPsiphon && opts.psiphonMode != "reverse" &&
             countryEff.isNotBlank() && countryEff !in Catalog.psiphonRegions) {
             // v6.2.1: never refuse the whole connection over a saved
@@ -2260,7 +2284,9 @@ class KurdVpnService : VpnService() {
         val cancelled = { gen != generation.get() }
         val proto = opts.aetherMethod?.protocol ?: def.aetherId
         val carrierId = when {
-            def.id == "tor_snowflake" -> ""
+            def.id in listOf("tor_snowflake", "tor_webtunnel",
+                "tor_dnstt", "tor_obfs4", "tor_meek",
+                "tor_conjure") -> ""
             // v6.11.1 recovery: tor_masque attempt 2 rides WireGuard.
             opts.fallbackAetherId == "tor_wg" -> "wg"
             def.id == "tor_masque" || proto == "tor_masque" -> "masque"
@@ -2293,7 +2319,88 @@ class KurdVpnService : VpnService() {
             }
         }
         VpnState.setActiveEngine(EngineId.TOR.name)
-        val bridges = if (def.id == "aethon_config") {
+        if (def.id == "tor_conjure") {
+            val cj = java.io.File(applicationInfo.nativeLibraryDir,
+                "libconjure.so")
+            if (!cj.exists() || cj.length() < 500_000) {
+                return Result.failure(IllegalStateException(
+                    "موتور Conjure داخل این ساخت نیست " +
+                    "(libconjure.so ساخته نشده)؛ اتصال جعلی " +
+                    "ساخته نمی‌شود. Snowflake یا WebTunnel را بزن."))
+            }
+            if (opts.torBridgeLines.isEmpty()) {
+                return Result.failure(IllegalStateException(
+                    "خط پل عمومی Conjure داخل این ساخت نیست؛ " +
+                    "در تنظیماتش خط پل دستی بچسبان یا روش دیگری بزن."))
+            }
+            LogStore.net("تور + Conjure (آزمایشی): ثبت‌نام پل " +
+                "ممکن است طول بکشد یا وصل نشود؛ خود تیم تور " +
+                "می‌گوید هنوز آمادهٔ استفادهٔ واقعی نیست")
+        }
+        val bridges = if (def.id == "tor_webtunnel" &&
+            opts.torBridgeLines.isEmpty()) {
+            LogStore.net("تور + WebTunnel: خط پل ذخیره‌شده نیست؛ " +
+                "خودکار از سرویس پل تور (Moat) گرفته می‌شود")
+            try {
+                val fetched = com.kurd.vpn.core.Moat
+                    .fetchWebTunnel(this) { LogStore.net(it) }
+                if (fetched.webtunnel.isEmpty()) {
+                    return Result.failure(IllegalStateException(
+                        "سرویس پل تور برای ایران پل WebTunnel نداد" +
+                        (if (fetched.otherTypes.isNotEmpty())
+                            " (فقط ${fetched.otherTypes.joinToString()} داد)"
+                        else "") +
+                        ". راه دستی: در تلگرام @GetBridgesBot " +
+                        "/webtunnel بفرست و خط را در تنظیمات همین " +
+                        "کارت بچسبان."))
+                }
+                Prefs.setStr("tor_webtunnel_auto_bridge",
+                    fetched.webtunnel.joinToString("\n"))
+                Prefs.setLong("tor_webtunnel_auto_at",
+                    System.currentTimeMillis())
+                LogStore.net("Moat: ${fetched.webtunnel.size} پل " +
+                    "WebTunnel گرفته و فقط داخل گوشی ذخیره شد")
+                fetched.webtunnel
+            } catch (e: Throwable) {
+                return Result.failure(IllegalStateException(
+                    "گرفتن خودکار پل WebTunnel نشد: ${e.message}. " +
+                    "راه دستی: @GetBridgesBot در تلگرام، " +
+                    "/webtunnel، بعد خط را در تنظیمات بچسبان."))
+            }
+        } else if (def.id in listOf("tor_obfs4", "tor_meek") &&
+            opts.torBridgeLines.isEmpty()) {
+            val type = if (def.id == "tor_obfs4") "obfs4"
+                else "meek_lite"
+            LogStore.net("تور + $type: خط پل ذخیره‌شده نیست؛ " +
+                "خودکار از سرویس پل تور (Moat) گرفته می‌شود")
+            try {
+                val fetched = com.kurd.vpn.core.Moat
+                    .fetchTransport(this, type) { LogStore.net(it) }
+                if (fetched.isEmpty()) {
+                    return Result.failure(IllegalStateException(
+                        "سرویس پل تور پل $type نداد. در تنظیمات " +
+                        "همین کارت خط پل دستی بچسبان."))
+                }
+                Prefs.setStr("tor_${def.id}_auto_bridge",
+                    fetched.joinToString("\n"))
+                fetched
+            } catch (e: Throwable) {
+                return Result.failure(IllegalStateException(
+                    "گرفتن خودکار پل $type نشد: ${e.message}"))
+            }
+        } else if (def.id == "tor_dnstt") {
+            val resolver = Prefs.str("tor_dnstt_resolver", "google")
+            LogStore.net("تور + DNSTT: تونل DNS به پل‌های عمومی " +
+                "ایران با resolver $resolver؛ خیلی کند و اضطراری است، " +
+                "چند دقیقه صبر کن")
+            val started = com.kurd.vpn.core.TorClassic
+                .startDnsttClients(this, resolver) { LogStore.net(it) }
+            if (started.isFailure) {
+                return Result.failure(started.exceptionOrNull()
+                    ?: IllegalStateException("dnstt شروع نشد"))
+            }
+            started.getOrDefault(emptyList())
+        } else if (def.id == "aethon_config") {
             val lines = Prefs.str("tor_bridge_lines", "").lines()
                 .map { it.trim() }.filter { it.isNotEmpty() }
             lines
@@ -2398,6 +2505,9 @@ class KurdVpnService : VpnService() {
             onlyAttempt1 && def.id == "tor" -> 150_000L
             onlyAttempt1 -> 120_000L
             def.id == "tor_snowflake" -> 90_000L
+            def.id == "tor_dnstt" -> 300_000L
+            def.id in listOf("tor_webtunnel", "tor_obfs4",
+                "tor_meek", "tor_conjure") -> 180_000L
             isLongWaitMethod(def, opts) -> 360_000L
             else -> 180_000L
         }
@@ -2438,8 +2548,12 @@ class KurdVpnService : VpnService() {
                     psiphonTransportOverride = opts.psiphonTransport,
                     psiphonModeOverride = opts.psiphonMode)
             }
-            "tor", "tor_wg", "tor_masque", "tor_snowflake" -> {
-                if (opts.torCountry.isNotBlank()) {
+            "tor", "tor_wg", "tor_masque", "tor_snowflake",
+            "tor_webtunnel", "tor_dnstt", "tor_obfs4",
+            "tor_meek", "tor_conjure" -> {
+                if (opts.torCountry.isNotBlank() ||
+                    def.id in listOf("tor_webtunnel", "tor_dnstt",
+                        "tor_obfs4", "tor_meek", "tor_conjure")) {
                     return startTorClassic(def, port, gen, forceH2,
                         opts, aetherDeadline)
                 }

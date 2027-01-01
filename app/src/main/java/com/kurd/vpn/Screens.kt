@@ -1047,7 +1047,9 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
     when {
         def.id == "lantern" -> LanternBody(openSub)
         def.id == "wayout" -> WayoutBody()
-        def.id in listOf("tor_snowflake", "tor_webtunnel") -> TorPtBody(def)
+        def.id in listOf("tor_snowflake", "tor_webtunnel",
+            "tor_obfs4", "tor_meek", "tor_conjure") -> TorPtBody(def)
+        def.id == "tor_dnstt" -> DnsttBody()
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id == "outline" -> Column(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1538,7 +1540,9 @@ fun ProtocolSettingsBody(
         def.id == "gatepro" -> GateProBody()
         def.id == "revive" -> ReviveBody()
         def.id == "sni_spoof" -> SniSpoofBody()
-        def.id in listOf("tor_snowflake", "tor_webtunnel") -> TorPtBody(def)
+        def.id in listOf("tor_snowflake", "tor_webtunnel",
+            "tor_obfs4", "tor_meek", "tor_conjure") -> TorPtBody(def)
+        def.id == "tor_dnstt" -> DnsttBody()
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id == "residential" -> ResidentialBody()
         def.id == "outline" -> Column(
@@ -5169,6 +5173,8 @@ fun TorPtBody(def: MethodDef) {
     val key = when (def.id) {
         "tor_snowflake" -> "tor_snowflake_bridge"
         "tor_webtunnel" -> "tor_webtunnel_bridge"
+        "tor_obfs4" -> "tor_tor_obfs4_bridge"
+        "tor_meek" -> "tor_tor_meek_bridge"
         "tor_conjure" -> "tor_conjure_bridge"
         else -> "tor_bridge_lines"
     }
@@ -5183,12 +5189,15 @@ fun TorPtBody(def: MethodDef) {
                 "tor_snowflake" -> tr("خالی بگذار تا خط پل پیش‌فرض رسمی تور استفاده شود؛ یا خط پل تازهٔ snowflake را بچسبان.",
                     "Leave empty for Tor's official default Snowflake line, or paste a fresh snowflake line.",
                     "بەتاڵ بهێڵە بۆ هێڵی بنەڕەتی.")
-                "tor_webtunnel" -> tr("خط پل webtunnel لازم است؛ از bridges.torproject.org بگیر و کامل بچسبان.",
-                    "A webtunnel bridge line is required; get one from bridges.torproject.org.",
-                    "هێڵی پردی webtunnel پێویستە.")
-                "tor_conjure" -> tr("آزمایشی: موتور Conjure هنوز داخل برنامه نیست (در lyrebird نیست). خط پلت اینجا ذخیره می‌ماند تا موتورش بیاید؛ اتصال جعلی ساخته نمی‌شود.",
-                    "Experimental: the Conjure engine is not in the app yet (not in lyrebird). Your line is kept here; no fake connect.",
-                    "تاقیکارییە؛ مۆتۆرەکەی هێشتا نییە.")
+                "tor_webtunnel" -> tr("پل خودش خودکار از سرویس پل تور گرفته می‌شود؛ چسباندن خط دستی فقط راه جایگزین است. گرفتن پل از داخل تور نیست و سرویس پل تور آی‌پی تو را می‌بیند.",
+                    "Bridges are fetched automatically from Tor's bridge service; pasting a line is only a fallback. The fetch is not through Tor and Tor's bridge service sees your IP.",
+                    "پردەکە خۆکار وەردەگیرێت.")
+                "tor_obfs4", "tor_meek" -> tr("پل خودش خودکار از سرویس پل تور گرفته می‌شود؛ چسباندن خط دستی فقط راه جایگزین است.",
+                    "Bridges are fetched automatically from Tor's bridge service; pasting is only a fallback.",
+                    "پردەکە خۆکار وەردەگیرێت.")
+                "tor_conjure" -> tr("آزمایشی: موتور و پل عمومی Conjure داخل برنامه است و چیزی لازم نیست بچسبانی؛ خط دستی فقط جایگزین است. خود تیم تور می‌گوید ممکن است وصل نشود.",
+                    "Experimental: Conjure engine and public bridge are built in; pasting is only a fallback. Tor says it may not connect.",
+                    "تاقیکارییە؛ لەوانەیە پەیوەست نەبێت.")
                 else -> tr("خط‌های پل تور (هر خط یکی)؛ خالی = بدون پل.",
                     "Tor bridge lines (one per line); empty = no bridges.",
                     "هێڵەکانی پردی تۆر.")
@@ -5201,6 +5210,8 @@ fun TorPtBody(def: MethodDef) {
                     placeholder = { Text(when (def.id) {
                         "tor_snowflake" -> "snowflake 192.0.2.3:80 …"
                         "tor_webtunnel" -> "webtunnel … url=https://… ver=0.0.1"
+                        "tor_obfs4" -> "obfs4 … cert=… iat-mode=0"
+                        "tor_meek" -> "meek_lite … url=https://… front=…"
                         "tor_conjure" -> "conjure …"
                         else -> "obfs4 … / snowflake … / webtunnel …"
                     }, maxLines = 1, overflow = TextOverflow.Ellipsis) })
@@ -5211,10 +5222,62 @@ fun TorPtBody(def: MethodDef) {
                     toast(ctx, tr("خط پل ذخیره شد", "Bridge line saved", "هێڵی پرد پاشەکەوت کرا"))
                 }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
 
-                if (def.id == "tor_webtunnel") OutlinedButton(onClick = {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://bridges.torproject.org/options/")))
-                }) { Text(tr("گرفتن خط پل", "Get a bridge", "وەرگرتنی پرد")) }
+                if (def.id == "tor_webtunnel") {
+                    val scope = rememberCoroutineScope()
+                    var fetching by remember { mutableStateOf(false) }
+                    var fetchMsg by remember { mutableStateOf("") }
+                    Column(verticalArrangement =
+                        Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = {
+                            if (!fetching) {
+                                fetching = true
+                                scope.launch {
+                                    try {
+                                        val r = com.kurd.vpn.core.Moat
+                                            .fetchWebTunnel(ctx) {}
+                                        if (r.webtunnel.isNotEmpty()) {
+                                            Prefs.setStr(
+                                                "tor_webtunnel_auto_bridge",
+                                                r.webtunnel
+                                                    .joinToString("\n"))
+                                            Prefs.setLong(
+                                                "tor_webtunnel_auto_at",
+                                                System.currentTimeMillis())
+                                            fetchMsg = tr(
+                                                "${r.webtunnel.size} پل خودکار گرفته شد؛ حالا وصل شو.",
+                                                "${r.webtunnel.size} bridges fetched; now connect.",
+                                                "پرد وەرگیرا.")
+                                        } else fetchMsg = tr(
+                                            "سرویس پل تور برای ایران WebTunnel نداد؛ راه دستی تلگرام را بزن.",
+                                            "No WebTunnel returned for Iran; use the Telegram route.",
+                                            "WebTunnel نەدرا.")
+                                    } catch (e: Throwable) {
+                                        fetchMsg = tr(
+                                            "گرفتن خودکار نشد: ${e.message}",
+                                            "Auto-fetch failed: ${e.message}",
+                                            "نەکرا.")
+                                    }
+                                    fetching = false
+                                }
+                            }
+                        }) { Text(if (fetching)
+                            tr("در حال گرفتن پل…", "Fetching…", "…")
+                            else tr("گرفتن پل خودکار",
+                                "Fetch bridges automatically",
+                                "وەرگرتنی خۆکار")) }
+                        val autoCount = Prefs.str(
+                            "tor_webtunnel_auto_bridge", "")
+                            .lines().count { it.isNotBlank() }
+                        Text(fetchMsg.ifBlank {
+                            if (autoCount > 0) tr(
+                                "$autoCount پل خودکار ذخیره شده است.",
+                                "$autoCount auto bridges saved.",
+                                "$autoCount پرد هەیە.")
+                            else tr("هنوز پل خودکار گرفته نشده.",
+                                "No auto bridges yet.", "هێشتا نییە.")
+                        }, fontSize = 12.5.sp)
+                    }
+                }
             }
         }
     }
@@ -5222,6 +5285,48 @@ fun TorPtBody(def: MethodDef) {
         Spacer(Modifier.height(12.dp))
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TorCountryCards()
+        }
+    }
+}
+
+
+/** Tor+DNSTT own settings: resolver choice only. Bridges are the
+ *  public ones published for Iran; nothing to paste. */
+@Composable
+fun DnsttBody() {
+    var resolver by remember { mutableStateOf(
+        Prefs.str("tor_dnstt_resolver", "google")) }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("تونل DNS اضطراری", "Emergency DNS tunnel",
+                "تونێلی DNSی فریاکەوتن"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("۱) چیزی لازم نیست بچسبانی؛ پل‌های عمومی تور برای ایران داخل برنامه‌اند. ۲) خیلی کند است؛ فقط وقتی روش‌های دیگر وصل نمی‌شوند. ۳) اگر وصل نشد، resolver زیر را عوض کن و دوباره وصل شو.",
+                "1) Nothing to paste; public Tor bridges for Iran are built in. 2) Very slow; only when other methods fail. 3) If it fails, change the resolver below and retry.",
+                "١) هیچ پێویست نییە بچەسپێنیت. ٢) زۆر خاوە. ٣) resolver بگۆڕە."),
+                fontSize = 13.sp, lineHeight = 20.sp)
+            Text(tr("resolver (راه رسیدن به پل)", "Resolver",
+                "resolver"), fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp)
+            for ((id, label) in
+                com.kurd.vpn.core.TorClassic.DNSTT_RESOLVERS) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable {
+                            resolver = id
+                            Prefs.setStr("tor_dnstt_resolver", id)
+                        }.padding(vertical = 6.dp)) {
+                    RadioButton(resolver == id, {
+                        resolver = id
+                        Prefs.setStr("tor_dnstt_resolver", id)
+                    })
+                    Text(label, fontSize = 13.5.sp)
+                }
+            }
+            Text(tr("پل‌ها: t.ruhnama.net · t2.bypasscensorship.org · t.arkadag.org (منتشرشده در انجمن رسمی تور برای ایران)",
+                "Bridges: t.ruhnama.net · t2.bypasscensorship.org · t.arkadag.org (published on the Tor forum for Iran)",
+                "پردەکان لە فۆڕۆمی تۆر بڵاوکراونەتەوە."),
+                fontSize = 12.sp, lineHeight = 18.sp)
         }
     }
 }
@@ -6886,7 +6991,8 @@ private val TestOrder = listOf(
     "wg", "masque", "psiphon_wg", "gool", "free",
     "wiw", "mim", "psiphon",
     "psiphon_masque", "tor_wg", "tor", "tor_masque", "ai", "game",
-    "lantern", "wayout", "opera", "veepn", "tor_snowflake")
+    "lantern", "wayout", "opera", "veepn", "tor_snowflake",
+    "tor_webtunnel", "tor_dnstt", "tor_obfs4", "tor_meek", "tor_conjure")
 
 /** Catalog entries shown as cards (INFO/store/tools never appear;
  *  TOOL entries telegram/clean_ip are real protocols with own cards). */
@@ -6897,11 +7003,12 @@ fun connectableMethods(): List<MethodDef> = Methods.all.filter {
 }
 
 fun testTimeoutMs(def: MethodDef): Long =
+    if (def.id == "tor_dnstt") 195_000L else
     // v6.11.2: matches the service caps (slow families 45s) plus a
     // real cleanup grace, so a queued test is not marked dead
     // before it even starts.
     if (def.id in listOf("lantern", "geph", "tor_snowflake",
-            "tor_webtunnel", "tor", "tor_wg", "tor_masque",
+            "tor_webtunnel", "tor_obfs4", "tor_meek", "tor_conjure", "tor", "tor_wg", "tor_masque",
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
@@ -6911,8 +7018,9 @@ fun testTimeoutMs(def: MethodDef): Long =
 
 /** Deep test caps: patient enough for Psiphon/Tor to really come up. */
 fun deepTestTimeoutMs(def: MethodDef): Long =
+    if (def.id == "tor_dnstt") 315_000L else
     if (def.id in listOf("lantern", "geph", "tor_snowflake",
-            "tor_webtunnel", "tor", "tor_wg", "tor_masque",
+            "tor_webtunnel", "tor_obfs4", "tor_meek", "tor_conjure", "tor", "tor_wg", "tor_masque",
             "wayout", "psiphon", "psiphon_wg", "psiphon_masque",
             "ai", "game", "smart", "quick", "scout", "mae", "free",
             "v2kurd", "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
@@ -6977,14 +7085,8 @@ suspend fun runOneTest(
         (def.kind == Kind.TOOL && def.id != "clean_ip"))
         return save("⏭ " + tr("تست اتصال ندارد", "No connection test",
             "تاقیکردنەوەی پەیوەندی نییە"))
-    if (def.id == "tor_conjure")
-        return save("⏭ " + tr("آزمایشی؛ موتورش هنوز نیست",
-            "Experimental; engine not in app yet",
-            "تاقیکارییە؛ مۆتۆرەکەی هێشتا نییە"))
-    if (def.id == "tor_webtunnel" &&
-        Prefs.str("tor_webtunnel_bridge", "").isBlank())
-        return save("⏭ " + tr("خط پل WebTunnel ندارد",
-            "No WebTunnel bridge line", "هێڵی پردی WebTunnel نییە"))
+    // Conjure tests through the real connect path (experimental).
+    // WebTunnel auto-fetches its bridge via Moat during the test.
     // Honest skip reasons (never silently untested).
     if (def.id == "dns_changer")
         return save("⏭ " + tr("فقط DNS عوض می‌کند، تونل و پینگ ندارد",

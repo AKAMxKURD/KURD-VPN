@@ -107,7 +107,7 @@ object CoreProcesses {
         "libpsiphon-tunnel-core.so", "liblyrebird.so",
         "libbrook.so", "libawg.so", "libchisel.so",
         "libgeph.so", "liblanternd.so", "libtor.so", "libfox.so",
-        "libsoftether.so",
+        "libsoftether.so", "libdnstt.so", "libconjure.so",
     )
 
     /** v6.8.5 root cause (KURD BRIDGE, akma's phone): killOrphans killed

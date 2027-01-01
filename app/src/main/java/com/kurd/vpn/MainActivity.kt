@@ -1154,6 +1154,9 @@ private val MethodLogos: Map<String, Pair<String, Long>> = mapOf(
     "trusttunnel" to ("TT" to 0xFF673AB7),
     "tor_snowflake" to ("❄" to 0xFF4FC3F7),
     "tor_webtunnel" to ("WT" to 0xFF26A69A),
+    "tor_dnstt" to ("DNS" to 0xFF8E24AA),
+    "tor_obfs4" to ("OB" to 0xFF5E35B1),
+    "tor_meek" to ("MK" to 0xFF00897B),
     "tor_conjure" to ("CJ" to 0xFFAB47BC),
     "opera" to ("O" to 0xFFE5192E), "veepn" to ("Ve" to 0xFFE5192E),
 )

@@ -30,6 +30,120 @@ object TorClassic : Engine {
     @Volatile private var process: Process? = null
     @Volatile private var bootstrapped = false
     @Volatile private var lastBootstrapPct = 0
+    @Volatile private var dnsttProcesses: List<Process> = emptyList()
+
+    /** Public Tor-over-DNSTT bridges published by the Tor Project
+     *  forum for users in Iran (April 2026 guide, for Orbot custom
+     *  bridges). DNSTT carries Tor's bridge connection inside DNS;
+     *  the exit is a normal Tor exit. Emergency/slow only. */
+    data class DnsttBridge(val domain: String, val pubkey: String,
+        val fingerprint: String)
+    val DNSTT_BRIDGES = listOf(
+        DnsttBridge("t.ruhnama.net",
+            "241169008830694749fe96bb070c4855c5bb5b9c47b3833ed7d88521ba30a43f",
+            "A998F319ADB60EE344540EC4B21524CC484F96BE"),
+        DnsttBridge("t2.bypasscensorship.org",
+            "a2fb71077eeaa54a02cda7a90be306af5d299ab21822a8b277d4eacbc9168631",
+            "80EEFA4F4875ED2B7B5A86DF2D7588AD32E29F15"),
+        DnsttBridge("t.arkadag.org",
+            "c596c458fc3453dc40903ab235f5854a2609831075640c4c5584f76de05b8271",
+            "74D409BED3E2F881F365543A72C8F079CB84FFEB"),
+    )
+
+    /** Resolver choices for DNSTT, in settings order. */
+    val DNSTT_RESOLVERS = listOf(
+        "google" to "Google DoH (dns.google)",
+        "cloudflare" to "Cloudflare DoH (1.1.1.1)",
+        "quad9" to "Quad9 DoH (9.9.9.9)",
+        "dot_google" to "Google DoT (dns.google:853)",
+        "dot_cloudflare" to "Cloudflare DoT (1.1.1.1:853)",
+        "udp_google" to "UDP 8.8.8.8",
+        "udp_cloudflare" to "UDP 1.1.1.1",
+    )
+
+    private fun dnsttResolverArgs(choice: String): List<String> =
+        when (choice) {
+            "cloudflare" -> listOf("-doh",
+                "https://cloudflare-dns.com/dns-query")
+            "quad9" -> listOf("-doh", "https://dns.quad9.net/dns-query")
+            "dot_google" -> listOf("-dot", "dns.google:853")
+            "dot_cloudflare" -> listOf("-dot", "1.1.1.1:853")
+            "udp_google" -> listOf("-udp", "8.8.8.8:53")
+            "udp_cloudflare" -> listOf("-udp", "1.1.1.1:53")
+            else -> listOf("-doh", "https://dns.google/dns-query")
+        }
+
+    fun dnsttBinary(ctx: Context): File =
+        File(ctx.applicationInfo.nativeLibraryDir, "libdnstt.so")
+
+    fun stopDnstt() {
+        val ps = dnsttProcesses
+        dnsttProcesses = emptyList()
+        for (p in ps) {
+            CoreProcesses.unprotect(p)
+            CoreProcesses.killTree(p)
+        }
+    }
+
+    /** Start one dnstt-client per public bridge; returns classic
+     *  Tor bridge lines pointing at the local ends. Honest failure
+     *  when the engine binary is missing or dies at startup. */
+    fun startDnsttClients(ctx: Context, resolverChoice: String,
+        log: (String) -> Unit): Result<List<String>> {
+        val bin = dnsttBinary(ctx)
+        if (!bin.exists() || bin.length() < 500_000) {
+            return Result.failure(IllegalStateException(
+                "موتور dnstt داخل این نسخه نیست (libdnstt.so)؛ " +
+                "این روش در این ساخت قابل وصل‌شدن نیست."))
+        }
+        stopDnstt()
+        val dir = File(ctx.filesDir, "tor-dnstt").apply { mkdirs() }
+        val procs = mutableListOf<Process>()
+        val lines = mutableListOf<String>()
+        try {
+            for ((i, b) in DNSTT_BRIDGES.withIndex()) {
+                val pub = File(dir, "bridge$i.pub")
+                pub.writeText(b.pubkey + "\n")
+                val localPort = java.net.ServerSocket(0).use {
+                    it.localPort }
+                val args = mutableListOf(bin.absolutePath)
+                args += dnsttResolverArgs(resolverChoice)
+                args += listOf("-pubkey-file", pub.absolutePath,
+                    b.domain, "127.0.0.1:$localPort")
+                val proc = ProcessBuilder(args)
+                    .directory(dir).redirectErrorStream(true).start()
+                CoreProcesses.protect(proc)
+                procs += proc
+                Thread {
+                    try {
+                        proc.inputStream.bufferedReader().forEachLine {
+                            if (it.isNotBlank()) log("dnstt: $it")
+                        }
+                    } catch (_: Throwable) {}
+                }.apply { isDaemon = true }.start()
+                lines += "127.0.0.1:$localPort ${b.fingerprint}"
+                log("dnstt: پل ${b.domain} با resolver " +
+                    "$resolverChoice روی درگاه محلی $localPort")
+            }
+            Thread.sleep(800)
+            val alive = procs.count { it.isAlive }
+            if (alive == 0) {
+                dnsttProcesses = procs
+                stopDnstt()
+                return Result.failure(IllegalStateException(
+                    "موتور dnstt همان اول بسته شد؛ resolver انتخابی " +
+                    "($resolverChoice) شاید بسته است. در تنظیمات " +
+                    "همین کارت resolver دیگری انتخاب کن."))
+            }
+            dnsttProcesses = procs
+            return Result.success(lines)
+        } catch (e: Throwable) {
+            dnsttProcesses = procs
+            stopDnstt()
+            return Result.failure(IllegalStateException(
+                "شروع dnstt نشد: ${e.message}"))
+        }
+    }
 
     fun binary(ctx: Context): File =
         File(ctx.applicationInfo.nativeLibraryDir, "libtor.so")
@@ -41,6 +155,7 @@ object TorClassic : Engine {
 
     override fun stop() {
         bootstrapped = false
+        stopDnstt()
         val p = process ?: return
         // v6.11.1: classic tor must never outlive its own connect —
         // a surviving tor (plus its lyrebird helper) starves every
@@ -124,12 +239,21 @@ object TorClassic : Engine {
                 appendLine("Socks5Proxy 127.0.0.1:$upstreamSocksPort")
             }
             if (bridges.isNotEmpty()) {
-                val pt = File(ctx.applicationInfo.nativeLibraryDir,
-                    "liblyrebird.so")
                 appendLine("UseBridges 1")
-                appendLine("ClientTransportPlugin " +
-                    "meek_lite,obfs4,snowflake,webtunnel exec " +
-                    pt.absolutePath)
+                if (bridges.any { !it.startsWith("conjure ") }) {
+                    val pt = File(ctx.applicationInfo
+                        .nativeLibraryDir, "liblyrebird.so")
+                    appendLine("ClientTransportPlugin " +
+                        "meek_lite,obfs4,snowflake,webtunnel exec " +
+                        pt.absolutePath)
+                }
+                if (bridges.any { it.startsWith("conjure ") }) {
+                    val cj = File(ctx.applicationInfo
+                        .nativeLibraryDir, "libconjure.so")
+                    appendLine("ClientTransportPlugin conjure exec " +
+                        cj.absolutePath + " -log " +
+                        File(dir, "conjure.log").absolutePath)
+                }
                 bridges.forEach { appendLine("Bridge $it") }
             }
         }
