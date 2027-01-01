@@ -393,7 +393,22 @@ object Diagnose {
         }
         val torBoot100 = has("Bootstrapped 100%",
             "آماده‌سازی 100٪", "آماده‌سازی ۱۰۰٪")
-        if (torBoot100 && has("DNS از داخل", "DNS"))
+        val torExitProved = has("خروجی واقعی:")
+        if (torBoot100 && has("تست ترافیک/خروجی جواب نداد") &&
+            !torExitProved)
+            // Boot 100% but NO traffic/exit proof this time —
+            // never claim the exit was proved (akma obfs4 log
+            // 2027-01-01, diagnosis contradicted itself).
+            out += Finding(
+                "تور به پل رسید و آماده‌سازی 100٪ شد، ولی " +
+                    "ترافیک از مدار/خروجی تور رد نشد و خروجی " +
+                    "اثبات نشد؛ مشکل از پل یا مجوز VPN نیست.",
+                "دوباره بزن؛ برنامه خودش مدار تازه می‌سازد و " +
+                    "چند سرور سبک را تست می‌کند. اگر باز نشد " +
+                    "WebTunnel یا Snowflake را بزن.",
+                stage = "ترافیک تور بعد از آماده‌سازی 100٪")
+        else if (torBoot100 && torExitProved &&
+            has("DNS از داخل", "DNS"))
             out += Finding(
                 "تور کامل وصل شده (آماده‌سازی 100٪) و خروجی " +
                     "اثبات شده؛ فقط تست DNS داخل تور جواب " +
@@ -441,6 +456,7 @@ object Diagnose {
         val timeoutish = has("timeout", "timed out",
             "connect timed out", "در سقف زمانی", "unreachable")
         val alreadyExplained = out.any {
+            it.stage.contains("تور") ||
             it.stage.contains("TLS") || it.stage.contains("Snowflake") ||
                 it.stage.contains("ماسک") || it.stage.contains("واسطه") ||
                 it.stage.contains("دست‌دادن") ||
@@ -495,13 +511,17 @@ object Diagnose {
         // Only findings for THIS method, max 3, most specific
         // first. Generic rules (Opera/country/port/TLS) must not
         // pollute a Firefox captcha or VPN Gate server failure.
+        val noGenericTls = if (out.any {
+                it.stage.contains("تور") })
+            out.filter { !it.stage.contains("TLS") &&
+                !it.stage.contains("دست‌دادن") } else out
         val scoped = when {
             isFirefox -> out.filter {
                 it.stage.contains("موزیلا") ||
                     it.stage.contains("فایرفاکس") }
             isVpnGate -> out.filter {
                 it.stage.contains("VPN Gate") }
-            else -> out
+            else -> noGenericTls
         }
         return scoped.distinctBy { it.stage }.take(3)
     }

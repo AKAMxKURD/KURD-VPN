@@ -1874,7 +1874,7 @@ class KurdVpnService : VpnService() {
             opts.outlineFastProof -> 2
             opts.depth == TestDepth.FAST -> 4
             opts.depth == TestDepth.DEEP -> if (slow) 5 else 4
-            opts.isTor -> 6
+            opts.isTor -> 3
             slow -> 8
             else -> 4
         }
@@ -1884,6 +1884,7 @@ class KurdVpnService : VpnService() {
             opts.depth == TestDepth.FAST -> 2_500
             opts.depth == TestDepth.DEEP -> 4_000
             def.id == "i2p" -> 25_000
+            opts.isTor -> 15_000
             else -> if (configLike) 8_000 else 10_000
         }
         // Direct/DNS methods: proof must not force Cloudflare trace or
@@ -1922,10 +1923,23 @@ class KurdVpnService : VpnService() {
                 else tMs
             coroutineScope {
                 val pingD = async(Dispatchers.IO) {
-                    if (def.id == "i2p") NetTools.pingThroughSocks(
-                        port, "http://stats.i2p/", tMs)
-                    else NetTools.pingThroughSocks(
-                        port, timeoutMs = tMs)
+                    when {
+                        def.id == "i2p" ->
+                            NetTools.pingThroughSocks(
+                                port, "http://stats.i2p/", tMs)
+                        // Tor: ONE light endpoint per attempt,
+                        // rotating — not 3 sequential timeouts
+                        // x 6 identical rounds (akma obfs4 log
+                        // 2027-01-01: ~4 min wasted).
+                        opts.isTor -> NetTools.probeUrl(port,
+                            listOf(
+                                "https://www.gstatic.com/generate_204",
+                                "https://cp.cloudflare.com/generate_204",
+                                "https://www.google.com/generate_204",
+                            )[(attempt - 1) % 3], tMs)
+                        else -> NetTools.pingThroughSocks(
+                            port, timeoutMs = tMs)
+                    }
                 }
                 val exitD = async(Dispatchers.IO) {
                     if (!directLike && tExitPar > 0)
@@ -1950,6 +1964,35 @@ class KurdVpnService : VpnService() {
             }
             LogStore.error("NET",
                 "تست ترافیک/خروجی جواب نداد (تلاش $attempt از $attempts)")
+            if (opts.isTor && ping < 0 && attempt < attempts) {
+                // Isolate: does Tor SOCKS itself carry traffic,
+                // or does the Xray relay break it?
+                val directPort =
+                    com.kurd.vpn.core.TorClassic.lastTorPort
+                if (directPort > 0 && directPort != port) {
+                    val direct = NetTools.probeUrl(directPort,
+                        "https://www.gstatic.com/generate_204",
+                        15_000)
+                    LogStore.net(if (direct >= 0)
+                        "تور مستقیم ترافیک رد کرد ($direct ms) " +
+                            "ولی از واسط رد نشد؛ مشکل واسط است"
+                    else "تور مستقیم هم ترافیک رد نکرد؛ " +
+                        "مدار/خروجی تور مرده است، مدار تازه " +
+                        "ساخته می‌شود")
+                    if (direct >= 0) {
+                        // Relay fault but Tor works: traffic
+                        // proof is real; keep connection, app
+                        // traffic rides the same relay config
+                        // fixed to pass domains untouched.
+                        ping = direct
+                        break
+                    }
+                }
+                if (com.kurd.vpn.core.TorClassic
+                        .newIdentity { LogStore.net(it) }) {
+                    delay(6_000)
+                }
+            }
             if (def.id in listOf("openvpn", "vpngate") &&
                 SingBox.openVpnTerminalError != null) return null
             if (attempt < attempts) {

@@ -31,6 +31,10 @@ object TorClassic : Engine {
     @Volatile private var bootstrapped = false
     @Volatile private var lastBootstrapPct = 0
     @Volatile private var dnsttProcesses: List<Process> = emptyList()
+    @Volatile var lastTorPort: Int = 0
+        private set
+    @Volatile private var controlPort: Int = 0
+    @Volatile private var dataDirPath: String = ""
     private val warnGate = mutableMapOf<String, Pair<Long, Int>>()
 
     /** Public Tor-over-DNSTT bridges published by the Tor Project
@@ -511,7 +515,11 @@ object TorClassic : Engine {
         val torrc = buildString {
             appendLine("DataDirectory ${dataDir.absolutePath}")
             appendLine("SocksPort 127.0.0.1:$port")
-            appendLine("ControlPort 0")
+            // Control port (cookie auth, localhost only) so a
+            // dead exit circuit can be replaced (NEWNYM)
+            // instead of wasting identical proof rounds.
+            appendLine("ControlPort 127.0.0.1:${port + 1}")
+            appendLine("CookieAuthentication 1")
             appendLine("ClientOnly 1")
             appendLine("Log notice stdout")
             appendLine("GeoIPFile ${geoip.absolutePath}")
@@ -544,6 +552,9 @@ object TorClassic : Engine {
                 bridges.forEach { appendLine("Bridge $it") }
             }
         }
+        lastTorPort = port
+        controlPort = port + 1
+        dataDirPath = dataDir.absolutePath
         val torrcFile = File(dir, "torrc")
         torrcFile.writeText(torrc)
         LogStore.net("تور کلاسیک: کشور خروج=" +
@@ -738,4 +749,36 @@ object TorClassic : Engine {
                     "(${t.javaClass.simpleName}: ${t.message})"))
         }
     }
+
+    /** Ask Tor for fresh circuits (SIGNAL NEWNYM) via the
+     *  cookie-authenticated control port. True when Tor
+     *  accepted; caller waits a few seconds for new circuits. */
+    fun newIdentity(log: (String) -> Unit): Boolean = try {
+        val cookie = File(dataDirPath, "control_auth_cookie")
+            .readBytes()
+        java.net.Socket().use { sock ->
+            sock.connect(java.net.InetSocketAddress(
+                "127.0.0.1", controlPort), 3_000)
+            sock.soTimeout = 5_000
+            val hex = cookie.joinToString("") {
+                "%02x".format(it) }
+            val out = sock.getOutputStream()
+            out.write(("AUTHENTICATE $hex\r\n" +
+                "SIGNAL NEWNYM\r\nQUIT\r\n")
+                .toByteArray(Charsets.US_ASCII))
+            out.flush()
+            val resp = sock.getInputStream()
+                .bufferedReader().readText()
+            val ok = resp.contains("250 OK")
+            log("تور: مدار تازه خواسته شد (NEWNYM)" +
+                if (ok) " و تور قبول کرد؛ چند ثانیه صبر " +
+                    "می‌شود تا مدار جدید ساخته شود"
+                else " ولی تور قبول نکرد")
+            ok
+        }
+    } catch (t: Throwable) {
+        log("تور: مدار تازه نشد (${t.message})")
+        false
+    }
 }
+

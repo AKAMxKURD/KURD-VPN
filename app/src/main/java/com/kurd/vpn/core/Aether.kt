@@ -1478,6 +1478,15 @@ object NetTools {
             timeoutMs.coerceIn(500, 10_000))
     }
 
+    /** ONE probe of ONE url through SOCKS (Tor proof rotates
+     *  light endpoints itself instead of 3 sequential 10s
+     *  timeouts inside one attempt). */
+    suspend fun probeUrl(
+        port: Int, url: String, timeoutMs: Int = 15_000,
+    ): Long = withContext(Dispatchers.IO) {
+        pingOne(port, url, timeoutMs.coerceIn(800, 30_000))
+    }
+
     suspend fun pingThroughSocks(
         port: Int, url: String = "https://www.gstatic.com/generate_204",
         timeoutMs: Int = 10_000,

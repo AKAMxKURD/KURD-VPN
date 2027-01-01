@@ -490,8 +490,17 @@ object Xray {
         entryPort: Int = 0, outlineMode: Boolean = false,
         torRelayMode: Boolean = false,
     ): JSONObject {
-        val scope = V2Settings.activeScope
-        val sniffing = if (scope.isBlank()) Prefs.bool("sniffing", true)
+        // Tor relay must be ISOLATED from v2kurd scope settings:
+        // a leftover active scope leaked sniffing/rules/mux into
+        // the relay, and IPIfNonMatch made Xray resolve every
+        // domain itself over DNS-through-Tor before dialing —
+        // akma obfs4 log 2027-01-01: Tor 100%, relay up, proof
+        // hosts accepted but never answered. Relay = plain
+        // pass-through: domain names go to Tor SOCKS untouched
+        // (remote DNS by Tor, socks5h), no sniffing, no rules.
+        val scope = if (torRelayMode) "" else V2Settings.activeScope
+        val sniffing = if (torRelayMode) false
+            else if (scope.isBlank()) Prefs.bool("sniffing", true)
             else V2Settings.bool(scope, "sniffing", true)
         val routeOnly = scope.isNotBlank() &&
             V2Settings.bool(scope, "route_only", false)
@@ -635,7 +644,8 @@ object Xray {
         val logLevel = if (scope.isBlank())
             Prefs.str("log_level", "warning")
             else V2Settings.str(scope, "log_level", "warning")
-        val strategy = if (scope.isBlank()) "IPIfNonMatch"
+        val strategy = if (torRelayMode) "AsIs"
+            else if (scope.isBlank()) "IPIfNonMatch"
             else V2Settings.domainStrategy(scope)
         // Remote DNS from settings (DoH URL or plain IP) when set.
         val remoteDns = if (scope.isBlank()) ""
