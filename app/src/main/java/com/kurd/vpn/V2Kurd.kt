@@ -1965,10 +1965,9 @@ fun TelegramProxyScreen(back: () -> Unit) {
             }
             val proven = mutableListOf<Pair<TgProxy, Long>>()
             for (chunk in candidates.chunked(20)) {
-                val results = kotlinx.coroutines.coroutineScope {
+                val results = coroutineScope {
                     chunk.map { proxy ->
-                        kotlinx.coroutines.async(
-                            kotlinx.coroutines.Dispatchers.IO) {
+                        async(Dispatchers.IO) {
                             proxy to V2Store.tcpPing(proxy.server, proxy.port)
                         }
                     }.map { it.await() }
