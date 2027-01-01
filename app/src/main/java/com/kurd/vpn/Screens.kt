@@ -5739,10 +5739,8 @@ fun AetherBuilderFields(
         Prefs.setStr("aether_custom_command",
             if (editedCommand.trim() != command.trim())
                 editedCommand.trim() else "")
-        if (!finalMaskValid(Prefs.s"aether_final_mask")) {
-            toast(ctx, tr("finalMask باید خالی یا یک JSON درست باشد",
-                "finalMask must be empty or one valid JSON object",
-                "finalMask دەبێت بەتاڵ بێت یان JSONێکی دروست"))
+        if (!finalMaskValid(Prefs.str("aether_final_mask", "")) {
+            toast(ctx, "finalMask باید خالی یا یک JSON درست باشد")
         } else {
             val name = saveCurrentAetherCfg()
             UiTaskController.clearAetherScanReady()
@@ -6092,11 +6090,8 @@ fun AetherBuilderFields(
             Button(onClick = {
                 val err = aetherBuilderError(ctx)
                 if (err != null) { toast(ctx, err); return@Button }
-                if (!finalMaskValid(Prefs.s"aether_final_mask")) {
-                    toast(ctx, tr(
-                        "finalMask باید خالی یا یک JSON درست باشد",
-                        "finalMask must be empty or one valid JSON object",
-                        "finalMask دەبێت بەتاڵ بێت یان JSONێکی دروست"))
+                if (!finalMaskValid(Prefs.str("aether_final_mask", "")) {
+                    toast(ctx, "finalMask باید خالی یا یک JSON درست باشد")
                     return@Button
                 }
                 Prefs.setStr("aether_custom_command",
@@ -6324,10 +6319,7 @@ fun WarpKeysPage(back: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(0.72f),
             ) {
                 if (!finalMaskValid(Prefs.str("reg_final_mask", ""))) {
-                    toast(ctx, tr(
-                        "finalMask باید خالی یا یک JSON درست باشد",
-                        "finalMask must be empty or one valid JSON object",
-                        "finalMask دەبێت بەتاڵ بێت یان JSONێکی دروست"))
+                    toast(ctx, "finalMask باید خالی یا یک JSON درست باشد")
                     return@PattPillButton
                 }
                 val edited = editedCommand.trim()
