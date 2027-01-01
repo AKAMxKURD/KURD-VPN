@@ -153,7 +153,7 @@ class KurdVpnService : VpnService() {
     @Volatile private var sessionEngineIds: Set<EngineId> = emptySet()
     /** URnetwork session live: TUN fd is owned by the SDK IoLoop
      *  (tun == null here), watch/stats must not use hev/SOCKS. */
-    @Volatile private var urActive = false; firewallActive = false
+    @Volatile private var urActive = false
     /** Per-app firewall session: blackhole TUN, no SOCKS/hev. */
     @Volatile private var firewallActive = false
     @Volatile private var firewallDroppedBytes = 0L
