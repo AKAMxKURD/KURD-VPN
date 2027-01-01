@@ -156,6 +156,11 @@ object Methods {
             "تور از راه Snowflake (پروکسی داوطلبانهٔ WebRTC، موتور lyrebird داخل برنامه). خط پل پیش‌فرض رسمی تور آماده است و در تنظیماتش می‌توانی عوضش کنی. کندتر از تور معمولی است و UDP بازی رد نمی‌شود.", "aether", "tor_wg",
             guideFa = "فقط روشنش کن و صبر کن؛ خط پل نمی‌خواهد. اگر وصل نشد، در تنظیماتش خط پل تازه بگذار.",
             group = "aether", hasConfig = false, hasSettings = true, countries = true),
+        MethodDef("tor_webtunnel", "تور + WebTunnel", "Tor + WebTunnel", "WT", 0xFF26A69A, Kind.AETHER,
+            "تور از راه WebTunnel: ترافیک دقیقاً شبیه بازدید یک سایت HTTPS معمولی است و برای فیلترینگ سخت ساخته شده. رایگان و بدون حساب است؛ خط پلش داخل مرورگر تور نیست و باید رایگان بگیری: در تلگرام به @GetBridgesBot پیام /webtunnel بده یا از bridges.torproject.org بگیر و در تنظیمات همین کارت بچسبان. موتور lyrebird داخل برنامه است.",
+            "aether", "tor_wg",
+            guideFa = "1) در تلگرام @GetBridgesBot را باز کن و /webtunnel بفرست. 2) خط کامل webtunnel را کپی کن. 3) در تنظیمات همین کارت بچسبان. 4) برگرد و وصل شو. خط پل را به کسی نده؛ اگر لو برود همان پل بسته می‌شود.",
+            group = "aether", hasConfig = false, hasSettings = true, countries = true),
         // --- separate protocols: manual Aether config / Aethon configs ---
         MethodDef("aether_manual", "ساخت کانفیگ Aether", "Aether Manual Config", "Æ", 0xFF73CE3B, Kind.AETHER,
             "بخش مستقل ساخت دستی کانفیگ Aether مثل PattNG: پروتکل، اسکن، مبهم‌سازی، سایفون/تور، نشانی و پورت، اسکن سرور و کلید تازهٔ WARP؛ با همان کانفیگ وصل می‌شود.", "aether_manual", "manual",
@@ -411,7 +416,12 @@ object Methods {
         // v6.13.38 (akma): all DNS tunnels deleted.
         "whitedns", "cottendns", "slipnet", "masterdns",
         "vaydns", "dnstt" -> all.first { it.id == "quick" }
-        else -> all.firstOrNull { it.id == id } ?: all[0]
+        else -> all.firstOrNull { it.id == id } ?: run {
+            // Unknown id is an explicit error, never a silent swap.
+            LogStore.error("METHOD",
+                "شناسهٔ پروتکل ناشناخته: $id — به‌جای آن چیزی وصل نمی‌شود")
+            all.first { it.id == "quick" }
+        }
     }
 
     /** Older name for [groups]; same list. */
@@ -424,7 +434,7 @@ object Methods {
     val testableIds: Set<String> = setOf(
         "quick", "scout", "flux", "jump", "mami", "mae", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "psiphon_beast",
-        "tor", "tor_wg", "tor_masque", "tor_snowflake",
+        "tor", "tor_wg", "tor_masque", "tor_snowflake", "tor_webtunnel",
         "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
         // v6.13.41: Firefox (saved Mozilla account) and VPN Gate
         // (free volunteer list) are testable like Opera/VeePN.
@@ -474,7 +484,7 @@ object Methods {
         "quick", "scout", "flux", "jump", "mami", "mae", "free", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "psiphon_beast", "tor",
         "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
-        "tor_snowflake",
+        "tor_snowflake", "tor_webtunnel",
         "aether_manual", "ai", "game", "wayout",
         "clean_ip",
         // v6.6.0: real Radiance engine, free, no account.

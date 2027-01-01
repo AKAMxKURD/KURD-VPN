@@ -295,6 +295,21 @@ object NetTest {
  * the user to do it by hand and the loop retests automatically as
  * soon as the network comes back with (hopefully) a fresh IP.
  */
+/** Coarse network identity for direct-IP freshness: transport
+ *  type only (no permission, no SSID). */
+fun directNetKey(ctx: Context): String = try {
+    val cm = ctx.getSystemService(ConnectivityManager::class.java)
+    val net = cm?.activeNetwork
+    val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+    when {
+        caps == null -> "none"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "eth"
+        else -> "other"
+    }
+} catch (_: Throwable) { "unknown" }
+
 object IpHunt {
     data class SiteResult(
         val name: String,
@@ -405,6 +420,8 @@ object IpHunt {
         }
     }
 
+    private var job: kotlinx.coroutines.Job? = null
+
     fun start(ctx: Context) {
         if (runningS.value) return
         runningS.value = true
@@ -412,7 +429,7 @@ object IpHunt {
         attemptS.intValue = 0
         noteS.value = ""
         val appCtx = ctx.applicationContext
-        NetTest.scope.launch {
+        job = NetTest.scope.launch {
             var wasDown = false
             try {
                 while (runningS.value) {
@@ -457,7 +474,12 @@ object IpHunt {
         }
     }
 
-    fun stop() { runningS.value = false }
+    fun stop() {
+        runningS.value = false
+        job?.cancel()
+        job = null
+        noteS.value = "شکار آی‌پی متوقف شد."
+    }
 }
 
 fun sensitiveVerdict(methodId: String, live: Boolean, leakBad: Boolean?, exitLoc: String): List<String> {
@@ -477,10 +499,10 @@ fun sensitiveVerdict(methodId: String, live: Boolean, leakBad: Boolean?, exitLoc
         listOf(
             "1. برای کار حساس پیشنهاد نمی‌شود ($name · $country · $leak).",
             "2. برای وبگردی و دانلود مناسب است.",
-            "3. برای بانک و حساب مهم از Geph، Lantern یا Tor استفاده کن.",
+            "3. برای بانک و حساب مهم از Geph، Lantern یا Tor استفاده کن؛ هشدار: هیچ فیلترشکنی حکم قطعی «امن برای بانک» نمی‌گیرد و اینترنت مستقیم خودت امن‌تر است.",
         )
     } else {
-        listOf("1. برای کار حساس مناسب است ($name · $country · $leak).", "2. رمز عبور را در اختیار کسی نگذار.")
+        listOf("1. برای کار حساس مناسب است ($name · $country · $leak).", "2. هشدار: این حکم قطعی نیست؛ برای بانک اینترنت مستقیم خودت امن‌تر است و رمز عبور را در اختیار کسی نگذار.")
     }
 }
 
@@ -611,22 +633,27 @@ fun SpeedSectionScreen(
                     if (!live) {
                         Prefs.setStr("direct_ip", exit.ip)
                         Prefs.setLong("direct_ip_at", System.currentTimeMillis())
+                        Prefs.setStr("direct_ip_net", directNetKey(ctx))
                     }
                 } else {
                     out += "IP خروجی: دریافت نشد"
                 }
                 if (live) {
-                    val directIp = Prefs.str("direct_ip", "")
+                    val directFresh = System.currentTimeMillis() -
+                        Prefs.long("direct_ip_at", 0L) < 30 * 60_000L &&
+                        Prefs.str("direct_ip_net", "") == directNetKey(ctx)
+                    val directIp = if (directFresh)
+                        Prefs.str("direct_ip", "") else ""
                     out += when {
                         exit == null -> "نشتی IP: بررسی نشد"
-                        directIp.isBlank() -> "نشتی IP: یک بار بدون VPN تست بزن تا مقایسه شود"
+                        directIp.isBlank() -> "نشتی IP: آی‌پی مستقیم تازه‌ای از همین شبکه نیست؛ یک بار بدون VPN تست بزن تا مقایسه شود"
                         exit.ip == directIp -> { leakBad = true; "نشتی IP: وجود دارد (${exit.ip})" }
                         else -> { leakBad = false; "نشتی IP: ندارد" }
                     }
                     if (leakBad != null) Prefs.setBool("net_leak_bad", leakBad == true)
                     Prefs.setStr("net_exit_loc", exit?.loc ?: "")
                     val dnsMs = NetTools.dnsThroughSocks(port)
-                    out += if (dnsMs >= 0) "نشتی DNS: ندارد ($dnsMs ms)" else "نشتی DNS: پاسخی دریافت نشد"
+                    out += if (dnsMs >= 0) "DNS از داخل تونل جواب داد ($dnsMs ms)؛ این به‌تنهایی نبودِ نشتی DNS را ثابت نمی‌کند" else "DNS از داخل تونل پاسخی نداد"
                     val v6 = try {
                         withContext(Dispatchers.IO) {
                             Pool.httpGetViaSocks(

@@ -276,7 +276,14 @@ object FreeProxy {
         }
     }
 
+    /** Opera/VeePN guest path only: their proxy certificates do
+     *  not verify against the dialed name, so this path keeps a
+     *  trust-all factory WITH a loud warning in the log. Every
+     *  other TLS in the app verifies normally. */
     private fun trustAllFactory(): javax.net.ssl.SSLSocketFactory {
+        LogStore.error("TLS",
+            "هشدار: این مسیر (اپرا/VeePN مهمان) گواهی سرور را " +
+                "بررسی نمی‌کند؛ برای کار حساس از این پروتکل استفاده نکن.")
         val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
             override fun checkClientTrusted(
                 c: Array<java.security.cert.X509Certificate>, a: String) {}
@@ -319,9 +326,6 @@ object FreeProxy {
         val factory = if (verify)
             SSLContext.getDefault().socketFactory
             else trustAllFactory()
-        // When verifying, the peer host for hostname checking is
-        // the SNI name — exactly the server_name sing-box will
-        // verify for the same proxy — not a numeric proxy IP.
         val peerHost = if (verify && sni.isNotBlank()) sni else host
         val ssl = factory.createSocket(raw, peerHost, port, true)
             as SSLSocket

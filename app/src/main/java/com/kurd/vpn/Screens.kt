@@ -1047,7 +1047,7 @@ fun ProtocolConfigBody(def: MethodDef, openSub: (String) -> Unit,
     when {
         def.id == "lantern" -> LanternBody(openSub)
         def.id == "wayout" -> WayoutBody()
-        def.id == "tor_snowflake" -> TorPtBody(def)
+        def.id in listOf("tor_snowflake", "tor_webtunnel") -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id == "outline" -> Column(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1538,7 +1538,7 @@ fun ProtocolSettingsBody(
         def.id == "gatepro" -> GateProBody()
         def.id == "revive" -> ReviveBody()
         def.id == "sni_spoof" -> SniSpoofBody()
-        def.id == "tor_snowflake" -> TorPtBody(def)
+        def.id in listOf("tor_snowflake", "tor_webtunnel") -> TorPtBody(def)
         def.id == "freesocks" -> FreeSocksBody(goHome)
         def.id == "residential" -> ResidentialBody()
         def.id == "outline" -> Column(
@@ -7435,6 +7435,7 @@ object UiTaskController {
             val origGameMethod = Prefs.str("game_method", "auto")
             val origGameTunnel = Prefs.str("game_tunnel_mode",
                 "tunnel")
+            val origMasqueH2 = Prefs.bool("masque_h2", true)
             for (m in queue) {
                 while (testPaused && !cancelRequested) kotlinx.coroutines.delay(500)
                     if (cancelRequested) break
@@ -7475,12 +7476,12 @@ object UiTaskController {
                     else agg += (if (agg.isBlank()) "" else " · ") +
                         "$vname: $r"
                 }
-                Prefs.setBool("masque_h2", true)
                 putResult(m.id, agg)
             }
             Prefs.setStr("game_mode", origGameMode)
             Prefs.setStr("game_method", origGameMethod)
             Prefs.setStr("game_tunnel_mode", origGameTunnel)
+            Prefs.setBool("masque_h2", origMasqueH2)
             val best = bestTestedMethod()
             if (best != null && !cancelRequested)
                 Prefs.setStr("last_method", best.id)
