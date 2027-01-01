@@ -23,6 +23,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1651,7 +1653,23 @@ fun HomeScreen(
             }
 
             }
-            // 3. Sleek Unified Glass Status Card (Screenshot 0 horizontal margin ~24dp)
+            // 3. Two swipe pages (Instagram-style carousel):
+            // page 1 = current stats, page 2 = live connect stages.
+            var homePage by remember { mutableStateOf(0) }
+            var dragX by remember { mutableStateOf(0f) }
+            Box(Modifier.fillMaxWidth().pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragX = 0f },
+                    onDragEnd = {
+                        if (dragX < -60f) homePage = 1
+                        else if (dragX > 60f) homePage = 0
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f },
+                ) { _, amount -> dragX += amount }
+            }) {
+            if (homePage == 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 .shadow(18.dp, RoundedCornerShape(24.dp), clip = false,
                     spotColor = accent.copy(alpha = 0.35f))
@@ -1707,6 +1725,26 @@ fun HomeScreen(
                     com.kurd.vpn.core.Prefs.setStr("method", id)
                     start(id, country)
                 })
+            }
+            } else {
+                HomeStagesCard(accent = accent, defId = def.id)
+            }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                for (i in 0..1) {
+                    Box(Modifier.size(if (homePage == i) 8.dp else 6.dp)
+                        .clip(CircleShape)
+                        .background(if (homePage == i) accent
+                            else Color.White.copy(alpha = 0.30f))
+                        .clickable { homePage = i })
+                }
+                Text(if (homePage == 0)
+                    tr("بکش ← مراحل اتصال", "Swipe: connect stages",
+                        "بکێشە: قۆناغەکان")
+                    else tr("بکش ← آمار", "Swipe: stats", "بکێشە: ئامار"),
+                    fontSize = 10.5.sp, color = KurdColors.TextDim)
+            }
             if (busy && state == ConnState.CONNECTED) {
                 Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
                     "Traffic path: phone ← VPN ← internet",
@@ -2216,6 +2254,160 @@ private val CountryShapes = mapOf(
     "RO" to listOf(20.5f to 46.0f, 23.0f to 48.1f, 27.0f to 48.2f, 29.6f to 45.2f, 28.4f to 43.7f, 23.5f to 43.8f, 20.5f to 44.8f),
     "AT" to listOf(9.5f to 47.4f, 13.5f to 48.5f, 17.0f to 48.4f, 16.5f to 46.8f, 12.2f to 46.7f),
 )
+
+
+/** Home page 2: live connection stages — what is done, what is
+ *  happening now, what remains, percent and elapsed/remaining time.
+ *  Derived only from real VpnState (healthStage/connectStage/detail). */
+@Composable
+fun HomeStagesCard(accent: Color, defId: String) {
+    val state by VpnState.state.collectAsState()
+    val detail by VpnState.detail.collectAsState()
+    val health by VpnState.healthStage.collectAsState()
+    val stageText by VpnState.connectStage.collectAsState()
+    val startedAt by VpnState.connectStartedAt.collectAsState()
+    val active by VpnState.activeMethod.collectAsState()
+    val exitCountry by VpnState.exitCountry.collectAsState()
+    val ping by VpnState.ping.collectAsState()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state, startedAt) {
+        while (state == ConnState.CONNECTING) {
+            now = System.currentTimeMillis()
+            kotlinx.coroutines.delay(500)
+        }
+        now = System.currentTimeMillis()
+    }
+    val steps = listOf(
+        tr("شروع و پیدا کردن سرور", "Start & find server", "دەستپێک"),
+        tr("روشن شدن موتور", "Engine starting", "مۆتۆر"),
+        tr("پروکسی محلی", "Local proxy", "پرۆکسی"),
+        tr("ترافیک واقعی و کشور خروجی", "Real traffic & exit country", "ترافیک"),
+        tr("DNS", "DNS", "DNS"),
+        tr("ساختن تونل و اتصال کامل", "Tunnel & full connect", "تونێل"),
+    )
+    val current = when {
+        state == ConnState.CONNECTED || state == ConnState.PROXY -> 6
+        state == ConnState.IDLE -> -1
+        health == "تونل" -> 5
+        health == "DNS" -> 4
+        health == "ترافیک" -> 3
+        health == "پروکسی" -> 2
+        health == "موتور" -> 1
+        else -> 0
+    }
+    val doneCount = when {
+        current >= 6 -> 6
+        current < 0 -> 0
+        else -> current
+    }
+    val percent = doneCount * 100 / 6
+    val elapsed = if (startedAt > 0L &&
+        (state == ConnState.CONNECTING ||
+            state == ConnState.CONNECTED || state == ConnState.PROXY))
+        ((now - startedAt) / 1000L).coerceAtLeast(0L) else 0L
+    val usual = if (active.isNotBlank())
+        Prefs.long("connect_time_$active", 0L) else 0L
+    val remainText = when {
+        state == ConnState.CONNECTED || state == ConnState.PROXY ->
+            tr("تمام شد ✅", "Done ✅", "تەواو بوو ✅")
+        state == ConnState.ERROR ->
+            tr("خطا خورد؛ دوباره تلاش کن", "Failed; try again", "هەڵە")
+        state == ConnState.IDLE ->
+            tr("هنوز شروع نشده", "Not started yet", "دەستی پێنەکردووە")
+        usual > elapsed && usual > 0L ->
+            tr("حدود ${com.kurd.vpn.core.fmtMinSec(usual - elapsed)} مانده",
+                "~${usual - elapsed}s left", "ماوە")
+        else -> tr("در حال تلاش…", "Still trying…", "هەوڵ دەدات…")
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+        .clip(RoundedCornerShape(24.dp))
+        .background(Color(0xFF171113))
+        .border(1.dp, accent.copy(alpha = 0.45f),
+            RoundedCornerShape(24.dp))
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(tr("مراحل اتصال", "Connection stages", "قۆناغەکانی پەیوەندی"),
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White)
+                Text(methodName(Methods.byId(
+                    active.ifBlank { defId })),
+                    fontSize = 11.5.sp, color = KurdColors.TextDim,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text("$percent%", fontSize = 26.sp,
+                fontWeight = FontWeight.ExtraBold, color = accent)
+        }
+        Box(Modifier.fillMaxWidth().height(7.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.10f))) {
+            Box(Modifier.fillMaxWidth(percent / 100f).height(7.dp)
+                .clip(RoundedCornerShape(50)).background(accent))
+        }
+        Row(Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(tr("گذشته: ", "Elapsed: ", "تێپەڕیوە: ") +
+                com.kurd.vpn.core.fmtMinSec(elapsed),
+                fontSize = 11.5.sp, color = KurdColors.TextDim)
+            Text(remainText, fontSize = 11.5.sp,
+                color = KurdColors.Amber, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+        steps.forEachIndexed { i, label ->
+            val done = i < doneCount || current >= 6
+            val doing = i == current && current in 0..5 &&
+                state == ConnState.CONNECTING
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text(when {
+                    done -> "✓"
+                    doing -> "●"
+                    state == ConnState.ERROR && i == current -> "✕"
+                    else -> "○"
+                }, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    color = when {
+                        done -> Color(0xFF2ECC71)
+                        doing -> KurdColors.Amber
+                        state == ConnState.ERROR && i == current ->
+                            KurdColors.RedBright
+                        else -> Color.White.copy(alpha = 0.30f)
+                    })
+                Text(label, Modifier.weight(1f), fontSize = 13.sp,
+                    fontWeight = if (doing) FontWeight.Bold
+                        else FontWeight.Normal,
+                    color = when {
+                        done -> Color.White
+                        doing -> Color.White
+                        else -> Color.White.copy(alpha = 0.45f)
+                    }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(when {
+                    done -> tr("انجام شد", "Done", "کرا")
+                    doing -> tr("در حال انجام…", "Doing…", "دەکرێت…")
+                    else -> tr("مانده", "Remaining", "ماوە")
+                }, fontSize = 11.sp, color = when {
+                    done -> Color(0xFF2ECC71)
+                    doing -> KurdColors.Amber
+                    else -> KurdColors.TextDim
+                })
+            }
+        }
+        val liveLine = when {
+            state == ConnState.CONNECTED || state == ConnState.PROXY ->
+                tr("متصل", "Connected", "پەیوەستە") +
+                    (if (exitCountry.isNotBlank())
+                        " · ${countryFaName(exitCountry)}" else "") +
+                    (if (ping > 0) " · $ping ms" else "")
+            detail.isNotBlank() -> detail
+            stageText.isNotBlank() -> stageText
+            else -> tr("دکمهٔ اتصال را بزن؛ مراحل اینجا زنده دیده می‌شود.",
+                "Tap connect; stages appear here live.",
+                "دوگمەی پەیوەندی دابگرە.")
+        }
+        Text(liveLine, fontSize = 12.sp, color = KurdColors.TextDim,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 /** Unified Home status card matching Screenshot 0 (100% real data, English digits, zero fake placeholders). */
 @Composable
