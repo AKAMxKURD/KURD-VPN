@@ -763,8 +763,11 @@ class KurdVpnService : VpnService() {
                     Prefs.str("veepn_region", ""))
             def.id == "opera" -> ""
             def.kind == Kind.GAME ->
-                Prefs.str("game_country", "DE").trim().uppercase()
-                    .ifBlank { "DE" }
+                if (Prefs.str("game_method", "auto") in
+                    listOf("auto", "handshake", "psiphon_game", ""))
+                    Prefs.str("game_country", "DE").trim().uppercase()
+                        .ifBlank { "DE" }
+                else ""
             def.id == "mami" ->
                 Prefs.str("mami_country", "").trim().uppercase()
             def.kind == Kind.AUTO ->
@@ -2767,9 +2770,18 @@ class KurdVpnService : VpnService() {
                 // country is proven, UDP is direct datagram.
                 // Attempt 2: WIW with --exit-loc !IR. Turkey has no
                 // free real exit in these cores and is never faked.
-                val chosen = Prefs.str("game_method", "auto")
-                    .ifBlank { "auto" }
-                    .let { if (it == "auto") "handshake" else it }
+                val gameMode = Prefs.str("game_mode", "auto")
+                val chosen = when (gameMode) {
+                    "pulse" -> "handshake"
+                    "nitro" -> "wg"
+                    "shield" -> "wgmasque"
+                    "hyper" -> "masque"
+                    else -> Prefs.str("game_method", "auto")
+                        .ifBlank { "auto" }
+                        .let { if (it == "auto") "handshake" else it }
+                }
+                LogStore.net("گیم: حالت «$gameMode» با روش واقعی " +
+                    "«$chosen» وصل می‌شود")
                 val gameCountry = Prefs.str("game_country", "DE")
                     .trim().uppercase().ifBlank { "DE" }
                     .takeIf { it in Catalog.psiphonRegions } ?: "DE"

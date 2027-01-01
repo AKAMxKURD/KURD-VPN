@@ -1168,6 +1168,40 @@ fun SettingsSectionTitle(title: String) {
     }
 }
 
+/** Exact real IP shown in every section: tunnel exit IP when
+ *  connected, otherwise last measured direct IP, else unknown. */
+@Composable
+fun RealIpLine() {
+    val state by VpnState.state.collectAsState()
+    val exitIp by VpnState.exitIp.collectAsState()
+    val exitCountry by VpnState.exitCountry.collectAsState()
+    val connected = state == ConnState.CONNECTED ||
+        state == ConnState.PROXY
+    val shown = when {
+        connected && exitIp.isNotBlank() -> exitIp
+        !connected -> Prefs.str("direct_ip", "").ifBlank { "—" }
+        else -> "—"
+    }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("آی‌پی واقعی", "Real IP", "IPی ڕاستەقینە"),
+                Modifier.weight(1f), fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold)
+            Ltr {
+                Text(shown, fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            if (connected && exitCountry.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(countryFaName(exitCountry), fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.65f))
+            }
+        }
+    }
+}
+
 @Composable
 fun ProtocolSettingsBody(
     def: MethodDef, accent: Color, openSub: (String) -> Unit,
@@ -1183,6 +1217,7 @@ fun ProtocolSettingsBody(
     // Country picker only where countries=true. Aethon keeps its own
     // country field inside its settings (it depends on its protocol).
     SettingsSectionTitle(tr("تنظیمات اصلی", "Main settings", "ڕێکخستنی سەرەکی"))
+    RealIpLine()
     if (!(def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate")))) {
         GlassPanel(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3533,6 +3568,10 @@ fun AiBody(accent: Color) {
 fun GameBody() {
     val method = prefStr("game_method", "auto")
     val country = prefStr("game_country", "DE")
+    val countrySupported = method in
+        listOf("auto", "handshake", "psiphon_game")
+    SettingsSectionTitle(tr("روش اصلی گیم", "Main game route",
+        "ڕێگای سەرەکی یاری"))
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("روش گیم", "Game route", "ڕێگای یاری"),
@@ -3557,14 +3596,31 @@ fun GameBody() {
                         "سکانى WARP")),
                 method,
             ) { Prefs.setStr("game_method", it) }
-            Text(tr("کشور گیمینگ", "Gaming country",
-                "وڵاتی یاری (سایفۆن)"), fontSize = 14.sp)
-            ChoiceChips(
-                listOf("DE" to "آلمان", "NL" to "هلند", "FR" to "فرانسه",
-                    "GB" to "بریتانیا", "AT" to "اتریش", "CH" to "سوئیس",
-                    "PL" to "لهستان", "CZ" to "چک", "SE" to "سوئد"),
-                country,
-            ) { Prefs.setStr("game_country", it) }
+            if (countrySupported) {
+                Text(tr("کشور گیمینگ", "Gaming country",
+                    "وڵاتی یاری"), fontSize = 14.sp)
+                ChoiceChips(
+                    listOf("DE" to "آلمان", "NL" to "هلند",
+                        "FR" to "فرانسه", "GB" to "بریتانیا",
+                        "AT" to "اتریش", "CH" to "سوئیس",
+                        "PL" to "لهستان", "CZ" to "چک",
+                        "SE" to "سوئد"),
+                    country,
+                ) { Prefs.setStr("game_country", it) }
+            } else {
+                Text(tr("این روش کشور انتخابی ندارد؛ کشور واقعی بعد از اتصال نشان داده می‌شود.",
+                    "This route has no country choice; the real country shows after connecting.",
+                    "ئەم ڕێگایە هەڵبژاردنی وڵاتی نییە."),
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.65f))
+            }
+        }
+    }
+    SettingsSectionTitle(tr("حالت‌های گیم", "Game modes",
+        "شێوازەکانی یاری"))
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val tunnelMode = prefStr("game_tunnel_mode", "tunnel")
             Text(tr("حالت و راه اتصال", "Mode & path", "شێواز و ڕێگا"),
                 fontSize = 14.sp)
@@ -3595,6 +3651,12 @@ fun GameBody() {
                     else -> "handshake"
                 })
             }
+        }
+    }
+    SettingsSectionTitle(tr("قابلیت‌های گیم", "Game features",
+        "تواناکانی یاری"))
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val openAfter = prefBool("game_open_after", false)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("باز شدن بازی بعد از اتصال",
