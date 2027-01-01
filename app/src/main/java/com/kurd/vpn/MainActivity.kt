@@ -67,6 +67,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -1645,7 +1646,10 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Balanced 3D K Orb + Status Pill + compact 1-line timer
+            // 2. K Orb over a faint route map (no bottom map card)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                RouteMapCard(accent = accent,
+                    mapHeight = orbSize + 64.dp, faint = true)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1676,6 +1680,7 @@ fun HomeScreen(
                 }
             }
 
+            }
             // 3. Sleek Unified Glass Status Card (Screenshot 0 horizontal margin ~24dp)
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 HomeStatusCard(
@@ -1686,10 +1691,6 @@ fun HomeScreen(
                 )
             }
 
-            // 4. Large Clear Iran <-> Destination Route Map (Screenshot 0 & Rule 7)
-            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-                RouteMapCard(accent = accent, mapHeight = mapHeight)
-            }
             if (busy && state == ConnState.CONNECTED) {
                 Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
                     "Traffic path: phone ← VPN ← internet",
@@ -2516,6 +2517,7 @@ private fun HomeMiniMetric(
 fun RouteMapCard(
     accent: Color = MaterialTheme.colorScheme.primary,
     mapHeight: Dp = 122.dp,
+    faint: Boolean = false,
 ) {
     val state by VpnState.state.collectAsState()
     val exitCountry by VpnState.exitCountry.collectAsState()
@@ -2528,18 +2530,20 @@ fun RouteMapCard(
         Modifier
             .fillMaxWidth()
             .height(mapHeight)
-            .shadow(14.dp, RoundedCornerShape(22.dp), clip = false, spotColor = accent.copy(alpha = 0.24f))
-            .clip(RoundedCornerShape(22.dp))
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF1A1315), Color(0xFF0E0A0B), Color(0xFF0B0809)))
-            )
-            .border(
-                1.dp,
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.24f), KurdColors.BorderRose.copy(alpha = 0.42f), Color.White.copy(alpha = 0.08f))
-                ),
-                RoundedCornerShape(22.dp),
-            )
+            .alpha(if (faint) 0.32f else 1f)
+            .then(if (faint) Modifier else Modifier
+                .shadow(14.dp, RoundedCornerShape(22.dp), clip = false, spotColor = accent.copy(alpha = 0.24f))
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.verticalGradient(listOf(Color(0xFF1A1315), Color(0xFF0E0A0B), Color(0xFF0B0809)))
+                )
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.24f), KurdColors.BorderRose.copy(alpha = 0.42f), Color.White.copy(alpha = 0.08f))
+                    ),
+                    RoundedCornerShape(22.dp),
+                ))
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
@@ -2700,7 +2704,9 @@ fun RouteMapCard(
         }
 
         // Bottom country labels forced LTR to match physical Canvas coordinates (dest LEFT, Iran RIGHT)
-        if (hasDest) {
+        if (faint) {
+            // Behind the K button: map only, no labels.
+        } else if (hasDest) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
                     Modifier
