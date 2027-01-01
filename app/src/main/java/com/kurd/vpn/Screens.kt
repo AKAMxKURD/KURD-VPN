@@ -1995,7 +1995,7 @@ fun TorCountryCards() {
 @Composable
 fun AethonBody(onOpenMethod: ((String) -> Unit)? = null) {
     val proto = prefStr("aethon_protocol", "masque")
-    val scan = prefStr("aethon_scan", "balanced")
+    val scan = prefStr("scan_mode", "balanced")
     val isPsiphon = proto.startsWith("psiphon")
     val testState by UiTaskController.testState.collectAsState()
     var guideFor by remember { mutableStateOf<MethodDef?>(null) }
@@ -2066,7 +2066,7 @@ fun AethonBody(onOpenMethod: ((String) -> Unit)? = null) {
                 Text(L("scan"), fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp)
                 ChoiceChips(scanOptions(), scan) {
-                    Prefs.setStr("aethon_scan", it)
+                    Prefs.setStr("scan_mode", it)
                 }
             }
         }
@@ -6932,7 +6932,7 @@ object UiTaskController {
         if (!testGuard.compareAndSet(false, true)) return false
         cancelRequested = false
         _testState.value = TestState(running = true, kind = kind, total = total)
-        com.kurd.vpn.core.TaskFg.acquire(null, "تست پروتکل‌ها در پس‌زمینه ادامه دارد")
+        // no second notification during test (Akam): top VPN notification only
         scope.launch {
             val prevSelected = Prefs.selectedMethod
             val prevProxy = Prefs.proxyOnly
@@ -6966,7 +6966,6 @@ object UiTaskController {
                 } catch (_: Throwable) {}
                 _testState.update { it.copy(running = false, testingId = "") }
                 testGuard.set(false)
-                com.kurd.vpn.core.TaskFg.release()
             }
             try { onFinished?.invoke() } catch (_: Throwable) {}
         }

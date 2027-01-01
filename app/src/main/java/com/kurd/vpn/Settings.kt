@@ -211,7 +211,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
     var themeOpen by remember { mutableStateOf(false) }
     var langOpen by remember { mutableStateOf(false) }
     val update by UpdateManager.state.collectAsState()
-    LaunchedEffect(Unit) { UpdateManager.checkQuiet(ctx) }
+    LaunchedEffect(Unit) { if (Prefs.bool("auto_update_check", true)) UpdateManager.checkQuiet(ctx) }
 
     val themeId = effectiveTheme(prefStr("accent", "red"))
     val customHex = prefStr("accent_custom", "#D91A32")
@@ -282,7 +282,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                             update.readyPath.isNotBlank() -> ctx.startActivity(Updater.installIntent(ctx, File(update.readyPath)))
                             update.info != null -> UpdateManager.startDownload(ctx)
                             else -> {
-                                UpdateManager.checkQuiet(ctx)
+                                UpdateManager.checkQuiet(ctx, force = true)
                                 toast(ctx, tr("در حال بررسی نسخه جدید...", "Checking for updates...", "پشکنینی وەشانی نوێ..."))
                             }
                         }
@@ -713,7 +713,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
 
         // 8. Preserved General settings accordion
         item(key = "general") {
-            SectionCard(tr("تنظیمات عمومی", "General", "گشتی"), "", open == "general", { toggle("general") }) {
+            SectionCard(tr("عمومی و مدیریت", "General & management", "گشتی"), "", open == "general", { toggle("general") }) {
                 SwitchLine(tr("بررسی خودکار بروزرسانی", "Auto-check for updates", "پشکنینی خۆکاری نوێکردنەوە"), "auto_update_check", true, tr("نسخه جدید هنگام باز کردن برنامه بررسی می‌شود.", "Checks on startup.", "پشکنین کاتی کردنەوە."))
                 SwitchLine(tr("رفرش خودکار IP بعد از اتصال", "Auto-refresh IP after connect", "نوێکردنەوەی خۆکاری IP"), "auto_ip_refresh", true)
                 SwitchLine(tr("لرزش هنگام وصل و قطع VPN", "Vibrate on connect/disconnect", "لەرین کاتی پەیوەندی و بڕین"), "vibrate_on_toggle", true)
@@ -725,7 +725,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
         // 9. Preserved Connection settings accordion
         item(key = "conn") {
             SectionCard(
-                tr("تنظیمات اتصال", "Connection", "پەیوەندی"),
+                tr("اتصال و امنیت", "Connection & security", "پەیوەندی"),
                 if (prefBool("proxy_only", false)) tr("پروکسی", "Proxy", "پرۆکسی") else tr("تونل کامل", "Full tunnel", "تونێلی تەواو"),
                 open == "conn",
                 { toggle("conn") },
@@ -817,7 +817,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
         // 10. Preserved Split tunnel accordion
         item(key = "split") {
             SectionCard(
-                tr("تقسیم تونل (اپ‌ها)", "Split tunnel (apps)", "دابەشکردنی تونێل"),
+                tr("برنامه‌ها", "Apps", "دابەشکردنی تونێل"),
                 if (splitOn) "${Prefs.strSet("split_bypass").size}" else tr("خاموش", "Off", "کوژاوە"),
                 open == "split",
                 { toggle("split") },
@@ -834,7 +834,7 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
 
         // IPv6 guard + share app + reset settings (akma)
         item(key = "tools2") {
-            SectionCard(tr("محافظ IPv6 و ابزارها", "IPv6 guard & tools", "پارێزەری IPv6"), "", open == "tools2", { toggle("tools2") }) {
+            SectionCard(tr("شبکه", "Network", "پارێزەری IPv6"), "", open == "tools2", { toggle("tools2") }) {
                 SwitchLine(tr("محافظ نشت IPv6", "IPv6 leak guard", "پارێزەری IPv6"), "ipv6_guard", true,
                     tr("1. روشن باشد IPv6 داخل تونل مهار می‌شود و بیرون نشت نمی‌کند.\n2. از اتصال بعدی اثر می‌گذارد.",
                        "1. IPv6 stays inside the tunnel.\n2. Applies from next connect.", "IPv6 لە ناو تونێل دەمێنێتەوە."))
