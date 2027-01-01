@@ -869,10 +869,7 @@ fun MethodDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PingBadge(savedPingMs(def.id), testing)
-                    if (isThis && (state == ConnState.CONNECTED ||
-                            state == ConnState.PROXY)) {
-                        Box(Modifier.weight(1f)) { ExitIpText() }
-                    } else Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.weight(1f))
                 }
             }
 
@@ -1336,32 +1333,6 @@ fun RefAdvancedTitle(title: String) {
     }
 }
 
-/** Exact real IP shown in every section: tunnel exit IP when
- *  connected, otherwise last measured direct IP, else unknown. */
-@Composable
-fun RealIpLine() {
-    val state by VpnState.state.collectAsState()
-    val exitIp by VpnState.exitIp.collectAsState()
-    val exitCountry by VpnState.exitCountry.collectAsState()
-    val connected = state == ConnState.CONNECTED ||
-        state == ConnState.PROXY
-    val shown = when {
-        connected && exitIp.isNotBlank() -> exitIp
-        !connected -> Prefs.str("direct_ip", "").ifBlank { "—" }
-        else -> "—"
-    }
-    RefValueRow(
-        title = tr("آی‌پی واقعی", "Real IP", "IPی ڕاستەقینە"),
-        subtitle = if (connected && exitCountry.isNotBlank())
-            tr("خروجی واقعی اتصال · ", "Real exit · ", "دەرچوونی ڕاستەقینە · ") +
-                countryFaName(exitCountry)
-        else tr("آی‌پی فعلی همین اتصال", "Current connection IP",
-            "IPی ئێستا"),
-        value = shown,
-        ltrValue = true,
-    )
-}
-
 @Composable
 fun ProtocolSettingsBody(
     def: MethodDef, accent: Color, openSub: (String) -> Unit,
@@ -1399,7 +1370,18 @@ fun ProtocolSettingsBody(
     }
     var countryOpen by remember(def.id) { mutableStateOf(false) }
 
-    // ---- تنظیمات اصلی: one card, stacked rows, inset dividers ----
+    // Adjustable method/mode prefs: only these protocols get the
+    // «خودکار» button. Others have no method row at all.
+    val autoKeys: List<String> = when {
+        def.id.startsWith("psiphon") -> listOf("psiphon_transport")
+        def.kind == Kind.GAME -> listOf("game_method", "game_mode")
+        def.kind == Kind.AI -> listOf("ai_method")
+        else -> emptyList()
+    }
+    // ---- تنظیمات اصلی: one card, stacked rows, inset dividers.
+    // No real-IP row (IP lives on Home with its country), no static
+    // method row; «خودکار» is a button only where adjustable. ----
+    if (countryPage || chipCountry != null || autoKeys.isNotEmpty()) {
     SettingsSectionTitle(tr("تنظیمات اصلی", "Main settings", "ڕێکخستنی سەرەکی"))
     RefSettingsCard {
         if (countryPage) {
@@ -1413,7 +1395,7 @@ fun ProtocolSettingsBody(
                 valuePill = country.isNotBlank(),
                 chevron = true,
             ) { openSub("countries") }
-            RefRowDivider()
+            if (autoKeys.isNotEmpty()) RefRowDivider()
         } else if (chipCountry != null) {
             val (key, options) = chipCountry
             val sel = prefStr(key, "")
@@ -1437,21 +1419,51 @@ fun ProtocolSettingsBody(
                         color = KurdColors.TextDim)
                 }
             }
-            RefRowDivider()
+            if (autoKeys.isNotEmpty()) RefRowDivider()
         }
-        RefValueRow(
-            title = tr("حالت اتصال", "Connection mode", "دۆخی پەیوەندی"),
-            subtitle = tr("روش برقراری تونل", "How the tunnel is built",
-                "شێوازی دروستکردنی تونێل"),
-            value = tr("خودکار", "Auto", "خۆکار"),
-        )
-        RefRowDivider()
-        RealIpLine()
+        if (autoKeys.isNotEmpty()) {
+            val allAuto = autoKeys.all {
+                prefStr(it, "auto") == "auto" }
+            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(tr("حالت اتصال", "Connection mode",
+                        "دۆخی پەیوەندی"),
+                        fontSize = 16.5.sp, fontWeight = FontWeight.Bold,
+                        color = Color.White)
+                    Text(tr("روش برقراری تونل؛ خودکار یعنی برنامه بهترین روش را خودش انتخاب می‌کند.",
+                        "How the tunnel is built; Auto lets the app pick the best method.",
+                        "شێوازی دروستکردنی تونێل."),
+                        fontSize = 13.sp, lineHeight = 18.sp,
+                        color = KurdColors.TextDim)
+                }
+                Box(Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(if (allAuto)
+                        Color(0xFF2ECC71).copy(alpha = 0.18f)
+                        else Color.White.copy(alpha = 0.06f))
+                    .border(1.dp, if (allAuto)
+                        Color(0xFF2ECC71).copy(alpha = 0.55f)
+                        else KurdColors.BorderRose.copy(alpha = 0.40f),
+                        RoundedCornerShape(999.dp))
+                    .clickable {
+                        autoKeys.forEach { Prefs.setStr(it, "auto") }
+                    }
+                    .padding(horizontal = 18.dp, vertical = 9.dp)) {
+                    Text(tr("خودکار", "Auto", "خۆکار"),
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                        color = if (allAuto) Color(0xFF2ECC71)
+                            else Color.White)
+                }
+            }
+        }
     }
     if (countryPage) {
         Spacer(Modifier.height(8.dp))
         Text(L("country_note"), fontSize = 12.5.sp, lineHeight = 18.sp,
             color = KurdColors.TextDim)
+    }
     }
 
     // ---- قابلیت‌ها: only this protocol's real toggles/quota ----
@@ -1480,8 +1492,6 @@ fun ProtocolSettingsBody(
     }
 
     // ---- تنظیمات پیشرفته: reference header, own body visible ----
-    val mainClass = def.kind in listOf(Kind.GAME, Kind.AI, Kind.AUTO, Kind.AETHER) ||
-        def.id in listOf("opera", "veepn", "warp_country", "gatepro", "mami", "jump", "aethon_config")
     RefAdvancedTitle(tr("تنظیمات پیشرفته", "Advanced settings",
         "ڕێکخستنی پێشکەوتوو"))
     when {
@@ -1539,19 +1549,6 @@ fun ProtocolSettingsBody(
         def.kind == Kind.TOOL -> ToolBody(def, accent, openSub)
         def.kind == Kind.INFO -> InfoBody(def, openSub)
         else -> AutoBody(def)
-    }
-    if (mainClass) {
-        Spacer(Modifier.height(12.dp))
-        RefSettingsCard {
-            RefValueRow(
-                title = tr("لاگ این پروتکل", "Protocol log",
-                    "لۆگی پرۆتۆکۆڵ"),
-                subtitle = tr("دلیل وصل شدن یا نشدن همین پروتکل",
-                    "Why this protocol connected or not",
-                    "هۆکاری پەیوەستبوون"),
-                chevron = true,
-            ) { openSub("log:" + def.id) }
-        }
     }
     // v6.13.55 (akma): MTU only in general Settings, not here.
     // No save button anywhere: every control auto-saves at once.
@@ -3910,169 +3907,6 @@ fun GameBody() {
         }
     }
     GameLagCard()
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr("تست راه‌ها", "Test paths", "تاقیکردنەوەی ڕێگاکان"),
-                fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text(tr("هر راه با ترافیک واقعی تست می‌شود؛ پینگ و لرزش در لاگ گیم می‌آید.",
-                "Each path is tested with real traffic.",
-                "هەر ڕێگایەک بە ترافیکی ڕاستەقینە."),
-                fontSize = 12.5.sp)
-            var deepRunning by remember { mutableStateOf(false) }
-            var deepCancel by remember { mutableStateOf(false) }
-            var deepLines by remember {
-                mutableStateOf<List<String>>(emptyList()) }
-            val deepScope = rememberCoroutineScope()
-            Button(enabled = !deepRunning,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                onClick = {
-                    deepRunning = true; deepCancel = false
-                    deepLines = emptyList()
-                    deepScope.launch {
-                        val origMode = Prefs.str("game_mode", "auto")
-                        val origMethod = Prefs.str("game_method", "auto")
-                        val methods = listOf(
-                            "handshake" to "کشور مستقیم",
-                            "wg" to "وایرگارد", "masque" to "ماسک",
-                            "wgmasque" to "وایرگارد روی ماسک",
-                            "wiw" to "وارپ در وارپ",
-                            "psiphon_game" to "سایفون گیمینگ",
-                            "hy2tuic" to "Hysteria2/TUIC",
-                            "colo_scan" to "اسکن وارپ")
-                        val combos = methods.map {
-                            Triple("auto", it.first,
-                                "خودکار × ${it.second}") } + listOf(
-                            Triple("pulse", "handshake",
-                                "پالس × کشور مستقیم"),
-                            Triple("nitro", "wg", "نیترو × وایرگارد"),
-                            Triple("shield", "wgmasque",
-                                "شیلد × وایرگارد روی ماسک"),
-                            Triple("hyper", "masque", "هایپر × ماسک"))
-                        for ((idx, combo) in combos.withIndex()) {
-                            if (deepCancel) break
-                            val (modeId, methodId, label) = combo
-                            deepLines = deepLines +
-                                "${idx + 1}/${combos.size} $label …"
-                            Prefs.setStr("game_mode", modeId)
-                            Prefs.setStr("game_method", methodId)
-                            ConnectionController.stop()
-                            var w = 0L
-                            while (VpnState.state.value !=
-                                ConnState.IDLE && w < 8_000 &&
-                                !deepCancel) {
-                                kotlinx.coroutines.delay(200); w += 200
-                            }
-                            if (deepCancel) break
-                            ConnectionController.start("game",
-                                Prefs.str("game_country", "DE"))
-                            val deadline = System.currentTimeMillis() +
-                                90_000L
-                            var ok = false
-                            while (System.currentTimeMillis() <
-                                deadline && !deepCancel) {
-                                kotlinx.coroutines.delay(300)
-                                if (VpnState.activeMethod.value ==
-                                    "game" && VpnState.state.value in
-                                    listOf(ConnState.CONNECTED,
-                                        ConnState.PROXY)) {
-                                    ok = true; break
-                                }
-                                if (VpnState.activeMethod.value ==
-                                    "game" && VpnState.state.value ==
-                                    ConnState.ERROR) break
-                            }
-                            if (ok) {
-                                val samples = mutableListOf<Long>()
-                                var sent = 0
-                                repeat(10) {
-                                    sent++
-                                    val ms = com.kurd.vpn.core
-                                        .NetTools.pingThroughSocks(
-                                            Prefs.localPort,
-                                            timeoutMs = 4_000)
-                                    if (ms >= 0) samples += ms
-                                }
-                                val ping = if (samples.isEmpty()) -1L
-                                    else samples.sorted()[
-                                        samples.size / 2]
-                                val jitter = if (samples.size >= 2)
-                                    samples.zipWithNext { a, b ->
-                                        kotlin.math.abs(b - a) }
-                                        .average().toLong() else -1L
-                                val loss = if (sent > 0)
-                                    (sent - samples.size) * 100 / sent
-                                    else -1
-                                val exit = com.kurd.vpn.core.NetTools
-                                    .exitInfoFull(Prefs.localPort,
-                                        5_000)
-                                deepLines = deepLines +
-                                    "✅ $label · پینگ " +
-                                    (if (ping >= 0) "$ping ms" else "—") +
-                                    " · جیتر " +
-                                    (if (jitter >= 0) "$jitter ms"
-                                        else "—") +
-                                    " · گم‌شدن $loss%" +
-                                    (exit?.let { " · IP ${it.ip} " +
-                                        "(${countryFaName(it.loc)})" }
-                                        ?: "")
-                            } else if (!deepCancel) {
-                                deepLines = deepLines +
-                                    "❌ $label · وصل نشد" +
-                                    VpnState.detail.value
-                                        .takeIf { it.isNotBlank() }
-                                        ?.let { " ($it)" }.orEmpty()
-                            }
-                            ConnectionController.stop()
-                        }
-                        Prefs.setStr("game_mode", origMode)
-                        Prefs.setStr("game_method", origMethod)
-                        deepLines = deepLines + if (deepCancel)
-                            "⏹ تست عمیق متوقف شد."
-                            else "✅ تست عمیق تمام شد."
-                        deepRunning = false
-                    }
-                }) {
-                Text(if (deepRunning)
-                    tr("تست عمیق در حال انجام…", "Deep test running…",
-                        "تاقیکردنەوەی قووڵ…")
-                    else tr("تست عمیق همهٔ روش‌ها × حالت‌ها",
-                        "Deep test all methods × modes",
-                        "تاقیکردنەوەی قووڵی هەموو ڕێگاکان"),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (deepRunning) {
-                OutlinedButton(onClick = {
-                    deepCancel = true
-                    ConnectionController.stop()
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("توقف تست عمیق", "Stop deep test",
-                        "وەستاندن"), maxLines = 1)
-                }
-            }
-            deepLines.forEach { line ->
-                Text(line, fontSize = 12.5.sp, lineHeight = 19.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                        .copy(alpha = 0.92f))
-            }
-            listOf("auto" to "خودکار", "pulse" to "پالس",
-                "nitro" to "نیترو", "shield" to "شیلد",
-                "hyper" to "هایپر").forEach { (id, label) ->
-                OutlinedButton(onClick = {
-                    Prefs.setStr("game_mode", id)
-                    Prefs.setStr("game_method", when (id) {
-                        "nitro" -> "wg"
-                        "shield" -> "wgmasque"
-                        "hyper" -> "masque"
-                        else -> "handshake"
-                    })
-                    UiTaskController.startSingleTest(
-                        Methods.byId("game"))
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("تست راه ", "Test path ", "تاقی ") + label)
-                }
-            }
-        }
-    }
 }
 
 /** v6.13.44 (akma): why is the game lagging? Real measurements,
