@@ -491,8 +491,23 @@ object VpnGateEngine {
     private suspend fun pretestRank(
         pool: List<Server>,
     ): List<Server> = coroutineScope {
-        val top = pool.take(12)
-        val rest = pool.drop(12)
+        // Round-robin by country first: top-by-score is often
+        // all JP, and one filtered country burned every try.
+        val byCountry = pool.groupBy { it.countryShort }
+            .values.map { it.toMutableList() }
+        val diverse = mutableListOf<Server>()
+        var round = 0
+        while (diverse.size < minOf(24, pool.size)) {
+            var added = false
+            for (list in byCountry) if (round < list.size) {
+                diverse += list[round]; added = true
+                if (diverse.size >= 24) break
+            }
+            if (!added) break
+            round++
+        }
+        val top = diverse
+        val rest = pool.filter { it !in diverse }
         val measured = top.map { server ->
             async(Dispatchers.IO) {
                 val remote = remoteOf(server.config)
@@ -551,12 +566,14 @@ object VpnGateEngine {
         }
         val want = country.trim().uppercase()
             .takeIf { it.matches(Regex("^[A-Z]{2}$")) } ?: ""
+        var effectiveWant = want
         var pool = servers
             .filter { want.isBlank() || it.countryShort == want }
             .sortedByDescending { it.score }
         if (pool.isEmpty() && fallbackCountry && want.isNotBlank()) {
             LogStore.net("Gate Pro: کشور $want الان سرور ندارد؛ کشور موجود دیگری خودش امتحان می‌شود")
             pool = servers.sortedByDescending { it.score }
+            effectiveWant = ""
         }
         if (pool.isEmpty()) {
             val have = servers.map { it.countryShort }.distinct()
@@ -567,25 +584,46 @@ object VpnGateEngine {
         }
         LogStore.net("VPN Gate: ${servers.size} سرور در لیست " +
             "($source)؛ بهترین‌ها امتحان می‌شوند" +
-            if (want.isNotBlank()) " (کشور $want)" else "")
+            if (effectiveWant.isNotBlank()) " (کشور $effectiveWant)" else " (کشورهای مختلف)")
         val rankedAll = pretestRank(pool)
         // Diverse order for auto: best server of each country
         // first, so one dead country cannot burn every try.
-        val ranked = if (want.isNotBlank()) rankedAll else {
+        val ranked = if (effectiveWant.isNotBlank()) rankedAll else {
             val seen = mutableSetOf<String>()
             rankedAll.filter { seen.add(it.countryShort) } +
                 rankedAll.filter { it.countryShort in seen }
         }
         var lastError = ""
         var tried = 0
-        for (server in ranked.take(8)) {
+        // Race order (sequential engine, parallel pretest above):
+        // UDP OpenVPN on diverse servers first (VPN Gate standard
+        // UDP 1194), then TCP configs from other countries.
+        val attempts = mutableListOf<Pair<Server,String>>()
+        for (server in ranked.take(4)) {
+            val udpCfg = server.config.lineSequence().map { line ->
+                val t = line.trim()
+                when {
+                    t.startsWith("proto ") -> "proto udp"
+                    t.startsWith("remote ") ->
+                        "remote ${server.ip} 1194 udp"
+                    else -> line
+                }
+            }.joinToString("\n")
+            attempts += server to udpCfg
+        }
+        for (server in ranked.take(8)) attempts += server to server.config
+        for ((server, attemptConfig) in attempts) {
+            if (tried >= 8) break
             if (cancelled()) return@withContext Result.failure(
                 IllegalStateException("اتصال لغو شد"))
             tried++
-            LogStore.net("VPN Gate: سرور $tried از 8: " +
+            LogStore.net("VPN Gate: تلاش $tried از 8: " +
                 "${server.countryLong} (${server.countryShort}) " +
                 "${server.ip} امتحان می‌شود…")
-            val parsed = SingBox.parseAny(server.config)
+            val withCreds = if (attemptConfig.contains(
+                    "<auth-user-pass>")) attemptConfig else
+                attemptConfig + "\n<auth-user-pass>\nvpn\nvpn\n</auth-user-pass>\n"
+            val parsed = SingBox.parseAny(withCreds)
                 ?.takeIf { it.protocol == "openvpn" }
             if (parsed == null) {
                 lastError = "کانفیگ سرور ${server.ip} خوانده نشد"
@@ -615,7 +653,7 @@ object VpnGateEngine {
             // still handshakes/auths. Prove real traffic + exit
             // country HERE, up to ~30s, terminal error = next
             // server at once. Only a proven server returns.
-            val proofDeadline = System.currentTimeMillis() + 15_000L
+            val proofDeadline = System.currentTimeMillis() + 9_000L
             var proven = false
             var exitLoc = ""
             while (System.currentTimeMillis() < proofDeadline) {
@@ -632,7 +670,7 @@ object VpnGateEngine {
                     exitLoc = exit?.loc?.uppercase().orEmpty()
                     if (exitLoc.isNotBlank() &&
                         exitLoc != server.countryShort &&
-                        want.isNotBlank()) break
+                        effectiveWant.isNotBlank()) break
                     proven = true
                     break
                 }
@@ -648,7 +686,7 @@ object VpnGateEngine {
             lastError = when (SingBox.openVpnTerminalError) {
                 "cipher" -> "رمزگذاری سرور ${server.ip} توافق نشد"
                 "auth" -> "سرور ${server.ip} ورود را قبول نکرد"
-                else -> "سرور ${server.ip} در 15 ثانیه آماده نشد"
+                else -> "سرور ${server.ip} در 9 ثانیه آماده نشد"
             }
             LogStore.error("NET",
                 "VPN Gate: $lastError؛ سرور بعدی…")
@@ -661,23 +699,22 @@ object VpnGateEngine {
             LogStore.net("VPN Gate: راه OpenVPN نشد؛ راه دوم " +
                 "SoftEther روی همان سرورها امتحان می‌شود…")
             var seTried = 0
-            for (server in ranked.take(4)) {
-                if (cancelled()) break
-                for (sePort in listOf(443, 992, 5555)) {
+            for (sePort in listOf(443, 992, 5555)) {
+                for (server in ranked.take(6)) {
                     if (cancelled() || seTried >= 6) break
                     seTried++
                     LogStore.net("VPN Gate/SoftEther: " +
                         "${server.countryLong} (${server.countryShort}) " +
                         "${server.ip}:$sePort امتحان می‌شود…")
                     val r = SoftEtherEngine.start(ctx, server.ip,
-                        sePort, port, cancelled, waitMs = 20_000)
+                        sePort, port, cancelled, waitMs = 8_000)
                     if (r.isFailure) {
                         lastError = r.exceptionOrNull()?.message ?: ""
                         SoftEtherEngine.stop()
                         continue
                     }
                     val proofDeadline =
-                        System.currentTimeMillis() + 25_000L
+                        System.currentTimeMillis() + 10_000L
                     var proven = false
                     var exitLoc = ""
                     while (System.currentTimeMillis() < proofDeadline) {
@@ -689,7 +726,7 @@ object VpnGateEngine {
                             exitLoc = exit?.loc?.uppercase().orEmpty()
                             if (exitLoc.isNotBlank() &&
                                 exitLoc != server.countryShort &&
-                                want.isNotBlank()) break
+                                effectiveWant.isNotBlank()) break
                             proven = true
                             break
                         }

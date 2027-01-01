@@ -166,6 +166,8 @@ object FirefoxAccounts {
 }
 
 object FirefoxEngine : Engine {
+    private val startMutex = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var activeSignInId: String = ""
     override val id = EngineId.FIREFOX
     @Volatile private var proc: Process? = null
     @Volatile private var stdinPipe: java.io.OutputStream? = null
@@ -927,12 +929,12 @@ object FirefoxEngine : Engine {
             .split(",").mapNotNull { it.trim().toLongOrNull() }
             .maxOrNull() ?: 0L
         val sinceLast = System.currentTimeMillis() - lastPost
-        if (lastPost > 0L && sinceLast < 45_000L) {
+        if (!captchaRetried && lastPost > 0L && sinceLast < 45_000L) {
             LogStore.net("Firefox: فاصلهٔ امن بین ورودها؛ " +
                 "${fmtMinSec((45_000L - sinceLast) / 1000)} صبر…")
             delay(45_000L - sinceLast)
         }
-        delay(3_000L + (System.currentTimeMillis() % 3_000L))
+        if (!captchaRetried) delay(3_000L + (System.currentTimeMillis() % 3_000L))
         recordSignInAttempt()
         val (code, text) = try {
             api("POST", "/api/signin", JSONObject()
@@ -969,7 +971,8 @@ object FirefoxEngine : Engine {
                     "ایمیل و رمز را در تنظیمات فایرفاکس چک کن.",
                 code)
         }
-        LogStore.net("Firefox: ورود به حساب موزیلا شروع شد…")
+        activeSignInId = id
+        LogStore.net("Firefox: ورود به حساب موزیلا شروع شد؛ همان حامل و نشست تا پایان کپچا می‌ماند")
         var answeredCode = false
         val deadline = System.currentTimeMillis() + 900_000L
         while (System.currentTimeMillis() < deadline) {
@@ -1090,7 +1093,7 @@ object FirefoxEngine : Engine {
                             "فایرفاکس حروف عکس را بنویس و بفرست")
                         val capDeadline = System.currentTimeMillis() + 600_000L
                         while (System.currentTimeMillis() < capDeadline) {
-                            delay(1_000)
+                            delay(250)
                             val ans = Prefs.str("firefox_captcha_answer", "").trim()
                             if (ans.isNotBlank()) {
                                 Prefs.setStr("firefox_captcha_answer", "")
@@ -1140,6 +1143,26 @@ object FirefoxEngine : Engine {
      * — check [isFastBreak] before trying another carrier.
      */
     suspend fun start(
+        ctx: Context, port: Int, entryPort: Int,
+        cancelled: () -> Boolean, dnsOverride: String,
+        deadlineMs: Long,
+    ): Result<Unit> {
+        if (!startMutex.tryLock()) {
+            LogStore.net("Firefox: شروع تکراری رد شد؛ همان ورود قبلی ادامه دارد")
+            // Wait for the in-flight start instead of duplicating it.
+            startMutex.lock()
+            startMutex.unlock()
+            return if (isRunning()) Result.success(Unit) else
+                fail(FirefoxFailKind.UNKNOWN,
+                    "ورود فایرفاکس قبلی تمام شد؛ دوباره بزن.")
+        }
+        try {
+            return startLocked(ctx, port, entryPort, cancelled,
+                dnsOverride, deadlineMs)
+        } finally { startMutex.unlock() }
+    }
+
+    private suspend fun startLocked(
         ctx: Context, port: Int, entryPort: Int,
         cancelled: () -> Boolean, dnsOverride: String,
         deadlineMs: Long,

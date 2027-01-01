@@ -1495,6 +1495,15 @@ object SingBox {
                             (line.contains("client terminated", true) &&
                                 line.contains("cipher", true)))
                             openVpnTerminalError = "cipher"
+                        if (line.contains("openvpn", true) &&
+                            (line.contains("tls", true) ||
+                             line.contains("handshake", true) ||
+                             line.contains("connection refused", true) ||
+                             line.contains("i/o timeout", true) ||
+                             line.contains("auth_failed", true)))
+                            LogStore.error("NET",
+                                "OpenVPN handshake: " +
+                                    line.take(240))
                         val lvl = if (line.contains("error", true) ||
                             line.contains("fatal", true)) "error" else "info"
                         LogStore.add("NET", line.take(300), lvl)

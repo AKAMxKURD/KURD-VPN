@@ -30,8 +30,12 @@ object FirefoxCheck {
     /** Ask UI to run the check; true when the page finished and
      *  the user/app confirmed. False on timeout/cancel/no UI. */
     suspend fun run(
-        entryPort: Int, url: String, timeoutMs: Long = 300_000,
+        entryPort: Int, url: String, timeoutMs: Long = 600_000,
     ): Boolean {
+        if (_request.value != null && pending != null) {
+            LogStore.net("فایرفاکس: صفحهٔ کپچای قبلی هنوز باز است؛ تکراری باز نشد")
+            return try { pending!!.await() } catch (_: Throwable) { false }
+        }
         val deferred = CompletableDeferred<Boolean>()
         pending = deferred
         _request.value = Request(

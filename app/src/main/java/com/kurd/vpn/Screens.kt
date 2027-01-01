@@ -6704,7 +6704,8 @@ fun deepTestTimeoutMs(def: MethodDef): Long =
             "v2kurd", "aether_manual", "brook", "clean_ip", "freesocks", "opera", "veepn",
             "wg", "masque", "wiw", "gool", "mim", "openvpn",
             "amneziawg", "wireguard_own", "vpngate", "urnetwork",
-            "firefox", "jumping", "mami", "gatepro", "outline")) 180_000L
+            "jumping", "mami", "gatepro", "outline")) 180_000L
+        else if (def.id == "firefox") 900_000L
     else 90_000L // service hard cap 30s + cleanup grace
 
 private fun hasStoredConfig(def: MethodDef): Boolean =
