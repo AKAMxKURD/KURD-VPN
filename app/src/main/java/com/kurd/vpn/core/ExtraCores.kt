@@ -382,6 +382,69 @@ object I2pEngine : Engine {
         return emptyList()
     }
 
+    /** A-record lookup over plain UDP DNS by IP literal —
+     *  UDP DNS answers on akma's network even when DoH-by-IP
+     *  does not (I2P log 2027-01-01: all 14 hosts unresolved
+     *  by the DoH pre-check). */
+    private fun udpResolve(host: String): List<String> {
+        for (server in listOf("1.1.1.1", "8.8.8.8", "9.9.9.9")) {
+            try {
+                val out = java.io.ByteArrayOutputStream()
+                out.write(byteArrayOf(0x34, 0x12, 0x01, 0x00,
+                    0, 1, 0, 0, 0, 0, 0, 0))
+                for (label in host.split(".")) {
+                    out.write(label.length)
+                    out.write(label.toByteArray(Charsets.US_ASCII))
+                }
+                out.write(0); out.write(byteArrayOf(0, 1, 0, 1))
+                val q = out.toByteArray()
+                java.net.DatagramSocket().use { sock ->
+                    sock.soTimeout = 3_500
+                    sock.send(java.net.DatagramPacket(q, q.size,
+                        java.net.InetAddress.getByName(server), 53))
+                    val buf = ByteArray(2048)
+                    val pkt = java.net.DatagramPacket(buf, buf.size)
+                    sock.receive(pkt)
+                    val b = buf
+                    if (pkt.length < 12 ||
+                        (b[3].toInt() and 0x0F) != 0) return@use
+                    var pos = 12
+                    fun skipName() {
+                        while (pos < pkt.length) {
+                            val len = b[pos].toInt() and 0xFF
+                            if (len == 0) { pos++; return }
+                            if (len and 0xC0 == 0xC0) {
+                                pos += 2; return }
+                            pos += len + 1
+                        }
+                    }
+                    skipName(); pos += 4
+                    val answers = ((b[6].toInt() and 0xFF) shl 8) or
+                        (b[7].toInt() and 0xFF)
+                    val ips = mutableListOf<String>()
+                    repeat(answers) {
+                        if (pos >= pkt.length) return@repeat
+                        skipName()
+                        if (pos + 10 > pkt.length) return@repeat
+                        val type = ((b[pos].toInt() and 0xFF) shl 8) or
+                            (b[pos + 1].toInt() and 0xFF)
+                        val rdlen = ((b[pos + 8].toInt() and 0xFF)
+                            shl 8) or (b[pos + 9].toInt() and 0xFF)
+                        if (type == 1 && rdlen == 4 &&
+                            pos + 14 <= pkt.length) {
+                            ips += (0..3).joinToString(".") {
+                                (b[pos + 10 + it].toInt() and 0xFF)
+                                    .toString() }
+                        }
+                        pos += 10 + rdlen
+                    }
+                    if (ips.isNotEmpty()) return ips
+                }
+            } catch (_: Throwable) {}
+        }
+        return emptyList()
+    }
+
     /**
      * Prefetch a signed reseed file when NetDB is (near) empty.
      * Returns the local .su3 file, or null when every reseed host
@@ -391,7 +454,8 @@ object I2pEngine : Engine {
                                cancelled: () -> Boolean): File? {
         val netDb = File(dir, "netDb")
         val known = netDb.walkTopDown()
-            .count { it.isFile && it.name.startsWith("routerInfo") }
+            .count { it.isFile && (it.name.startsWith("routerInfo") ||
+                it.name.endsWith(".dat")) }
         if (known >= 25) {
             LogStore.net("I2P: $known روتر از قبل ذخیره شده؛ " +
                 "reseed لازم نیست و شروع سریع‌تر است ✅")
@@ -400,12 +464,18 @@ object I2pEngine : Engine {
         LogStore.net("I2P: روتر ذخیره‌شده کم است ($known)؛ " +
             "فایل reseed از سرورهای رسمی گرفته می‌شود…")
         val dest = File(dir, "i2pseeds.su3")
+        if (dest.isFile && dest.length() > 10_000) {
+            LogStore.net("I2P: فایل reseed ذخیره‌شدهٔ قبلی " +
+                "استفاده می‌شود؛ روترها ماندگارند ✅")
+            return dest
+        }
         for (hostPort in RESEED_HOSTS) {
             if (cancelled()) return null
             val host = hostPort.substringBefore(':')
             val port = hostPort.substringAfter(':', "443")
                 .toIntOrNull() ?: 443
-            val ips = dohResolve(host)
+            val ips = dohResolve(host).ifEmpty {
+                udpResolve(host) }
             if (ips.isEmpty()) {
                 LogStore.net("I2P reseed: $host — آدرسش پیدا نشد")
                 continue
