@@ -383,6 +383,18 @@ object Diagnose {
                     "دستی لازم ندارد.",
                 stage = "ثبت‌نام Conjure (آزمایشی)")
         if ((methodFa.contains("meek") || has("meek_lite")) &&
+            has("lookup", "[::1]:53", "connection refused"))
+            out += Finding(
+                "تور + meek روی 10٪ ماند؛ اسم جبههٔ meek از " +
+                    "DNS گوشی پیدا نشد (DNS سیستم رد می‌کند). " +
+                    "برنامه حالا اسم‌ها را از DNS عمومی پیدا " +
+                    "می‌کند؛ اگر باز نشد جبهه روی این اینترنت " +
+                    "بسته است.",
+                "دوباره بزن؛ اگر نشد پل دستی بگیر: " +
+                    "@GetBridgesBot در تلگرام /meek، یا " +
+                    "WebTunnel بزن.",
+                stage = "DNS جبههٔ meek")
+        else if ((methodFa.contains("meek") || has("meek_lite")) &&
             has("10%", "۱۰٪", "502", "abort", "جبهه"))
             out += Finding(
                 "تور + meek روی آماده‌سازی کم (حدود 10٪) " +
@@ -518,11 +530,12 @@ object Diagnose {
                     "پروکسی رایگان بیشتری دارند.",
                 stage = "پروکسی کشور دلخواه")
         if (has("DNSTT جلو نرفت", "ترافیک تور را از پل‌های DNSTT",
-                "راه DNS تونل بسته"))
+                "راه DNS تونل بسته", "پل‌های عمومی DNSTT الان جواب"))
             out += Finding(
-                "مرحلهٔ DNSTT: resolverها خودکار تست شدند ولی " +
-                    "تونل DNS ترافیک تور را رد نکرد؛ لازم نیست " +
-                    "خودت resolverها را یکی‌یکی تست کنی.",
+                "پل‌های عمومی DNSTT الان جواب نمی‌دهند " +
+                    "(سرورهای DNS خود پل‌ها خاموش‌اند)؛ " +
+                    "resolverها خودکار تست شدند و لازم نیست " +
+                    "خودت یکی‌یکی تست کنی.",
                 "WebTunnel یا Snowflake را بزن؛ DNSTT فقط " +
                     "اضطراری و خیلی کند است.",
                 stage = "تونل DNS (DNSTT)")
@@ -553,7 +566,13 @@ object Diagnose {
                 it.stage.contains("VPN Gate") }
             else -> noGenericTls
         }
-        return scoped.distinctBy { it.stage }.take(3)
+        // Tor transport cards: ONE correct diagnosis, never a
+        // pile of generic items (akma logs 2027-01-01).
+        val torCard = listOf("meek", "obfs4", "WebTunnel",
+            "DNSTT", "Conjure", "Snowflake").any {
+            methodFa.contains(it, true) }
+        return scoped.distinctBy { it.stage }
+            .take(if (torCard) 1 else 3)
     }
 
     /** Plain lines for the protocol's own log / health screen. */

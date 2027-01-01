@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 61448
-        versionName = "6.14.48"
+        versionCode = 61449
+        versionName = "6.14.49"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -769,6 +769,19 @@ val fetchCores by tasks.registering {
                     "https://www.bamsoftware.com/git/dnstt.git",
                     "v1.20260501.0",
                 ),
+                // Lyrebird built from official source with the
+                // same DNS-bootstrap patch as conjure (akma meek
+                // log 2027-01-01: front lookup via refused system
+                // DNS [::1]:53). Separate lib name so Aether's
+                // bundled liblyrebird.so (phone-proven WebTunnel
+                // via Aether) is never overwritten; TorClassic
+                // prefers this one, falls back if absent.
+                GoCore(
+                    "lyrebird2", "liblyrebird2.so", "./cmd/lyrebird",
+                    null,
+                    "https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird.git",
+                    "main",
+                ),
             )
             val goAbis = listOf(
                 Triple("arm64-v8a", "arm64", null as String?),
@@ -916,6 +929,47 @@ val fetchCores by tasks.registering {
                     }
                 } catch (e: Exception) {
                     println("fetchCores: WARNING conjure DNS " +
+                        "patch failed: ${e.message}")
+                }
+            }
+
+            // Same DNS-bootstrap patch for lyrebird (meek_lite /
+            // snowflake / webtunnel fronts resolve hostnames).
+            srcDirs["lyrebird2"]?.let { src ->
+                try {
+                    val cmdDir = File(src, "cmd/lyrebird")
+                    if (cmdDir.isDirectory) {
+                        File(cmdDir, "kurd_dns.go").writeText(
+                            "package main\n\n" +
+                            "import (\n" +
+                            "\t\"context\"\n" +
+                            "\t\"net\"\n" +
+                            "\t\"sync/atomic\"\n" +
+                            "\t\"time\"\n" +
+                            ")\n\n" +
+                            "var kurdDnsTry uint32\n\n" +
+                            "func init() {\n" +
+                            "\tservers := []string{\"1.1.1.1:53\", " +
+                            "\"8.8.8.8:53\", \"9.9.9.9:53\"}\n" +
+                            "\tnet.DefaultResolver = &net.Resolver{\n" +
+                            "\t\tPreferGo: true,\n" +
+                            "\t\tDial: func(ctx context.Context, " +
+                            "network, address string) " +
+                            "(net.Conn, error) {\n" +
+                            "\t\t\tn := atomic.AddUint32(" +
+                            "&kurdDnsTry, 1)\n" +
+                            "\t\t\td := net.Dialer{" +
+                            "Timeout: 5 * time.Second}\n" +
+                            "\t\t\treturn d.DialContext(ctx, " +
+                            "\"udp\", servers[int(n)%len(servers)])\n" +
+                            "\t\t},\n" +
+                            "\t}\n" +
+                            "}\n")
+                        println("fetchCores: lyrebird DNS " +
+                            "bootstrap patch injected")
+                    }
+                } catch (e: Exception) {
+                    println("fetchCores: WARNING lyrebird DNS " +
                         "patch failed: ${e.message}")
                 }
             }

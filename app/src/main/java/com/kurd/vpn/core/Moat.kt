@@ -243,14 +243,18 @@ object Moat {
 
     private fun meekPost(ctx: Context, path: String,
         body: String, log: (String) -> Unit): String {
-        val pt = File(ctx.applicationInfo.nativeLibraryDir,
-            "liblyrebird.so")
+        val pt2 = File(ctx.applicationInfo.nativeLibraryDir,
+            "liblyrebird2.so")
+        val pt = if (pt2.exists() && pt2.length() > 500_000) pt2
+            else File(ctx.applicationInfo.nativeLibraryDir,
+                "liblyrebird.so")
         if (!pt.exists()) throw IllegalStateException(
             "موتور lyrebird داخل برنامه نیست")
         val stateDir = File(ctx.filesDir, "moat-pt")
             .apply { mkdirs() }
         val pb = ProcessBuilder(pt.absolutePath)
             .directory(stateDir).redirectErrorStream(true)
+        pb.environment()["GODEBUG"] = "netdns=go"
         pb.environment()["TOR_PT_MANAGED_TRANSPORT_VER"] = "1"
         pb.environment()["TOR_PT_CLIENT_TRANSPORTS"] = "meek_lite"
         pb.environment()["TOR_PT_STATE_LOCATION"] =

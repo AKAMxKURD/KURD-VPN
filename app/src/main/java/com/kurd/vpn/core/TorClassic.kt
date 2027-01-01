@@ -155,8 +155,12 @@ object TorClassic : Engine {
                 conn.setRequestProperty("Accept",
                     "application/dns-message")
                 conn.outputStream.use { it.write(query) }
+                val body = conn.inputStream.readBytes()
+                // RCODE must be NOERROR: a dead bridge
+                // delegation answers SERVFAIL/NXDOMAIN, which
+                // previously counted as "resolver answered".
                 val ok = conn.responseCode == 200 &&
-                    conn.inputStream.readBytes().size >= 12
+                    body.size >= 12 && (body[3].toInt() and 0x0F) == 0
                 conn.disconnect(); ok
             }
             r.udpAddr.isNotBlank() -> {
@@ -169,7 +173,8 @@ object TorClassic : Engine {
                     val buf = ByteArray(2048)
                     val pkt = java.net.DatagramPacket(buf, buf.size)
                     sock.receive(pkt)
-                    pkt.length >= 12
+                    pkt.length >= 12 &&
+                        (buf[3].toInt() and 0x0F) == 0
                 } finally { sock.close() }
             }
             else -> false // DoT: no cheap probe, tried last
@@ -201,6 +206,23 @@ object TorClassic : Engine {
                 .getDefault() as javax.net.ssl.SSLSocketFactory
             sock = factory.createSocket() as
                 javax.net.ssl.SSLSocket
+            // Wait for the dnstt listener to exist first: the
+            // DoH rounds raced it and failed in the same second
+            // (akma log 2027-01-01), which proved nothing.
+            val waitDeadline = System.currentTimeMillis() + 15_000
+            while (true) {
+                try {
+                    java.net.Socket().use {
+                        it.connect(java.net.InetSocketAddress(
+                            "127.0.0.1", port), 1_000)
+                    }
+                    break
+                } catch (_: Throwable) {
+                    if (System.currentTimeMillis() > waitDeadline)
+                        return false
+                    Thread.sleep(500)
+                }
+            }
             sock.connect(java.net.InetSocketAddress(
                 "127.0.0.1", port), 3_000)
             sock.soTimeout = timeoutMs
@@ -259,7 +281,7 @@ object TorClassic : Engine {
         // stream — the user never tests resolvers by hand.
         val rounds = (working + candidates.filter {
             it.dohUrl.isBlank() && it.udpAddr.isBlank()
-        }).distinctBy { it.name }.take(6)
+        }).distinctBy { it.name }.take(4)
         if (rounds.isEmpty()) {
             return Result.failure(IllegalStateException(
                 "همهٔ resolverهای DNSTT روی این اینترنت بسته‌اند " +
@@ -318,11 +340,11 @@ object TorClassic : Engine {
                 val testers = ports.indices.map { idx ->
                     Thread {
                         proven[idx] = procs[idx].isAlive &&
-                            testDnsttStream(ports[idx], 55_000)
+                            testDnsttStream(ports[idx], 35_000)
                     }.apply { isDaemon = true; start() }
                 }
                 val testDeadline =
-                    System.currentTimeMillis() + 60_000
+                    System.currentTimeMillis() + 55_000
                 for (t in testers) {
                     val remain = testDeadline -
                         System.currentTimeMillis()
@@ -361,10 +383,12 @@ object TorClassic : Engine {
             }
         }
         return Result.failure(IllegalStateException(
-            "DNSTT وصل نشد: همهٔ resolverها خودکار تست شدند " +
-            "ولی هیچ‌کدام ترافیک تور را از پل‌های DNSTT رد " +
-            "نکردند؛ روی این اینترنت راه DNS تونل بسته است. " +
-            "روش دیگری مثل WebTunnel را بزن."))
+            "DNSTT وصل نشد: پل‌های عمومی DNSTT الان جواب " +
+            "نمی‌دهند (سرورهای DNS خود پل‌ها از بیرون هم " +
+            "پاسخ نمی‌دهند؛ 2027-01-01 چک شد) و هیچ " +
+            "resolverی ترافیک رد نکرد. این خرابی برنامه یا " +
+            "اینترنت تو نیست؛ پل‌ها خاموش‌اند. WebTunnel " +
+            "را بزن که روی گوشی تو وصل شده."))
     }
 
     private val PT_TRANSPORTS = listOf(
@@ -538,8 +562,16 @@ object TorClassic : Engine {
             if (bridges.isNotEmpty()) {
                 appendLine("UseBridges 1")
                 if (bridges.any { !it.startsWith("conjure ") }) {
-                    val pt = File(ctx.applicationInfo
-                        .nativeLibraryDir, "liblyrebird.so")
+                    // Prefer our lyrebird build with the DNS
+                    // bootstrap patch (front lookup must not use
+                    // Android's refused system DNS); fall back to
+                    // Aether's bundled helper if absent.
+                    val pt2 = File(ctx.applicationInfo
+                        .nativeLibraryDir, "liblyrebird2.so")
+                    val pt = if (pt2.exists() &&
+                        pt2.length() > 500_000) pt2 else File(
+                        ctx.applicationInfo.nativeLibraryDir,
+                        "liblyrebird.so")
                     appendLine("ClientTransportPlugin " +
                         "meek_lite,obfs4,snowflake,webtunnel exec " +
                         pt.absolutePath)

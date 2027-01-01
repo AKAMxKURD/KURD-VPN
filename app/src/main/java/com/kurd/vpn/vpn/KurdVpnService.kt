@@ -5234,6 +5234,12 @@ class KurdVpnService : VpnService() {
     private fun scheduleReconnect(reason: String) {
         val isJump = lastMethodId in listOf("jump", "mami") &&
             Prefs.bool("jump_hop", true)
+        // Bridge Tor methods: one honest attempt. Auto-reconnect
+        // repeated the whole DNSTT/meek run identically (akma
+        // log 2027-01-01, ~5 min twice).
+        if (lastMethodId in listOf("tor_webtunnel", "tor_obfs4",
+                "tor_meek", "tor_dnstt", "tor_conjure",
+                "tor_snowflake")) return
         if (manualStop || activeDepth != null ||
             lastMethodId.isBlank() ||
             (!isJump && reconnectAttempts >= 3)) return
