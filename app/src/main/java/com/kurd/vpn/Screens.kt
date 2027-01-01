@@ -5739,7 +5739,7 @@ fun AetherBuilderFields(
         Prefs.setStr("aether_custom_command",
             if (editedCommand.trim() != command.trim())
                 editedCommand.trim() else "")
-        if (!finalMaskValid(Prefs.str("aether_final_mask", "")) {
+        if (!finalMaskValid(Prefs.str("aether_final_mask", ""))) {
             toast(ctx, "finalMask باید خالی یا یک JSON درست باشد")
         } else {
             val name = saveCurrentAetherCfg()
@@ -6090,7 +6090,7 @@ fun AetherBuilderFields(
             Button(onClick = {
                 val err = aetherBuilderError(ctx)
                 if (err != null) { toast(ctx, err); return@Button }
-                if (!finalMaskValid(Prefs.str("aether_final_mask", "")) {
+                if (!finalMaskValid(Prefs.str("aether_final_mask", ""))) {
                     toast(ctx, "finalMask باید خالی یا یک JSON درست باشد")
                     return@Button
                 }
