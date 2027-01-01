@@ -2121,15 +2121,65 @@ class KurdVpnService : VpnService() {
         if (opts.testMode) dnsTimeout = minOf(dnsTimeout.toLong(),
             (opts.remainingMs() / 2).coerceAtLeast(0L)).toInt()
         if (dnsTimeout <= 0) return null
-        // Tor/Psiphon chains carry app DNS over TCP (hev udp:tcp);
-        // probing UDP first only burned the full timeout (v6.11.12:
-        // psiphon is TCP-only too, same as tor).
-        val udpMs = if (opts.isTor || opts.isPsiphon ||
-            def.id == "outline") -1L else
-            NetTools.dnsUdpThroughSocks(port, dnsServer, domain, dnsTimeout)
+        // Tor: app DNS goes hev udp:tcp -> Xray relay dns-out ->
+        // DNS-over-TCP through Tor. Prove THAT path (UDP DNS
+        // through the relay SOCKS), then TCP to several
+        // resolvers/hosts with a Tor-sized budget. A proved Tor
+        // exit + traffic is never rejected only because one DNS
+        // probe to 1.1.1.1 failed (akma obfs4 log 2027-01-01:
+        // bootstrap 100%, exit proved, DNS probe killed it).
         var hevUdpTcp = opts.isPsiphon || opts.isTor ||
             def.kind == Kind.AI || def.id == "outline"
         val dnsMs: Long
+        if (opts.isTor && !directLike) {
+            val torDnsTimeout = if (opts.testMode)
+                minOf(12_000L, (opts.remainingMs() / 2)
+                    .coerceAtLeast(0L)).toInt() else 15_000
+            var proved = -1L
+            var provedHow = ""
+            // 1) App path: UDP DNS through relay (dns-out).
+            proved = NetTools.dnsUdpThroughSocks(
+                port, "1.1.1.1", domain, torDnsTimeout)
+            if (proved >= 0) provedHow =
+                "DNS اپ‌ها از واسط تور (UDP→TCP داخل تور)"
+            // 2) TCP DNS to several resolvers/hosts.
+            if (proved < 0) {
+                for ((srv, host) in listOf(
+                    "1.1.1.1" to domain, "9.9.9.9" to domain,
+                    "8.8.8.8" to "www.google.com")) {
+                    val ms = NetTools.dnsTcpThroughSocksMs(
+                        port, srv, host, torDnsTimeout)
+                    if (ms >= 0) {
+                        proved = ms
+                        provedHow = "DNS روی TCP از داخل تور " +
+                            "($host از $srv)"
+                        break
+                    }
+                }
+            }
+            if (proved >= 0) {
+                dnsMs = proved
+                LogStore.net("$provedHow اثبات شد · $proved ms")
+            } else if (ping > 0) {
+                // Exit + traffic already proved above; DNS probes
+                // are slow/unreliable over Tor circuits. Keep the
+                // working connection; app DNS still rides the
+                // relay dns-out path.
+                dnsMs = ping
+                LogStore.error("NET",
+                    "هشدار: تست DNS تور جواب نداد ولی خروجی و " +
+                        "ترافیک تور اثبات شده؛ اتصال سالم رد " +
+                        "نمی‌شود. DNS اپ‌ها از واسط تور می‌رود.")
+            } else {
+                LogStore.error("NET",
+                    "DNS از داخل تور جواب نداد و ترافیک هم " +
+                        "اثبات نشده؛ «متصل» الکی نمی‌گوییم")
+                return null
+            }
+        } else {
+        val udpMs = if (opts.isPsiphon ||
+            def.id == "outline") -1L else
+            NetTools.dnsUdpThroughSocks(port, dnsServer, domain, dnsTimeout)
         if (udpMs >= 0) {
             dnsMs = udpMs
             LogStore.net("DNS واقعی (UDP) از داخل اتصال جواب داد: " +
@@ -2159,6 +2209,7 @@ class KurdVpnService : VpnService() {
             LogStore.net("DNS روی UDP جواب نداد؛ DNS روی TCP داخل اتصال اثبات شد " +
                 "($domain از $dnsServer · $tcpMs ms). DNS اپ‌ها با hev udp:tcp " +
                 "از همین مسیر TCP می‌رود.")
+        }
         }
         if (def.kind == Kind.AI) {
             // The exact Gemini domain must resolve through the tunnel DNS
@@ -2490,7 +2541,25 @@ class KurdVpnService : VpnService() {
                 "ممکن است طول بکشد یا وصل نشود؛ خود تیم تور " +
                 "می‌گوید هنوز آمادهٔ استفادهٔ واقعی نیست")
         }
-        val bridges = if (def.id == "tor_webtunnel" &&
+        // Cached auto bridges first: bridges Moat already gave
+        // (and that may have just bootstrapped Tor to 100%) are
+        // NEVER thrown away to refetch from scratch on a retry.
+        val cachedAuto = when (def.id) {
+            "tor_webtunnel" -> Prefs.str(
+                "tor_webtunnel_auto_bridge", "")
+            "tor_obfs4", "tor_meek" -> Prefs.str(
+                "tor_${def.id}_auto_bridge", "")
+            else -> ""
+        }.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val bridges = if (opts.torBridgeLines.isEmpty() &&
+            cachedAuto.isNotEmpty() &&
+            def.id in listOf("tor_webtunnel", "tor_obfs4",
+                "tor_meek")) {
+            LogStore.net("${def.fa}: پل ذخیره‌شدهٔ قبلی استفاده " +
+                "می‌شود (${cachedAuto.size} پل)؛ دوباره از Moat " +
+                "گرفته نمی‌شود")
+            cachedAuto
+        } else if (def.id == "tor_webtunnel" &&
             opts.torBridgeLines.isEmpty()) {
             LogStore.net("تور + WebTunnel: خط پل ذخیره‌شده نیست؛ " +
                 "خودکار از سرویس پل تور (Moat) گرفته می‌شود")
@@ -2527,16 +2596,44 @@ class KurdVpnService : VpnService() {
             LogStore.net("تور + $type: خط پل ذخیره‌شده نیست؛ " +
                 "خودکار از سرویس پل تور (Moat) گرفته می‌شود")
             try {
-                val fetched = com.kurd.vpn.core.Moat
-                    .fetchTransport(this, type) { LogStore.net(it) }
-                if (fetched.isEmpty()) {
-                    return Result.failure(IllegalStateException(
-                        "سرویس پل تور پل $type نداد. در تنظیمات " +
-                        "همین کارت خط پل دستی بچسبان."))
+                val fetched = try {
+                    com.kurd.vpn.core.Moat
+                        .fetchTransport(this, type) {
+                            LogStore.net(it) }
+                } catch (e: Throwable) {
+                    if (def.id != "tor_meek") throw e
+                    LogStore.net("Moat پل meek نداد (${e.message})؛ " +
+                        "پل‌های پیش‌فرض عمومی مرورگر تور " +
+                        "امتحان می‌شود")
+                    emptyList()
                 }
-                Prefs.setStr("tor_${def.id}_auto_bridge",
+                val result = if (fetched.isEmpty()) {
+                    if (def.id == "tor_meek") {
+                        // Tor Browser built-in default meek
+                        // bridges (public defaults, pt_config).
+                        LogStore.net("تور + meek: Moat پل نداد؛ " +
+                            "پل پیش‌فرض عمومی مرورگر تور " +
+                            "(meek_lite) استفاده می‌شود")
+                        listOf(
+                            "meek_lite 192.0.2.20:80 " +
+                                "url=https://1314488750.rsc.cdn77.org " +
+                                "front=www.phpmyadmin.net " +
+                                "utls=HelloRandomizedALPN",
+                            "meek_lite 192.0.2.18:80 " +
+                                "BE776A53492E1E044A26F17306E1BC46A55A1625 " +
+                                "url=https://meek.azureedge.net/ " +
+                                "front=ajax.aspnetcdn.com",
+                        )
+                    } else return Result.failure(
+                        IllegalStateException(
+                        "سرویس پل تور پل $type نداد. در تنظیمات " +
+                        "همین کارت خط پل دستی بچسبان یا از " +
+                        "@GetBridgesBot در تلگرام /$type بگیر."))
+                } else fetched
+                if (fetched.isNotEmpty()) Prefs.setStr(
+                    "tor_${def.id}_auto_bridge",
                     fetched.joinToString("\n"))
-                fetched
+                result
             } catch (e: Throwable) {
                 return Result.failure(IllegalStateException(
                     "گرفتن خودکار پل $type نشد: ${e.message}"))

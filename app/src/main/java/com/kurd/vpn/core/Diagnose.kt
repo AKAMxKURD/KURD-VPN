@@ -365,9 +365,33 @@ object Diagnose {
                         "نشد، کمی بعد دوباره بزن یا پروتکل دیگری " +
                         "انتخاب کن.",
                 stage = "جواب سرورهای رایگان")
-        // Tor bridge stuck at 0% / guard timeout: bridge stage,
-        // never VPN-permission guesswork.
-        if (has("Bootstrapped 0%", "tor", "تور") &&
+        // Tor: diagnosis must match the ACTUAL stage and the
+        // ACTUAL transport's bot command (akma logs 2027-01-01:
+        // obfs4 bootstrapped 100% then DNS failed, but diagnosis
+        // said stuck 0% and told him /webtunnel; meek got the
+        // same wrong text).
+        val torCmd = when {
+            methodFa.contains("obfs4") || has("obfs4") -> "/obfs4"
+            methodFa.contains("meek") || has("meek_lite") -> "/meek"
+            methodFa.contains("WebTunnel") ||
+                has("webtunnel") -> "/webtunnel"
+            methodFa.contains("Snowflake") ||
+                has("snowflake") -> "/snowflake"
+            else -> "/bridges"
+        }
+        val torBoot100 = has("Bootstrapped 100%",
+            "آماده‌سازی 100٪", "آماده‌سازی ۱۰۰٪")
+        if (torBoot100 && has("DNS از داخل", "DNS"))
+            out += Finding(
+                "تور کامل وصل شده (آماده‌سازی 100٪) و خروجی " +
+                    "اثبات شده؛ فقط تست DNS داخل تور جواب " +
+                    "نداده بود. روی 0% نمانده بود.",
+                "دوباره وصل شو؛ حالا اتصال سالم تور به‌خاطر " +
+                    "یک تست DNS رد نمی‌شود و DNS اپ‌ها از " +
+                    "واسط تور می‌رود.",
+                stage = "DNS داخل تور (بعد از وصل شدن)")
+        else if (!torBoot100 &&
+            has("Bootstrapped 0%", "tor", "تور") &&
             has("guard", "bridge", "پل", "timed out", "timeout") &&
             has("0%", "stuck", "نشد", "failed"))
             out += Finding(
@@ -375,7 +399,7 @@ object Diagnose {
                     "یا خط پل درست نیست. مشکل از مجوز VPN نیست.",
                 "پل تازه بگیر: در تنظیمات همین کارت «گرفتن پل " +
                     "خودکار» را بزن، یا از @GetBridgesBot در " +
-                    "تلگرام /webtunnel بگیر و خط کامل را بچسبان. " +
+                    "تلگرام $torCmd بگیر و خط کامل را بچسبان. " +
                     "خط پل را به کسی نده.",
                 stage = "رسیدن تور به پل")
         if (has("nothing can speak", "parse", "key=value") &&

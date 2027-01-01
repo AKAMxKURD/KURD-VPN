@@ -35,7 +35,16 @@ object Moat {
 
     // Tor Browser bridgedb_targets (2026): reflector + fronts.
     private const val REFLECTOR = "https://1723079976.rsc.cdn77.org/"
-    private val FRONTS = listOf("cdn.zk.mk", "www.cdn77.com")
+    // www.cdn77.com works on akma's internet, cdn.zk.mk always
+    // timed out 30s there (logs 2027-01-01) — working front
+    // first, and the front that worked is cached for next time.
+    private val FRONTS = listOf("www.cdn77.com", "cdn.zk.mk")
+    private fun frontsOrdered(): List<String> {
+        val cached = Prefs.str("moat_front", "")
+        return if (cached in FRONTS)
+            listOf(cached) + FRONTS.filter { it != cached }
+        else FRONTS
+    }
 
     // Brief failure cache: when Moat is blocked on this network,
     // repeating direct+meek fronts burns ~1-2 minutes per connect
@@ -193,7 +202,7 @@ object Moat {
         val sock = Socket()
         sock.connect(java.net.InetSocketAddress("127.0.0.1", ptPort),
             10_000)
-        sock.soTimeout = 30_000
+        sock.soTimeout = 12_000
         val out = sock.getOutputStream()
         val inp = sock.getInputStream()
         // Greeting: offer username/password auth only.
@@ -268,7 +277,7 @@ object Moat {
             }
             check(ptPort > 0) { "meek port unknown" }
             var lastError: Throwable? = null
-            for (front in FRONTS) {
+            for (front in frontsOrdered()) {
                 try {
                     log("Moat: گرفتن پل از راه meek (front=$front)")
                     val raw = meekSocket(ptPort, front)
@@ -281,7 +290,7 @@ object Moat {
                         serverNames = listOf(
                             javax.net.ssl.SNIHostName(HOST))
                     }
-                    ssl.soTimeout = 30_000
+                    ssl.soTimeout = 12_000
                     ssl.startHandshake()
                     val req = "POST $path HTTP/1.1\r\n" +
                         "Host: $HOST\r\n" +
@@ -307,6 +316,7 @@ object Moat {
                             "transfer-encoding: chunked")) {
                         payload = dechunk(payload)
                     }
+                    Prefs.setStr("moat_front", front)
                     return payload
                 } catch (e: Throwable) {
                     lastError = e

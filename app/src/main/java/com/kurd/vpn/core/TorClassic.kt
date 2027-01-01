@@ -318,17 +318,21 @@ object TorClassic : Engine {
         if (tokens.size < 3) return null
         val transport = tokens[0]
         if (transport !in PT_TRANSPORTS) return null
-        // address host:port and 40-hex fingerprint
+        // address host:port and 40-hex fingerprint — except
+        // meek_lite/snowflake default bridges, which may carry
+        // no fingerprint (url=/front= start right away).
         if (!tokens[1].contains(":")) return null
-        if (!tokens[2].matches(Regex("^[0-9A-Fa-f]{40}$")))
+        val hasFp = tokens[2].matches(Regex("^[0-9A-Fa-f]{40}$"))
+        if (!hasFp && transport !in listOf("meek_lite", "snowflake"))
             return null
-        val args = tokens.drop(3).filter {
+        val args = tokens.drop(if (hasFp) 3 else 2).filter {
             it.matches(Regex("^[A-Za-z0-9_\\-]+=.+")) }
         if (transport == "webtunnel" &&
             args.none { it.startsWith("url=https://") }) return null
         if (transport == "obfs4" &&
             args.none { it.startsWith("cert=") }) return null
-        return (listOf(transport, tokens[1], tokens[2]) + args)
+        return ((if (hasFp) listOf(transport, tokens[1], tokens[2])
+            else listOf(transport, tokens[1])) + args)
             .joinToString(" ")
     }
 
