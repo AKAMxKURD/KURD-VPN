@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -813,54 +814,66 @@ fun MethodDetailScreen(
             .PaddingValues(bottom = 120.dp),
     ) {
         item(key = "head") {
-            KurdPageHeader(
-                title = tr("تنظیمات پروتکل", "Protocol settings", "ڕێکخستنی پرۆتۆکۆڵ"),
-                accent = accent,
-                onBack = back,
-                showBack = true,
-            )
-
-            // Hero banner card matching Screenshot 3
-            GlassPanel(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth(),
+            // Reference header: protocol icon tile at start, centered
+            // «تنظیمات <name>» + gray subtitle, status pill at end.
+            // Back stays as a small circle beside the pill (the
+            // reference has none, but navigation must not be lost).
+            Column(Modifier.fillMaxWidth()
+                .statusBarsPadding().padding(top = 14.dp)) {
+                Row(Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    MethodGlyph(def, 60)
-                    Column(
-                        Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MethodGlyph(def, 52)
+                    Column(Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            methodName(def),
-                            fontSize = 21.sp,
+                            tr("تنظیمات ", "Settings: ", "ڕێکخستنی ") +
+                                methodName(def),
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 1,
+                            color = Color.White, maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(statusDot))
+                            textAlign = TextAlign.Center)
+                        Text(
+                            tr("تنظیم اتصال و شخصی‌سازی پروتکل",
+                                "Connection and protocol options",
+                                "ڕێکخستنی پەیوەندی و پرۆتۆکۆڵ"),
+                            fontSize = 12.5.sp, color = KurdColors.TextDim,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        KurdBackButton(back, 36.dp)
+                        Box(Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(statusDot.copy(alpha = 0.16f))
+                            .border(1.dp, statusDot.copy(alpha = 0.45f),
+                                RoundedCornerShape(999.dp))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)) {
                             Text(
-                                statusText,
-                                fontSize = 13.sp,
-                                color = statusDot,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                                if (isThis && (state == ConnState.CONNECTED ||
+                                        state == ConnState.PROXY))
+                                    tr("فعال", "Active", "چالاکە")
+                                else statusText,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = statusDot, maxLines = 1)
                         }
                     }
-                    PingBadge(savedPingMs(def.id), testing)
                 }
-            }
-
-            if (isThis && (state == ConnState.CONNECTED || state == ConnState.PROXY)) {
-                Spacer(Modifier.height(6.dp))
-                ExitIpText()
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp)
+                    .background(Color.White.copy(alpha = 0.10f)))
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PingBadge(savedPingMs(def.id), testing)
+                    if (isThis && (state == ConnState.CONNECTED ||
+                            state == ConnState.PROXY)) {
+                        Box(Modifier.weight(1f)) { ExitIpText() }
+                    } else Spacer(Modifier.weight(1f))
+                }
             }
 
             if (def.hasSettings && def.hasConfig && def.id != "aether_manual") {
@@ -902,13 +915,6 @@ fun MethodDetailScreen(
                             )
                         }
                     }
-                }
-            }
-
-            if (def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate"))) {
-                Spacer(Modifier.height(8.dp))
-                KurdDarkButton(L("country"), Modifier.fillMaxWidth(), 46.dp) {
-                    showCountries = true
                 }
             }
 
@@ -974,7 +980,7 @@ fun MethodDetailScreen(
 /** Volume remaining + expiry, honest: known limit, remaining
  *  only when the service reports it, else «نامشخص». */
 @Composable
-fun AccountQuotaLine(def: MethodDef) {
+fun AccountQuotaLine(def: MethodDef, inCard: Boolean = false) {
     val text = when (def.id) {
         "firefox" -> "حجم ماهانه: 50 GB · حجم مانده: نامشخص " +
             "(موزیلا به برنامه نمی‌گوید) · انقضا: ماهانه تازه می‌شود"
@@ -995,7 +1001,16 @@ fun AccountQuotaLine(def: MethodDef) {
                 "اگر اشتراک داری در v2kurd نشان داده می‌شود)"
         else -> return
     }
-    GlassPanel(Modifier.fillMaxWidth()) {
+    if (inCard) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(tr("حجم و انقضا", "Quota and expiry", "قەبارە و بەسەرچوون"),
+                fontSize = 16.5.sp, fontWeight = FontWeight.Bold,
+                color = Color.White)
+            Text(text, fontSize = 13.sp, lineHeight = 19.sp,
+                color = KurdColors.TextDim)
+        }
+    } else GlassPanel(Modifier.fillMaxWidth()) {
         Text(text, fontSize = 12.5.sp, lineHeight = 19.sp,
             color = MaterialTheme.colorScheme.onSurface
                 .copy(alpha = 0.85f))
@@ -1159,34 +1174,166 @@ fun ResidentialBody() {
 /** Settings side: only this protocol's own relevant settings. */
 @Composable
 fun SettingsSectionTitle(title: String) {
-    // Screenshot layout, own raised 3D minimal style: a full-width
-    // section button-bar (always visible, never tap-to-reveal),
-    // softly animated in. No save button anywhere: every control
-    // auto-saves the moment it changes.
+    // Reference layout: small red section label at the start edge,
+    // no pill/bar behind it. Own 3D-minimal style, softly animated.
     val accent = MaterialTheme.colorScheme.primary
     var shown by remember(title) { mutableStateOf(false) }
     LaunchedEffect(title) { shown = true }
     val alpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
         animationSpec = tween(350), label = "sectionIn")
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp)
-        .alpha(alpha)
-        .shadow(10.dp, RoundedCornerShape(16.dp), clip = false,
-            spotColor = accent.copy(alpha = 0.30f))
-        .clip(RoundedCornerShape(16.dp))
+    Text(title, Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp)
+        .alpha(alpha),
+        fontSize = 14.sp, fontWeight = FontWeight.Bold,
+        color = lerp(accent, Color(0xFFFF5A6E), 0.35f),
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** Reference card: ONE rounded card holding stacked rows with thin
+ *  inset dividers. Own raised 3D minimal matte style (gradient +
+ *  top highlight + soft shadow), animated in. No save button:
+ *  every control auto-saves the moment it changes. */
+@Composable
+fun RefSettingsCard(content: @Composable () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val alpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(400), label = "cardIn")
+    val shape = RoundedCornerShape(22.dp)
+    Column(Modifier.fillMaxWidth().alpha(alpha)
+        .shadow(14.dp, shape, clip = false,
+            ambientColor = Color.Black,
+            spotColor = accent.copy(alpha = 0.20f))
+        .clip(shape)
         .background(Brush.verticalGradient(listOf(
-            Color(0xFF241719), Color(0xFF140D0F))))
-        .border(1.dp, accent.copy(alpha = 0.45f),
-            RoundedCornerShape(16.dp))
-        .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(4.dp).height(20.dp)
-            .clip(RoundedCornerShape(50)).background(accent))
-        Spacer(Modifier.width(10.dp))
-        Text(title, Modifier.weight(1f), fontSize = 15.sp,
-            fontWeight = FontWeight.ExtraBold, color = Color.White,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
+            Color(0xFF211619), Color(0xFF130C0E))))
+        .background(Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.09f),
+            0.30f to Color.Transparent,
+            1.0f to Color.Transparent))
+        .border(1.dp, Brush.verticalGradient(listOf(
+            Color.White.copy(alpha = 0.24f),
+            KurdColors.BorderRose.copy(alpha = 0.38f),
+            Color.White.copy(alpha = 0.05f))), shape)
+        .padding(horizontal = 18.dp, vertical = 6.dp)) {
+        content()
+    }
+}
+
+@Composable
+fun RefRowDivider() {
+    Box(Modifier.fillMaxWidth().padding(vertical = 2.dp)
+        .height(1.dp)
+        .background(Color.White.copy(alpha = 0.10f)))
+}
+
+/** Reference row: bold title + gray subtitle at start, value
+ *  (green pill or plain text) + chevron at end. */
+@Composable
+fun RefValueRow(
+    title: String,
+    subtitle: String = "",
+    value: String = "",
+    valuePill: Boolean = false,
+    chevron: Boolean = false,
+    ltrValue: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    var m = Modifier.fillMaxWidth()
+    if (onClick != null) m = m.clickable { onClick() }
+    Row(m.padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontSize = 16.5.sp,
+                fontWeight = FontWeight.Bold, color = Color.White,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle,
+                fontSize = 13.sp, lineHeight = 18.sp,
+                color = KurdColors.TextDim, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+        }
+        if (value.isNotBlank()) {
+            if (valuePill) {
+                Box(Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF12351F))
+                    .border(1.dp, KurdColors.Green.copy(alpha = 0.45f),
+                        RoundedCornerShape(999.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)) {
+                    Text(value, fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = KurdColors.Green, maxLines = 1)
+                }
+            } else if (ltrValue) {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(value, fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Text(value, fontSize = 14.5.sp,
+                    color = Color.White.copy(alpha = 0.88f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (chevron) {
+            if (L.rtl) KurdIconChevronLeft(KurdColors.TextDim, 15.dp)
+            else KurdIconChevronRight(KurdColors.TextDim, 15.dp)
+        }
+    }
+}
+
+/** Reference toggle row: title + subtitle at start, switch at end. */
+@Composable
+fun RefToggleRow(
+    title: String,
+    subtitle: String = "",
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontSize = 16.5.sp,
+                fontWeight = FontWeight.Bold, color = Color.White)
+            if (subtitle.isNotBlank()) Text(subtitle,
+                fontSize = 13.sp, lineHeight = 18.sp,
+                color = KurdColors.TextDim)
+        }
+        KurdSwitch(checked, onCheckedChange,
+            MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** Reference advanced header: sliders icon + title at start,
+ *  chevron-down at end, gray note under it. Content stays visible
+ *  under it (never tap-to-reveal, per Akam's earlier order). */
+@Composable
+fun RefAdvancedTitle(title: String) {
+    val accent = MaterialTheme.colorScheme.primary
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KurdIconSliders(
+                lerp(accent, Color(0xFFFF5A6E), 0.35f), 18.dp)
+            Text(title, Modifier.weight(1f), fontSize = 16.5.sp,
+                fontWeight = FontWeight.Bold, color = Color.White,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            KurdIconChevronDown(KurdColors.TextDim, 16.dp)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(tr("گزینه‌های تخصصی این پروتکل؛ هر تغییری همان لحظه ذخیره می‌شود.",
+            "Specialist options for this protocol; every change saves at once.",
+            "هەڵبژاردنی تایبەتی ئەم پرۆتۆکۆڵە."),
+            fontSize = 13.sp, lineHeight = 19.sp,
+            color = KurdColors.TextDim)
     }
 }
 
@@ -1204,24 +1351,16 @@ fun RealIpLine() {
         !connected -> Prefs.str("direct_ip", "").ifBlank { "—" }
         else -> "—"
     }
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("آی‌پی واقعی", "Real IP", "IPی ڕاستەقینە"),
-                Modifier.weight(1f), fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold)
-            Ltr {
-                Text(shown, fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-            if (connected && exitCountry.isNotBlank()) {
-                Spacer(Modifier.width(8.dp))
-                Text(countryFaName(exitCountry), fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                        .copy(alpha = 0.65f))
-            }
-        }
-    }
+    RefValueRow(
+        title = tr("آی‌پی واقعی", "Real IP", "IPی ڕاستەقینە"),
+        subtitle = if (connected && exitCountry.isNotBlank())
+            tr("خروجی واقعی اتصال · ", "Real exit · ", "دەرچوونی ڕاستەقینە · ") +
+                countryFaName(exitCountry)
+        else tr("آی‌پی فعلی همین اتصال", "Current connection IP",
+            "IPی ئێستا"),
+        value = shown,
+        ltrValue = true,
+    )
 }
 
 @Composable
@@ -1236,68 +1375,116 @@ fun ProtocolSettingsBody(
         "vpngate" -> "vpngate_country"
         else -> "country"
     }, "")
-    // Country picker only where countries=true. Aethon keeps its own
-    // country field inside its settings (it depends on its protocol).
+    val countryPage = def.countries &&
+        (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate"))
+    // Protocols whose country choice used to sit as chips in the
+    // advanced body: now the reference main row, expanding in place.
+    val chipCountry: Pair<String, List<Pair<String, String>>>? = when (def.id) {
+        "quick" -> "quick_country" to listOf(
+            "" to L("auto"), "DE" to "آلمان", "NL" to "هلند",
+            "FR" to "فرانسه", "GB" to "بریتانیا",
+            "US" to "آمریکا", "TR" to "ترکیه")
+        "flux" -> "flux_country" to listOf(
+            "" to L("auto"), "DE" to "آلمان", "NL" to "هلند",
+            "FR" to "فرانسه", "GB" to "بریتانیا",
+            "US" to "آمریکا", "TR" to "ترکیه", "JP" to "ژاپن")
+        "gatepro" -> "gatepro_country" to listOf(
+            "" to L("auto"), "JP" to "ژاپن", "KR" to "کره",
+            "US" to "آمریکا", "DE" to "آلمان", "NL" to "هلند",
+            "FR" to "فرانسه", "GB" to "بریتانیا")
+        "mami" -> "mami_country" to listOf(
+            "" to L("auto"), "DE" to "آلمان", "NL" to "هلند",
+            "FR" to "فرانسه", "GB" to "بریتانیا",
+            "US" to "آمریکا", "TR" to "ترکیه", "JP" to "ژاپن")
+        else -> null
+    }
+    var countryOpen by remember(def.id) { mutableStateOf(false) }
+
+    // ---- تنظیمات اصلی: one card, stacked rows, inset dividers ----
     SettingsSectionTitle(tr("تنظیمات اصلی", "Main settings", "ڕێکخستنی سەرەکی"))
-    RealIpLine()
-    if (!(def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate")))) {
-        GlassPanel(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("روش اتصال", "Mode", "شێواز"), Modifier.weight(1f),
-                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(tr("خودکار — بهترین تنظیم", "Auto — best", "خۆکار"),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+    RefSettingsCard {
+        if (countryPage) {
+            RefValueRow(
+                title = tr("انتخاب کشور", "Choose country", "هەڵبژاردنی وڵات"),
+                subtitle = tr("موقعیت سرور خروجی", "Exit server location",
+                    "شوێنی ڕاژەی دەرچوون"),
+                value = if (country.isBlank()) L("auto")
+                    else "${flagEmoji(country)} " +
+                        if (L.lang == "en") country else countryFaName(country),
+                valuePill = country.isNotBlank(),
+                chevron = true,
+            ) { openSub("countries") }
+            RefRowDivider()
+        } else if (chipCountry != null) {
+            val (key, options) = chipCountry
+            val sel = prefStr(key, "")
+            RefValueRow(
+                title = tr("انتخاب کشور", "Choose country", "هەڵبژاردنی وڵات"),
+                subtitle = tr("موقعیت سرور خروجی", "Exit server location",
+                    "شوێنی ڕاژەی دەرچوون"),
+                value = if (sel.isBlank()) L("auto")
+                    else "${flagEmoji(sel)} " + countryFaName(sel),
+                valuePill = sel.isNotBlank(),
+                chevron = true,
+            ) { countryOpen = !countryOpen }
+            if (countryOpen) {
+                Column(Modifier.padding(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceChips(options, sel) { Prefs.setStr(key, it) }
+                    Text(tr("کشور انتخابی با خروجی واقعی اثبات می‌شود؛ اگر سروری با آن کشور پیدا نشود اتصال قبول نمی‌شود.",
+                        "The chosen country is proven from the real exit; no server in that country means no connect.",
+                        "وڵاتی هەڵبژێردراو دەسەلمێنرێت."),
+                        fontSize = 12.5.sp, lineHeight = 18.sp,
+                        color = KurdColors.TextDim)
+                }
             }
+            RefRowDivider()
         }
+        RefValueRow(
+            title = tr("حالت اتصال", "Connection mode", "دۆخی پەیوەندی"),
+            subtitle = tr("روش برقراری تونل", "How the tunnel is built",
+                "شێوازی دروستکردنی تونێل"),
+            value = tr("خودکار", "Auto", "خۆکار"),
+        )
+        RefRowDivider()
+        RealIpLine()
     }
-    if (def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate"))) {
-        GlassPanel(Modifier.fillMaxWidth(),
-            onClick = { openSub("countries") }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${flagEmoji(country)}  ${L("country")}",
-                    Modifier.weight(1f), fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (country.isBlank()) L("auto")
-                    else if (L.lang == "en") country
-                    else countryFaName(country),
-                    color = MaterialTheme.colorScheme.onSurface
-                        .copy(alpha = 0.7f),
-                )
-                Text("  ‹", fontSize = 20.sp)
-            }
-        }
-        Text(L("country_note"), fontSize = 12.5.sp,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+    if (countryPage) {
+        Spacer(Modifier.height(8.dp))
+        Text(L("country_note"), fontSize = 12.5.sp, lineHeight = 18.sp,
+            color = KurdColors.TextDim)
     }
-    if (def.id in listOf("geph", "firefox", "freesocks",
-            "urnetwork", "outline")) {
-        SettingsSectionTitle(tr("قابلیت‌ها", "Capabilities",
-            "تواناکان"))
-    }
-    if (def.id in listOf("geph", "firefox", "freesocks", "urnetwork")) AccountQuotaLine(def)
-    if (def.id == "outline") {
-        val speedTest = prefBool("outline_speed_test", true)
-        GlassPanel(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("تست واقعی دانلود و آپلود قبل از اتصال",
-                        "Real download/upload test before connect",
-                        "تاقیکردنەوەی داگرتن و بارکردن"),
-                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(tr("هر کلید سالم با دانلود و آپلود واقعی سنجیده می‌شود و بهترین می‌ماند؛ کمی طول می‌کشد و حجم کمی مصرف می‌کند.",
+
+    // ---- قابلیت‌ها: only this protocol's real toggles/quota ----
+    val hasCaps = def.id in listOf("geph", "firefox", "freesocks",
+        "urnetwork", "outline")
+    if (hasCaps) {
+        SettingsSectionTitle(tr("قابلیت‌ها", "Capabilities", "تواناکان"))
+        RefSettingsCard {
+            if (def.id == "outline") {
+                RefToggleRow(
+                    title = tr("تست واقعی قبل از اتصال",
+                        "Real test before connect",
+                        "تاقیکردنەوەی ڕاستەقینە"),
+                    subtitle = tr("هر کلید سالم با دانلود و آپلود واقعی سنجیده می‌شود و بهترین می‌ماند؛ کمی طول می‌کشد و حجم کمی مصرف می‌کند.",
                         "Each working key is measured with real traffic; best stays.",
                         "هەر کلیلیک بە ترافیکی ڕاستەقینە دەپێورێت."),
-                        fontSize = 12.5.sp)
-                }
-                Switch(speedTest, {
-                    Prefs.setBool("outline_speed_test", it) })
+                    checked = prefBool("outline_speed_test", true),
+                ) { Prefs.setBool("outline_speed_test", it) }
+            }
+            if (def.id in listOf("geph", "firefox", "freesocks",
+                    "urnetwork")) {
+                if (def.id == "outline") RefRowDivider()
+                AccountQuotaLine(def, inCard = true)
             }
         }
     }
+
+    // ---- تنظیمات پیشرفته: reference header, own body visible ----
     val mainClass = def.kind in listOf(Kind.GAME, Kind.AI, Kind.AUTO, Kind.AETHER) ||
         def.id in listOf("opera", "veepn", "warp_country", "gatepro", "mami", "jump", "aethon_config")
-    SettingsSectionTitle(tr("تنظیمات پیشرفته", "Advanced settings", "ڕێکخستنی پێشکەوتوو"))
+    RefAdvancedTitle(tr("تنظیمات پیشرفته", "Advanced settings",
+        "ڕێکخستنی پێشکەوتوو"))
     when {
         def.id == "lantern" -> LanternBody(openSub)
         // v6.7.1: Geph has NO configs section; the account-key field
@@ -1340,16 +1527,20 @@ fun ProtocolSettingsBody(
         else -> AutoBody(def)
     }
     if (mainClass) {
-        GlassPanel(Modifier.fillMaxWidth(), onClick = { openSub("log:" + def.id) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("لاگ این پروتکل", "Protocol log", "لۆگی پرۆتۆکۆڵ"),
-                    Modifier.weight(1f), fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold)
-                Text("  ‹", fontSize = 20.sp)
-            }
+        Spacer(Modifier.height(12.dp))
+        RefSettingsCard {
+            RefValueRow(
+                title = tr("لاگ این پروتکل", "Protocol log",
+                    "لۆگی پرۆتۆکۆڵ"),
+                subtitle = tr("دلیل وصل شدن یا نشدن همین پروتکل",
+                    "Why this protocol connected or not",
+                    "هۆکاری پەیوەستبوون"),
+                chevron = true,
+            ) { openSub("log:" + def.id) }
         }
     }
     // v6.13.55 (akma): MTU only in general Settings, not here.
+    // No save button anywhere: every control auto-saves at once.
 }
 
 /** Back-compat combined body: settings + configs of one protocol. */
@@ -1771,17 +1962,9 @@ fun JumpBody() {
 
 @Composable
 fun MamiBody() {
-    val country = prefStr("mami_country", "")
+    // Country choice lives in the reference main row above.
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("کشور خروجی مامی", "Mami exit country", "وڵاتی مامی"),
-                fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            ChoiceChips(
-                listOf("" to L("auto"), "DE" to "آلمان", "NL" to "هلند",
-                    "FR" to "فرانسه", "GB" to "بریتانیا",
-                    "US" to "آمریکا", "TR" to "ترکیه", "JP" to "ژاپن"),
-                country,
-            ) { Prefs.setStr("mami_country", it) }
             Text(tr("چند ورودی قبل از اتصال با ترافیک واقعی تست می‌شوند؛ بهترین وصل می‌شود و خراب شد می‌پرد بعدی. ⚠️ صاحب سرور ناشناس؛ برای کار حساس نه.",
                 "Entries pre-tested with real traffic; hop on failure.",
                 "پێش پەیوەندی تاقی دەکرێنەوە."),
@@ -1793,17 +1976,9 @@ fun MamiBody() {
 
 @Composable
 fun GateProBody() {
-    val country = prefStr("gatepro_country", "")
+    // Country choice lives in the reference main row above.
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("کشور Gate Pro", "Gate Pro country", "وڵاتی Gate Pro"),
-                fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            ChoiceChips(
-                listOf("" to L("auto"), "JP" to "ژاپن", "KR" to "کره",
-                    "US" to "آمریکا", "DE" to "آلمان", "NL" to "هلند",
-                    "FR" to "فرانسه", "GB" to "بریتانیا"),
-                country,
-            ) { Prefs.setStr("gatepro_country", it) }
             Text(tr("لیست رلهٔ داوطلبانه، موتور داخل برنامه و بدون دانلود موتور. سرورها تست سرعت می‌شوند، خراب شد بعدی، و بهترین کشور روی هر شبکه یادش می‌ماند. ⚠️ صاحب سرور داوطلب؛ برای کار حساس نه.",
                 "Volunteer relays, bundled engine, speed test, next on failure, per-network memory.",
                 "مۆتۆرەکە لەناو بەرنامەکەدایە."),
@@ -1815,23 +1990,11 @@ fun GateProBody() {
 @Composable
 fun AutoBody(def: MethodDef) {
     val ctx = LocalContext.current
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (def.id == "quick") {
-                val country = prefStr("quick_country", "")
-                Text(tr("کشور خروجی", "Exit country", "وڵاتی دەرچوون"),
-                    fontSize = 14.sp)
-                ChoiceChips(
-                    listOf("" to L("auto"), "DE" to "آلمان", "NL" to "هلند",
-                        "FR" to "فرانسه", "GB" to "بریتانیا",
-                        "US" to "آمریکا", "TR" to "ترکیه"),
-                    country,
-                ) { Prefs.setStr("quick_country", it) }
-                Text(tr("کشور انتخابی با خروجی واقعی اثبات می‌شود؛ اگر کانفیگی با آن کشور پیدا نشود اتصال قبول نمی‌شود.",
-                    "The chosen country is proven from the real exit; no config in that country means no connect.",
-                    "وڵاتی هەڵبژێردراو دەسەلمێنرێت."),
-                    fontSize = 13.sp)
-            }
+    // Country choice lives in the reference main row above
+    // (quick/flux); here only the remaining own settings.
+    if (def.id in listOf("scout", "flux", "mae")) {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (def.id == "scout") {
                 val limit = prefStr("scout_limit", "120")
                 Text(tr("عمق تست (تعداد کانفیگ)", "Test depth (configs)", "قووڵایی تاقیکردنەوە"),
@@ -1843,15 +2006,6 @@ fun AutoBody(def: MethodDef) {
                 ) { Prefs.setStr("scout_limit", it) }
             }
             if (def.id == "flux") {
-                val country = prefStr("flux_country", "")
-                Text(tr("کشور خروجی FLUX", "FLUX exit country", "وڵاتی FLUX"),
-                    fontSize = 14.sp)
-                ChoiceChips(
-                    listOf("" to L("auto"), "DE" to "آلمان", "NL" to "هلند",
-                        "FR" to "فرانسه", "GB" to "بریتانیا",
-                        "US" to "آمریکا", "TR" to "ترکیه", "JP" to "ژاپن"),
-                    country,
-                ) { Prefs.setStr("flux_country", it) }
                 val ipv = prefStr("flux_ipver", "both")
                 Text(tr("نسخهٔ IP", "IP version", "وەشانی IP"), fontSize = 14.sp)
                 ChoiceChips(
@@ -1890,6 +2044,7 @@ fun AutoBody(def: MethodDef) {
                 }) { Text(tr("پاک‌کردن روش یادگرفته", "Clear learned method",
                     "پاککردنەوەی شێوازی فێربوو")) }
             }
+        }
         }
     }
     if (def.id in listOf("quick", "scout", "flux")) PoolBox(def)
