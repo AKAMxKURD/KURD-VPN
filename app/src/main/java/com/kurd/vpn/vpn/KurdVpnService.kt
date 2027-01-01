@@ -3384,16 +3384,21 @@ class KurdVpnService : VpnService() {
                             exitLocOverride = "!IR")
                     }
                     else -> {
-                        opts.gameExpected = gameCountry
-                        LogStore.net("گیم: $gameCountry با MASQUE H2 " +
-                            "ثابت‌شده (H3 روی اینترنت تو کار نمی‌کند)؛ " +
-                            "فقط بازی از تونل می‌رود.")
+                        // MASQUE has NO country choice (akma
+                        // order): never demand DE from it, never
+                        // loop rejecting IR exits. Non-IR exit,
+                        // real country shown honestly, bounded.
+                        opts.gameExpected = null
+                        LogStore.net("گیم: MASQUE H2 ثابت‌شده؛ " +
+                            "ماسک انتخاب کشور ندارد، خروجی " +
+                            "غیرایران گرفته و کشور واقعی نشان " +
+                            "داده می‌شود.")
                         Aether.start(this, Catalog.method("masque"),
                             "", port, gameMode = true, forceH2 = true,
                             deadlineMs = maxOf(aetherDeadline, 180_000L),
                             cancelled = cancelled,
                             peerOverride = opts.cachedPeer,
-                            exitLocOverride = gameCountry)
+                            exitLocOverride = "!IR")
                     }
                 }
               }
