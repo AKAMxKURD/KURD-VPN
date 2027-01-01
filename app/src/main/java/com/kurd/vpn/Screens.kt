@@ -7812,7 +7812,71 @@ object UiTaskController {
     }
 
     fun startSingleTest(def: MethodDef): Boolean =
-        launchTest("single", 1) {
+        if (def.id == "game") launchTest("game-all", 11) {
+            // Akam 2027-01-02: Game test = EVERY game method
+            // and mode one by one, definite result, real
+            // ping, lowest-ping becomes default, remembered.
+            val origMode = Prefs.str("game_mode", "auto")
+            val origMethod = Prefs.str("game_method", "auto")
+            val origPick = Prefs.str("game_pick", "both")
+            val variants = listOf(
+                "auto" to "handshake", "pulse" to "handshake",
+                "nitro" to "wg", "shield" to "wgmasque",
+                "hyper" to "masque")
+            val methods = listOf("handshake", "wg", "masque",
+                "wgmasque", "wiw", "psiphon_game")
+            var done = 0
+            var bestLabel = ""; var bestPing = Long.MAX_VALUE
+            var bestMode = origMode; var bestMethod = origMethod
+            var agg = ""
+            suspend fun runVariant(label: String,
+                mode: String, method: String, pick: String) {
+                if (cancelRequested) return
+                done++
+                Prefs.setStr("game_mode", mode)
+                Prefs.setStr("game_method", method)
+                Prefs.setStr("game_pick", pick)
+                report(done, 11, def.id,
+                    "تست گیم $done/11: $label…")
+                LogStore.net("تست گیم: $label")
+                val r = runOneTest(::startEx, def, 0L,
+                    "deep") { cancelRequested }
+                agg += (if (agg.isBlank()) "" else " · ") +
+                    "$label: $r"
+                val vp = Prefs.long("test_ping_game", -1L)
+                if (vp in 1 until bestPing) {
+                    bestPing = vp; bestLabel = label
+                    bestMode = mode; bestMethod = method
+                }
+            }
+            for ((mode, method) in variants)
+                runVariant("حالت $mode", mode, method, "mode")
+            for (method in methods)
+                runVariant("روش $method", "auto", method,
+                    "method")
+            if (!cancelRequested && bestLabel.isNotBlank()) {
+                Prefs.setStr("game_mode", bestMode)
+                Prefs.setStr("game_method", bestMethod)
+                Prefs.setStr("game_pick", "both")
+                Prefs.setSelectedMethod("game")
+                Prefs.setStr("last_method", "game")
+                LogStore.net("تست گیم: بهترین «$bestLabel» " +
+                    "با پینگ $bestPing ms پیش‌فرض شد")
+            } else {
+                Prefs.setStr("game_mode", origMode)
+                Prefs.setStr("game_method", origMethod)
+                Prefs.setStr("game_pick", origPick)
+            }
+            putResult(def.id, agg)
+            report(done, 11, "", if (cancelRequested)
+                tr("تست متوقف شد.", "Test stopped.",
+                    "تاقیکردنەوە وەستا.")
+            else if (bestLabel.isNotBlank())
+                "تست همهٔ روش‌ها و حالت‌های گیم تمام شد؛ " +
+                    "بهترین: $bestLabel · $bestPing ms"
+            else "تست همهٔ روش‌ها و حالت‌های گیم تمام شد؛ " +
+                "هیچ‌کدام وصل نشد.")
+        } else launchTest("single", 1) {
             report(0, 1, def.id, tr("تست", "Test", "تاقیکردنەوە") +
                 " ${methodName(def)}…")
             putResult(def.id, runOneTest(::startEx, def,
