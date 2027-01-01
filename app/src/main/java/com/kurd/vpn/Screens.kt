@@ -7844,7 +7844,9 @@ object UiTaskController {
                 agg += (if (agg.isBlank()) "" else " · ") +
                     "$label: $r"
                 val vp = Prefs.long("test_ping_game", -1L)
-                if (vp in 1 until bestPing) {
+                // Best = successful connect + real traffic
+                // proof first, then lowest ping among valid.
+                if (r.startsWith("✅") && vp in 1 until bestPing) {
                     bestPing = vp; bestLabel = label
                     bestMode = mode; bestMethod = method
                 }
@@ -8043,7 +8045,8 @@ object UiTaskController {
                         "$vname: $r"
                     if (m.id == "game" && vname.isNotBlank()) {
                         val vp = Prefs.long("test_ping_game", -1L)
-                        if (vp in 1 until bestGamePing) {
+                        if (r.startsWith("✅") &&
+                            vp in 1 until bestGamePing) {
                             bestGamePing = vp
                             bestGameVariant = vname
                         }

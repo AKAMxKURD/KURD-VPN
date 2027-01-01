@@ -519,7 +519,15 @@ class KurdVpnService : VpnService() {
                 "آی‌پی‌های کلادفلر را واقعی پینگ می‌کند، بهترین را ذخیره و با همان و ماسک وصل می‌شود.",
                 "aether", "masque", group = "aether",
                 hasConfig = true, hasSettings = true, countries = false)
-            else -> Methods.byId(methodId)
+            else -> if (Methods.all.any { it.id == methodId } ||
+                methodId in listOf("aether", "aethon_config",
+                    "dns_sanction"))
+                Methods.byId(methodId)
+            else MethodDef(methodId, methodId, methodId, "!",
+                0xFF9E9E9E, Kind.INFO,
+                "شناسهٔ پروتکل ناشناخته است؛ به‌جای آن چیزی " +
+                    "وصل نمی‌شود. پروتکل را دوباره از لیست انتخاب کن.",
+                "unknown")
         }
     }
 
