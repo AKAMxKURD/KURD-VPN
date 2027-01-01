@@ -5218,6 +5218,18 @@ fun TorPtBody(def: MethodDef) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
+                    if (def.id == "tor_webtunnel" &&
+                        text.isNotBlank() &&
+                        com.kurd.vpn.core.TorClassic
+                            .sanitizeBridgeLines(text.lines(),
+                                onlyTransport = "webtunnel")
+                            .isEmpty()) {
+                        toast(ctx, tr(
+                            "این خط پل WebTunnel نیست؛ خط کامل با webtunnel و url= لازم است.",
+                            "Not a WebTunnel line; need full webtunnel line with url=.",
+                            "ئەمە هێڵی WebTunnel نییە."))
+                        return@Button
+                    }
                     Prefs.setStr(key, text.trim())
                     toast(ctx, tr("خط پل ذخیره شد", "Bridge line saved", "هێڵی پرد پاشەکەوت کرا"))
                 }) { Text(tr("ذخیره", "Save", "پاشەکەوت")) }
@@ -5276,6 +5288,19 @@ fun TorPtBody(def: MethodDef) {
                             else tr("هنوز پل خودکار گرفته نشده.",
                                 "No auto bridges yet.", "هێشتا نییە.")
                         }, fontSize = 12.5.sp)
+                        Text(tr(
+                            "راه دستی: ۱) در تلگرام @GetBridgesBot را باز کن. ۲) /webtunnel بفرست. ۳) خط کامل را اینجا بچسبان و ذخیره کن. خط پل را به کسی نده؛ اگر لو برود همان پل بسته می‌شود.",
+                            "Manual: 1) Open @GetBridgesBot on Telegram. 2) Send /webtunnel. 3) Paste the full line here and save. Never share your bridge line.",
+                            "ڕێگای دەستی: @GetBridgesBot لە تێلێگرام، /webtunnel بنێرە."),
+                            fontSize = 12.5.sp, lineHeight = 19.sp)
+                        OutlinedButton(onClick = {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                                Uri.parse(
+                                "https://bridges.torproject.org/options")))
+                        }) { Text(tr(
+                            "سایت رسمی پل تور",
+                            "Official Tor bridges site",
+                            "ماڵپەڕی فەرمی پردی تۆر")) }
                     }
                 }
             }

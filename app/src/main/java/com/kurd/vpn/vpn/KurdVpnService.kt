@@ -704,7 +704,10 @@ class KurdVpnService : VpnService() {
                 val auto = Prefs.str("tor_webtunnel_auto_bridge", "")
                     .lines().map { it.trim() }
                     .filter { it.isNotEmpty() }
-                (manual + auto).distinct()
+                // Only real webtunnel lines; never obfs4/default
+                // bridges substituted for WebTunnel.
+                com.kurd.vpn.core.TorClassic.sanitizeBridgeLines(
+                    manual + auto, onlyTransport = "webtunnel")
             }
             "tor_conjure" -> {
                 val manual = Prefs.str("tor_conjure_bridge", "")

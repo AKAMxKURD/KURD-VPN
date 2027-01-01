@@ -504,7 +504,8 @@ object Methods {
         "quick", "scout", "flux", "jump", "mami", "mae", "free", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "psiphon_beast", "tor",
         "tor_wg", "tor_masque", "psiphon_gool", "tor_gool",
-        "tor_snowflake", "tor_webtunnel",
+        "tor_snowflake", "tor_webtunnel", "tor_dnstt",
+        "tor_obfs4", "tor_meek",
         "aether_manual", "ai", "game", "wayout",
         "clean_ip",
         // v6.6.0: real Radiance engine, free, no account.

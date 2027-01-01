@@ -365,6 +365,27 @@ object Diagnose {
                         "نشد، کمی بعد دوباره بزن یا پروتکل دیگری " +
                         "انتخاب کن.",
                 stage = "جواب سرورهای رایگان")
+        // Tor bridge stuck at 0% / guard timeout: bridge stage,
+        // never VPN-permission guesswork.
+        if (has("Bootstrapped 0%", "tor", "تور") &&
+            has("guard", "bridge", "پل", "timed out", "timeout") &&
+            has("0%", "stuck", "نشد", "failed"))
+            out += Finding(
+                "تور به پلش نرسیده و روی 0% مانده؛ پل جواب نداده " +
+                    "یا خط پل درست نیست. مشکل از مجوز VPN نیست.",
+                "پل تازه بگیر: در تنظیمات همین کارت «گرفتن پل " +
+                    "خودکار» را بزن، یا از @GetBridgesBot در " +
+                    "تلگرام /webtunnel بگیر و خط کامل را بچسبان. " +
+                    "خط پل را به کسی نده.",
+                stage = "رسیدن تور به پل")
+        if (has("nothing can speak", "parse", "key=value") &&
+            has("bridge", "پل", "transport"))
+            out += Finding(
+                "خط پل خوانده نشده؛ متن اضافه یا خط پل اشتباه " +
+                    "(مثلاً obfs4 به‌جای webtunnel) داخلش بوده است.",
+                "فقط خط کامل پل را بچسبان، بدون هیچ متن اضافه " +
+                    "قبل یا بعدش.",
+                stage = "خواندن خط پل")
         // Timeout: stage-specific, and not swallowed just because
         // another rule matched — but never duplicated when a more
         // specific stage above already explains the same timeout.

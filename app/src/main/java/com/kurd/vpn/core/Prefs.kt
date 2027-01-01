@@ -419,8 +419,9 @@ object Prefs {
         "aethon_config" -> "aether"
         // v6.7.1: deleted at akma's order (server-needed / not free /
         // not working); a saved selection falls back to quick.
-        "trusttunnel", "tor_webtunnel", "tor_conjure",
-        "lokinet", "gscript" -> "quick"
+        // tor_webtunnel / tor_conjure are restored real cards;
+        // never map them to quick connect.
+        "trusttunnel", "lokinet", "gscript" -> "quick"
         else -> id
     }
     val method: String get() = normalizeMethodId(str("method", "masque"))

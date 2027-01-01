@@ -145,6 +145,51 @@ object TorClassic : Engine {
         }
     }
 
+    private val PT_TRANSPORTS = listOf(
+        "webtunnel", "obfs4", "snowflake", "meek_lite", "conjure")
+
+    /** Clean one pasted bridge line: strip labels/Persian text
+     *  before the transport name, drop trailing junk tokens that
+     *  are not key=value. Returns null when not a valid line. */
+    fun sanitizeBridgeLine(raw: String): String? {
+        var line = raw.trim()
+            .removePrefix("Bridge ").removePrefix("bridge ")
+            .trim()
+        // Plain bridge (DNSTT local end): host:port FINGERPRINT
+        val plain = line.split(Regex("\\s+"))
+        if (plain.size >= 2 && plain[0].contains(":") &&
+            plain[1].matches(Regex("^[0-9A-Fa-f]{40}$"))) {
+            return plain.take(2).joinToString(" ")
+        }
+        val start = PT_TRANSPORTS.map { t ->
+            line.indexOf("$t ") }.filter { it >= 0 }.minOrNull()
+            ?: return null
+        line = line.substring(start).trim()
+        val tokens = line.split(Regex("\\s+"))
+        if (tokens.size < 3) return null
+        val transport = tokens[0]
+        if (transport !in PT_TRANSPORTS) return null
+        // address host:port and 40-hex fingerprint
+        if (!tokens[1].contains(":")) return null
+        if (!tokens[2].matches(Regex("^[0-9A-Fa-f]{40}$")))
+            return null
+        val args = tokens.drop(3).filter {
+            it.matches(Regex("^[A-Za-z0-9_\\-]+=.+")) }
+        if (transport == "webtunnel" &&
+            args.none { it.startsWith("url=https://") }) return null
+        if (transport == "obfs4" &&
+            args.none { it.startsWith("cert=") }) return null
+        return (listOf(transport, tokens[1], tokens[2]) + args)
+            .joinToString(" ")
+    }
+
+    fun sanitizeBridgeLines(lines: List<String>,
+        onlyTransport: String = ""): List<String> =
+        lines.mapNotNull { sanitizeBridgeLine(it) }
+            .filter { onlyTransport.isBlank() ||
+                it.startsWith("$onlyTransport ") }
+            .distinct()
+
     fun binary(ctx: Context): File =
         File(ctx.applicationInfo.nativeLibraryDir, "libtor.so")
 
@@ -218,9 +263,13 @@ object TorClassic : Engine {
                 "فایل کشورهای تور کپی نشد (${t.message})؛ انتخاب کشور " +
                     "تور بدون آن ممکن نیست."))
         }
-        val bridges = bridgeLines.map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .map { it.removePrefix("Bridge ").removePrefix("bridge ") }
+        val bridges = sanitizeBridgeLines(bridgeLines)
+        if (bridgeLines.any { it.isNotBlank() } && bridges.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException(
+                "خط پل درست نیست؛ خط کامل پل را بدون متن اضافه " +
+                "بچسبان (مثلاً با webtunnel یا obfs4 شروع شود و " +
+                "url= یا cert= داشته باشد)."))
+        }
         val torrc = buildString {
             appendLine("DataDirectory ${dataDir.absolutePath}")
             appendLine("SocksPort 127.0.0.1:$port")
