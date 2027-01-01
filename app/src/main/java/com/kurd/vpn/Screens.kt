@@ -808,6 +808,8 @@ fun MethodDetailScreen(
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = androidx.compose.foundation.layout
+            .PaddingValues(bottom = 120.dp),
     ) {
         item(key = "head") {
             KurdPageHeader(
@@ -1167,10 +1169,10 @@ fun ProtocolSettingsBody(
         "vpngate" -> "vpngate_country"
         else -> "country"
     }, "")
-    SettingsSectionTitle(tr("تنظیمات اصلی", "Main settings", "ڕێکخستنی سەرەکی"))
     // Country picker only where countries=true. Aethon keeps its own
     // country field inside its settings (it depends on its protocol).
     if (def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate"))) {
+        SettingsSectionTitle(tr("تنظیمات اصلی", "Main settings", "ڕێکخستنی سەرەکی"))
         GlassPanel(Modifier.fillMaxWidth(),
             onClick = { openSub("countries") }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1190,7 +1192,8 @@ fun ProtocolSettingsBody(
         Text(L("country_note"), fontSize = 12.5.sp,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
     }
-    SettingsSectionTitle(tr("قابلیت‌ها", "Capabilities", "تواناکان"))
+    if (def.id in listOf("geph", "firefox", "freesocks", "urnetwork", "outline"))
+        SettingsSectionTitle(tr("قابلیت‌ها", "Capabilities", "تواناکان"))
     if (def.id in listOf("geph", "firefox", "freesocks", "urnetwork")) AccountQuotaLine(def)
     if (def.id == "outline") {
         val speedTest = prefBool("outline_speed_test", true)
@@ -3104,7 +3107,7 @@ fun PoolBox(def: MethodDef) {
             if (status.isNotBlank()) Text(status, fontSize = 14.sp)
             Button(enabled = !busy, onClick = {
                 UiTaskController.startPoolFetch()
-            }) {
+            }, modifier = Modifier.fillMaxWidth().height(54.dp)) {
                 Text(tr("گرفتن و تست کانفیگ‌ها", "Fetch & test configs",
                     "وەرگرتن و تاقیکردنەوەی کانفیگەکان"))
             }

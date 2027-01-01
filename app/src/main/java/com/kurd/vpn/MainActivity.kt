@@ -1611,14 +1611,14 @@ fun HomeScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val h = maxHeight
-        val orbSize = (h * 0.235f).coerceIn(138.dp, 186.dp)
+        val orbSize = (h * 0.195f).coerceIn(126.dp, 158.dp)
         val mapHeight = (h * 0.175f).coerceIn(116.dp, 132.dp)
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(top = if (h < 680.dp) 4.dp else 7.dp, bottom = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // 1. Header: KURD VPN (LTR) + هەر بژی کورد
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
@@ -1698,15 +1698,8 @@ fun HomeScreen(
                 )
             }
 
-            HomeBadges(accent = accent,
-                onLastConnect = { id ->
-                    com.kurd.vpn.core.Prefs.setStr(
-                        "selected_method", id)
-                    com.kurd.vpn.core.Prefs.setStr("method", id)
-                    start(id, country)
-                })
-            // Bottom wide row (sample server-select shape) =
-            // protocol settings button.
+            // Wide row on top (sample server-select shape) =
+            // protocol settings button; badges stay below it.
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .shadow(10.dp, RoundedCornerShape(18.dp), clip = false,
@@ -1738,6 +1731,13 @@ fun HomeScreen(
                 Text("‹", fontSize = 26.sp, color = accent,
                     fontWeight = FontWeight.Bold)
             }
+            HomeBadges(accent = accent,
+                onLastConnect = { id ->
+                    com.kurd.vpn.core.Prefs.setStr(
+                        "selected_method", id)
+                    com.kurd.vpn.core.Prefs.setStr("method", id)
+                    start(id, country)
+                })
             if (busy && state == ConnState.CONNECTED) {
                 Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
                     "Traffic path: phone ← VPN ← internet",
@@ -2303,272 +2303,178 @@ fun HomeStatusCard(
         else -> KurdColors.RedBright
     }
 
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalPaddingDp = 16.dp,
-        verticalPaddingDp = 9.dp,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // Sample style: وضعیت pill | connected/disconnected pill
-            Row(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.04f))
-                    .border(1.dp, accent.copy(alpha = 0.35f),
-                        RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(7.dp).clip(CircleShape)
-                        .background(accent))
-                    Text(tr("وضعیت", "Status", "دۆخ"),
-                        fontSize = 11.5.sp, color = Color.White)
-                }
-                Row(Modifier.clip(RoundedCornerShape(50))
-                    .background(accent.copy(alpha = 0.10f))
-                    .border(1.dp, accent.copy(alpha = 0.45f),
-                        RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(7.dp).clip(CircleShape)
-                        .background(if (connected)
-                            Color(0xFF2ECC71) else accent))
-                    Text(if (connected)
-                        tr("متصل شده", "Connected", "پەیوەستە") else
-                        tr("قطع شده", "Disconnected", "پچڕاوە"),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (connected) Color.White else accent)
-                }
-            }
-            // Row 1: Protocol (right) | vertical divider | Country + crisp Flag (left)
-            Row(
-                Modifier.fillMaxWidth(),
+    // 3D minimal matte card (ours, not glass): sample grid layout.
+    Column(
+        Modifier.fillMaxWidth().shadow(16.dp, RoundedCornerShape(22.dp),
+            clip = false, spotColor = accent.copy(alpha = 0.30f))
+            .clip(RoundedCornerShape(22.dp))
+            .background(Brush.verticalGradient(listOf(
+                Color(0xFF211619), Color(0xFF120C0E))))
+            .border(1.dp, accent.copy(alpha = 0.45f),
+                RoundedCornerShape(22.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(50))
+                .background(Color(0xFF1B1214))
+                .border(1.dp, accent.copy(alpha = 0.40f),
+                    RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onOpenSettings() }
-                        .padding(vertical = 1.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("پروتکل", "Protocol", "پرۆتۆکۆڵ"), fontSize = 11.sp, color = KurdColors.TextDim)
-                        Text(
-                            if (connected && active.isNotBlank()) connectedLabel(active) else methodName(def),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    KurdSmallIconBadge(40.dp, accent) {
-                        KurdIconGear(lerp(accent, Color(0xFFFF4D62), 0.30f), 22.dp)
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.width(1.dp).height(34.dp).background(Color.White.copy(alpha = 0.16f)))
-                Spacer(Modifier.width(10.dp))
-                Row(
-                    Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("کشور", "Country", "وڵات"), fontSize = 11.sp, color = KurdColors.TextDim)
-                        Text(
-                            when {
-                                connected && cc.isNotBlank() -> if (L.lang == "en") cc else countryFaName(cc)
-                                connected -> tr("نامشخص", "Unknown", "نادیار")
-                                else -> "—"
-                            },
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    KurdCountryFlagRect(if (connected && cc.isNotBlank()) cc else "", 38.dp, 26.dp)
-                }
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(7.dp).clip(CircleShape)
+                    .background(accent))
+                Text(tr("وضعیت", "Status", "دۆخ"),
+                    fontSize = 11.5.sp, color = Color.White)
             }
-
-            // Row 2: Ping (right) | IP (left, tap hides/reveals)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(0.9f)) {
-                    Text(tr("پینگ", "Ping", "پینگ"), fontSize = 11.sp, color = KurdColors.TextDim)
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Text(
-                            if (connected && ping > 0) "$ping ms" else "—",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Column(
-                    Modifier
-                        .weight(1.3f)
-                        .clickable { if (connected && ip.isNotBlank()) ipHidden = !ipHidden },
-                    horizontalAlignment = Alignment.End,
-                ) {
-                    Text("IP", fontSize = 11.sp, color = KurdColors.TextDim)
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Text(
-                            if (connected && ip.isNotBlank()) {
-                                if (ipHidden) "•••.•••.•••.•••" else ip
-                            } else "—",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            // Row 3: Download | Upload | Duration (3 clean columns matching Screenshot 0)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                HomeMiniMetric(
-                    label = tr("دانلود", "Download", "داگرتن"),
-                    value = if (state == ConnState.CONNECTED) fmtSpeed(speed.first) else "—",
-                    icon = { KurdIconDownload(lerp(accent, Color(0xFFD6A0A6), 0.45f), 13.dp) },
-                )
-                HomeMiniMetric(
-                    label = tr("آپلود", "Upload", "بارکردن"),
-                    value = if (state == ConnState.CONNECTED) fmtSpeed(speed.second) else "—",
-                    icon = { KurdIconUpload(lerp(accent, Color(0xFFD6A0A6), 0.45f), 13.dp) },
-                )
-                HomeMiniMetric(
-                    label = tr("مدت", "Duration", "ماوە"),
-                    value = durStr,
-                    icon = { KurdIconClock(lerp(accent, Color(0xFFD6A0A6), 0.45f), 13.dp) },
-                )
-            }
-
-            Box(Modifier.fillMaxWidth().height(1.dp).background(KurdColors.Divider))
-
-            // Row 4: Quality + 3 red bars (right) | Glossy red-rim signal/settings pill (left, matching Screenshot 0)
-            Row(
-                Modifier.fillMaxWidth(),
+            Row(Modifier.clip(RoundedCornerShape(50))
+                .background(Color(0xFF1B1214))
+                .border(1.dp, accent.copy(alpha = 0.45f),
+                    RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = connected && !rePinging) {
-                            // Tap quality: fresh ping + exit IP
-                            // through the tunnel; say if IP changed.
-                            rePinging = true
-                            val oldIp = ip
-                            homeScope.launch {
-                                try {
-                                    val port = com.kurd.vpn.core.Prefs
-                                        .localPort
-                                    var p = -1L
-                                    for (i in 1..3) {
-                                        p = com.kurd.vpn.core.NetTools
-                                            .pingThroughSocks(port)
-                                        if (p > 0) break
-                                    }
-                                    if (p > 0) VpnState.setPing(p)
-                                    val exit = com.kurd.vpn.core
-                                        .NetTools.exitInfoFull(port)
-                                    if (exit != null &&
-                                        exit.ip.isNotBlank()) {
-                                        VpnState.setExitIp(exit.ip)
-                                        if (exit.loc.isNotBlank())
-                                            VpnState.setExitCountry(
-                                                exit.loc)
-                                        toast(homeCtx, when {
-                                            oldIp.isNotBlank() &&
-                                                exit.ip != oldIp ->
-                                                "آی‌پی عوض شد: " +
-                                                    "${exit.ip}" +
-                                                    if (p > 0)
-                                                        " · پینگ $p ms"
-                                                    else ""
-                                            p > 0 ->
-                                                "پینگ تازه: $p ms · " +
-                                                    "آی‌پی همان قبلی است"
-                                            else -> "آی‌پی همان قبلی " +
-                                                "است؛ پینگ گرفته نشد"
-                                        })
-                                    } else toast(homeCtx,
-                                        if (p > 0)
-                                            "پینگ تازه: $p ms"
-                                        else "پینگ گرفته نشد")
-                                } catch (_: Throwable) {
-                                    toast(homeCtx, "پینگ گرفته نشد")
-                                }
-                                rePinging = false
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(7.dp).clip(CircleShape)
+                    .background(if (connected)
+                        Color(0xFF2ECC71) else accent))
+                Text(if (connected)
+                    tr("متصل شده", "Connected", "پەیوەستە") else
+                    tr("قطع شده", "Disconnected", "پچڕاوە"),
+                    fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (connected) Color.White else accent)
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            HomeMetricCell(Modifier.weight(1f),
+                tr("پروتکل", "Protocol", "پرۆتۆکۆڵ"),
+                if (connected && active.isNotBlank())
+                    connectedLabel(active) else methodName(def),
+                accent) { KurdIconGear(accent, 20.dp) }
+            HomeMetricCell(Modifier.weight(1f),
+                tr("کشور", "Country", "وڵات"),
+                when {
+                    connected && cc.isNotBlank() ->
+                        if (L.lang == "en") cc else countryFaName(cc)
+                    connected -> tr("نامشخص", "Unknown", "نادیار")
+                    else -> "—"
+                }, accent) {
+                KurdCountryFlagRect(
+                    if (connected && cc.isNotBlank()) cc else "",
+                    34.dp, 23.dp) }
+            HomeMetricCell(Modifier.weight(1f),
+                tr("پینگ", "Ping", "پینگ"),
+                if (connected && ping > 0) "$ping ms" else "—",
+                accent) { KurdIconSignalBars(
+                    bars = bars.coerceAtMost(3), barCount = 3,
+                    activeColor = barColor, heightDp = 16.dp) }
+            HomeMetricCell(Modifier.weight(1f).clickable {
+                    if (connected && ip.isNotBlank())
+                        ipHidden = !ipHidden },
+                "IP",
+                if (connected && ip.isNotBlank()) {
+                    if (ipHidden) "•••.•••.•••.•••" else ip
+                } else "—", accent) {
+                Text("◎", fontSize = 18.sp, color = accent) }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp)
+            .background(KurdColors.Divider))
+        Row(Modifier.fillMaxWidth()) {
+            HomeMetricCell(Modifier.weight(1f),
+                tr("دانلود", "Download", "داگرتن"),
+                if (state == ConnState.CONNECTED)
+                    fmtSpeed(speed.first) else "—", accent) {
+                KurdIconDownload(accent, 17.dp) }
+            HomeMetricCell(Modifier.weight(1f),
+                tr("آپلود", "Upload", "بارکردن"),
+                if (state == ConnState.CONNECTED)
+                    fmtSpeed(speed.second) else "—", accent) {
+                KurdIconUpload(accent, 17.dp) }
+            HomeMetricCell(Modifier.weight(1f),
+                tr("مدت", "Duration", "ماوە"), durStr, accent) {
+                KurdIconClock(accent, 17.dp) }
+            HomeMetricCell(Modifier.weight(1f).clickable(
+                    enabled = connected && !rePinging) {
+                    rePinging = true
+                    val oldIp = ip
+                    homeScope.launch {
+                        try {
+                            val port = com.kurd.vpn.core.Prefs.localPort
+                            var p = -1L
+                            for (i in 1..3) {
+                                p = com.kurd.vpn.core.NetTools
+                                    .pingThroughSocks(port)
+                                if (p > 0) break
                             }
+                            if (p > 0) VpnState.setPing(p)
+                            val exit = com.kurd.vpn.core.NetTools
+                                .exitInfoFull(port)
+                            if (exit != null && exit.ip.isNotBlank()) {
+                                VpnState.setExitIp(exit.ip)
+                                if (exit.loc.isNotBlank())
+                                    VpnState.setExitCountry(exit.loc)
+                                toast(homeCtx, when {
+                                    oldIp.isNotBlank() &&
+                                        exit.ip != oldIp ->
+                                        "آی‌پی عوض شد: ${exit.ip}" +
+                                            if (p > 0)
+                                                " · پینگ $p ms" else ""
+                                    p > 0 -> "پینگ تازه: $p ms · " +
+                                        "آی‌پی همان قبلی است"
+                                    else -> "آی‌پی همان قبلی است؛ " +
+                                        "پینگ گرفته نشد"
+                                })
+                            } else toast(homeCtx,
+                                if (p > 0) "پینگ تازه: $p ms"
+                                else "پینگ گرفته نشد")
+                        } catch (_: Throwable) {
+                            toast(homeCtx, "پینگ گرفته نشد")
                         }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(tr("کیفیت", "Quality", "کوالێتی"), fontSize = 12.sp, color = KurdColors.TextDim)
-                    KurdIconSignalBars(bars = bars.coerceAtMost(3), barCount = 3, activeColor = barColor, heightDp = 15.dp)
-                    Text(
-                        if (rePinging) "…" else qualityText,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    if (onOpenPsiphon != null) {
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(accent.copy(alpha = 0.14f))
-                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                                .clickable { onOpenPsiphon() }
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
-                        ) {
-                            Text(tr("منطقه", "Region", "ناوچە"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                        }
+                        rePinging = false
                     }
-                    // Glossy dark-ruby rounded pill button with 4 ascending glowing bars (Screenshot 0 bottom-left)
-                    Box(
-                        Modifier
-                            .width(50.dp)
-                            .height(29.dp)
-                            .shadow(10.dp, RoundedCornerShape(11.dp), clip = false, spotColor = accent.copy(alpha = 0.55f))
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(Brush.verticalGradient(listOf(lerp(accent, Color(0xFF28080D), 0.72f), Color(0xFF140709))))
-                            .border(
-                                1.1.dp,
-                                Brush.verticalGradient(listOf(lerp(accent, Color.White, 0.25f).copy(alpha = 0.75f), accent.copy(alpha = 0.45f))),
-                                RoundedCornerShape(11.dp),
-                            )
-                            .clickable { onOpenSettings() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        // Settings gear (quality shown once, left row)
-                        KurdIconGear(
-                            lerp(accent, Color(0xFFFF4D62), 0.35f),
-                            19.dp)
-                    }
-                }
+                },
+                tr("کیفیت", "Quality", "کوالێتی"),
+                if (rePinging) "…" else qualityText, accent) {
+                KurdIconSignalBars(bars = bars.coerceAtMost(3),
+                    barCount = 3, activeColor = barColor,
+                    heightDp = 16.dp) }
+        }
+        if (onOpenPsiphon != null) {
+            Box(Modifier.clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF1B1214))
+                .border(1.dp, accent.copy(alpha = 0.45f),
+                    RoundedCornerShape(10.dp))
+                .clickable { onOpenPsiphon() }
+                .padding(horizontal = 9.dp, vertical = 5.dp)) {
+                Text(tr("منطقه", "Region", "ناوچە"),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White)
             }
         }
     }
 }
 
+@Composable
+private fun HomeMetricCell(
+    modifier: Modifier, label: String, value: String,
+    accent: Color, icon: @Composable () -> Unit,
+) {
+    Column(modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        icon()
+        Text(label, fontSize = 10.5.sp, color = KurdColors.TextDim,
+            maxLines = 1)
+        CompositionLocalProvider(
+            LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Text(value, fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold, color = Color.White,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
 @Composable
 private fun HomeMiniMetric(
     label: String,
@@ -2897,7 +2803,7 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
             .border(1.dp, accent.copy(alpha = 0.35f),
                 RoundedCornerShape(16.dp))
             .clickable { check() }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(
@@ -2928,10 +2834,10 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
             .background(Color(0xFF171113))
             .border(1.dp, accent.copy(alpha = 0.35f),
                 RoundedCornerShape(16.dp))
-            .clickable(enabled = lastDef != null && !connected) {
+            .clickable(enabled = lastDef != null) {
                 if (lastDef != null) onLastConnect(lastDef.id)
             }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("↺", fontSize = 16.sp, color = accent,
