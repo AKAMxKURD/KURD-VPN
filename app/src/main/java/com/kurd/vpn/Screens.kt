@@ -7936,6 +7936,8 @@ object UiTaskController {
             val origGameTunnel = Prefs.str("game_tunnel_mode",
                 "tunnel")
             val origMasqueH2 = Prefs.bool("masque_h2", true)
+            var bestGameVariant = ""
+            var bestGamePing = Long.MAX_VALUE
             for (m in queue) {
                 while (testPaused && !cancelRequested) kotlinx.coroutines.delay(500)
                     if (cancelRequested) break
@@ -7975,6 +7977,13 @@ object UiTaskController {
                     if (vname.isBlank()) agg = r
                     else agg += (if (agg.isBlank()) "" else " · ") +
                         "$vname: $r"
+                    if (m.id == "game" && vname.isNotBlank()) {
+                        val vp = Prefs.long("test_ping_game", -1L)
+                        if (vp in 1 until bestGamePing) {
+                            bestGamePing = vp
+                            bestGameVariant = vname
+                        }
+                    }
                 }
                 putResult(m.id, agg)
             }
@@ -7983,8 +7992,28 @@ object UiTaskController {
             Prefs.setStr("game_tunnel_mode", origGameTunnel)
             Prefs.setBool("masque_h2", origMasqueH2)
             val best = bestTestedMethod()
-            if (best != null && !cancelRequested)
+            if (best != null && !cancelRequested) {
+                // Akam 2027-01-02: lowest real ping becomes
+                // the default; reconnect reuses it fast.
+                // User settings restored above, except this
+                // chosen best default he asked for.
                 Prefs.setStr("last_method", best.id)
+                Prefs.setSelectedMethod(best.id)
+                if (best.id == "game" &&
+                    bestGameVariant.isNotBlank() &&
+                    bestGameVariant != "dns") {
+                    Prefs.setStr("game_mode", bestGameVariant)
+                    Prefs.setStr("game_method",
+                        when (bestGameVariant) {
+                            "nitro" -> "wg"
+                            "shield" -> "wgmasque"
+                            "hyper" -> "masque"
+                            else -> "handshake" })
+                    Prefs.setStr("game_pick", "both")
+                }
+                LogStore.net("تست همه: بهترین روش با کمترین " +
+                    "پینگ واقعی «${methodName(best)}» پیش‌فرض شد")
+            }
             if (connectBestAfter && !cancelRequested && !netGone) {
                 if (best != null) bestToConnect = best else noBest = true
             }
