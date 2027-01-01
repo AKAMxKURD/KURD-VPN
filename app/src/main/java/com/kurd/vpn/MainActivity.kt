@@ -1699,7 +1699,44 @@ fun HomeScreen(
             }
 
             HomeBadges(accent = accent,
-                onLastConnect = { id -> start(id, country) })
+                onLastConnect = { id ->
+                    com.kurd.vpn.core.Prefs.setStr(
+                        "selected_method", id)
+                    com.kurd.vpn.core.Prefs.setStr("method", id)
+                    start(id, country)
+                })
+            // Bottom wide row (sample server-select shape) =
+            // protocol settings button.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Brush.verticalGradient(listOf(
+                    Color(0xFF1E1517), Color(0xFF100B0C))))
+                .border(1.dp, accent.copy(alpha = 0.40f),
+                    RoundedCornerShape(18.dp))
+                .clickable { openDetail(def.id) }
+                .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    KurdSmallIconBadge(42.dp, accent) {
+                        KurdIconGear(lerp(accent,
+                            Color(0xFFFF4D62), 0.30f), 23.dp)
+                    }
+                    Column {
+                        Text(tr("تنظیمات پروتکل",
+                            "Protocol settings", "ڕێکخستنی پرۆتۆکۆڵ"),
+                            fontSize = 11.sp,
+                            color = KurdColors.TextDim)
+                        Text(methodName(def), fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Text("‹", fontSize = 26.sp, color = accent,
+                    fontWeight = FontWeight.Bold)
+            }
             if (busy && state == ConnState.CONNECTED) {
                 Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
                     "Traffic path: phone ← VPN ← internet",
