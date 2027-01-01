@@ -258,7 +258,8 @@ object Diagnose {
             // meek front 502 (akma 2027-01-02): DNS worked,
             // the CDN front itself refused; fake-IP item is
             // wrong there, single correct diagnosis below.
-            !(methodFa.contains("meek") && has("502")))
+            !(methodFa.contains("meek") && has("502")) &&
+            !methodFa.contains("I2P"))
             out += Finding(
                 "فیلترینگ اسم سرور $methodFa را با یک آدرس جعلی " +
                     "(10.10.x.x) جواب داده؛ یعنی اسمش روی اینترنت تو " +

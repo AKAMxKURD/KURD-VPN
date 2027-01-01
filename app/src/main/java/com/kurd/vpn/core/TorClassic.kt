@@ -561,21 +561,29 @@ object TorClassic : Engine {
             }
             if (bridges.isNotEmpty()) {
                 appendLine("UseBridges 1")
-                if (bridges.any { !it.startsWith("conjure ") }) {
-                    // Prefer our lyrebird build with the DNS
-                    // bootstrap patch (front lookup must not use
-                    // Android's refused system DNS); fall back to
-                    // Aether's bundled helper if absent.
-                    val pt2 = File(ctx.applicationInfo
-                        .nativeLibraryDir, "liblyrebird2.so")
-                    val pt = if (pt2.exists() &&
-                        pt2.length() > 500_000) pt2 else File(
-                        ctx.applicationInfo.nativeLibraryDir,
-                        "liblyrebird.so")
+                // REGRESSION GUARD (akma 2027-01-02): the new
+                // DNS-patched lyrebird2 broke proven WebTunnel
+                // (tls verify unknown authority, CurvePreferences
+                // unsupported; it connected in 42+48 on the old
+                // helper). WebTunnel/obfs4/snowflake use the
+                // previous proven liblyrebird.so EXACTLY; the
+                // new engine serves meek_lite only.
+                val provenPt = File(ctx.applicationInfo
+                    .nativeLibraryDir, "liblyrebird.so")
+                val meekPt2 = File(ctx.applicationInfo
+                    .nativeLibraryDir, "liblyrebird2.so")
+                val meekPt = if (meekPt2.exists() &&
+                    meekPt2.length() > 500_000) meekPt2 else provenPt
+                if (bridges.any {
+                        it.startsWith("obfs4 ") ||
+                        it.startsWith("webtunnel ") ||
+                        it.startsWith("snowflake ") })
                     appendLine("ClientTransportPlugin " +
-                        "meek_lite,obfs4,snowflake,webtunnel exec " +
-                        pt.absolutePath)
-                }
+                        "obfs4,snowflake,webtunnel exec " +
+                        provenPt.absolutePath)
+                if (bridges.any { it.startsWith("meek_lite ") })
+                    appendLine("ClientTransportPlugin " +
+                        "meek_lite exec " + meekPt.absolutePath)
                 if (bridges.any { it.startsWith("conjure ") }) {
                     val cj = File(ctx.applicationInfo
                         .nativeLibraryDir, "libconjure.so")

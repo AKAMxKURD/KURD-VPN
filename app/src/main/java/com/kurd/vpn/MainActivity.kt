@@ -625,7 +625,6 @@ fun FirefoxCheckDialog() {
     )
 }
 
-@Composable
 /** Mozilla real sign-in page in a separate-process activity
  *  (browser-style path); only that page can die, not the app. */
 @Composable
@@ -2601,9 +2600,9 @@ fun HomeStatusCard(
     // (akma 2027-01-02): تمیز / غیر تمیز, checked through
     // the tunnel when connected.
     var ipClean by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(connected, ip) {
+    LaunchedEffect(state, ip) {
         ipClean = null
-        if (!connected || ip.isBlank()) return@LaunchedEffect
+        if (state != ConnState.CONNECTED && state != ConnState.PROXY || ip.isBlank()) return@LaunchedEffect
         ipClean = kotlinx.coroutines.withContext(
             kotlinx.coroutines.Dispatchers.IO) {
             runCatching {

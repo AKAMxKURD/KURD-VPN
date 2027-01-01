@@ -308,11 +308,10 @@ object FirefoxMozilla {
             val json = JSONObject(resp.body)
             val details = json.optJSONObject("details")
             json.optString("state") == "verified" &&
-                details?.optBoolean("accountEmailVerified", true)
-                    != false &&
-                details?.optBoolean(
-                    "sessionVerificationMeetsMinimumAAL", true)
-                    != false
+                (details == null ||
+                    details.optBoolean("accountEmailVerified", true)) &&
+                (details == null || details.optBoolean(
+                    "sessionVerificationMeetsMinimumAAL", true))
         } catch (_: Throwable) { false }
     }
 

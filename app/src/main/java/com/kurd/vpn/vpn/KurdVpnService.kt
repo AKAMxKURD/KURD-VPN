@@ -1879,6 +1879,10 @@ class KurdVpnService : VpnService() {
             // proof budget; only the failing Tor transports
             // got the shorter bounded proof.
             def.id == "tor_webtunnel" -> 6
+            // I2P needs minutes to warm (akma 52 log: reseed
+            // 4s, 125 routers, tunnels up, .i2p EOF, 6 fast
+            // fails in ~2.5 min). Many more spaced rounds.
+            def.id == "i2p" && !opts.testMode -> 14
             def.id == "i2p" -> 6
             // DNSTT (akma log 2027-01-02): bridges carried
             // traffic and Tor hit 100% in ~5 min, but 3 proof
@@ -2049,7 +2053,7 @@ class KurdVpnService : VpnService() {
                     TestDepth.DEEP -> 1_200L
                     // I2P warms over minutes; staged waits,
                     // not 8 attempts in 10 seconds.
-                    null -> if (def.id == "i2p") 20_000L
+                    null -> if (def.id == "i2p") 35_000L
                         else if (def.id == "tor_dnstt") 10_000L
                         else if (slow) 1_500L else 800L
                 }
