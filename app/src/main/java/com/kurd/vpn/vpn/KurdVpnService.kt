@@ -557,6 +557,7 @@ class KurdVpnService : VpnService() {
         var configName: String = "",
         var outlineFastProof: Boolean = false,
         // v6.13.61 Firefox allocated entry/bootstrap ports.
+        var aiRouteId: String = "",
         var firefoxEntryPort: Int = 0,
         var firefoxBootstrapPort: Int = 0,
     ) {
@@ -1051,6 +1052,9 @@ class KurdVpnService : VpnService() {
                 outlineKeys.size +
                     if (outlineKeys.size > 1 && !testMode) 1 else 0
             depth == TestDepth.FAST -> 1
+            // AI auto-fallback chain: chosen/memory route, then
+            // psiphon_wg, psiphon_masque, psiphon_wgmasque.
+            def.kind == Kind.AI -> 4
             else -> 2
         }
         opts.maxAttempts = maxAttempts
@@ -1102,7 +1106,9 @@ class KurdVpnService : VpnService() {
                     if (!waitPortsFree(portsNeeded, 5_000L)) break
                     continue
                 }
-                if (attempt == 1 && canRecover(def, opts) &&
+                if ((attempt == 1 || def.kind == Kind.AI) &&
+                    attempt < maxAttempts &&
+                    canRecover(def, opts) &&
                     !isFinalLongTimeout(def, opts, lastError)) {
                     applyOnlyModeFallback(def, opts)
                     clearCachedPeer(opts)
@@ -1147,7 +1153,9 @@ class KurdVpnService : VpnService() {
                     if (!waitPortsFree(portsNeeded, 5_000L)) break
                     continue
                 }
-                if (attempt == 1 && canRecover(def, opts) &&
+                if ((attempt == 1 || def.kind == Kind.AI) &&
+                    attempt < maxAttempts &&
+                    canRecover(def, opts) &&
                     !isFinalLongTimeout(def, opts, lastError)) {
                     applyOnlyModeFallback(def, opts)
                     clearCachedPeer(opts)
@@ -1259,6 +1267,13 @@ class KurdVpnService : VpnService() {
                     proof.ping, proof.exit?.loc ?: "")
                 LogStore.net("Outline: کلید «${opts.configName}» " +
                     "وصل شد و انتخاب ذخیره شد")
+            }
+            if (def.kind == Kind.AI && !testMode &&
+                opts.aiRouteId.isNotBlank()) {
+                Prefs.setStr("ai_last_route_${networkKey()}",
+                    opts.aiRouteId)
+                LogStore.net("AI: راه ${opts.aiRouteId} برای " +
+                    "همین شبکه ذخیره شد؛ دفعهٔ بعد اول همین می‌آید.")
             }
             val detail = detailFor(def, dnsServers, proof, privateDnsWarn)
             if (proxyOnly) {
@@ -2698,12 +2713,23 @@ class KurdVpnService : VpnService() {
                 // v6.2.2: attempt 2 always uses the one route proven on
                 // akma's phone (Psiphon+WireGuard, US region enforced
                 // below) when the chosen AI route failed.
-                val aiMethod = if (opts.attempt >= 2)
-                    Catalog.method("psiphon_wg")
-                else catalogMethodOr(
-                    Prefs.str("ai_method", "psiphon_wg"), "psiphon_wg")
-                if (opts.attempt >= 2) LogStore.net(
-                    "AI: تلاش دوم با سایفون + وایرگارد و کشور آمریکا (US)")
+                // Connection memory: the route that last really
+                // connected on THIS network goes first; then the
+                // auto-fallback chain, each a different route.
+                val aiMemory = Prefs.str(
+                    "ai_last_route_${networkKey()}", "")
+                val aiFirst = aiMemory.ifBlank {
+                    Prefs.str("ai_method", "psiphon_wg") }
+                val aiChain = listOf(aiFirst, "psiphon_wg",
+                    "psiphon_masque", "psiphon_wgmasque").distinct()
+                val aiRoute = aiChain.getOrElse(
+                    opts.attempt - 1) { aiChain.last() }
+                val aiMethod = catalogMethodOr(aiRoute, "psiphon_wg")
+                opts.aiRouteId = aiMethod.id
+                LogStore.net("AI: تلاش ${opts.attempt} با راه " +
+                    "${aiMethod.id} و کشور آمریکا (US)" +
+                    if (opts.attempt == 1 && aiMemory.isNotBlank())
+                        " (حافظهٔ همین شبکه)" else "")
                 if (!aiMethod.psiphon) {
                     LogStore.error("VPN",
                         "راه AI روی ${aiMethod.id} است و کشورش دست ما نیست؛ " +

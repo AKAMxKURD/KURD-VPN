@@ -3490,6 +3490,17 @@ fun AiBody(accent: Color) {
                     "psiphon_masque" to "سایفون + ماسک (آمریکا)"),
                 route,
             ) { Prefs.setStr("ai_method", it) }
+            Text(tr("1. اگر راه انتخابی وصل نشد، خودش راه‌های " +
+                    "بعدی را امتحان می‌کند.\n" +
+                    "2. راهی که روی همین شبکه وصل شد ذخیره " +
+                    "می‌شود و دفعهٔ بعد اول همان می‌آید.",
+                "1. Auto-fallback tries the next routes.\n" +
+                    "2. The route that worked on this network " +
+                    "is remembered and tried first.",
+                "ڕێگای سەرکەوتوو دەپارێزرێت."),
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.65f))
         }
     }
 }
