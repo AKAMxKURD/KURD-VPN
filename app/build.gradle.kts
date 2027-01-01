@@ -21,8 +21,8 @@ android {
         applicationId = "com.kurd.vpn"
         minSdk = 31
         targetSdk = 35
-        versionCode = 61434
-        versionName = "6.14.34"
+        versionCode = 61435
+        versionName = "6.14.35"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -725,13 +725,38 @@ val fetchCores by tasks.registering {
                             File(top, core.subDir) else top
                     } else {
                         val cloneDir = File(dest, core.name)
-                        val (code, out) = runCmd(
+                        var (code, out) = runCmd(
                             listOf(
                                 "git", "clone", "--depth", "1", "--branch",
                                 core.gitRef!!, core.gitUrl!!, cloneDir.absolutePath,
                             ),
                             dest, goEnv, 5,
                         )
+                        if (code != 0) {
+                            // dnstt upstream serves dumb HTTP, which
+                            // rejects shallow clones ("dumb http
+                            // transport does not support shallow
+                            // capabilities" — v6.14.31-34 red builds:
+                            // libdnstt.so mandatory but never built).
+                            // Fall back to a full clone + checkout.
+                            println("fetchCores: ${core.name} shallow " +
+                                "clone failed, retrying full clone")
+                            cloneDir.deleteRecursively()
+                            val full = runCmd(
+                                listOf("git", "clone", core.gitUrl!!,
+                                    cloneDir.absolutePath),
+                                dest, goEnv, 10,
+                            )
+                            code = full.first; out = full.second
+                            if (code == 0) {
+                                val co = runCmd(
+                                    listOf("git", "checkout", "-q",
+                                        core.gitRef!!),
+                                    cloneDir, goEnv, 5,
+                                )
+                                code = co.first; out = co.second
+                            }
+                        }
                         if (code != 0) throw IllegalStateException(
                             "git clone failed (exit $code): ${out.takeLast(2000)}")
                         srcDirs[core.name] = cloneDir
@@ -1101,8 +1126,11 @@ gradle.buildFinished {
                 .sortedByDescending { it.lastModified() }.toList()
             val text = logs.firstOrNull()?.readText() ?: ""
             val lines = text.lines()
-                .filter { it.contains("error:") || it.startsWith("e: ") }
-                .distinct().take(12).joinToString(" | ")
+                .filter { it.contains("error:") || it.startsWith("e: ") ||
+                    it.contains("fetchCores: WARNING") ||
+                    it.contains("missing or too small") ||
+                    it.contains("FAILED") || it.contains("What went wrong") }
+                .distinct().takeLast(12).joinToString(" | ")
             println("::error title=KURD_COMPILE_ERRORS::" +
                 lines.replace("%", "%25").take(1800))
         } catch (t: Throwable) {
