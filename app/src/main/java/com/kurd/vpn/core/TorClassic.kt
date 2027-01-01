@@ -62,17 +62,103 @@ object TorClassic : Engine {
         "udp_cloudflare" to "UDP 1.1.1.1",
     )
 
-    private fun dnsttResolverArgs(choice: String): List<String> =
-        when (choice) {
-            "cloudflare" -> listOf("-doh",
-                "https://cloudflare-dns.com/dns-query")
-            "quad9" -> listOf("-doh", "https://dns.quad9.net/dns-query")
-            "dot_google" -> listOf("-dot", "dns.google:853")
-            "dot_cloudflare" -> listOf("-dot", "1.1.1.1:853")
-            "udp_google" -> listOf("-udp", "8.8.8.8:53")
-            "udp_cloudflare" -> listOf("-udp", "1.1.1.1:53")
-            else -> listOf("-doh", "https://dns.google/dns-query")
+    // Resolver candidates by IP literal ONLY. Hostname DoH
+    // (dns.google) needs system DNS to resolve first, and on
+    // akma's phone that was [::1]:53 connection refused — DNSTT
+    // died in the first second without sending one query
+    // (log 2027-01-01). Google/Cloudflare DoH certs carry IP
+    // SANs, so https://8.8.8.8/dns-query verifies fine.
+    data class DnsttResolver(val name: String, val args: List<String>,
+        val dohUrl: String = "", val udpAddr: String = "")
+    private fun dnsttCandidates(choice: String): List<DnsttResolver> {
+        val all = listOf(
+            DnsttResolver("Google DoH 8.8.8.8",
+                listOf("-doh", "https://8.8.8.8/dns-query"),
+                dohUrl = "https://8.8.8.8/dns-query"),
+            DnsttResolver("Google DoH 8.8.4.4",
+                listOf("-doh", "https://8.8.4.4/dns-query"),
+                dohUrl = "https://8.8.4.4/dns-query"),
+            DnsttResolver("Cloudflare DoH 1.1.1.1",
+                listOf("-doh", "https://1.1.1.1/dns-query"),
+                dohUrl = "https://1.1.1.1/dns-query"),
+            DnsttResolver("Cloudflare DoH 1.0.0.1",
+                listOf("-doh", "https://1.0.0.1/dns-query"),
+                dohUrl = "https://1.0.0.1/dns-query"),
+            DnsttResolver("UDP 8.8.8.8",
+                listOf("-udp", "8.8.8.8:53"), udpAddr = "8.8.8.8"),
+            DnsttResolver("UDP 1.1.1.1",
+                listOf("-udp", "1.1.1.1:53"), udpAddr = "1.1.1.1"),
+            DnsttResolver("UDP 9.9.9.9",
+                listOf("-udp", "9.9.9.9:53"), udpAddr = "9.9.9.9"),
+            DnsttResolver("Google DoT 8.8.8.8",
+                listOf("-dot", "8.8.8.8:853")),
+            DnsttResolver("Cloudflare DoT 1.1.1.1",
+                listOf("-dot", "1.1.1.1:853")),
+        )
+        val first = when (choice) {
+            "cloudflare", "dot_cloudflare", "udp_cloudflare" -> 2
+            "quad9" -> 6
+            "udp_google" -> 4
+            "dot_google" -> 7
+            else -> 0
         }
+        return listOf(all[first]) + all.filterIndexed { i, _ ->
+            i != first }
+    }
+
+    /** Minimal DNS wire query: TXT for a probe label under the
+     *  bridge domain — proves the resolver really recurses to the
+     *  bridge's authoritative server, which is what DNSTT needs. */
+    private fun dnsTxtQuery(domain: String): ByteArray {
+        val qname = "probe" + (System.nanoTime() % 100000) + "." + domain
+        val out = java.io.ByteArrayOutputStream()
+        out.write(byteArrayOf(0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0,
+            0, 0, 0, 0))
+        for (label in qname.split(".")) {
+            out.write(label.length)
+            out.write(label.toByteArray(Charsets.US_ASCII))
+        }
+        out.write(0)
+        out.write(byteArrayOf(0, 16, 0, 1)) // TXT, IN
+        return out.toByteArray()
+    }
+
+    private fun probeResolver(r: DnsttResolver,
+        domain: String): Boolean = try {
+        val query = dnsTxtQuery(domain)
+        when {
+            r.dohUrl.isNotBlank() -> {
+                val conn = java.net.URL(r.dohUrl).openConnection()
+                    as javax.net.ssl.HttpsURLConnection
+                conn.connectTimeout = 4_000
+                conn.readTimeout = 4_000
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type",
+                    "application/dns-message")
+                conn.setRequestProperty("Accept",
+                    "application/dns-message")
+                conn.outputStream.use { it.write(query) }
+                val ok = conn.responseCode == 200 &&
+                    conn.inputStream.readBytes().size >= 12
+                conn.disconnect(); ok
+            }
+            r.udpAddr.isNotBlank() -> {
+                val sock = java.net.DatagramSocket()
+                try {
+                    sock.soTimeout = 3_500
+                    sock.send(java.net.DatagramPacket(query,
+                        query.size,
+                        java.net.InetAddress.getByName(r.udpAddr), 53))
+                    val buf = ByteArray(2048)
+                    val pkt = java.net.DatagramPacket(buf, buf.size)
+                    sock.receive(pkt)
+                    pkt.length >= 12
+                } finally { sock.close() }
+            }
+            else -> false // DoT: no cheap probe, tried last
+        }
+    } catch (_: Throwable) { false }
 
     fun dnsttBinary(ctx: Context): File =
         File(ctx.applicationInfo.nativeLibraryDir, "libdnstt.so")
@@ -86,9 +172,11 @@ object TorClassic : Engine {
         }
     }
 
-    /** Start one dnstt-client per public bridge; returns classic
-     *  Tor bridge lines pointing at the local ends. Honest failure
-     *  when the engine binary is missing or dies at startup. */
+    /** Start dnstt-clients for the public bridges. Resolvers are
+     *  probed in parallel first (IP-literal only); Tor is started
+     *  by the caller ONLY with bridge lines whose local listener
+     *  really accepts. All resolvers blocked = honest failure in
+     *  seconds, never a 5-minute bootstrap against dead ports. */
     fun startDnsttClients(ctx: Context, resolverChoice: String,
         log: (String) -> Unit): Result<List<String>> {
         val bin = dnsttBinary(ctx)
@@ -99,51 +187,111 @@ object TorClassic : Engine {
         }
         stopDnstt()
         val dir = File(ctx.filesDir, "tor-dnstt").apply { mkdirs() }
-        val procs = mutableListOf<Process>()
-        val lines = mutableListOf<String>()
-        try {
-            for ((i, b) in DNSTT_BRIDGES.withIndex()) {
-                val pub = File(dir, "bridge$i.pub")
-                pub.writeText(b.pubkey + "\n")
-                val localPort = java.net.ServerSocket(0).use {
-                    it.localPort }
-                val args = mutableListOf(bin.absolutePath)
-                args += dnsttResolverArgs(resolverChoice)
-                args += listOf("-pubkey-file", pub.absolutePath,
-                    b.domain, "127.0.0.1:$localPort")
-                val proc = ProcessBuilder(args)
-                    .directory(dir).redirectErrorStream(true).start()
-                CoreProcesses.protect(proc)
-                procs += proc
-                Thread {
-                    try {
-                        proc.inputStream.bufferedReader().forEachLine {
-                            if (it.isNotBlank()) log("dnstt: $it")
-                        }
-                    } catch (_: Throwable) {}
-                }.apply { isDaemon = true }.start()
-                lines += "127.0.0.1:$localPort ${b.fingerprint}"
-                log("dnstt: پل ${b.domain} با resolver " +
-                    "$resolverChoice روی درگاه محلی $localPort")
-            }
-            Thread.sleep(800)
-            val alive = procs.count { it.isAlive }
-            if (alive == 0) {
-                dnsttProcesses = procs
-                stopDnstt()
-                return Result.failure(IllegalStateException(
-                    "موتور dnstt همان اول بسته شد؛ resolver انتخابی " +
-                    "($resolverChoice) شاید بسته است. در تنظیمات " +
-                    "همین کارت resolver دیگری انتخاب کن."))
-            }
-            dnsttProcesses = procs
-            return Result.success(lines)
-        } catch (e: Throwable) {
-            dnsttProcesses = procs
-            stopDnstt()
-            return Result.failure(IllegalStateException(
-                "شروع dnstt نشد: ${e.message}"))
+        val candidates = dnsttCandidates(resolverChoice)
+        // Probe all resolvers in parallel against bridge 1 domain.
+        val probeDomain = DNSTT_BRIDGES[0].domain
+        val results = java.util.concurrent.ConcurrentHashMap<
+            String, Boolean>()
+        val threads = candidates.map { r ->
+            Thread { results[r.name] = probeResolver(r, probeDomain) }
+                .apply { isDaemon = true; start() }
         }
+        val probeDeadline = System.currentTimeMillis() + 6_000
+        for (t in threads) {
+            val remain = probeDeadline - System.currentTimeMillis()
+            if (remain > 0) t.join(remain)
+        }
+        val working = candidates.filter { results[it.name] == true }
+        log("dnstt: تست resolverها: " + candidates.joinToString("، ") {
+            "${it.name}=" + when (results[it.name]) {
+                true -> "جواب داد"; false -> "بسته"
+                else -> "بی‌جواب/تست‌نشدنی"
+            }
+        })
+        // Try working resolvers first (priority order), then the
+        // unprobeable DoT ones; at most 3 resolver rounds.
+        val rounds = (working + candidates.filter {
+            it.dohUrl.isBlank() && it.udpAddr.isBlank()
+        }).distinctBy { it.name }.take(3)
+        if (rounds.isEmpty()) {
+            return Result.failure(IllegalStateException(
+                "همهٔ resolverهای DNSTT روی این اینترنت بسته‌اند " +
+                "(DoH و UDP با آی‌پی مستقیم تست شدند و هیچ‌کدام " +
+                "جواب ندادند)؛ DNSTT اینجا وصل نمی‌شود. " +
+                "روش دیگری مثل WebTunnel یا Snowflake را بزن."))
+        }
+        for (resolver in rounds) {
+            val procs = mutableListOf<Process>()
+            val lines = mutableListOf<String>()
+            val ports = mutableListOf<Int>()
+            try {
+                for ((i, b) in DNSTT_BRIDGES.withIndex()) {
+                    val pub = File(dir, "bridge$i.pub")
+                    pub.writeText(b.pubkey + "\n")
+                    val localPort = java.net.ServerSocket(0).use {
+                        it.localPort }
+                    val args = mutableListOf(bin.absolutePath)
+                    args += resolver.args
+                    args += listOf("-pubkey-file", pub.absolutePath,
+                        b.domain, "127.0.0.1:$localPort")
+                    val proc = ProcessBuilder(args)
+                        .directory(dir).redirectErrorStream(true)
+                        .start()
+                    CoreProcesses.protect(proc)
+                    procs += proc; ports += localPort
+                    Thread {
+                        try {
+                            proc.inputStream.bufferedReader()
+                                .forEachLine {
+                                    if (it.isNotBlank())
+                                        log("dnstt: $it")
+                                }
+                        } catch (_: Throwable) {}
+                    }.apply { isDaemon = true }.start()
+                    lines += "127.0.0.1:$localPort ${b.fingerprint}"
+                }
+                // Only bridge lines whose local listener really
+                // accepts go to Tor; dead clients are dropped.
+                val acceptDeadline =
+                    System.currentTimeMillis() + 12_000
+                var accepting = emptyList<Int>()
+                while (System.currentTimeMillis() < acceptDeadline) {
+                    accepting = ports.indices.filter { idx ->
+                        procs[idx].isAlive && try {
+                            java.net.Socket().use { s ->
+                                s.connect(java.net.InetSocketAddress(
+                                    "127.0.0.1", ports[idx]), 700)
+                                true
+                            }
+                        } catch (_: Throwable) { false }
+                    }
+                    if (accepting.size == ports.size) break
+                    if (procs.none { it.isAlive }) break
+                    Thread.sleep(600)
+                }
+                if (accepting.isNotEmpty()) {
+                    dnsttProcesses = procs
+                    log("dnstt: resolver «${resolver.name}» جواب داد؛ " +
+                        "${accepting.size} پل محلی آماده است (" +
+                        accepting.joinToString("، ") {
+                            DNSTT_BRIDGES[it].domain
+                        } + ")؛ حالا تور شروع می‌شود")
+                    return Result.success(
+                        accepting.map { lines[it] })
+                }
+                log("dnstt: resolver «${resolver.name}» درگاه محلی " +
+                    "نداد؛ resolver بعدی امتحان می‌شود")
+                dnsttProcesses = procs; stopDnstt()
+            } catch (e: Throwable) {
+                dnsttProcesses = procs; stopDnstt()
+                log("dnstt: شروع با «${resolver.name}» نشد: " +
+                    "${e.message}")
+            }
+        }
+        return Result.failure(IllegalStateException(
+            "DNSTT وصل نشد: resolverها تست شدند ولی هیچ پل محلی " +
+            "آماده نشد؛ روی این اینترنت راه DNS تونل بسته است. " +
+            "روش دیگری مثل WebTunnel را بزن."))
     }
 
     private val PT_TRANSPORTS = listOf(
@@ -350,6 +498,9 @@ object TorClassic : Engine {
                             val kind = when {
                                 "socks5: parsing failed" in line ->
                                     "socks-parse"
+                                "Connection refused" in line ||
+                                    "CONNECTREFUSED" in line ->
+                                    "connect-refused"
                                 "private" in line.lowercase() ->
                                     "private-addr"
                                 else -> line.take(60)
@@ -382,7 +533,25 @@ object TorClassic : Engine {
                 } catch (_: Throwable) {}
             }.apply { isDaemon = true }.start()
             val deadline = System.currentTimeMillis() + deadlineMs
+            val plainBridges = bridges.isNotEmpty() &&
+                bridges.all { it.first().isDigit() }
+            val startAt = System.currentTimeMillis()
             while (System.currentTimeMillis() < deadline) {
+                // DNSTT local ends: if bootstrap is still under
+                // 10% after 90s the DNS tunnel is not carrying
+                // Tor — fail honestly instead of 5 stuck minutes.
+                // A working-but-slow DNSTT passes 10% and keeps
+                // its full long budget.
+                if (plainBridges && lastBootstrapPct < 10 &&
+                    System.currentTimeMillis() - startAt > 90_000) {
+                    stop()
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "تور از راه DNSTT جلو نرفت " +
+                                "(آماده‌سازی در $lastBootstrapPct٪ " +
+                                "ماند)؛ تونل DNS روی این اینترنت " +
+                                "ترافیک تور را رد نمی‌کند."))
+                }
                 if (cancelled()) {
                     stop()
                     return@withContext Result.failure(

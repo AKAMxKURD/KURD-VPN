@@ -2635,7 +2635,7 @@ class KurdVpnService : VpnService() {
         val cacheKind = when {
             pureKind.isNotBlank() -> pureKind
             def.id == "wiw" || def.id.startsWith("psiphon") ||
-                def.id.startsWith("tor") -> "wg"
+                def.id in listOf("tor", "tor_wg", "tor_masque") -> "wg"
             def.id == "mim" -> "masque"
             def.kind == Kind.AI ->
                 if (catalogMethodOr(Prefs.str("ai_method", "psiphon_wg"),
@@ -2650,7 +2650,7 @@ class KurdVpnService : VpnService() {
             (def.id in listOf("masque", "wg", "gool", "wiw", "mim",
                 "smart", "aethon_config") ||
                 def.id.startsWith("psiphon") ||
-                def.id.startsWith("tor") ||
+                def.id in listOf("tor", "tor_wg", "tor_masque") ||
                 def.kind == Kind.AI || def.kind == Kind.GAME) &&
             opts.psiphonMode != "only" && opts.torMode != "only" &&
             opts.torCountry.isBlank()
