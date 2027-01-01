@@ -11,7 +11,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -1667,261 +1673,138 @@ fun HomeScreen(
             }
 
             }
-            // 3. Two swipe pages (Instagram-style carousel):
-            // page 1 = current stats, page 2 = live connect stages.
-            // Smooth finger-following swipe: both pages sit side
-            // by side, the row tracks the finger 1:1, then springs
-            // to the nearest page. Dots grow/shrink with progress.
-            val pagerScope = androidx.compose.runtime.rememberCoroutineScope()
+            // 3. Two swipe pages: page 1 = stats + protocol
+            // settings + badges, page 2 = live connect stages.
+            // ONE full-width panel at a time, ever. The old
+            // side-by-side Row (4 pages wide, offset by hand)
+            // rested half-way on akma's phone in 6.14.37 AND
+            // 6.14.42 — both panels half-width, text cut on
+            // both sides — because the wide Row is placed by
+            // RTL start alignment and the offset never matched
+            // the real page width. No Row, no offset math now:
+            // AnimatedContent shows exactly one page, swipe
+            // either direction flips 1<->2 circularly.
             var homePage by remember { mutableStateOf(0) }
-            // Offset is plain synchronous state: drag events set it
-            // directly on the UI thread. (Before, every drag event
-            // launched an async snapTo coroutine; a queued snap could
-            // run after drag-end and cancel the settle spring, leaving
-            // the pager stuck half-way with both panels cut off.)
-            var pagerOffsetPx by remember { mutableStateOf(0f) }
-            var pagerWidthPx by remember { mutableStateOf(0f) }
-            var pagerSettleJob by remember {
-                mutableStateOf<kotlinx.coroutines.Job?>(null) }
-            var pagerGen by remember { mutableStateOf(0) }
-            val pagerProgress by remember {
-                derivedStateOf {
-                    if (pagerWidthPx > 0f) {
-                        val pos = -pagerOffsetPx / pagerWidthPx - 1f
-                        ((pos % 2f) + 2f) % 2f
-                    } else 0f
-                }
-            }
+            var slideDir by remember { mutableStateOf(1) }
             var dragTotal by remember { mutableStateOf(0f) }
-            fun settlePager(targetIndex: Int) {
-                val w = pagerWidthPx
-                if (w <= 0f) return
-                val gen = ++pagerGen
-                pagerSettleJob?.cancel()
-                val anim = Animatable(pagerOffsetPx)
-                pagerSettleJob = pagerScope.launch {
-                    try {
-                        anim.animateTo(-targetIndex * w,
-                            spring(dampingRatio = 0.85f,
-                                stiffness = 220f)) {
-                            if (gen == pagerGen)
-                                pagerOffsetPx = value
-                        }
-                    } finally {
-                        // Never rest between pages: if this settle is
-                        // still the current one, land exactly on the
-                        // normalized middle copy of the target page.
-                        if (gen == pagerGen) {
-                            val norm = when (targetIndex) {
-                                0 -> 2; 3 -> 1; else -> targetIndex
-                            }
-                            pagerOffsetPx = -norm * w
-                        }
+            fun flipHomePage(dir: Int) {
+                slideDir = dir
+                homePage = 1 - homePage
+            }
+            Box(Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragTotal = 0f },
+                        onDragEnd = {
+                            if (dragTotal < -60f) flipHomePage(1)
+                            else if (dragTotal > 60f)
+                                flipHomePage(-1)
+                        },
+                        onDragCancel = { dragTotal = 0f },
+                    ) { change, amount ->
+                        change.consume()
+                        dragTotal += amount
                     }
-                }
-            }
-            fun goHomePage(page: Int) {
-                homePage = page
-                settlePager(page + 1)
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))) {
-                val pageWidthPx = with(LocalDensity.current) {
-                    maxWidth.toPx() }
-                LaunchedEffect(pageWidthPx) {
-                    val first = pagerWidthPx == 0f
-                    pagerWidthPx = pageWidthPx
-                    if (pageWidthPx > 0f && (first ||
-                            pagerOffsetPx == 0f)) {
-                        // Start on the middle copy of page 1 (stats),
-                        // exactly one full page wide, nothing cut.
-                        pagerOffsetPx = -(homePage + 1) * pageWidthPx
-                    }
-                }
-                fun goToPage(page: Int) = goHomePage(page)
-                val pageWidthDp = maxWidth
-                CompositionLocalProvider(
-                    LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Row(Modifier.requiredWidth(pageWidthDp * 4)
-                        .offset { IntOffset(
-                            pagerOffsetPx.roundToInt(), 0) }
-                        .pointerInput(pageWidthPx) {
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    dragTotal = 0f
-                                    // Finger owns the pager now: stop
-                                    // any settle so it cannot fight or
-                                    // be cancelled half-way later.
-                                    pagerGen++
-                                    pagerSettleJob?.cancel()
-                                },
-                                onDragEnd = {
-                                    // Circular: either direction
-                                    // flips page1<->page2 forever.
-                                    val startIndex = homePage + 1
-                                    val targetIndex = when {
-                                        dragTotal < -60f ->
-                                            startIndex + 1
-                                        dragTotal > 60f ->
-                                            startIndex - 1
-                                        else -> startIndex
-                                    }.coerceIn(0, 3)
-                                    homePage = (targetIndex + 1) % 2
-                                    settlePager(targetIndex)
-                                },
-                                onDragCancel = { goToPage(homePage) },
-                            ) { change, amount ->
-                                change.consume()
-                                dragTotal += amount
-                                pagerOffsetPx = (pagerOffsetPx + amount)
-                                    .coerceIn(-pageWidthPx * 3, 0f)
+                }) {
+                AnimatedContent(
+                    targetState = homePage,
+                    transitionSpec = {
+                        (slideInHorizontally(tween(320)) { w ->
+                            slideDir * w } + fadeIn(tween(320)))
+                            .togetherWith(
+                                slideOutHorizontally(tween(320)) {
+                                    w -> -slideDir * w } +
+                                    fadeOut(tween(320)))
+                    },
+                    label = "homePages",
+                ) { page ->
+                    if (page == 1) {
+                        HomeStagesCard(accent = accent,
+                            defId = def.id)
+                    } else {
+                        Column(verticalArrangement =
+                            Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.fillMaxWidth()
+                                .padding(horizontal = 24.dp)
+                                .shadow(18.dp,
+                                    RoundedCornerShape(24.dp),
+                                    clip = false,
+                                    spotColor = accent.copy(
+                                        alpha = 0.35f))
+                                .border(1.dp,
+                                    Brush.verticalGradient(listOf(
+                                        accent.copy(alpha = 0.55f),
+                                        Color.White.copy(
+                                            alpha = 0.10f),
+                                        accent.copy(alpha = 0.30f))),
+                                    RoundedCornerShape(24.dp))) {
+                                HomeStatusCard(
+                                    defId = def.id,
+                                    accent = accent,
+                                    onOpenSettings = {
+                                        openDetail(def.id) },
+                                )
                             }
-                        }) {
-                        Box(Modifier.requiredWidth(pageWidthDp)) {
-                            CompositionLocalProvider(
-                                LocalLayoutDirection provides
-                                    if (L.rtl) LayoutDirection.Rtl
-                                    else LayoutDirection.Ltr) {
-                                HomeStagesCard(accent = accent,
-                                    defId = def.id)
+                            Row(Modifier.fillMaxWidth()
+                                .padding(horizontal = 24.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .shadow(10.dp,
+                                    RoundedCornerShape(18.dp),
+                                    clip = false,
+                                    spotColor = accent.copy(
+                                        alpha = 0.30f))
+                                .background(Color(0xFF171113))
+                                .border(1.dp,
+                                    accent.copy(alpha = 0.40f),
+                                    RoundedCornerShape(18.dp))
+                                .clickable { openDetail(def.id) }
+                                .padding(horizontal = 16.dp,
+                                    vertical = 8.dp),
+                                verticalAlignment =
+                                    Alignment.CenterVertically,
+                                horizontalArrangement =
+                                    Arrangement.SpaceBetween) {
+                                Row(verticalAlignment =
+                                    Alignment.CenterVertically,
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(12.dp)) {
+                                    KurdSmallIconBadge(42.dp,
+                                        accent) {
+                                        KurdIconGear(lerp(accent,
+                                            Color(0xFFFF4D62),
+                                            0.30f), 23.dp)
+                                    }
+                                    Column {
+                                        Text(tr("تنظیمات پروتکل",
+                                            "Protocol settings",
+                                            "ڕێکخستنی پرۆتۆکۆڵ"),
+                                            fontSize = 11.sp,
+                                            color =
+                                                KurdColors.TextDim)
+                                        Text(methodName(def),
+                                            fontSize = 16.sp,
+                                            fontWeight =
+                                                FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow =
+                                                TextOverflow.Ellipsis)
+                                    }
+                                }
+                                Text("‹", fontSize = 26.sp,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold)
                             }
-                        }
-                        Box(Modifier.requiredWidth(pageWidthDp)) {
-                            CompositionLocalProvider(
-                                LocalLayoutDirection provides
-                                    if (L.rtl) LayoutDirection.Rtl
-                                    else LayoutDirection.Ltr) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-                .shadow(18.dp, RoundedCornerShape(24.dp), clip = false,
-                    spotColor = accent.copy(alpha = 0.35f))
-                .border(1.dp, Brush.verticalGradient(listOf(
-                    accent.copy(alpha = 0.55f),
-                    Color.White.copy(alpha = 0.10f),
-                    accent.copy(alpha = 0.30f))),
-                    RoundedCornerShape(24.dp))) {
-                HomeStatusCard(
-                    defId = def.id,
-                    accent = accent,
-                    onOpenSettings = { openDetail(def.id) },
-                )
-            }
-
-            // Wide row on top (sample server-select shape) =
-            // protocol settings button; badges stay below it.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .shadow(10.dp, RoundedCornerShape(18.dp), clip = false,
-                    spotColor = accent.copy(alpha = 0.30f))
-                .background(Color(0xFF171113))
-                .border(1.dp, accent.copy(alpha = 0.40f),
-                    RoundedCornerShape(18.dp))
-                .clickable { openDetail(def.id) }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    KurdSmallIconBadge(42.dp, accent) {
-                        KurdIconGear(lerp(accent,
-                            Color(0xFFFF4D62), 0.30f), 23.dp)
-                    }
-                    Column {
-                        Text(tr("تنظیمات پروتکل",
-                            "Protocol settings", "ڕێکخستنی پرۆتۆکۆڵ"),
-                            fontSize = 11.sp,
-                            color = KurdColors.TextDim)
-                        Text(methodName(def), fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Text("‹", fontSize = 26.sp, color = accent,
-                    fontWeight = FontWeight.Bold)
-            }
-            HomeBadges(accent = accent,
-                onLastConnect = { id ->
-                    com.kurd.vpn.core.Prefs.setStr(
-                        "selected_method", id)
-                    com.kurd.vpn.core.Prefs.setStr("method", id)
-                    start(id, country)
-                })
-            }
-                            }
-                        }
-                        Box(Modifier.requiredWidth(pageWidthDp)) {
-                            CompositionLocalProvider(
-                                LocalLayoutDirection provides
-                                    if (L.rtl) LayoutDirection.Rtl
-                                    else LayoutDirection.Ltr) {
-                                HomeStagesCard(accent = accent,
-                                    defId = def.id)
-                            }
-                        }
-                        Box(Modifier.requiredWidth(pageWidthDp)) {
-                            CompositionLocalProvider(
-                                LocalLayoutDirection provides
-                                    if (L.rtl) LayoutDirection.Rtl
-                                    else LayoutDirection.Ltr) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-                .shadow(18.dp, RoundedCornerShape(24.dp), clip = false,
-                    spotColor = accent.copy(alpha = 0.35f))
-                .border(1.dp, Brush.verticalGradient(listOf(
-                    accent.copy(alpha = 0.55f),
-                    Color.White.copy(alpha = 0.10f),
-                    accent.copy(alpha = 0.30f))),
-                    RoundedCornerShape(24.dp))) {
-                HomeStatusCard(
-                    defId = def.id,
-                    accent = accent,
-                    onOpenSettings = { openDetail(def.id) },
-                )
-            }
-
-            // Wide row on top (sample server-select shape) =
-            // protocol settings button; badges stay below it.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .shadow(10.dp, RoundedCornerShape(18.dp), clip = false,
-                    spotColor = accent.copy(alpha = 0.30f))
-                .background(Color(0xFF171113))
-                .border(1.dp, accent.copy(alpha = 0.40f),
-                    RoundedCornerShape(18.dp))
-                .clickable { openDetail(def.id) }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    KurdSmallIconBadge(42.dp, accent) {
-                        KurdIconGear(lerp(accent,
-                            Color(0xFFFF4D62), 0.30f), 23.dp)
-                    }
-                    Column {
-                        Text(tr("تنظیمات پروتکل",
-                            "Protocol settings", "ڕێکخستنی پرۆتۆکۆڵ"),
-                            fontSize = 11.sp,
-                            color = KurdColors.TextDim)
-                        Text(methodName(def), fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Text("‹", fontSize = 26.sp, color = accent,
-                    fontWeight = FontWeight.Bold)
-            }
-            HomeBadges(accent = accent,
-                onLastConnect = { id ->
-                    com.kurd.vpn.core.Prefs.setStr(
-                        "selected_method", id)
-                    com.kurd.vpn.core.Prefs.setStr("method", id)
-                    start(id, country)
-                })
-            }
-                            }
+                            HomeBadges(accent = accent,
+                                onLastConnect = { id ->
+                                    com.kurd.vpn.core.Prefs
+                                        .setStr("selected_method",
+                                            id)
+                                    com.kurd.vpn.core.Prefs
+                                        .setStr("method", id)
+                                    start(id, country)
+                                })
                         }
                     }
                 }
@@ -1929,14 +1812,16 @@ fun HomeScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 for (i in 0..1) {
-                    val dist = kotlin.math.abs(pagerProgress - i)
-                    val closeness = 1f - minOf(dist, 2f - dist)
                     Box(Modifier
-                        .size((5f + 3f * closeness).dp)
+                        .size(if (homePage == i) 8.dp else 5.dp)
                         .clip(CircleShape)
                         .background(accent.copy(
-                            alpha = 0.30f + 0.70f * closeness))
-                        .clickable { goHomePage(i) })
+                            alpha = if (homePage == i) 1f
+                                else 0.30f))
+                        .clickable {
+                            if (homePage != i) flipHomePage(
+                                if (i > homePage) 1 else -1)
+                        })
                 }
             }
             Spacer(Modifier.height(10.dp))

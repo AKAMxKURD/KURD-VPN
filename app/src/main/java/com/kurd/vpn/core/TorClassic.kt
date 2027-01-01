@@ -53,6 +53,7 @@ object TorClassic : Engine {
 
     /** Resolver choices for DNSTT, in settings order. */
     val DNSTT_RESOLVERS = listOf(
+        "auto" to "خودکار (برنامه خودش همه را تست می‌کند)",
         "google" to "Google DoH (dns.google)",
         "cloudflare" to "Cloudflare DoH (1.1.1.1)",
         "quad9" to "Quad9 DoH (9.9.9.9)",
@@ -95,15 +96,25 @@ object TorClassic : Engine {
             DnsttResolver("Cloudflare DoT 1.1.1.1",
                 listOf("-dot", "1.1.1.1:853")),
         )
+        // "auto" (default): the app tests every resolver itself —
+        // the user never has to try them one by one. A manual
+        // choice only moves that resolver to the front; the rest
+        // are still tried automatically if it carries no stream.
+        val autoOrder = listOf(2, 5, 4, 6, 0, 1, 3, 8, 7)
         val first = when (choice) {
-            "cloudflare", "dot_cloudflare", "udp_cloudflare" -> 2
+            "cloudflare" -> 2
+            "dot_cloudflare" -> 8
+            "udp_cloudflare" -> 5
             "quad9" -> 6
             "udp_google" -> 4
             "dot_google" -> 7
-            else -> 0
+            "google" -> 0
+            else -> -1
         }
-        return listOf(all[first]) + all.filterIndexed { i, _ ->
-            i != first }
+        val order = if (first >= 0)
+            listOf(first) + autoOrder.filter { it != first }
+        else autoOrder
+        return order.map { all[it] }
     }
 
     /** Minimal DNS wire query: TXT for a probe label under the
@@ -172,6 +183,36 @@ object TorClassic : Engine {
         }
     }
 
+    /** Prove a dnstt local end really carries traffic: TLS
+     *  handshake through the tunnel to the Tor bridge relay.
+     *  The relay's certificate is self-signed, so handshake
+     *  failure AFTER receiving it still proves bytes flowed
+     *  both ways; timeout/reset/EOF proves they did not. */
+    private fun testDnsttStream(port: Int,
+        timeoutMs: Int): Boolean {
+        var sock: javax.net.ssl.SSLSocket? = null
+        return try {
+            val factory = javax.net.ssl.SSLSocketFactory
+                .getDefault() as javax.net.ssl.SSLSocketFactory
+            sock = factory.createSocket() as
+                javax.net.ssl.SSLSocket
+            sock.connect(java.net.InetSocketAddress(
+                "127.0.0.1", port), 3_000)
+            sock.soTimeout = timeoutMs
+            sock.startHandshake()
+            true // verified cert: definitely traffic
+        } catch (e: javax.net.ssl.SSLHandshakeException) {
+            // Relay answered with its self-signed cert.
+            val m = (e.message ?: "").lowercase()
+            "certificate" in m || "trust" in m ||
+                "path" in m || "pkix" in m
+        } catch (_: Throwable) {
+            false
+        } finally {
+            try { sock?.close() } catch (_: Throwable) {}
+        }
+    }
+
     /** Start dnstt-clients for the public bridges. Resolvers are
      *  probed in parallel first (IP-literal only); Tor is started
      *  by the caller ONLY with bridge lines whose local listener
@@ -208,11 +249,12 @@ object TorClassic : Engine {
                 else -> "بی‌جواب/تست‌نشدنی"
             }
         })
-        // Try working resolvers first (priority order), then the
-        // unprobeable DoT ones; at most 3 resolver rounds.
+        // Try every answering resolver (DoH and UDP), then the
+        // unprobeable DoT ones, until one really carries a
+        // stream — the user never tests resolvers by hand.
         val rounds = (working + candidates.filter {
             it.dohUrl.isBlank() && it.udpAddr.isBlank()
-        }).distinctBy { it.name }.take(3)
+        }).distinctBy { it.name }.take(6)
         if (rounds.isEmpty()) {
             return Result.failure(IllegalStateException(
                 "همهٔ resolverهای DNSTT روی این اینترنت بسته‌اند " +
@@ -247,40 +289,65 @@ object TorClassic : Engine {
                                         log("dnstt: $it")
                                 }
                         } catch (_: Throwable) {}
+                        log("dnstt: کلاینت پل ${b.domain} " +
+                            "بسته شد (کد " +
+                            (try { proc.exitValue() }
+                             catch (_: Throwable) { -1 }) + ")")
                     }.apply { isDaemon = true }.start()
                     lines += "127.0.0.1:$localPort ${b.fingerprint}"
                 }
-                // Only bridge lines whose local listener really
-                // accepts go to Tor; dead clients are dropped.
-                val acceptDeadline =
-                    System.currentTimeMillis() + 12_000
-                var accepting = emptyList<Int>()
-                while (System.currentTimeMillis() < acceptDeadline) {
-                    accepting = ports.indices.filter { idx ->
-                        procs[idx].isAlive && try {
-                            java.net.Socket().use { s ->
-                                s.connect(java.net.InetSocketAddress(
-                                    "127.0.0.1", ports[idx]), 700)
-                                true
-                            }
-                        } catch (_: Throwable) { false }
-                    }
-                    if (accepting.size == ports.size) break
-                    if (procs.none { it.isAlive }) break
-                    Thread.sleep(600)
+                // A listening local port proves NOTHING: the
+                // kernel accepts into the backlog even while the
+                // Noise/smux handshake with the bridge is still
+                // dead (akma log 2027-01-01: "ready", then Tor
+                // refused on every local port). Prove a real
+                // stream per bridge: TLS handshake through the
+                // tunnel to the Tor relay — the relay answers
+                // with its (self-signed) certificate, so a cert
+                // error here is proof traffic really flowed.
+                log("dnstt: با resolver «${resolver.name}» " +
+                    "جریان واقعی هر پل تست می‌شود " +
+                    "(تا حدود یک دقیقه طول می‌کشد)…")
+                val proven = java.util.concurrent
+                    .ConcurrentHashMap<Int, Boolean>()
+                val testers = ports.indices.map { idx ->
+                    Thread {
+                        proven[idx] = procs[idx].isAlive &&
+                            testDnsttStream(ports[idx], 55_000)
+                    }.apply { isDaemon = true; start() }
                 }
-                if (accepting.isNotEmpty()) {
-                    dnsttProcesses = procs
-                    log("dnstt: resolver «${resolver.name}» جواب داد؛ " +
-                        "${accepting.size} پل محلی آماده است (" +
-                        accepting.joinToString("، ") {
-                            DNSTT_BRIDGES[it].domain
-                        } + ")؛ حالا تور شروع می‌شود")
-                    return Result.success(
-                        accepting.map { lines[it] })
+                val testDeadline =
+                    System.currentTimeMillis() + 60_000
+                for (t in testers) {
+                    val remain = testDeadline -
+                        System.currentTimeMillis()
+                    if (remain > 0) t.join(remain)
                 }
-                log("dnstt: resolver «${resolver.name}» درگاه محلی " +
-                    "نداد؛ resolver بعدی امتحان می‌شود")
+                val good = ports.indices.filter {
+                    proven[it] == true && procs[it].isAlive }
+                log("dnstt: نتیجهٔ جریان با «${resolver.name}»: " +
+                    ports.indices.joinToString("، ") {
+                        DNSTT_BRIDGES[it].domain + "=" +
+                            if (it in good) "ترافیک رد شد ✓"
+                            else "ترافیک رد نشد"
+                    })
+                if (good.isNotEmpty()) {
+                    // Keep only proven bridges; kill the rest so
+                    // Tor never wastes minutes on dead ports.
+                    ports.indices.filter { it !in good }
+                        .forEach {
+                            CoreProcesses.unprotect(procs[it])
+                            CoreProcesses.killTree(procs[it])
+                        }
+                    dnsttProcesses = good.map { procs[it] }
+                    log("dnstt: resolver «${resolver.name}» و " +
+                        "${good.size} پل ثابت شد؛ حالا تور " +
+                        "شروع می‌شود")
+                    return Result.success(good.map { lines[it] })
+                }
+                log("dnstt: با «${resolver.name}» هیچ پلی " +
+                    "ترافیک رد نکرد؛ resolver بعدی خودکار " +
+                    "امتحان می‌شود")
                 dnsttProcesses = procs; stopDnstt()
             } catch (e: Throwable) {
                 dnsttProcesses = procs; stopDnstt()
@@ -289,8 +356,9 @@ object TorClassic : Engine {
             }
         }
         return Result.failure(IllegalStateException(
-            "DNSTT وصل نشد: resolverها تست شدند ولی هیچ پل محلی " +
-            "آماده نشد؛ روی این اینترنت راه DNS تونل بسته است. " +
+            "DNSTT وصل نشد: همهٔ resolverها خودکار تست شدند " +
+            "ولی هیچ‌کدام ترافیک تور را از پل‌های DNSTT رد " +
+            "نکردند؛ روی این اینترنت راه DNS تونل بسته است. " +
             "روش دیگری مثل WebTunnel را بزن."))
     }
 
@@ -351,9 +419,10 @@ object TorClassic : Engine {
 
     override fun isRunning(): Boolean = process?.isAlive == true
 
-    override fun stop() {
+    /** Stop tor only, keeping dnstt clients (they are started
+     *  BEFORE tor and tor connects through them). */
+    private fun stopTorOnly() {
         bootstrapped = false
-        stopDnstt()
         val p = process ?: return
         // v6.11.1: classic tor must never outlive its own connect —
         // a surviving tor (plus its lyrebird helper) starves every
@@ -361,6 +430,11 @@ object TorClassic : Engine {
         // Engines.stopAll can reap it even if killTree struggles.
         CoreProcesses.unprotect(p)
         if (CoreProcesses.killTree(p) && process === p) process = null
+    }
+
+    override fun stop() {
+        stopTorOnly()
+        stopDnstt()
     }
 
     /** Copy the bundled geoip databases next to the torrc once
@@ -404,9 +478,20 @@ object TorClassic : Engine {
                 "کشور ${cc.uppercase()} خروجی واقعی تور ندارد و وعده " +
                     "داده نمی‌شود؛ کشور دیگری از لیست تور انتخاب کن."))
         }
-        stop()
+        // ROOT CAUSE of akma's 2027-01-01 DNSTT log: this used
+        // to call stop(), which also killed the dnstt clients
+        // started seconds earlier — Tor then hit refused local
+        // ports for minutes. Plain bridge lines ARE the dnstt
+        // local ends: keep those clients alive.
+        val earlyBridges = sanitizeBridgeLines(bridgeLines)
+        stopTorOnly()
+        if (earlyBridges.isEmpty() ||
+            earlyBridges.any { !it.first().isDigit() }) {
+            stopDnstt()
+        }
         bootstrapped = false
         lastBootstrapPct = 0
+        synchronized(warnGate) { warnGate.clear() }
         val dir = File(ctx.filesDir, "tor-classic").apply { mkdirs() }
         val dataDir = File(dir, "data").apply { mkdirs() }
         val (geoip, geoip6) = try {
@@ -513,6 +598,9 @@ object TorClassic : Engine {
                                     "connect-refused"
                                 "private" in line.lowercase() ->
                                     "private-addr"
+                                "connections have failed" in line ||
+                                    "died in state" in line ->
+                                    "conn-failed"
                                 else -> line.take(60)
                             }
                             val nowMs = System.currentTimeMillis()

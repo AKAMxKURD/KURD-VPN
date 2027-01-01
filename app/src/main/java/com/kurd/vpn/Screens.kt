@@ -5515,14 +5515,14 @@ fun FirewallBody() {
 @Composable
 fun DnsttBody() {
     var resolver by remember { mutableStateOf(
-        Prefs.str("tor_dnstt_resolver", "google")) }
+        Prefs.str("tor_dnstt_resolver", "auto")) }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("تونل DNS اضطراری", "Emergency DNS tunnel",
                 "تونێلی DNSی فریاکەوتن"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text(tr("۱) چیزی لازم نیست بچسبانی؛ پل‌های عمومی تور برای ایران داخل برنامه‌اند. ۲) خیلی کند است؛ فقط وقتی روش‌های دیگر وصل نمی‌شوند. ۳) اگر وصل نشد، resolver زیر را عوض کن و دوباره وصل شو.",
-                "1) Nothing to paste; public Tor bridges for Iran are built in. 2) Very slow; only when other methods fail. 3) If it fails, change the resolver below and retry.",
+            Text(tr("۱) چیزی لازم نیست بچسبانی؛ پل‌های عمومی تور برای ایران داخل برنامه‌اند. ۲) خیلی کند است؛ فقط وقتی روش‌های دیگر وصل نمی‌شوند. ۳) لازم نیست resolverها را خودت تست کنی؛ برنامه همه را خودکار تست می‌کند و هر کدام ترافیک رد کرد همان را برمی‌دارد.",
+                "1) Nothing to paste; public Tor bridges for Iran are built in. 2) Very slow; only when other methods fail. 3) You never test resolvers by hand; the app tests them all and picks one that really carries traffic.",
                 "١) هیچ پێویست نییە بچەسپێنیت. ٢) زۆر خاوە. ٣) resolver بگۆڕە."),
                 fontSize = 13.sp, lineHeight = 20.sp)
             Text(tr("resolver (راه رسیدن به پل)", "Resolver",

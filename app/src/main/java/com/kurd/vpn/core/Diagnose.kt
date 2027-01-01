@@ -475,6 +475,15 @@ object Diagnose {
                     "دیگری انتخاب کن؛ آمریکا و هلند معمولاً " +
                     "پروکسی رایگان بیشتری دارند.",
                 stage = "پروکسی کشور دلخواه")
+        if (has("DNSTT جلو نرفت", "ترافیک تور را از پل‌های DNSTT",
+                "راه DNS تونل بسته"))
+            out += Finding(
+                "مرحلهٔ DNSTT: resolverها خودکار تست شدند ولی " +
+                    "تونل DNS ترافیک تور را رد نکرد؛ لازم نیست " +
+                    "خودت resolverها را یکی‌یکی تست کنی.",
+                "WebTunnel یا Snowflake را بزن؛ DNSTT فقط " +
+                    "اضطراری و خیلی کند است.",
+                stage = "تونل DNS (DNSTT)")
         // Port busy.
         if (has("address already in use", "bind failed", "پورت گرفته شده"))
             out += Finding(

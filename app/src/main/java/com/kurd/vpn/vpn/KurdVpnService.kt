@@ -2639,7 +2639,7 @@ class KurdVpnService : VpnService() {
                     "گرفتن خودکار پل $type نشد: ${e.message}"))
             }
         } else if (def.id == "tor_dnstt") {
-            val resolver = Prefs.str("tor_dnstt_resolver", "google")
+            val resolver = Prefs.str("tor_dnstt_resolver", "auto")
             LogStore.net("تور + DNSTT: تونل DNS به پل‌های عمومی " +
                 "ایران با resolver $resolver؛ خیلی کند و اضطراری است، " +
                 "چند دقیقه صبر کن")
