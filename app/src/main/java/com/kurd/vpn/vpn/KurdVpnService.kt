@@ -1874,6 +1874,12 @@ class KurdVpnService : VpnService() {
             opts.outlineFastProof -> 2
             opts.depth == TestDepth.FAST -> 4
             opts.depth == TestDepth.DEEP -> if (slow) 5 else 4
+            // WebTunnel phone-proven connected+stayed in
+            // 6.14.42 (akma «بقیه وصل»): keep its old generous
+            // proof budget; only the failing Tor transports
+            // got the shorter bounded proof.
+            def.id == "tor_webtunnel" -> 6
+            def.id == "i2p" -> 6
             opts.isTor -> 3
             slow -> 8
             else -> 4
@@ -1883,7 +1889,8 @@ class KurdVpnService : VpnService() {
             opts.outlineFastProof -> 4_000
             opts.depth == TestDepth.FAST -> 2_500
             opts.depth == TestDepth.DEEP -> 4_000
-            def.id == "i2p" -> 25_000
+            def.id == "i2p" -> 45_000
+            def.id == "tor_webtunnel" -> 20_000
             opts.isTor -> 15_000
             else -> if (configLike) 8_000 else 10_000
         }
@@ -1925,8 +1932,17 @@ class KurdVpnService : VpnService() {
                 val pingD = async(Dispatchers.IO) {
                     when {
                         def.id == "i2p" ->
-                            NetTools.pingThroughSocks(
-                                port, "http://stats.i2p/", tMs)
+                            // Real .i2p proof by known b32
+                            // (stats.i2p / i2p-projekt.i2p):
+                            // plain stats.i2p is not in the
+                            // address book yet on first run
+                            // (akma log 2027-01-01).
+                            NetTools.pingThroughSocks(port,
+                                if (attempt % 2 == 1)
+                                    "http://kqypgjpjwrphnzebod5ev3ts2vtii6e5tntrg4rnfijqc7rypldq.b32.i2p/"
+                                else
+                                    "http://udhdrtrcetjm5sxzskjyr5ztpeszydbh4dpl3pl4utgqqw2v4jna.b32.i2p/",
+                                tMs)
                         // Tor: ONE light endpoint per attempt,
                         // rotating — not 3 sequential timeouts
                         // x 6 identical rounds (akma obfs4 log
@@ -1948,7 +1964,7 @@ class KurdVpnService : VpnService() {
                 ping = pingD.await()
                 if (exit == null) exit = exitD.await()
             }
-            if (ping < 0 && directLike) {
+            if (ping < 0 && directLike && def.id != "i2p") {
                 for (url in listOf("https://dl.google.com/generate_204",
                         "https://www.google.com/")) {
                     if (opts.testMode && opts.remainingMs() < 700L) break
@@ -1999,8 +2015,16 @@ class KurdVpnService : VpnService() {
                 val pause = when (opts.depth) {
                     TestDepth.FAST -> 700L
                     TestDepth.DEEP -> 1_200L
-                    null -> if (slow) 1_500L else 800L
+                    // I2P warms over minutes; staged waits,
+                    // not 8 attempts in 10 seconds.
+                    null -> if (def.id == "i2p") 20_000L
+                        else if (slow) 1_500L else 800L
                 }
+                if (def.id == "i2p" && !opts.testMode)
+                    LogStore.net("I2P: شبکه هنوز در حال " +
+                        "گرم‌شدن است؛ مرحلهٔ $attempt از " +
+                        "$attempts — 20 ثانیه صبر و دوباره " +
+                        "تست سایت داخلی ‎.i2p‎…")
                 delay(if (opts.testMode)
                     minOf(pause, (opts.remainingMs() - 700L).coerceAtLeast(0L))
                     else pause)
@@ -2146,7 +2170,8 @@ class KurdVpnService : VpnService() {
         if (def.id == "i2p") {
             // .i2p names resolve inside I2P itself; clearnet DNS
             // through the router is not promised (outproxy off).
-            LogStore.net("I2P: رسیدن واقعی به ‎stats.i2p‎ از داخل " +
+            LogStore.net("I2P: رسیدن واقعی به سایت داخلی ‎.i2p‎ " +
+                "(stats.i2p با آدرس b32) از داخل " +
                 "روتر اثبات شد · پینگ $ping ms · اینترنت عادی و " +
                 "کشور خروجی قول داده نمی‌شود")
             return Proof(ping, null, true, ping)

@@ -94,6 +94,19 @@ object LogStore {
             line = line.replace(Regex(
                 "(?i)(shared secret|representative)\\s*[:=].*"),
                 "$1 ***")
+            // i2pd SSU2 prints the user's external IP + tokens;
+            // never show them in the user log (akma log).
+            if (line.contains("SSU2", true) ||
+                line.contains("external address", true) ||
+                line.contains("i2p:", true))
+                line = line.replace(Regex(
+                    "\\b(?!127\\.)(?!192\\.0\\.2\\.)" +
+                        "(\\d{1,3}\\.){3}\\d{1,3}(:\\d+)?"),
+                    "***")
+            line = line.replace(Regex(
+                "(?i)(token|session key|introducer)\\b" +
+                    "[^A-Za-z0-9+/=]{0,4}[A-Za-z0-9+/=_-]{8,}"),
+                "$1 ***")
             val spam = line.contains("endpoint is not ready yet") ||
                 line.contains("build dep") ||
                 line.contains("run DNS:") ||

@@ -449,7 +449,21 @@ object Diagnose {
                 "فقط خط کامل پل را بچسبان، بدون هیچ متن اضافه " +
                     "قبل یا بعدش.",
                 stage = "خواندن خط پل")
-        if ((methodFa.contains("I2P") || has("i2pd", "reseed")) &&
+        if ((methodFa.contains("I2P") || has("i2pd")) &&
+            has("RouterInfo", "sahil", "تونل خروجی",
+                "outbound tunnel", "گرم‌شدن") &&
+            !has("totally failed"))
+            out += Finding(
+                "reseed شبکهٔ I2P انجام شد و روترها بارگذاری " +
+                    "شدند؛ شبکه هنوز در حال گرم‌شدن بود " +
+                    "(تونل ورودی/همتا کم) و سایت داخلی ‎.i2p‎ " +
+                    "در وقت تست جواب نداد. این خرابی reseed نیست.",
+                "دوباره بزن و چند دقیقه صبر کن؛ I2P آزمایشی " +
+                    "و خیلی کند است و بیشتر برای سایت‌های " +
+                    "داخلی ‎.i2p‎ است، اینترنت عادی قول " +
+                    "داده نمی‌شود.",
+                stage = "گرم‌شدن شبکهٔ I2P")
+        else if ((methodFa.contains("I2P") || has("i2pd", "reseed")) &&
             has("reseed", "0 روتر", "totally failed"))
             out += Finding(
                 "روتر I2P در مرحلهٔ reseed ماند: سرورهای رسمی " +

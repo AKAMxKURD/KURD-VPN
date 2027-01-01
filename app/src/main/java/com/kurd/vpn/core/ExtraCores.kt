@@ -48,11 +48,24 @@ private fun startLogged(
     val p = pb.start()
     CoreProcesses.protect(p)
     Thread {
+        var routerInfos = 0
         try {
             p.inputStream.bufferedReader().forEachLine { line ->
                 if (line.isNotBlank()) {
                     onLine(line)
-                    LogStore.net("$tag: ${line.take(280)}")
+                    // i2pd RouterInfo flood: summarize, the
+                    // user log stays readable (akma log).
+                    if (tag == "i2p" &&
+                        line.contains("RouterInfo", true) &&
+                        !line.contains("reseed", true)) {
+                        routerInfos++
+                        if (routerInfos % 25 == 0)
+                            LogStore.net("i2p: تا حالا " +
+                                "$routerInfos روتر (RouterInfo) " +
+                                "بارگذاری شد؛ شبکه در حال " +
+                                "گرم‌شدن است…")
+                    } else LogStore.net(
+                        "$tag: ${line.take(280)}")
                 }
             }
         } catch (_: Throwable) {}
@@ -416,9 +429,14 @@ object I2pEngine : Engine {
             }
             LogStore.net("I2P reseed: $host جواب نداد/بسته بود")
         }
-        LogStore.net("I2P reseed: هیچ‌کدام از ${RESEED_HOSTS.size} " +
-            "سرور رسمی روی این اینترنت جواب نداد؛ روتر بدون " +
-            "reseed بالا نمی‌آید.")
+        // Pre-check only: i2pd itself tries the same list with
+        // its own resolver and DID succeed on akma's phone
+        // (reseed.sahil.world) after this pre-check failed —
+        // never claim reseed failed from the pre-check alone.
+        LogStore.net("I2P reseed: پیش‌چک برنامه از " +
+            "${RESEED_HOSTS.size} سرور جواب نگرفت؛ خود روتر " +
+            "i2pd حالا همان سرورها را با راه خودش امتحان " +
+            "می‌کند (ممکن است موفق شود).")
         return null
     }
 
@@ -480,6 +498,9 @@ object I2pEngine : Engine {
             threshold = 25
             [limits]
             transittunnels = 0
+            [addressbook]
+            defaulturl = http://joajgazyztfssty4w2on5oaqksz6tqoxbduy553y34mf4byv6gpq.b32.i2p/export/alive-hosts.txt
+            subscriptions = http://stats.i2p/cgi-bin/newhosts.txt,http://inr.i2p/export/alive-hosts.txt
             [persist]
             profiles = true
             """.trimIndent())
@@ -495,8 +516,12 @@ object I2pEngine : Engine {
                 "--datadir=${dir.absolutePath}"), dir, "i2p") { line ->
                 if (line.contains("tunnels", true) ||
                     line.contains("RouterInfo", true) ||
-                    line.contains("integrated", true))
+                    line.contains("integrated", true)) {
                     routerReady = true
+                    // i2pd's own reseed worked — a stale
+                    // failure flag must not kill it.
+                    reseedFailed = false
+                }
                 if (line.contains("reseed seems to be totally failed",
                         true) || line.contains("Reseed failed", true)) {
                     reseedFailCount++
