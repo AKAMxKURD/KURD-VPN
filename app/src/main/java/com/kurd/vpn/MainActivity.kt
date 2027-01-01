@@ -1733,17 +1733,12 @@ fun HomeScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 for (i in 0..1) {
-                    Box(Modifier.size(if (homePage == i) 8.dp else 6.dp)
+                    Box(Modifier.size(if (homePage == i) 7.dp else 5.dp)
                         .clip(CircleShape)
                         .background(if (homePage == i) accent
                             else Color.White.copy(alpha = 0.30f))
                         .clickable { homePage = i })
                 }
-                Text(if (homePage == 0)
-                    tr("بکش ← مراحل اتصال", "Swipe: connect stages",
-                        "بکێشە: قۆناغەکان")
-                    else tr("بکش ← آمار", "Swipe: stats", "بکێشە: ئامار"),
-                    fontSize = 10.5.sp, color = KurdColors.TextDim)
             }
             if (busy && state == ConnState.CONNECTED) {
                 Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
@@ -2269,7 +2264,10 @@ fun HomeStagesCard(accent: Color, defId: String) {
     val active by VpnState.activeMethod.collectAsState()
     val exitCountry by VpnState.exitCountry.collectAsState()
     val ping by VpnState.ping.collectAsState()
+    val ctx = LocalContext.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val stageStart = remember { mutableMapOf<Int, Long>() }
+    val stageDur = remember { mutableMapOf<Int, Long>() }
     LaunchedEffect(state, startedAt) {
         while (state == ConnState.CONNECTING) {
             now = System.currentTimeMillis()
@@ -2301,6 +2299,26 @@ fun HomeStagesCard(accent: Color, defId: String) {
         else -> current
     }
     val percent = doneCount * 100 / 6
+    LaunchedEffect(current, startedAt) {
+        if (startedAt > 0L && current >= 0) {
+            val t = System.currentTimeMillis()
+            for (i in 0 until minOf(current, 6)) {
+                val st = stageStart[i]
+                if (st != null && stageDur[i] == null)
+                    stageDur[i] = ((t - st) / 1000L).coerceAtLeast(0L)
+            }
+            if (current in 0..5 && stageStart[current] == null)
+                stageStart[current] = t
+        }
+        if (state == ConnState.IDLE) {
+            stageStart.clear(); stageDur.clear()
+        }
+    }
+    val statusColor = when (state) {
+        ConnState.CONNECTED, ConnState.PROXY -> Color(0xFF2ECC71)
+        ConnState.ERROR -> KurdColors.RedBright
+        else -> accent
+    }
     val elapsed = if (startedAt > 0L &&
         (state == ConnState.CONNECTING ||
             state == ConnState.CONNECTED || state == ConnState.PROXY))
@@ -2320,9 +2338,10 @@ fun HomeStagesCard(accent: Color, defId: String) {
         else -> tr("در حال تلاش…", "Still trying…", "هەوڵ دەدات…")
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+        .heightIn(min = 296.dp)
         .clip(RoundedCornerShape(24.dp))
         .background(Color(0xFF171113))
-        .border(1.dp, accent.copy(alpha = 0.45f),
+        .border(1.dp, statusColor.copy(alpha = 0.55f),
             RoundedCornerShape(24.dp))
         .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -2335,15 +2354,22 @@ fun HomeStagesCard(accent: Color, defId: String) {
                     active.ifBlank { defId })),
                     fontSize = 11.5.sp, color = KurdColors.TextDim,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (active.isNotBlank() && active != defId) {
+                    Text(tr("روش عوض شد: ", "Method changed: ",
+                        "شێواز گۆڕا: ") +
+                        methodName(Methods.byId(active)),
+                        fontSize = 11.sp, color = KurdColors.Amber,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             Text("$percent%", fontSize = 26.sp,
-                fontWeight = FontWeight.ExtraBold, color = accent)
+                fontWeight = FontWeight.ExtraBold, color = statusColor)
         }
         Box(Modifier.fillMaxWidth().height(7.dp)
             .clip(RoundedCornerShape(50))
             .background(Color.White.copy(alpha = 0.10f))) {
             Box(Modifier.fillMaxWidth(percent / 100f).height(7.dp)
-                .clip(RoundedCornerShape(50)).background(accent))
+                .clip(RoundedCornerShape(50)).background(statusColor))
         }
         Row(Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween) {
@@ -2351,7 +2377,7 @@ fun HomeStagesCard(accent: Color, defId: String) {
                 com.kurd.vpn.core.fmtMinSec(elapsed),
                 fontSize = 11.5.sp, color = KurdColors.TextDim)
             Text(remainText, fontSize = 11.5.sp,
-                color = KurdColors.Amber, maxLines = 1,
+                color = statusColor, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
         steps.forEachIndexed { i, label ->
@@ -2381,9 +2407,15 @@ fun HomeStagesCard(accent: Color, defId: String) {
                         doing -> Color.White
                         else -> Color.White.copy(alpha = 0.45f)
                     }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val durSec = stageDur[i] ?: if (doing)
+                    ((now - (stageStart[i] ?: now)) / 1000L)
+                        .coerceAtLeast(0L) else null
                 Text(when {
-                    done -> tr("انجام شد", "Done", "کرا")
-                    doing -> tr("در حال انجام…", "Doing…", "دەکرێت…")
+                    done -> tr("انجام شد", "Done", "کرا") +
+                        (durSec?.let { " · " +
+                            com.kurd.vpn.core.fmtMinSec(it) } ?: "")
+                    doing -> tr("در حال انجام…", "Doing…", "دەکرێت…") +
+                        " · " + com.kurd.vpn.core.fmtMinSec(durSec ?: 0L)
                     else -> tr("مانده", "Remaining", "ماوە")
                 }, fontSize = 11.sp, color = when {
                     done -> Color(0xFF2ECC71)
@@ -2404,8 +2436,26 @@ fun HomeStagesCard(accent: Color, defId: String) {
                 "Tap connect; stages appear here live.",
                 "دوگمەی پەیوەندی دابگرە.")
         }
+        if (state == ConnState.CONNECTED ||
+            state == ConnState.PROXY) {
+            Text(tr("وصل شد ✅", "Connected ✅", "پەیوەست بوو ✅"),
+                fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF2ECC71))
+        }
+        if (state == ConnState.ERROR) {
+            Text(tr("وصل نشد ✕", "Failed ✕", "پەیوەست نەبوو ✕"),
+                fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
+                color = KurdColors.RedBright)
+        }
         Text(liveLine, fontSize = 12.sp, color = KurdColors.TextDim,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (state == ConnState.CONNECTING) {
+            OutlinedButton(onClick = { stopVpn(ctx) },
+                modifier = Modifier.fillMaxWidth().height(42.dp)) {
+                Text(tr("توقف تلاش", "Stop attempt", "وەستاندنی هەوڵ"),
+                    color = KurdColors.RedBright, maxLines = 1)
+            }
+        }
     }
 }
 
