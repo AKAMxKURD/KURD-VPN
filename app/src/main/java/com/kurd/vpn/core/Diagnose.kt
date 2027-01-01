@@ -43,6 +43,15 @@ object Diagnose {
         val isAwg = methodFa.contains("AmneziaWG") ||
             has("AmneziaWG", "awg", "handshake did not complete")
 
+        // Residential: single diagnosis, warning only
+        // «آی‌پی‌ت لو می‌ره» (akma order), no generic line.
+        if (methodFa.contains("Residential") &&
+            has("حساب Residential وارد نشده"))
+            out += Finding(
+                "حساب وارد نشده است. آی‌پی‌ت لو می‌ره",
+                "در تنظیمات همین کارت نام کاربری و رمز را بزن. آی‌پی‌ت لو می‌ره",
+                stage = "حساب Residential")
+
         // ---------- Firefox / Mozilla ----------
         if (isFirefox && has("need_captcha", "captcha", "کپچا",
                 "تأیید انسانی"))
@@ -578,7 +587,8 @@ object Diagnose {
             "DNSTT", "Conjure", "Snowflake").any {
             methodFa.contains(it, true) }
         return scoped.distinctBy { it.stage }
-            .take(if (torCard) 1 else 3)
+            .take(if (torCard ||
+                methodFa.contains("Residential")) 1 else 3)
     }
 
     /** Plain lines for the protocol's own log / health screen. */
