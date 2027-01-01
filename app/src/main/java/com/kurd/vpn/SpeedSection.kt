@@ -412,8 +412,6 @@ object IpHunt {
         attemptS.intValue = 0
         noteS.value = ""
         val appCtx = ctx.applicationContext
-        com.kurd.vpn.core.TaskFg.acquire(appCtx,
-            "شکار آی‌پی بدون فیلتر در پس‌زمینه ادامه دارد")
         NetTest.scope.launch {
             var wasDown = false
             try {
@@ -456,7 +454,6 @@ object IpHunt {
                 noteS.value = "خطا: ${t.message ?: t.javaClass.simpleName}"
             }
             runningS.value = false
-            com.kurd.vpn.core.TaskFg.release()
         }
     }
 
@@ -911,23 +908,6 @@ fun SpeedSectionScreen(
                     ) {
                         if (huntRunning) IpHunt.stop()
                         else IpHunt.start(ctx)
-                    }
-                    KurdDarkButton(
-                        tr("باز کردن حالت پرواز", "Open airplane mode",
-                            "کردنەوەی دۆخی فڕۆکە"),
-                        Modifier.fillMaxWidth(), 46.dp,
-                    ) {
-                        try {
-                            ctx.startActivity(Intent(
-                                android.provider.Settings
-                                    .ACTION_AIRPLANE_MODE_SETTINGS))
-                        } catch (_: Throwable) {
-                            try {
-                                ctx.startActivity(Intent(
-                                    android.provider.Settings
-                                        .ACTION_SETTINGS))
-                            } catch (_: Throwable) { }
-                        }
                     }
                     if (huntAttempt > 0) {
                         Text("تلاش $huntAttempt" +
