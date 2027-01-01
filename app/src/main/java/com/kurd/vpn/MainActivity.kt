@@ -2571,13 +2571,7 @@ fun HomeStagesCard(accent: Color, defId: String) {
         }
         Text(liveLine, fontSize = 12.sp, color = KurdColors.TextDim,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (state == ConnState.CONNECTING) {
-            OutlinedButton(onClick = { stopVpn(ctx) },
-                modifier = Modifier.fillMaxWidth().height(42.dp)) {
-                Text(tr("توقف تلاش", "Stop attempt", "وەستاندنی هەوڵ"),
-                    color = KurdColors.RedBright, maxLines = 1)
-            }
-        }
+        // Stop-attempt bar removed by akma order 2027-01-02.
     }
 }
 
