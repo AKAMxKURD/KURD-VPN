@@ -7915,83 +7915,23 @@ fun ProtocolsScreen(
             }
             Spacer(Modifier.height(10.dp))
 
-            // Horizontal filter pills matching Screenshot 1
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    "" to tr("همه", "All", "هەموو"),
-                    "game" to tr("بازی", "Game", "یاری"),
-                    "ai" to "AI",
-                    "download" to tr("دانلود", "Download", "داگرتن"),
-                    "social" to tr("اینستاگرام و یوتیوب", "Instagram & YouTube", "ئینستاگرام"),
-                ).forEach { (id, label) ->
-                    val sel = if (id.isEmpty()) profile.isEmpty() else profile == id
-                    val shape = RoundedCornerShape(999.dp)
-                    Box(
-                        Modifier
-                            .height(42.dp)
-                            .shadow(
-                                if (sel) 14.dp else 4.dp,
-                                shape,
-                                clip = false,
-                                spotColor = accent.copy(alpha = if (sel) 0.72f else 0.10f),
-                            )
-                            .clip(shape)
-                            .background(
-                                if (sel) Brush.verticalGradient(
-                                    listOf(
-                                        lerp(accent, Color(0xFFFF4D62), 0.25f),
-                                        accent,
-                                        lerp(accent, Color.Black, 0.42f),
-                                    )
-                                ) else Brush.verticalGradient(
-                                    listOf(Color(0xFF1F1517), Color(0xFF120C0E))
-                                )
-                            )
-                            .border(
-                                1.dp,
-                                if (sel) Color.White.copy(alpha = 0.45f)
-                                else KurdColors.BorderRose.copy(alpha = 0.35f),
-                                shape,
-                            )
-                            .clickable {
-                                if (id.isEmpty()) {
-                                    profile = ""
-                                    showFilters = !showFilters
-                                } else {
-                                    profile = if (profile == id) "" else id
-                                    showFilters = false
-                                    filter = "all"
-                                }
-                            }
-                            .padding(horizontal = 20.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            label,
-                            fontSize = 13.5.sp,
-                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            color = if (sel && isLightColor(accent)) Color(0xFF141414) else Color.White,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-
             // For-you: last connected + best ping from history
             run {
                 val lastId = Prefs.lastMethod
                 val best = methods.mapNotNull { m ->
-                    savedPingMs(m.id)?.let { m to it }
+                    // Only a real measured ping counts; failed
+                    // tests store 0 and must never win "best".
+                    savedPingMs(m.id)?.takeIf { it > 0L }
+                        ?.let { m to it }
                 }.minByOrNull { it.second }
                 if (lastId.isNotBlank() || best != null) {
                     Spacer(Modifier.height(10.dp))
                     GlassPanel(Modifier.fillMaxWidth()) {
                         Column(verticalArrangement =
                             Arrangement.spacedBy(6.dp)) {
-                            Text(tr("برای تو", "For you", "بۆ تۆ"),
+                            Text(tr("آخرین اتصال و بهترین روش",
+                                "Last connection & best method",
+                                "دوایین پەیوەندی و باشترین ڕێگا"),
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold)
                             if (lastId.isNotBlank()) Text(
