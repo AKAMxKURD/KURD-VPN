@@ -481,7 +481,7 @@ object Methods {
     val testableIds: Set<String> = setOf(
         "quick", "scout", "flux", "jump", "mami", "mae", "smart", "masque", "wg", "wiw",
         "gool", "mim", "psiphon", "psiphon_wg", "psiphon_masque", "psiphon_beast",
-        "tor", "tor_wg", "tor_masque", "tor_snowflake", "tor_webtunnel", "tor_dnstt", "tor_obfs4", "tor_meek", "tor_conjure", "tor_dnstt",
+        "tor", "tor_wg", "tor_masque", "tor_snowflake", "tor_webtunnel", "tor_dnstt", "tor_obfs4", "tor_meek", "tor_conjure",
         "free", "ai", "game", "lantern", "wayout", "opera", "veepn",
         // v6.13.41: Firefox (saved Mozilla account) and VPN Gate
         // (free volunteer list) are testable like Opera/VeePN.

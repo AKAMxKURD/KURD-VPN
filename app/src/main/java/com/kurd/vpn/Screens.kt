@@ -7611,7 +7611,7 @@ suspend fun runOneTest(
  */
 fun bestTestedMethod(): MethodDef? {
     return connectableMethods()
-        .filter { it.id !in TestSelectors }
+        .filter { it.id !in TestSelectors && it.id !in listOf("dnscrypt", "firewall") }
         .filter { Methods.isTestable(it.id) }
         .mapNotNull { m ->
             val r = Prefs.str("test_result_${m.id}", "")
@@ -7812,7 +7812,7 @@ object UiTaskController {
     }
 
     fun startSingleTest(def: MethodDef): Boolean =
-        if (def.id == "game") launchTest("game-all", 11) {
+        if (def.id == "game") launchTest("game-all", 13) {
             // Akam 2027-01-02: Game test = EVERY game method
             // and mode one by one, definite result, real
             // ping, lowest-ping becomes default, remembered.
@@ -7824,7 +7824,8 @@ object UiTaskController {
                 "nitro" to "wg", "shield" to "wgmasque",
                 "hyper" to "masque")
             val methods = listOf("handshake", "wg", "masque",
-                "wgmasque", "wiw", "psiphon_game")
+                "wgmasque", "wiw", "psiphon_game",
+                "hy2tuic", "colo_scan")
             var done = 0
             var bestLabel = ""; var bestPing = Long.MAX_VALUE
             var bestMode = origMode; var bestMethod = origMethod
@@ -7836,8 +7837,9 @@ object UiTaskController {
                 Prefs.setStr("game_mode", mode)
                 Prefs.setStr("game_method", method)
                 Prefs.setStr("game_pick", pick)
-                report(done, 11, def.id,
-                    "تست گیم $done/11: $label…")
+                Prefs.setStr("game_tunnel_mode", "tunnel")
+                report(done, 13, def.id,
+                    "تست گیم $done/13: $label…")
                 LogStore.net("تست گیم: $label")
                 val r = runOneTest(::startEx, def, 0L,
                     "deep") { cancelRequested }
@@ -7870,7 +7872,7 @@ object UiTaskController {
                 Prefs.setStr("game_pick", origPick)
             }
             putResult(def.id, agg)
-            report(done, 11, "", if (cancelRequested)
+            report(done, 13, "", if (cancelRequested)
                 tr("تست متوقف شد.", "Test stopped.",
                     "تاقیکردنەوە وەستا.")
             else if (bestLabel.isNotBlank())

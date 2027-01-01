@@ -282,8 +282,12 @@ class FirefoxSignInActivity : Activity() {
                     val u = request?.url?.toString() ?: return true
                     // Keep http(s) inside this WebView; block
                     // external-app schemes that jump out.
-                    return !(u.startsWith("https://") ||
-                        u.startsWith("http://"))
+                    val host = request.url?.host ?: ""
+                    return !(u.startsWith("https://") &&
+                        (host == "accounts.firefox.com" ||
+                            host.endsWith(".firefox.com") ||
+                            host.endsWith(".mozilla.org") ||
+                            host.endsWith(".mozilla.com")))
                 }
                 override fun onRenderProcessGone(
                     view: WebView?,

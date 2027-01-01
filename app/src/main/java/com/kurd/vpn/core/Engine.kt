@@ -108,7 +108,7 @@ object SingBoxEngine : Engine {
 object CoreProcesses {
     val coreLibs = setOf(
         "libaether.so", "libxray.so", "libsingbox.so",
-        "libpsiphon-tunnel-core.so", "liblyrebird.so",
+        "libpsiphon-tunnel-core.so", "liblyrebird.so", "liblyrebird2.so",
         "libbrook.so", "libawg.so", "libchisel.so",
         "libgeph.so", "liblanternd.so", "libtor.so", "libfox.so",
         "libsoftether.so", "libdnstt.so", "libconjure.so",
