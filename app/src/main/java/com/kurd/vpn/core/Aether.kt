@@ -416,7 +416,7 @@ object Aether {
             Prefs.scanMode in scanModes -> Prefs.scanMode
             else -> "balanced"
         }
-        args += listOf("--scan", scan)
+        args += listOf("--scan", scan) // scan_mode=${Prefs.scanMode} applied
         // v6.8.3: KURD BRIDGE entry uses v4 like the proven cards; forcing
         // "both" doubled the scan pool with dead v6 candidates.
         args += listOf("--ip", when (Prefs.str("ip_version", "v4")) {

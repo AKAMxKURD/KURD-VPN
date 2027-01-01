@@ -785,7 +785,7 @@ fun MethodDetailScreen(
     val lastTest = prefStr("test_result_${def.id}", "")
 
     if (showGuide) GuideDialog(def) { showGuide = false }
-    if (showCountries && def.countries && def.id.startsWith("psiphon")) {
+    if (showCountries && def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate"))) {
         CountryScreen(back = { showCountries = false }, methodId = def.id)
         return
     }
@@ -902,7 +902,7 @@ fun MethodDetailScreen(
                 }
             }
 
-            if (def.countries && def.id.startsWith("psiphon")) {
+            if (def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate"))) {
                 Spacer(Modifier.height(8.dp))
                 KurdDarkButton(L("country"), Modifier.fillMaxWidth(), 46.dp) {
                     showCountries = true
@@ -1144,14 +1144,31 @@ fun ResidentialBody() {
 
 /** Settings side: only this protocol's own relevant settings. */
 @Composable
+fun SettingsSectionTitle(title: String) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f).height(1.dp)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)))
+    }
+}
+
+@Composable
 fun ProtocolSettingsBody(
     def: MethodDef, accent: Color, openSub: (String) -> Unit,
     onOpenMethod: ((String) -> Unit)? = null,
     goHome: () -> Unit = {},
 ) {
-    val country = prefStr(
-        if (def.id == "aethon_config") "aethon_country" else "country", "")
+    val country = prefStr(when (def.id) {
+        "aethon_config" -> "aethon_country"
+        "firefox" -> "firefox_country"
+        "vpngate" -> "vpngate_country"
+        else -> "country"
+    }, "")
     val splitOn = prefBool("split_enabled", false)
+    SettingsSectionTitle(tr("تنظیمات اصلی", "Main settings", "ڕێکخستنی سەرەکی"))
     // Split tunnel is a tunnel setting: not for DNS-only methods.
     if (def.kind != Kind.DNS && def.id != "dns_changer" &&
         def.kind != Kind.INFO && def.kind != Kind.TOOL) {
@@ -1165,7 +1182,7 @@ fun ProtocolSettingsBody(
     }
     // Country picker only where countries=true. Aethon keeps its own
     // country field inside its settings (it depends on its protocol).
-    if (def.countries && def.id.startsWith("psiphon")) {
+    if (def.countries && (def.id.startsWith("psiphon") || def.id in listOf("firefox", "vpngate"))) {
         GlassPanel(Modifier.fillMaxWidth(),
             onClick = { openSub("countries") }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1185,6 +1202,7 @@ fun ProtocolSettingsBody(
         Text(L("country_note"), fontSize = 12.5.sp,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
     }
+    SettingsSectionTitle(tr("قابلیت‌ها", "Capabilities", "تواناکان"))
     if (def.id in listOf("geph", "firefox", "freesocks", "urnetwork")) AccountQuotaLine(def)
     if (def.id == "outline") {
         val speedTest = prefBool("outline_speed_test", true)
@@ -1205,6 +1223,7 @@ fun ProtocolSettingsBody(
             }
         }
     }
+    SettingsSectionTitle(tr("تنظیمات پیشرفته", "Advanced settings", "ڕێکخستنی پێشکەوتوو"))
     when {
         def.id == "lantern" -> LanternBody(openSub)
         // v6.7.1: Geph has NO configs section; the account-key field
@@ -1425,7 +1444,7 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                     "Tor bridge lines (empty = none)", "هێڵەکانی پردی تۆر"),
                     fontSize = 14.sp)
                 Ltr {
-                    OutlinedTextField(torLines, { torLines = it },
+                    OutlinedTextField(torLines, { torLines = it; Prefs.setStr("tor_bridge_lines", it.trim()) },
                         Modifier.fillMaxWidth().height(80.dp),
                         textStyle = TextStyle(
                             fontFamily = FontFamily.Monospace,
@@ -1435,12 +1454,6 @@ fun AetherSettings(def: MethodDef, openSub: (String) -> Unit) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis) })
                 }
-                OutlinedButton(onClick = {
-                    Prefs.setStr("tor_bridge_lines", torLines.trim())
-                    toast(ctx, tr("خط پل ذخیره شد", "Bridge lines saved",
-                        "هێڵی پرد پاشەکەوت کرا"))
-                }) { Text(tr("ذخیرهٔ خط پل", "Save bridge lines",
-                    "پاشەکەوتکردنی هێڵی پرد")) }
                 TorBridgeManager { lines ->
                     torLines = lines
                     Prefs.setStr("tor_bridge_lines", lines)
@@ -8564,8 +8577,12 @@ fun CleanIpScreen(back: () -> Unit, goHome: () -> Unit) {
 
 @Composable
 fun CountryScreen(back: () -> Unit, methodId: String = "") {
-    val prefKey = if (methodId == "aethon_config") "aethon_country"
-        else "country"
+    val prefKey = when (methodId) {
+        "aethon_config" -> "aethon_country"
+        "firefox" -> "firefox_country"
+        "vpngate" -> "vpngate_country"
+        else -> "country"
+    }
     val selected = prefStr(prefKey, "")
     // Country ping runs in the app-level controller; saved pings show
     // immediately, live results replace them when the run finishes.
