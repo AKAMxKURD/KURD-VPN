@@ -1691,8 +1691,6 @@ fun HomeScreen(
                 )
             }
 
-            HomeEagle(connected = state == ConnState.CONNECTED ||
-                state == ConnState.PROXY, accent = accent)
             if (busy && state == ConnState.CONNECTED) {
                 Text(tr("مسیر ترافیک: 📱 گوشی ← 🛡 VPN ← 🌐 اینترنت",
                     "Traffic path: phone ← VPN ← internet",
@@ -2253,6 +2251,40 @@ fun HomeStatusCard(
         verticalPaddingDp = 9.dp,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Sample style: وضعیت pill | connected/disconnected pill
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .border(1.dp, accent.copy(alpha = 0.35f),
+                        RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(7.dp).clip(CircleShape)
+                        .background(accent))
+                    Text(tr("وضعیت", "Status", "دۆخ"),
+                        fontSize = 11.5.sp, color = Color.White)
+                }
+                Row(Modifier.clip(RoundedCornerShape(50))
+                    .background(accent.copy(alpha = 0.10f))
+                    .border(1.dp, accent.copy(alpha = 0.45f),
+                        RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(7.dp).clip(CircleShape)
+                        .background(if (connected)
+                            Color(0xFF2ECC71) else accent))
+                    Text(if (connected)
+                        tr("متصل شده", "Connected", "پەیوەستە") else
+                        tr("قطع شده", "Disconnected", "پچڕاوە"),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (connected) Color.White else accent)
+                }
+            }
             // Row 1: Protocol (right) | vertical divider | Country + crisp Flag (left)
             Row(
                 Modifier.fillMaxWidth(),
