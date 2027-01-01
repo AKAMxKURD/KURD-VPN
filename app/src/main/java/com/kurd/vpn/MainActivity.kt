@@ -1319,6 +1319,14 @@ fun MainScaffold(accent: Color) {
                     accent = accent,
                     back = { subPage = "" },
                 )
+                subPage == "emergency" -> EmergencyScreen(
+                    accent = accent,
+                    back = { subPage = "" },
+                )
+                subPage == "iphunt" -> IpHuntScreen(
+                    accent = accent,
+                    back = { subPage = "" },
+                )
                 subPage == "why" -> WhyCantConnectScreen(
                     accent = accent,
                     back = { subPage = "" },
@@ -1375,7 +1383,7 @@ fun MainScaffold(accent: Color) {
         // Floating 3D smoked-glass bottom dock matching all 8 screenshots (RTL: خانه، پروتکل‌ها، تست نت، تنظیمات)
         val activeDock = when {
             detailId.isNotEmpty() -> "protocols"
-            subPage in listOf("history", "signal", "why") -> "speed"
+            subPage in listOf("history", "signal", "why", "emergency", "iphunt") -> "speed"
             subPage in listOf("log", "split") || subPage.startsWith("log:") -> "settings"
             else -> tab
         }
@@ -1547,7 +1555,6 @@ fun HomeScreen(
     val isThis = active == def.id
     val busy = isThis && state in listOf(ConnState.CONNECTED, ConnState.PROXY, ConnState.CONNECTING)
     val openOnly = def.kind == Kind.INFO || (def.kind == Kind.TOOL && def.id != "clean_ip")
-    var showPsiphonSheet by remember { mutableStateOf(false) }
 
     fun toggle() {
         when {
@@ -1573,52 +1580,16 @@ fun HomeScreen(
         }
     }
 
-    // Modal sheet for Psiphon transport + exit country so Home stays strictly 1-screen without scroll.
-    if (showPsiphonSheet && def.id.startsWith("psiphon")) {
-        var showCountries by remember(def.id) { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { showPsiphonSheet = false },
-            containerColor = Color(0xFF160D0F),
-            title = {
-                Text(
-                    tr("تنظیمات سایفون", "Psiphon options", "ڕێکخستنی سایفۆن"),
-                    fontWeight = FontWeight.Bold,
-                )
-            },
-            text = {
-                Column(
-                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    PsiphonTransportCards("psiphon_transport")
-                    BigChoiceCard(
-                        title = "${flagEmoji(country)}  " + tr("کشور خروجی", "Exit country", "وڵاتی دەرچوون"),
-                        subtitle = if (country.isBlank()) L("auto") else countryFaName(country),
-                        glyph = if (country.isBlank()) "🌐" else country,
-                        color = 0xFF3949AB,
-                        selected = showCountries,
-                    ) { showCountries = !showCountries }
-                    if (showCountries) CountryChoiceCards("country")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showPsiphonSheet = false }) {
-                    Text(tr("بستن", "Close", "داخستن"))
-                }
-            },
-        )
-    }
-
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val h = maxHeight
-        val orbSize = (h * 0.195f).coerceIn(126.dp, 158.dp)
+        val orbSize = (h * 0.168f).coerceIn(112.dp, 140.dp)
         val mapHeight = (h * 0.175f).coerceIn(116.dp, 132.dp)
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(top = if (h < 680.dp) 4.dp else 7.dp, bottom = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // 1. Header: KURD VPN (LTR) + هەر بژی کورد
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
@@ -1649,7 +1620,7 @@ fun HomeScreen(
             // 2. K Orb over a faint route map (no bottom map card)
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 RouteMapCard(accent = accent,
-                    mapHeight = orbSize + 64.dp, faint = true)
+                    mapHeight = orbSize + 44.dp, faint = true)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1693,7 +1664,6 @@ fun HomeScreen(
                     defId = def.id,
                     accent = accent,
                     onOpenSettings = { openDetail(def.id) },
-                    onOpenPsiphon = if (def.id.startsWith("psiphon")) ({ showPsiphonSheet = true }) else null,
                 )
             }
 
@@ -1707,7 +1677,7 @@ fun HomeScreen(
                 .border(1.dp, accent.copy(alpha = 0.40f),
                     RoundedCornerShape(18.dp))
                 .clickable { openDetail(def.id) }
-                .padding(horizontal = 16.dp, vertical = 11.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically,
@@ -2253,7 +2223,6 @@ fun HomeStatusCard(
     defId: String,
     accent: Color = MaterialTheme.colorScheme.primary,
     onOpenSettings: () -> Unit = {},
-    onOpenPsiphon: (() -> Unit)? = null,
 ) {
     val state by VpnState.state.collectAsState()
     val active by VpnState.activeMethod.collectAsState()
@@ -2438,19 +2407,6 @@ fun HomeStatusCard(
                 KurdIconSignalBars(bars = bars.coerceAtMost(3),
                     barCount = 3, activeColor = barColor,
                     heightDp = 16.dp) }
-        }
-        if (onOpenPsiphon != null) {
-            Box(Modifier.clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF1B1214))
-                .border(1.dp, accent.copy(alpha = 0.45f),
-                    RoundedCornerShape(10.dp))
-                .clickable { onOpenPsiphon() }
-                .padding(horizontal = 9.dp, vertical = 5.dp)) {
-                Text(tr("منطقه", "Region", "ناوچە"),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White)
-            }
         }
     }
 }
@@ -2793,7 +2749,7 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
     val lastId = com.kurd.vpn.core.Prefs.lastMethod
     val lastDef = if (lastId.isNotBlank())
         Methods.byId(lastId) else null
-    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp).heightIn(min = 62.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
             .shadow(8.dp, RoundedCornerShape(16.dp), clip = false,
@@ -2802,7 +2758,7 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
             .border(1.dp, accent.copy(alpha = 0.35f),
                 RoundedCornerShape(16.dp))
             .clickable { check() }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(
@@ -2836,7 +2792,7 @@ fun HomeBadges(accent: Color, onLastConnect: (String) -> Unit) {
             .clickable(enabled = lastDef != null) {
                 if (lastDef != null) onLastConnect(lastDef.id)
             }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("↺", fontSize = 16.sp, color = accent,

@@ -777,177 +777,25 @@ fun SpeedSectionScreen(
         }
 
 
-        item(key = "emergency") {
-            var emRunning by remember { mutableStateOf(false) }
-            var emCancel by remember { mutableStateOf(false) }
-            var emLines by remember { mutableStateOf<List<String>>(emptyList()) }
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tr("حالت اضطراری اینترنت ملی",
-                        "National-net emergency mode",
+        item(key = "emergency_iphunt_btns") {
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShortcutGlassTile(
+                    title = tr("حالت اضطراری", "Emergency mode",
                         "دۆخی فریاکەوتن"),
-                        fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFF5252))
-                    KurdRedButton(
-                        text = if (emRunning) tr("توقف اضطراری",
-                            "Stop emergency", "وەستاندن")
-                        else tr("شروع اضطراری — همهٔ راه‌ها",
-                            "Start emergency — all paths",
-                            "دەستپێکردنی فریاکەوتن"),
-                        enabled = true, heightDp = 50.dp, accent = accent,
-                    ) {
-                        if (emRunning) {
-                            emCancel = true
-                            ConnectionController.stop()
-                        } else {
-                            emRunning = true; emCancel = false
-                            emLines = emptyList()
-                            scope.launch {
-                                val order = listOf(
-                                    "free", "psiphon_beast", "psiphon",
-                                    "masque", "wg", "gool", "lantern",
-                                    "opera", "veepn", "vpngate",
-                                    "outline", "amneziawg",
-                                    "tor_snowflake", "residential",
-                                    "iran_config", "dns_changer")
-                                var won = ""
-                                for ((idx, id) in order.withIndex()) {
-                                    if (emCancel) break
-                                    val def = Methods.byId(id)
-                                    emLines = emLines +
-                                        "${idx + 1}. ${def.fa} …"
-                                    ConnectionController.stop()
-                                    var waitIdle = 0L
-                                    while (VpnState.state.value !=
-                                        ConnState.IDLE && waitIdle < 8_000 &&
-                                        !emCancel) {
-                                        delay(150); waitIdle += 150
-                                    }
-                                    if (emCancel) break
-                                    Prefs.setSelectedMethod(id)
-                                    ConnectionController.start(
-                                        id, Prefs.country)
-                                    val cap = if (id in listOf(
-                                            "psiphon_beast", "psiphon",
-                                            "tor_snowflake", "lantern",
-                                            "vpngate", "free"))
-                                        90_000L else 50_000L
-                                    val deadline =
-                                        System.currentTimeMillis() + cap
-                                    while (System.currentTimeMillis() <
-                                        deadline && !emCancel) {
-                                        delay(250)
-                                        if (VpnState.activeMethod.value == id &&
-                                            VpnState.state.value ==
-                                            ConnState.CONNECTED) {
-                                            won = id; break
-                                        }
-                                        if (VpnState.activeMethod.value == id &&
-                                            VpnState.state.value ==
-                                            ConnState.ERROR) break
-                                    }
-                                    if (won.isNotBlank()) {
-                                        emLines = emLines +
-                                            "✅ ${def.fa} وصل شد؛ همین می‌ماند."
-                                        break
-                                    }
-                                    emLines = emLines +
-                                        "❌ ${def.fa} نشد؛ بعدی…"
-                                }
-                                if (won.isBlank() && !emCancel) {
-                                    ConnectionController.stop()
-                                    emLines = emLines +
-                                        "هیچ راهی وصل نشد."
-                                }
-                                emRunning = false
-                            }
-                        }
-                    }
-                    emLines.takeLast(18).forEach { line ->
-                        Text(line, fontSize = 12.5.sp,
-                            color = Color.White.copy(alpha = 0.9f),
-                            lineHeight = 18.sp)
-                    }
-                }
-            }
-        }
-
-        // «شکار آی‌پی بدون فیلتر»: continuous site probe + manual
-        // airplane guide, no Shizuku/root.
-        item(key = "iphunt") {
-            val huntRunning by IpHunt.runningS
-            val huntResults by IpHunt.resultsS
-            val huntAttempt by IpHunt.attemptS
-            val huntFound by IpHunt.foundS
-            val huntNote by IpHunt.noteS
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tr("شکار آی‌پی بدون فیلتر",
-                        "Unfiltered IP hunt", "گەڕان بەدوای IP"),
-                        fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
-                        color = Color.White)
-                    Text("1. بدون VPN شروع کن؛ تلگرام، یوتیوب و " +
-                        "اینستاگرام پیوسته تست می‌شوند.",
-                        fontSize = 12.sp, color = KurdColors.TextDim)
-                    Text("2. اگر پاسخ ندادند، حالت پرواز را روشن و " +
-                        "خاموش کن تا آی‌پی عوض شود؛ تست خودش ادامه دارد.",
-                        fontSize = 12.sp, color = KurdColors.TextDim)
-                    Text("3. هر سه که پاسخ دادند، با صدا و لرزش خبر می‌دهم.",
-                        fontSize = 12.sp, color = KurdColors.TextDim)
-                    if (live) {
-                        Text("الان VPN وصل است؛ برای شکار آی‌پی اول " +
-                            "VPN را قطع کن، وگرنه تست از داخل تونل می‌رود.",
-                            fontSize = 12.sp, color = KurdColors.Amber)
-                    }
-                    KurdRedButton(
-                        text = if (huntRunning)
-                            tr("توقف شکار", "Stop hunt", "وەستاندن")
-                        else tr("شروع شکار آی‌پی", "Start IP hunt",
-                            "دەستپێکردن"),
-                        enabled = true, heightDp = 50.dp, accent = accent,
-                    ) {
-                        if (huntRunning) IpHunt.stop()
-                        else IpHunt.start(ctx)
-                    }
-                    if (huntAttempt > 0) {
-                        Text("تلاش $huntAttempt" +
-                            if (huntRunning) " · در حال تست…" else "",
-                            fontSize = 12.sp, color = KurdColors.TextDim)
-                    }
-                    huntResults.forEach { r ->
-                        fun cell(ms: Long): String = when {
-                            ms > 0L -> "پاسخ داد ($ms ms)"
-                            ms == -2L -> "ندارد"
-                            else -> "وصل نشد"
-                        }
-                        Row(Modifier.fillMaxWidth(),
-                            horizontalArrangement =
-                                Arrangement.SpaceBetween) {
-                            Text(r.name, fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White)
-                            Text("IPv4: ${cell(r.v4)}",
-                                fontSize = 12.sp,
-                                color = if (r.v4 > 0L)
-                                    Color(0xFF4ADE80)
-                                else Color(0xFFFF5252))
-                            Text("IPv6: ${cell(r.v6)}",
-                                fontSize = 12.sp,
-                                color = if (r.v6 > 0L)
-                                    Color(0xFF4ADE80)
-                                else Color(0xFFFF5252))
-                        }
-                    }
-                    if (huntFound.isNotBlank()) {
-                        Text("✅ آی‌پی بدون فیلتر پیدا شد ($huntFound).",
-                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                            color = Color(0xFF4ADE80))
-                    }
-                    if (huntNote.isNotBlank()) {
-                        Text(huntNote, fontSize = 12.sp,
-                            color = KurdColors.TextDim)
-                    }
-                }
+                    accent = accent,
+                    modifier = Modifier.weight(1f),
+                    icon = { KurdIconShield(lerp(accent,
+                        Color(0xFFFF4D62), 0.3f), 19.dp) },
+                ) { openSub("emergency") }
+                ShortcutGlassTile(
+                    title = tr("شکار آی‌پی", "IP hunt",
+                        "گەڕان بەدوای IP"),
+                    accent = accent,
+                    modifier = Modifier.weight(1f),
+                    icon = { KurdIconRadar(lerp(accent,
+                        Color(0xFFFF4D62), 0.3f), 19.dp) },
+                ) { openSub("iphunt") }
             }
         }
 
@@ -1148,6 +996,208 @@ fun SpeedSectionScreen(
             }
         }
 
+        item(key = "foot") { Spacer(Modifier.height(10.dp)) }
+    }
+}
+
+
+@Composable
+fun EmergencyScreen(accent: Color, back: () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        item(key = "head") {
+            KurdPageHeader(
+                title = tr("حالت اضطراری اینترنت ملی",
+                    "National-net emergency mode", "دۆخی فریاکەوتن"),
+                accent = accent, onBack = back, showBack = true)
+        }
+        item(key = "body") {
+        var emRunning by remember { mutableStateOf(false) }
+        var emCancel by remember { mutableStateOf(false) }
+        var emLines by remember { mutableStateOf<List<String>>(emptyList()) }
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("حالت اضطراری اینترنت ملی",
+                    "National-net emergency mode",
+                    "دۆخی فریاکەوتن"),
+                    fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFF5252))
+                KurdRedButton(
+                    text = if (emRunning) tr("توقف اضطراری",
+                        "Stop emergency", "وەستاندن")
+                    else tr("شروع اضطراری — همهٔ راه‌ها",
+                        "Start emergency — all paths",
+                        "دەستپێکردنی فریاکەوتن"),
+                    enabled = true, heightDp = 50.dp, accent = accent,
+                ) {
+                    if (emRunning) {
+                        emCancel = true
+                        ConnectionController.stop()
+                    } else {
+                        emRunning = true; emCancel = false
+                        emLines = emptyList()
+                        scope.launch {
+                            val order = listOf(
+                                "free", "psiphon_beast", "psiphon",
+                                "masque", "wg", "gool", "lantern",
+                                "opera", "veepn", "vpngate",
+                                "outline", "amneziawg",
+                                "tor_snowflake", "residential",
+                                "iran_config", "dns_changer")
+                            var won = ""
+                            for ((idx, id) in order.withIndex()) {
+                                if (emCancel) break
+                                val def = Methods.byId(id)
+                                emLines = emLines +
+                                    "${idx + 1}. ${def.fa} …"
+                                ConnectionController.stop()
+                                var waitIdle = 0L
+                                while (VpnState.state.value !=
+                                    ConnState.IDLE && waitIdle < 8_000 &&
+                                    !emCancel) {
+                                    delay(150); waitIdle += 150
+                                }
+                                if (emCancel) break
+                                Prefs.setSelectedMethod(id)
+                                ConnectionController.start(
+                                    id, Prefs.country)
+                                val cap = if (id in listOf(
+                                        "psiphon_beast", "psiphon",
+                                        "tor_snowflake", "lantern",
+                                        "vpngate", "free"))
+                                    90_000L else 50_000L
+                                val deadline =
+                                    System.currentTimeMillis() + cap
+                                while (System.currentTimeMillis() <
+                                    deadline && !emCancel) {
+                                    delay(250)
+                                    if (VpnState.activeMethod.value == id &&
+                                        VpnState.state.value ==
+                                        ConnState.CONNECTED) {
+                                        won = id; break
+                                    }
+                                    if (VpnState.activeMethod.value == id &&
+                                        VpnState.state.value ==
+                                        ConnState.ERROR) break
+                                }
+                                if (won.isNotBlank()) {
+                                    emLines = emLines +
+                                        "✅ ${def.fa} وصل شد؛ همین می‌ماند."
+                                    break
+                                }
+                                emLines = emLines +
+                                    "❌ ${def.fa} نشد؛ بعدی…"
+                            }
+                            if (won.isBlank() && !emCancel) {
+                                ConnectionController.stop()
+                                emLines = emLines +
+                                    "هیچ راهی وصل نشد."
+                            }
+                            emRunning = false
+                        }
+                    }
+                }
+                emLines.takeLast(18).forEach { line ->
+                    Text(line, fontSize = 12.5.sp,
+                        color = Color.White.copy(alpha = 0.9f),
+                        lineHeight = 18.sp)
+                }
+            }
+        }        }
+        item(key = "foot") { Spacer(Modifier.height(10.dp)) }
+    }
+}
+
+@Composable
+fun IpHuntScreen(accent: Color, back: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val state by VpnState.state.collectAsState()
+    val live = state == ConnState.CONNECTED ||
+        state == ConnState.PROXY
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        item(key = "head") {
+            KurdPageHeader(
+                title = tr("شکار آی‌پی بدون فیلتر",
+                    "Unfiltered IP hunt", "گەڕان بەدوای IP"),
+                accent = accent, onBack = back, showBack = true)
+        }
+        item(key = "body") {
+        val huntRunning by IpHunt.runningS
+        val huntResults by IpHunt.resultsS
+        val huntAttempt by IpHunt.attemptS
+        val huntFound by IpHunt.foundS
+        val huntNote by IpHunt.noteS
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("شکار آی‌پی بدون فیلتر",
+                    "Unfiltered IP hunt", "گەڕان بەدوای IP"),
+                    fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White)
+                Text("1. بدون VPN شروع کن؛ تلگرام، یوتیوب و " +
+                    "اینستاگرام پیوسته تست می‌شوند.",
+                    fontSize = 12.sp, color = KurdColors.TextDim)
+                Text("2. اگر پاسخ ندادند، حالت پرواز را روشن و " +
+                    "خاموش کن تا آی‌پی عوض شود؛ تست خودش ادامه دارد.",
+                    fontSize = 12.sp, color = KurdColors.TextDim)
+                Text("3. هر سه که پاسخ دادند، با صدا و لرزش خبر می‌دهم.",
+                    fontSize = 12.sp, color = KurdColors.TextDim)
+                if (live) {
+                    Text("الان VPN وصل است؛ برای شکار آی‌پی اول " +
+                        "VPN را قطع کن، وگرنه تست از داخل تونل می‌رود.",
+                        fontSize = 12.sp, color = KurdColors.Amber)
+                }
+                KurdRedButton(
+                    text = if (huntRunning)
+                        tr("توقف شکار", "Stop hunt", "وەستاندن")
+                    else tr("شروع شکار آی‌پی", "Start IP hunt",
+                        "دەستپێکردن"),
+                    enabled = true, heightDp = 50.dp, accent = accent,
+                ) {
+                    if (huntRunning) IpHunt.stop()
+                    else IpHunt.start(ctx)
+                }
+                if (huntAttempt > 0) {
+                    Text("تلاش $huntAttempt" +
+                        if (huntRunning) " · در حال تست…" else "",
+                        fontSize = 12.sp, color = KurdColors.TextDim)
+                }
+                huntResults.forEach { r ->
+                    fun cell(ms: Long): String = when {
+                        ms > 0L -> "پاسخ داد ($ms ms)"
+                        ms == -2L -> "ندارد"
+                        else -> "وصل نشد"
+                    }
+                    Row(Modifier.fillMaxWidth(),
+                        horizontalArrangement =
+                            Arrangement.SpaceBetween) {
+                        Text(r.name, fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White)
+                        Text("IPv4: ${cell(r.v4)}",
+                            fontSize = 12.sp,
+                            color = if (r.v4 > 0L)
+                                Color(0xFF4ADE80)
+                            else Color(0xFFFF5252))
+                        Text("IPv6: ${cell(r.v6)}",
+                            fontSize = 12.sp,
+                            color = if (r.v6 > 0L)
+                                Color(0xFF4ADE80)
+                            else Color(0xFFFF5252))
+                    }
+                }
+                if (huntFound.isNotBlank()) {
+                    Text("✅ آی‌پی بدون فیلتر پیدا شد ($huntFound).",
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = Color(0xFF4ADE80))
+                }
+                if (huntNote.isNotBlank()) {
+                    Text(huntNote, fontSize = 12.sp,
+                        color = KurdColors.TextDim)
+                }
+            }
+        }        }
         item(key = "foot") { Spacer(Modifier.height(10.dp)) }
     }
 }
