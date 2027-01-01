@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <external-files-path name="updates" path="updates/" />
-    <cache-path name="cache" path="." />
-    <files-path name="files" path="." />
+    <cache-path name="shared" path="shared/" />
+    <files-path name="shared_files" path="shared/" />
 </paths>

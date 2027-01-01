@@ -865,8 +865,9 @@ fun SettingsScreen(accent: Color, openSub: (String) -> Unit, back: () -> Unit = 
                     fontSize = 12.sp, color = KurdColors.TextDim)
                 KurdDarkButton(tr("اشتراک‌گذاری برنامه (بدون اینترنت)", "Share app offline", "هاوبەشکردنی بەرنامە"), Modifier.fillMaxWidth(), 44.dp) {
                     try {
-                        val copy = java.io.File(ctx.cacheDir,
-                            "KURD-VPN.apk")
+                        val copy = java.io.File(
+                            java.io.File(ctx.cacheDir, "shared")
+                                .apply { mkdirs() }, "KURD-VPN.apk")
                         if (!copy.exists() ||
                             copy.length() != apkFile.length())
                             apkFile.inputStream().use { i ->
@@ -1182,7 +1183,7 @@ fun LogScreen(back: () -> Unit, methodId: String = "") {
             KurdDarkButton(L("export"), Modifier.weight(1f), 40.dp) {
                 scope.launch(Dispatchers.IO) {
                     try {
-                        val file = File(ctx.cacheDir, "kurd-vpn-log.txt")
+                        val file = File(File(ctx.cacheDir, "shared").apply { mkdirs() }, "kurd-vpn-log.txt")
                         file.writeText(LogStore.dump(filter, methodId, appOnly = methodId.isBlank()))
                         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
                         val intent = Intent(Intent.ACTION_SEND).apply {

@@ -83,7 +83,13 @@ object LogStore {
                 "(?i)(private[_ ]?key|password|token|secret|uuid)" +
                     "\\s*[:=]\\s*\\S+"), "$1=***")
             line = line.replace(Regex(
-                "\\b(vless|vmess|trojan|ss)://\\S+"), "$1://***")
+                "\\b(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|http)://\\S+"), "$1://***")
+            line = line.replace(Regex(
+                "(?i)(bearer|proxy_pass|presharedkey|authorization)" +
+                    "\\s*[:= ]\\s*\\S+"), "$1 ***")
+            line = line.replace(Regex(
+                "(?i)\"(password|token|secret|private_key|uuid|proxy_pass)\"\\s*:\\s*\"[^\"]*\""),
+                "\"$1\":\"***\"")
             // Conjure prints its Shared Secret / Representative
             // in plain text (akma log 2027-01-01) — redact the
             // value whatever separator it uses, in ALL logs.
