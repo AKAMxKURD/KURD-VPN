@@ -58,6 +58,8 @@ enum class EngineId(val fa: String, val libName: String) {
     // arm64 binaries fetched pinned in build.gradle.kts.
     DNSCRYPT("DNSCrypt", "libdnscrypt.so"),
     I2P("I2P", "libi2pd.so"),
+    // v6.14.75: CottenDNS DNS-tunnel client (MIT), own key.
+    COTTEN("CottenDNS", "libcotten.so"),
     // v6.7.0: native SoftEther (govpn) + TrustTunnel (sing-trusttunnel).
 }
 
@@ -114,7 +116,7 @@ object CoreProcesses {
         "libconjure.so",
         "libgeph.so", "liblanternd.so", "libtor.so", "libfox.so",
         "libsoftether.so", "libdnstt.so", "libconjure.so",
-        "libdnscrypt.so", "libi2pd.so",
+        "libdnscrypt.so", "libi2pd.so", "libcotten.so",
     )
 
     /** v6.8.5 root cause (KURD BRIDGE, akma's phone): killOrphans killed
@@ -1614,7 +1616,7 @@ object Engines {
         AetherEngine, XrayEngine, SingBoxEngine,
         BrookEngine, AwgEngine, ChiselEngine,
         GephEngine, LanternEngine, TorClassic, FirefoxEngine,
-        SoftEtherEngine, DnscryptEngine, I2pEngine,
+        SoftEtherEngine, DnscryptEngine, I2pEngine, CottenEngine,
             )
     fun byId(id: EngineId): Engine = all.first { it.id == id }
 
@@ -1634,6 +1636,7 @@ object Engines {
         def.id == "dns_changer" -> EngineId.XRAY
         def.id == "dnscrypt" -> EngineId.DNSCRYPT
         def.id == "i2p" -> EngineId.I2P
+        def.id == "cotten_dns" -> EngineId.COTTEN
         def.engine == "brook" || def.id == "brook" -> EngineId.BROOK
         def.engine == "chisel" || def.id == "chisel" -> EngineId.CHISEL
         def.engine == "awg" || def.id == "amneziawg" -> EngineId.AWG

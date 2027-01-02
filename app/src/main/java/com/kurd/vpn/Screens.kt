@@ -1584,6 +1584,7 @@ fun ProtocolSettingsBody(
         def.id == "dns_changer" -> DnsChangerBody()
         def.id == "dnscrypt" -> DnsCryptBody()
         def.id == "i2p" -> I2pBody()
+        def.id == "cotten_dns" -> CottenBody()
         def.id == "firewall" -> FirewallBody()
         def.kind == Kind.AETHER -> AetherSettings(def, openSub)
         def.kind == Kind.AUTO -> AutoBody(def)
@@ -5465,6 +5466,95 @@ fun I2pBody() {
             Text(tr("تست و لاگ همین کارت در بالای صفحه است؛ تستش طولانی است چون روتر باید به شبکه برسد.",
                 "Test and log are at the top; its test is long because the router must reach the network.",
                 "تاقیکردنەوەکەی درێژە."),
+                fontSize = 12.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+/** CottenDNS own panel: domain+key/link, real modes, resolvers.
+ *  No bundled third-party servers; honest free-route limit. */
+@Composable
+fun CottenBody() {
+    val ctx = LocalContext.current
+    var domain by remember { mutableStateOf(
+        Prefs.str("cotten_domain", "")) }
+    var key by remember { mutableStateOf(
+        SecretStore.get("cotten_key")) }
+    var link by remember { mutableStateOf("") }
+    var resolvers by remember { mutableStateOf(
+        Prefs.str("cotten_resolvers", "")) }
+    var mode by remember { mutableStateOf(
+        Prefs.str("cotten_mode", "auto")) }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("تونل DNS (کتون)", "DNS Tunnel (Cotten)",
+                "تونێلی DNS"),
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("۱) ترافیک داخل پرسش‌های DNS می‌رود؛ برای اینترنت ملی و فیلترینگ شدید است و کند است. ۲) سرور رایگان عمومی ندارد و سرور اختصاصی هیچ برنامه دیگری این‌جا نیست؛ دامنه و کلید سرور خودت لازم است. ۳) کلید رمزنگاری‌شده روی گوشی می‌ماند و در لاگ نمی‌آید. ۴) موتور CottenDNS متن‌باز MIT است (MasterDnsVPN/StormDNS).",
+                "1) Traffic rides inside DNS queries; built for national-internet shutdowns, slow. 2) No free public server and no other app's dedicated servers; your own domain+key needed. 3) Key stays encrypted on the phone, never logged. 4) CottenDNS engine is MIT open source.",
+                "١) هاتوچۆ لەناو DNS دەڕوات؛ خاوە. ٢) سێرڤەری بەخۆڕایی نییە؛ دۆمەین و کلیلی خۆت پێویستە."),
+                fontSize = 13.sp, lineHeight = 20.sp)
+            Ltr { OutlinedTextField(link, { link = it },
+                Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("cotten://…") }) }
+            Button(onClick = {
+                val parsed = com.kurd.vpn.core.CottenEngine
+                    .parseLink(link)
+                if (parsed != null) {
+                    domain = parsed.first; key = parsed.second
+                    Prefs.setStr("cotten_domain", domain)
+                    SecretStore.put("cotten_key", key)
+                    toast(ctx, tr("لینک خوانده و ثبت شد",
+                        "Link parsed and saved", "پاشەکەوت کرا"))
+                } else toast(ctx, tr(
+                    "این لینک خوانده نشد؛ دامنه و کلید را دستی بزن",
+                    "Link not understood; enter domain and key",
+                    "نەخوێنرایەوە"))
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("خواندن لینک کلید", "Read key link",
+                    "خوێندنەوەی لینک"))
+            }
+            Ltr { OutlinedTextField(domain, { domain = it },
+                Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("domain: d.example.com") }) }
+            Ltr { OutlinedTextField(key, { key = it },
+                Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("encryption key") }) }
+            Text(tr("حالت تونل", "Tunnel mode", "دۆخ"),
+                fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            for ((id, label) in
+                com.kurd.vpn.core.CottenEngine.MODES) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable {
+                            mode = id
+                            Prefs.setStr("cotten_mode", id)
+                        }.padding(vertical = 6.dp)) {
+                    RadioButton(mode == id, {
+                        mode = id
+                        Prefs.setStr("cotten_mode", id)
+                    })
+                    Text(label, fontSize = 13.5.sp)
+                }
+            }
+            Text(tr("رزولورهای خودت (هر خط یکی، خالی = لیست عمومی برنامه؛ سالم‌ها خودکار ذخیره می‌شوند)",
+                "Your resolvers (one per line; empty = built-in public list; healthy ones are cached)",
+                "ڕێزۆڵڤەرەکانی خۆت"),
+                fontSize = 12.5.sp, lineHeight = 18.sp)
+            Ltr { OutlinedTextField(resolvers, { resolvers = it },
+                Modifier.fillMaxWidth(),
+                placeholder = { Text("8.8.8.8") }) }
+            Button(onClick = {
+                Prefs.setStr("cotten_domain", domain.trim())
+                SecretStore.put("cotten_key", key.trim())
+                Prefs.setStr("cotten_resolvers", resolvers.trim())
+                toast(ctx, tr("ثبت شد", "Saved", "پاشەکەوت کرا"))
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("ثبت", "Save", "پاشەکەوت"))
+            }
+            Text(tr("تست و لاگ همین کارت در بالای صفحه است؛ وصل‌شدن چند دقیقه طول می‌کشد و سرعتش کم است، اول تلگرام و متن را امتحان کن.",
+                "Test and log are at the top; connecting takes minutes and speed is low — try Telegram/text first.",
+                "تاقیکردنەوە و لاگ لە سەرەوەیە."),
                 fontSize = 12.sp, lineHeight = 18.sp)
         }
     }

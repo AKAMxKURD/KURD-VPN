@@ -3026,6 +3026,12 @@ class KurdVpnService : VpnService() {
                     cancelled, mode = "dnscrypt",
                     deadlineMs = coreDeadline)
             }
+            "cotten_dns" -> {
+                VpnState.setActiveEngine(EngineId.COTTEN.name)
+                return com.kurd.vpn.core.CottenEngine.start(
+                    this, port, cancelled,
+                    if (opts.testMode) coreDeadline else 300_000L)
+            }
             "i2p" -> {
                 VpnState.setActiveEngine(EngineId.I2P.name)
                 return com.kurd.vpn.core.I2pEngine.start(

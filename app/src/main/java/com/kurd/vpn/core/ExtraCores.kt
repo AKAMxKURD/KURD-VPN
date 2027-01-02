@@ -658,3 +658,293 @@ object I2pEngine : Engine {
         }
     }
 }
+
+/**
+ * v6.14.75: CottenDNS DNS tunnel (TaJirax/cottenDNS, MIT lineage
+ * MasterDnsVPN by Amin Mahmoudi / StormDNS by NullRoute1970;
+ * attribution kept here and in the panel). Official Android
+ * engine binary fetched pinned in build.gradle.kts as
+ * libcotten.so; it exposes SOCKS5 on the app main port.
+ *
+ * Honest server model: a DNS tunnel needs a delegated domain +
+ * shared key of a real tunnel server. There is NO free public
+ * CottenDNS server network we may bundle, and Dr.Net's dedicated
+ * servers/keys are theirs — never copied. The user enters their
+ * own domain+key (key in SecretStore, never logged) or pastes a
+ * cotten:// / cottendns:// / masterdns:// / stormdns:// link.
+ * Modes are the engine's real ones: CottenMax (TUNNEL_MODE=
+ * cottenmax), Legacy, Survival (42-char labels), Survival TCP
+ * (TCP/53); Auto = our ladder Max -> Survival -> Survival TCP.
+ * Resolvers: bundled public list + user's own; the engine scans
+ * and balances them itself, healthy ones are cached by us from
+ * its WD_RESOLVERS lines for the next start.
+ */
+object CottenEngine : Engine {
+    override val id = EngineId.COTTEN
+    @Volatile private var process: Process? = null
+
+    val MODES: List<Pair<String, String>> = listOf(
+        "auto" to "خودکار (نردبان: مکس ← بقا ← بقای TCP)",
+        "cottenmax" to "CottenMax (سریع)",
+        "legacy" to "Legacy (سازگار)",
+        "survival" to "Survival (ضد DPI شدید)",
+        "survival_tcp" to "Survival TCP (انسداد UDP)",
+    )
+
+    private val PUBLIC_RESOLVERS = listOf(
+        "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9",
+        "149.112.112.112", "208.67.222.222", "208.67.220.220",
+        "94.140.14.14", "94.140.15.15", "185.228.168.9",
+        "185.228.169.9", "76.76.2.0", "76.76.10.0", "8.26.56.26",
+        "8.20.247.20", "64.6.64.6", "64.6.65.6", "77.88.8.8",
+        "77.88.8.1", "84.200.69.80", "84.200.70.40",
+        "91.239.100.100", "89.233.43.71", "156.154.70.1",
+        "156.154.71.1", "199.85.126.10", "199.85.127.10",
+        "45.90.28.0", "45.90.30.0", "193.110.81.0", "185.253.5.0",
+        "194.242.2.2", "194.242.2.3", "101.101.101.101",
+        "101.102.103.104", "203.119.27.153", "168.95.1.1",
+        "168.95.192.1", "210.140.131.1", "210.140.131.2",
+    )
+
+    override fun isInstalled(ctx: Context): Boolean =
+        extraBinary(ctx, id.libName).let { it.isFile && it.length() > 1_000_000 }
+    override fun isRunning(): Boolean = process?.isAlive == true
+    override fun stop() { stopProc(process); process = null }
+
+    /** Parse cotten:// cottendns:// masterdns:// stormdns://
+     *  links: query params (domain/domains + key/encryption_key)
+     *  or a base64 JSON/TOML payload. Returns (domain, key). */
+    fun parseLink(raw: String): Pair<String, String>? {
+        val s = raw.trim()
+        val schemes = listOf("cotten://", "cottendns://",
+            "masterdns://", "stormdns://")
+        val scheme = schemes.firstOrNull {
+            s.startsWith(it, true) } ?: return null
+        val rest = s.substring(scheme.length)
+        // query-param form
+        if (rest.contains("=")) {
+            val q = rest.substringAfter("?", rest)
+            val params = q.split("&").mapNotNull {
+                val kv = it.split("=", limit = 2)
+                if (kv.size == 2) kv[0].lowercase() to
+                    java.net.URLDecoder.decode(kv[1], "UTF-8")
+                else null
+            }.toMap()
+            val domain = params["domain"] ?: params["domains"]
+                ?: params["host"] ?: ""
+            val key = params["key"] ?: params["encryption_key"]
+                ?: params["encrypt_key"] ?: ""
+            if (domain.isNotBlank() && key.isNotBlank())
+                return domain.trim() to key.trim()
+        }
+        // base64 payload form (JSON or TOML text)
+        val payload = rest.substringBefore("?").trim()
+        val decoded = try {
+            String(android.util.Base64.decode(payload,
+                android.util.Base64.URL_SAFE or
+                    android.util.Base64.NO_WRAP), Charsets.UTF_8)
+        } catch (_: Throwable) { "" }
+        if (decoded.isNotBlank()) {
+            fun grab(vararg names: String): String {
+                for (n in names) {
+                    val m = Regex(
+                        "\"?$n\"?\\s*[:=]\\s*\"([^\"]+)\"",
+                        RegexOption.IGNORE_CASE).find(decoded)
+                    if (m != null) return m.groupValues[1]
+                    val arr = Regex(
+                        "\"?$n\"?\\s*[:=]\\s*\\[\\s*\"([^\"]+)\"",
+                        RegexOption.IGNORE_CASE).find(decoded)
+                    if (arr != null) return arr.groupValues[1]
+                }
+                return ""
+            }
+            val domain = grab("domains", "domain", "host")
+            val key = grab("encryption_key", "encrypt_key", "key")
+            if (domain.isNotBlank() && key.isNotBlank())
+                return domain.trim() to key.trim()
+        }
+        return null
+    }
+
+    private fun configText(
+        domain: String, key: String, mode: String, port: Int,
+    ): String {
+        val tunnelMode = if (mode == "cottenmax") "cottenmax"
+            else "legacy"
+        val transport = if (mode == "survival_tcp") "tcp" else "auto"
+        val label = if (mode == "survival") 42 else 63
+        val preset = when (mode) {
+            "survival" -> "survival"
+            "survival_tcp" -> "tcp-survival"
+            else -> "default"
+        }
+        return """
+            CONFIG_PRESET = "$preset"
+            DOMAINS = ["$domain"]
+            ENCRYPTION_KEY = "$key"
+            TUNNEL_MODE = "$tunnelMode"
+            QUERY_TYPES = ["TXT"]
+            DATA_ENCRYPTION_METHOD = 1
+            PROTOCOL_TYPE = "SOCKS5"
+            LISTEN_IP = "127.0.0.1"
+            LISTEN_PORT = $port
+            SOCKS5_AUTH = false
+            LOCAL_DNS_ENABLED = false
+            RESOLVER_TRANSPORT = "$transport"
+            RESOLVER_IP_MODE = "auto"
+            STARTUP_MODE = "resolvers"
+            TERMINAL_UI = "plain"
+            FAST_CONNECT = true
+            QNAME_LABEL_LENGTH = $label
+            """.trimIndent()
+    }
+
+    /** Real traffic proof: HTTP through the tunnel SOCKS5. */
+    private fun probeSocks(port: Int, timeoutMs: Int): Boolean {
+        return try {
+            Socket().use { sock ->
+                sock.soTimeout = timeoutMs
+                sock.connect(java.net.InetSocketAddress(
+                    "127.0.0.1", port), timeoutMs)
+                val out = sock.getOutputStream()
+                val inp = sock.getInputStream()
+                out.write(byteArrayOf(5, 1, 0)); out.flush()
+                val hello = ByteArray(2)
+                if (inp.read(hello) != 2 || hello[0].toInt() != 5)
+                    return false
+                val host = "example.com".toByteArray(Charsets.US_ASCII)
+                out.write(byteArrayOf(5, 1, 0, 3, host.size.toByte()) +
+                    host + byteArrayOf(0, 80)); out.flush()
+                val resp = ByteArray(10)
+                var got = 0
+                while (got < 4) {
+                    val n = inp.read(resp, got, 10 - got)
+                    if (n < 0) return false
+                    got += n
+                }
+                if (resp[1].toInt() != 0) return false
+                // skip bound addr
+                val atyp = resp[3].toInt()
+                val rest = when (atyp) {
+                    1 -> 6; 3 -> (resp[4].toInt() and 0xFF) + 2
+                    4 -> 18; else -> return false
+                }
+                var skipped = got - 4
+                val buf = ByteArray(64)
+                while (skipped < rest) {
+                    val n = inp.read(buf, 0,
+                        minOf(buf.size, rest - skipped))
+                    if (n < 0) return false
+                    skipped += n
+                }
+                out.write(("GET / HTTP/1.0\r\n" +
+                    "Host: example.com\r\n\r\n")
+                    .toByteArray(Charsets.US_ASCII)); out.flush()
+                val line = inp.bufferedReader().readLine() ?: ""
+                line.contains("200") || line.contains("HTTP/")
+            }
+        } catch (_: Throwable) { false }
+    }
+
+    suspend fun start(
+        ctx: Context, port: Int, cancelled: () -> Boolean,
+        deadlineMs: Long,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        stop()
+        val bin = extraBinary(ctx, id.libName)
+        if (!bin.isFile) return@withContext Result.failure(
+            IllegalStateException(
+                "موتور تونل DNS داخل برنامه نیست (libcotten.so)."))
+        val domain = Prefs.str("cotten_domain", "").trim()
+        val key = SecretStore.get("cotten_key").trim()
+        if (domain.isBlank() || key.isBlank())
+            return@withContext Result.failure(IllegalStateException(
+                "دامنه و کلید سرور تونل DNS وارد نشده. این روش " +
+                "سرور رایگان عمومی ندارد؛ در تنظیماتش دامنه و " +
+                "کلید سرور خودت را بزن یا لینک cotten:// بچسبان."))
+        val dir = File(ctx.filesDir, "cotten").apply { mkdirs() }
+        // Resolvers: cached healthy first, then user's, then public.
+        val cached = Prefs.str("cotten_resolvers_cache", "")
+            .lines().map { it.trim() }.filter { it.isNotBlank() }
+        val userResolvers = Prefs.str("cotten_resolvers", "")
+            .lines().map { it.trim() }.filter { it.isNotBlank() }
+        val resolvers = (cached + userResolvers + PUBLIC_RESOLVERS)
+            .distinct()
+        val resolverFile = File(dir, "client_resolvers.txt")
+        resolverFile.writeText(resolvers.joinToString("\n") + "\n")
+        val chosen = Prefs.str("cotten_mode", "auto")
+            .takeIf { m -> MODES.any { it.first == m } } ?: "auto"
+        val ladder = if (chosen == "auto")
+            listOf("cottenmax", "survival", "survival_tcp")
+            else listOf(chosen)
+        val deadline = System.currentTimeMillis() + deadlineMs
+        var lastError = "تونل DNS وصل نشد."
+        for ((index, mode) in ladder.withIndex()) {
+            if (cancelled()) throw CancellationException()
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 5_000) break
+            // Auto ladder: share the budget, last mode gets rest.
+            val slice = if (index == ladder.lastIndex) remaining
+                else remaining / (ladder.size - index)
+            val conf = File(dir, "client_config.toml")
+            conf.writeText(configText(domain, key, mode, port))
+            LogStore.net("تونل DNS: شروع CottenDNS · حالت $mode · " +
+                "${resolvers.size} رزولور برای اسکن · کند است، " +
+                "چند دقیقه صبر کن")
+            val healthy = java.util.Collections
+                .synchronizedList(mutableListOf<String>())
+            val p = try {
+                startLogged(listOf(bin.absolutePath,
+                    "-config", conf.absolutePath,
+                    "-resolvers", resolverFile.absolutePath),
+                    dir, "cotten") { line ->
+                    // Cache healthy resolvers the engine reports.
+                    if (line.contains("WD_RESOLVERS")) {
+                        Regex("""\d{1,3}(?:\.\d{1,3}){3}""")
+                            .findAll(line).forEach {
+                                if (it.value !in healthy)
+                                    healthy += it.value
+                            }
+                    }
+                }
+            } catch (t: Throwable) {
+                lastError = "موتور تونل DNS شروع نشد: ${t.message}"
+                continue
+            }
+            process = p
+            val sliceDeadline = System.currentTimeMillis() + slice
+            var proved = false
+            try {
+                while (System.currentTimeMillis() < sliceDeadline) {
+                    if (cancelled()) throw CancellationException()
+                    if (!p.isAlive) break
+                    if (probeSocks(port, 20_000)) {
+                        proved = true; break
+                    }
+                    delay(3_000)
+                }
+            } catch (e: CancellationException) {
+                stop(); throw e
+            }
+            if (healthy.isNotEmpty())
+                Prefs.setStr("cotten_resolvers_cache",
+                    healthy.take(60).joinToString("\n"))
+            if (proved) {
+                LogStore.net("تونل DNS: ترافیک واقعی از داخل " +
+                    "تونل رد شد ✅ حالت $mode · " +
+                    "${healthy.size} رزولور سالم ذخیره شد")
+                return@withContext Result.success(Unit)
+            }
+            lastError = "تونل DNS با حالت $mode در وقت مقرر " +
+                "ترافیک رد نکرد؛ رزولورها یا سرور روی این " +
+                "اینترنت جواب ندادند."
+            LogStore.net("تونل DNS: حالت $mode جواب نداد" +
+                if (index < ladder.lastIndex)
+                    "؛ می‌رویم پله بعدی…" else "")
+            stop()
+        }
+        Result.failure(IllegalStateException(lastError +
+            " دامنه/کلید را چک کن، حالت Survival را امتحان کن " +
+            "و چند دقیقه صبر کن؛ تونل DNS ذاتاً کند است."))
+    }
+}

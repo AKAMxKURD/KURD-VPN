@@ -259,6 +259,15 @@ object Methods {
             "dnscrypt", engine = "dnscrypt",
             guideFa = "1) در تنظیماتش سرور را روی «خودکار (بهترین)» بگذار یا یک سرور انتخاب کن. 2) برگرد صفحهٔ اصلی و وصل شو؛ اولین بار لیست سرورها گرفته می‌شود و کمی طول می‌کشد. 3) آی‌پی عوض نمی‌شود؛ فقط DNS رمزنگاری می‌شود.",
             group = "dnscrypt", hasConfig = false, hasSettings = true, countries = false),
+        // v6.14.75: CottenDNS real DNS tunnel (MIT engine).
+        // Connected weak on Akam phone via Dr.Net dedicated
+        // servers in national internet; we bundle NO third-party
+        // servers/keys — user's own domain+key only, honest.
+        MethodDef("cotten_dns", "تونل DNS (کتون)", "DNS Tunnel (Cotten)", "CT", 0xFF8B3BCE, Kind.XRAY,
+            "تونل واقعی DNS با موتور CottenDNS (متن‌باز MIT): ترافیک داخل پرسش‌های DNS از رزولورها به سرور تونل می‌رود؛ برای اینترنت ملی و فیلترینگ شدید ساخته شده و کند است. سرور رایگان عمومی ندارد: دامنه و کلید سرور خودت لازم است؛ سرور اختصاصی هیچ برنامه دیگری داخلش نیست و جعل نمی‌شود.",
+            "cotten_dns", engine = "cotten",
+            guideFa = "1) در تنظیماتش دامنه تونل و کلید سرورت را بزن، یا لینک cotten:// را بچسبان. 2) حالت را روی خودکار بگذار. 3) وصل شو و چند دقیقه صبر کن؛ تونل DNS کند است و تلگرام/متن زودتر از ویدیو می‌آید.",
+            group = "cotten_dns", hasConfig = true, hasSettings = true, countries = false),
         // --- special modes (aether presets) ---
         MethodDef("ai", "مخصوص AI", "AI Mode", "AI", 0xFF3BCE72, Kind.AI,
             "برای ChatGPT و Gemini و بقیهٔ هوش مصنوعی‌ها. پیش‌فرض با سایفون از آمریکا خارج می‌شود؛ اگر راه دیگری انتخاب کنی کشور خروجی دست ما نیست.", "ai",

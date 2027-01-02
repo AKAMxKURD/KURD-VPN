@@ -22,7 +22,7 @@ android {
         minSdk = 31
         targetSdk = 35
         versionCode = 61474
-        versionName = "6.14.74"
+        versionName = "6.14.75"
         // v6.8.5: arm64-v8a ONLY (user decision; a separate 32-bit
         // file will be built later). Halves the APK: every core was
         // packaged twice before.
@@ -546,6 +546,36 @@ val fetchCores by tasks.registering {
             if (certCount < 5) throw IllegalStateException(
                 "fetchCores: i2p certificates missing (count=$certCount)")
             println("fetchCores: OK i2p certificates = $certCount files")
+        }
+
+        // --- CottenDNS client (TaJirax/cottenDNS, MIT lineage
+        // MasterDnsVPN/StormDNS; official Android engine zip,
+        // pinned + SHA-256 verified). DNS tunnel: needs the
+        // user's own delegated domain + server key; no bundled
+        // third-party servers/keys.
+        run {
+            val tmp = File(tmpDir, "cottendns-android.zip")
+            download(
+                "https://github.com/TaJirax/cottenDNS/releases/" +
+                    "download/v2026.11.04.181149-ac8e86e/" +
+                    "CottenDNS-Android-v2026.11.04.181149-ac8e86e.zip",
+                tmp
+            )
+            verifySha256(tmp,
+                "ba28b5e4121a41c9af1d5a44c6b892da3e750e61830a5fd3e487573fb0fef083",
+                "CottenDNS android engine v2026.11.04")
+            val destDir = File(outDir, "arm64-v8a").apply { mkdirs() }
+            project.copy {
+                from(project.zipTree(tmp))
+                into(destDir)
+                include("jniLibs/arm64-v8a/libcottendns_client.so")
+                eachFile {
+                    setRelativePath(RelativePath(true, "libcotten.so"))
+                }
+                includeEmptyDirs = false
+            }
+            requireCore(File(destDir, "libcotten.so"), 5_000_000,
+                "cottendns arm64-v8a libcotten.so")
         }
 
         // --- sing-box (official SagerNet release, GPL-3.0-or-later) ---
