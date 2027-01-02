@@ -5487,7 +5487,7 @@ fun CottenBody() {
         Prefs.str("cotten_mode", "auto")) }
     GlassPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("تونل DNS (کتون)", "DNS Tunnel (Cotten)",
+            Text(tr("KURD DNS", "KURD DNS",
                 "تونێلی DNS"),
                 fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Text(tr("۱) ترافیک داخل پرسش‌های DNS می‌رود؛ برای اینترنت ملی و فیلترینگ شدید است و کند است. ۲) سرور رایگان عمومی ندارد و سرور اختصاصی هیچ برنامه دیگری این‌جا نیست؛ دامنه و کلید سرور خودت لازم است. ۳) کلید رمزنگاری‌شده روی گوشی می‌ماند و در لاگ نمی‌آید. ۴) موتور CottenDNS متن‌باز MIT است (MasterDnsVPN/StormDNS).",

@@ -263,7 +263,7 @@ object Methods {
         // Connected weak on Akam phone via Dr.Net dedicated
         // servers in national internet; we bundle NO third-party
         // servers/keys — user's own domain+key only, honest.
-        MethodDef("cotten_dns", "تونل DNS (کتون)", "DNS Tunnel (Cotten)", "CT", 0xFF8B3BCE, Kind.XRAY,
+        MethodDef("cotten_dns", "KURD DNS", "KURD DNS", "CT", 0xFF8B3BCE, Kind.XRAY,
             "تونل واقعی DNS با موتور CottenDNS (متن‌باز MIT): ترافیک داخل پرسش‌های DNS از رزولورها به سرور تونل می‌رود؛ برای اینترنت ملی و فیلترینگ شدید ساخته شده و کند است. سرور رایگان عمومی ندارد: دامنه و کلید سرور خودت لازم است؛ سرور اختصاصی هیچ برنامه دیگری داخلش نیست و جعل نمی‌شود.",
             "cotten_dns", engine = "cotten",
             guideFa = "1) در تنظیماتش دامنه تونل و کلید سرورت را بزن، یا لینک cotten:// را بچسبان. 2) حالت را روی خودکار بگذار. 3) وصل شو و چند دقیقه صبر کن؛ تونل DNS کند است و تلگرام/متن زودتر از ویدیو می‌آید.",
